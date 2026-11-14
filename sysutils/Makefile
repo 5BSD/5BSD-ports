@@ -263,6 +263,7 @@
     SUBDIR += crashme
     SUBDIR += crate
     SUBDIR += createrepo_c
+    SUBDIR += cri-tools
     SUBDIR += cronic
     SUBDIR += cronolog
     SUBDIR += cronolog-devel
