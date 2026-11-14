@@ -1,7 +1,7 @@
 PORTNAME=	minikube
 PORTVERSION=	1.37.0
 DISTVERSIONPREFIX=	v
-PORTREVISION=	17
+PORTREVISION=	20
 CATEGORIES=	sysutils
 
 MAINTAINER=	danilo@FreeBSD.org
@@ -27,11 +27,14 @@ PLIST_FILES=	bin/${PORTNAME}
 
 SUB_FILES=	pkg-message
 
+# Allow an isolated, staged build dependency without changing LOCALBASE.
+GO_BINDATA?=	${LOCALBASE}/bin/go-bindata
+
 pre-build:
 	cd ${WRKSRC} && \
-		${LOCALBASE}/bin/go-bindata -nomemcopy \
+		${GO_BINDATA} -nomemcopy \
 		-o pkg/minikube/assets/assets.go -pkg assets deploy/addons/... && \
-		${LOCALBASE}/bin/go-bindata -nomemcopy \
+		${GO_BINDATA} -nomemcopy \
 		-o pkg/minikube/translate/translations.go -pkg translate translations/... && \
 		${LOCALBASE}/bin/gofmt${GO_SUFFIX} -s -w pkg/minikube/translate/translations.go
 
