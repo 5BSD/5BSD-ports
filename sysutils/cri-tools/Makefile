@@ -1,6 +1,6 @@
 PORTNAME=	cri-tools
 DISTVERSION=	1.36.0
-PORTREVISION=	2
+PORTREVISION=	3
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -16,6 +16,8 @@ GH_ACCOUNT=	kubernetes-sigs
 GH_TAGNAME=	88d8ad9d40f82726fda53c2d271e6172b4c619c9
 GO_ENV+=	GOTOOLCHAIN=local
 GO_TARGET=	./cmd/crictl
+GO_TESTTARGET=	./pkg/validate
+GO_TESTFLAGS+=	-count=1 -p ${MAKE_JOBS_NUMBER}
 GO_LDFLAGS=	-X sigs.k8s.io/cri-tools/pkg/version.Version=v${DISTVERSION}
 PLIST_FILES=	bin/crictl bin/critest
 
