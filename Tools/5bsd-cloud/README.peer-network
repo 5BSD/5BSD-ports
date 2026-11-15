@@ -1,0 +1,45 @@
+Direct CRI peer networking qualification
+=======================================
+
+check-cri-peer-network.py exercises six non-root HTTP cases through CRI:
+- Native/native, Linux/Linux, native-server/Linux-client and the reverse
+  share 127.0.0.1 within one pod sandbox.
+- Native and Linux clients in separate sandboxes cannot reach the server
+  through their own 127.0.0.1 and must report connection refused.
+
+Responses include a per-case random token, server ABI and UID/GID. The probe
+program must support /probe serve (port 8080) and /probe get URL. The recorded
+build's OCI manifests must be published as 5bsd/native-probe and
+5bsd/linux-probe in the disposable registry. The host registry forward is
+127.0.0.1:25007 by default; the worker forward is 127.0.0.1:5000.
+
+audit-peer-images.py --work /usr/obj/peer-image-audit \
+  --probe-build /usr/obj/recorded-probe-build
+
+The recorded build contains images.json, probe-freebsd and probe-linux.
+The audit verifies remote manifest/config digests, OS/architecture and local
+recorded binary hashes. It retains manifest/config bytes and produces the
+--images report consumed by the runner. No guest changes occur during audit.
+
+check-cri-peer-network.py --work /usr/obj/peer-network \
+  --control-plane /usr/obj/lab-ssh-key-directory \
+  --worker /usr/obj/marked-worker-directory --ssh-port 22248 \
+  --images /usr/obj/peer-image-audit/result.json \
+  --qualifying-result /usr/obj/completed-full65/result.json
+
+The supplied directories contain the existing lab id_ed25519 and worker
+known_hosts. Host Python 3.12 and guest crictl are required. The runner refuses
+unfinished 65-case qualification, active kubelet/critest, existing CRI objects,
+jails or archive workers. It requires the disposable marker, MAC enforcement
+and sufficient disk reserve. It retains each command and output, and cleans
+only sandboxes matching its recorded UID/name/namespace. Cleanup verifies
+container/sandbox, jail, mount, CNI lease, CNI binary and PF redirect state.
+Pulled test images remain cached. No Kubernetes API credential is used.
+
+Validation: both Linux and native-fixture full65 runs passed before the six
+peer cases passed on a two-vCPU 5BSD guest. The image audit and nine evidence
+helper unit tests also pass. These are direct-CRI TCP/IPv4 loopback tests,
+not NetworkPolicy, IPv6, cross-node or Kubernetes conformance qualification.
+
+Build frontend review: these tools change no system build, staging, signing,
+verification or publication contract; no build-bsd/backend change is required.
