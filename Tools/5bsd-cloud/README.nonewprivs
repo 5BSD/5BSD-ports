@@ -188,3 +188,40 @@ Fixture caching and the full 67-case CRI run remain to be qualified on this
 guest. Its new filesystem/cache history prevents attributing any later speed
 change solely to soft updates. Existing base staging and maintained lab
 helpers were used; build-bsd build/publication contracts are unchanged.
+
+PF local-delivery checksum correction (2026-11-15): fixture caching exposed
+loopback TCP checksum failures with filter_local=1. Independent IPv4 and IPv6
+256 KiB loopback transfers reproduced eight bad checksums and eight retransmit
+timeouts per transfer; filter_local=0 or TCP TSO disabled avoided the failure.
+The candidate finalises pending checksums from scratch before local delivery,
+accounting for the lengthless pseudo-header seed left by the normal PF TSO
+output path. This is a base-kernel change, not a CRI-O or podman workaround.
+
+pf-local-checksum-kernel-r1 built and staged with maintained buildkernel and
+installkernel NO_ROOT targets; all 737 guest kernel/module file hashes matched.
+pf-local-checksum-boot-r1 verified candidate kernel #46 SHA256
+79164ee8aec6c80fdaa7d7d24705987c7955fc821e4225c795936a7a43554718,
+the matching module path and MAC enforcement. The default guest kernel and
+host installation were retained. Existing local-filter and PF sysctl-node
+source edits were retained and recorded in source-state.json/source-state.diff.
+
+pf-local-checksum-atf-baseline-r2 proved both maintained checksum cases fail
+on the old kernel with local filtering enabled. pf-local-checksum-atf-fixed-r2
+passed all four targeted cases: loopback_tcp4, loopback_tcp6, ipv4 and ipv6,
+with successful cleanup and no remaining jails. The latter two retain the
+existing enable/disable, denial and VNET-isolation checks. Full logs archive:
+6a72f28fb8687d51f45e2b9109d01ba037b4efef34d5a94fa2a8aaa948d9e0a6.
+These are targeted ATF invocations, not a broader PF or Kubernetes suite pass.
+The first candidate policy run reached its 100-second outer wrapper timeout
+and is preserved as incomplete; the repeat used a 300-second outer window
+with unchanged assertions and persistent per-case logs.
+
+crio-softupdates-local-filter-fixed-r1 repeats the original registry range
+read with local filtering enabled: 1 MiB, HTTP 206, zero new TCP bad checksums
+and retransmission timeouts (1.378 seconds, diagnostic timing only).
+pf-local-checksum-runtime-readback-r1 restarted unchanged CRI-O revision 10
+with filter_local=1, TCP TSO=1 and MAC enforcement=1. Fixture caching/full67
+qualification on this combination remain pending. The filesystem
+and cache history differ from earlier observations; no single-variable
+performance claim is made. These runtime/test changes do not change the
+build-bsd staging, signing or publication contracts.
