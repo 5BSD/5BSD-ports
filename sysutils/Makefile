@@ -652,6 +652,7 @@
     SUBDIR += kshutdown
     SUBDIR += ksystemlog
     SUBDIR += kubectl
+    SUBDIR += kubelet
     SUBDIR += kubetail
     SUBDIR += kubie
     SUBDIR += kubo-go
