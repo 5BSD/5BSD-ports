@@ -126,3 +126,36 @@ publication contract; build-bsd and its backends require no changes here.
 Post-package workload readback also passes in kubelet-node-info-workloads-r3:
 all three probes remain Ready with unchanged IDs/restart counts and correct
 OS/uid responses through API exec.
+
+Revision-6 reboot qualification now passes (2026-11-15 18:06 UTC)
+---------------------------------------------------------------
+The worker completed a normal shutdown/startup with nextboot explicitly
+selecting the unchanged kernel.pipe-reopen-r2 kernel and matching modules.
+Kernel, CRI-O and kubelet hashes match the preflight; MAC enforcement is 1.
+The private interface, route and three enabled services recovered without
+manual repair. The external registry tunnel was restored separately; its
+worker-side /v2/ request succeeds. Package registration still reports revision
+6 and pkg checksum verification passes after reboot.
+
+Evidence: kubelet6-reboot-preflight-r2, kubelet6-guest-reboot-r1,
+kubelet6-reboot-recovery-r1, candidate-node-metadata-after-reboot-r1.
+The first preflight mistakenly required Always on the unchanged Linux
+control-plane probe, whose policy is Never. It stopped without mutation;
+r2 applies that guard to the two pods on the worker being rebooted.
+
+The Node UID remains 448e7333-48e6-4195-8ac4-3094cbbcd1d0. Both the kernel
+and API BootID changed from 32c70fc2-12a3-5ec6-b5da-013d88277277 to
+bda1394a-b899-5730-3697-2d969dee88ac. Ready heartbeat and node lease are
+newer than the recorded boot. KernelVersion/OSImage still match the guest.
+Both worker pods retain their pod UIDs and pinned image IDs. Containers were
+recreated automatically, each restart count increasing from 1 to 2. Direct
+HTTP from the Linux control-plane host reaches each pod and returns the
+expected native/Linux OS, hostname and uid/gid 1000; each request is present
+once in its pod log. The normal OS taint and schedulability are preserved.
+
+The boot observer captured no panic, fatal trap, lock-order reversal or
+non-sleepable-lock diagnostic during its window. This is bounded reboot,
+metadata and direct IPv4 HTTP evidence, not full network/conformance or
+proof that the separate UFS growth panic is fixed. Six read-only activity
+samples in kubelet6-reboot-activity-r1 record advancing QEMU CPU/disk counters
+and host sensors; physical power is unavailable, not inferred from CPU load.

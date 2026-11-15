@@ -1,4 +1,4 @@
-Kubernetes qualification status — 2026-11-15 18:02 UTC
+Kubernetes qualification status — 2026-11-15 18:06 UTC
 ====================================================
 
 Scope: Kubernetes only. OpenStack was explicitly removed by the user.
@@ -60,7 +60,12 @@ Work now in flight
   Automatic supervisor recovery and intentional stop/start pass; a fresh Ready
   heartbeat retains the same Node UID and BootID. All three existing native
   and Linux probes respond through API exec with unchanged container IDs and
-  restart counts. Guest reboot/changed-BootID proof remains required.
+  restart counts. Normal guest reboot also passes: the Node UID is preserved,
+  kernel/API BootID changes, a fresh Ready heartbeat and lease are observed,
+  and both worker pods recover automatically with one container restart each.
+  Cross-node IPv4 HTTP and matching request logs pass for both ABIs.
+  Evidence: kubelet6-reboot-recovery-r1 and
+  candidate-node-metadata-after-reboot-r1.
   Evidence: kubelet-node-info-package-r1, kubelet-node-info-deploy-r1,
   candidate-node-metadata-after-update-r1, kubelet-node-info-supervision-r1,
   candidate-node-metadata-after-restart-r1, kubelet-node-info-workloads-r2.
