@@ -78,7 +78,9 @@
     "ref": "refs/heads/main",
     "commit": "c8cc2c4db27531bd4e084ce7857f73cd21ee639d",
     "port": "sysutils/conmon",
-    "note": "Baseline is the peeled v2.2.1 release commit used by the port. The annotated tag object is 8c33827ef9f03583b01e5ae156066abefb3fab0b. Track upstream timeout/reaping changes separately from BSD regression qualification."
+    "note": "Baseline is the peeled v2.2.1 release commit used by the port. The annotated tag object is 8c33827ef9f03583b01e5ae156066abefb3fab0b. Track upstream timeout/reaping changes separately from BSD regression qualification.",
+    "reviewed_head": "23c8436f5d75561623dcdff132c7a98f56633b8b",
+    "reviewed_head_note": "Source-only review in conmon-upstream-patch-review-r1: this target includes the FreeBSD MSG_EOR socket fix, so omit patch-src_conn__sock.c when promoting it. The local timeout-child synchronous reaping patch is still needed and applies with zero fuzz. Build and runtime qualification are not performed; the reviewed head is not the package pin."
   },
   {
     "name": "etcd36",
