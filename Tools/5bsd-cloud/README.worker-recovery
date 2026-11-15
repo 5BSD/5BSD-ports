@@ -159,3 +159,43 @@ metadata and direct IPv4 HTTP evidence, not full network/conformance or
 proof that the separate UFS growth panic is fixed. Six read-only activity
 samples in kubelet6-reboot-activity-r1 record advancing QEMU CPU/disk counters
 and host sensors; physical power is unavailable, not inferred from CPU load.
+
+Combined PF kernel / CRI-O revision 10 / kubelet revision 6
+---------------------------------------------------------
+The joined worker now runs kernel 46 from base commit 2963c7e6cad's verified
+build, CRI-O 1.37.0.g20260806_10 and kubelet 1.36.1.g20260724_6. Both Linux
+and mixed native-fixture runs independently passed all 67 ported functional
+CRI cases on the standalone candidate before this update. The latter skips
+exactly the five benchmarks; it retains fixed upstream Linux image/security
+fixtures. Its archive is
+3d9be4813ea82eccd808538d86a188d326f8d2ad6f5f2714ab233542fd982815.
+
+joined-pf-crio10-stage-r1 verifies all 737 kernel/module hashes, three symlinks
+and package provenance before maintenance. joined-pf-crio10-apply-r1 cordons
+the identified node with API UID/spec preconditions, stops its kubelet and
+two known lab sandboxes, and installs only CRI-O. The old package, executable,
+SQLite backup and configuration backup stay in the guest; no administrative
+credentials are exported. Runtime/network configuration hashes are unchanged.
+Normal boot explicitly selects /boot/kernel.pf-local-checksum-r1 and matching
+modules; the default kernel and rollback directory remain intact.
+
+joined-pf-crio10-boot-r1 and joined-pf-crio10-recovery-r1 pass. After guarded
+scheduling restoration, the same Node UID is Ready with a post-boot lease.
+Both worker pods retain their UIDs/image identities, recreate containers and
+advance restart counts from 2 to 3. Each passes direct HTTP from the Linux
+control-plane host, OS/hostname/uid/gid checks and an exact request-log match.
+joined-pf-crio10-identity-r1 records matching kernel/runtime/kubelet hashes,
+package integrity, MAC enforcement 1, PF filter_local 1 and TCP TSO 1. The
+restored external registry forward responds from the worker. Service policy,
+upstream E2E repetition and broader acceptance remain separate checks.
+
+This uses the maintained installkernel stage and ordinary guest package/boot
+interfaces. No base build, signing, staging or publication contract changed;
+no build-bsd/backend change is required. No host installation or reboot occurred.
+
+joined-pf-crio10-nodeports-r1 subsequently passes eight IPv4/TCP cases on the
+combined kernel 46 / CRI-O 10 / kubelet 6 worker: native and Linux endpoints,
+each with Cluster -> Local -> Cluster -> Local transitions. PF rules precede
+requests; Local preserves the Linux source address and each request appears
+once in the matching pod log. Both temporary Services are deleted. This does
+not qualify IPv6, UDP, remote endpoints or NetworkPolicy.

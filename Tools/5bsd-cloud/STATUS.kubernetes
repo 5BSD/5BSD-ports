@@ -1,4 +1,4 @@
-Kubernetes qualification status — 2026-11-15 18:06 UTC
+Kubernetes qualification status — 2026-11-15 18:13 UTC
 ====================================================
 
 Scope: Kubernetes only. OpenStack was explicitly removed by the user.
@@ -48,10 +48,24 @@ What is proved
 Work now in flight
 ------------------
 
-* crio10-full67-native-pf-fixed-r1 is running on the standalone candidate with
-  native default/web/host-network workload fixtures. Fixed upstream Linux
-  image-management, HTTPD and NoNewPrivs fixtures remain unchanged. This is
-  a mixed-fixture run, not a claim that every fixture is native.
+* crio10-full67-native-pf-fixed-r1 passes all 67 functional cases on the
+  standalone kernel-46/CRI-O-10 candidate with native default/web/host-network
+  workload fixtures. Exactly five benchmarks are skipped. Fixed upstream Linux
+  image-management, HTTPD and NoNewPrivs fixtures remain unchanged. Runtime,
+  image, mount, jail and PF inventories are restored. This is a mixed-fixture
+  run, not a claim that every fixture is native. Archive SHA256:
+  3d9be4813ea82eccd808538d86a188d326f8d2ad6f5f2714ab233542fd982815.
+
+* The same verified kernel/modules and CRI-O package are staged on the joined
+  worker; all 737 file hashes and three symlinks match. Installation and boot
+  now pass, with rollback files/configuration retained in the guest. The
+  combined kernel-46/CRI-O-10/kubelet-6 worker is Ready with its original Node
+  UID; both pods retain their UIDs and recover with one container restart each.
+  Cross-node HTTP and matching pod logs pass. MAC enforcement, PF local
+  filtering and TSO are enabled, and package checksum checks pass. Evidence:
+  joined-pf-crio10-stage-r1, joined-pf-crio10-apply-r1,
+  joined-pf-crio10-boot-r1, joined-pf-crio10-recovery-r1 and
+  joined-pf-crio10-identity-r1. Broader joined-worker tests remain pending.
 
 * Kubelet revision 6 fills BootID, KernelVersion and OSImage using existing
   kernel/OS metadata. Build, package and all 12 cadvisor tests pass, including
@@ -126,3 +140,20 @@ No host upgrade or reboot was performed. The tested PF kernel is installed
 only in disposable guests. No verified-boot or compromised-root protection
 claim follows from these build/test results. OpenES jail policy and additional
 Podman networking integration remain deferred until core Kubernetes support.
+
+2026-11-15 resource-update implementation / bug round:
+- Combined kernel46/CRI-O10/kubelet6 NodePort transitions PASS 8/8;
+  joined-pf-crio10-nodeport-cleanup-r1 confirms both temporary PF ports absent.
+- ocijail revision3 adds the missing update command for cpu.cpus, with whole-
+  request validation, jail identity/status checks and a single kernel cpuset
+  operation. Unsupported resource fields fail before mutation. No kernel or
+  build-bsd contract change for this increment.
+- ocijail-update-port-r2 PASS (fresh package, 39 parser cases), unchanged
+  upstream create validation PASS 12/12, ocijail-update-runtime-r3 PASS for
+  native/Linux containers, thread masks, exec inheritance, jail boundaries,
+  failure atomicity, concurrency and cleanup in the two-core standalone guest.
+- Fixed a new-command jail identity lookup bug exposed by runtime-r2. Earlier
+  harness/candidate failures retained with successful cleanup evidence.
+- This is uninstalled-candidate OCI qualification, not yet CRI/Kubernetes
+  resource-resize qualification. Hard memory limits, CPU quota/shares,
+  create-time resource enforcement and OOM attribution remain open.
