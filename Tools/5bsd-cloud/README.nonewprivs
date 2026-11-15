@@ -153,3 +153,22 @@ stock-e2e-nonewprivs-client-dryrun-r1 passed selection of exactly three
 unchanged official Kubernetes AllowPrivilegeEscalation cases on the idle
 Linux client. Only the public test binary was transferred; no cluster
 credentials or workloads were used. Native runtime qualification is pending.
+
+Native Kubernetes execution: stock-e2e-candidate-native-nonewprivs-r2 PASS
+ran all three selected unchanged official Kubernetes cases in 63.094 s.
+The native root-owned set-ID fixture produced the upstream expected effective
+UID for AllowPrivilegeEscalation false, true and unset. All three observed
+pods succeeded on 5bsd-pf-worker with the exact native manifest above and
+zero restarts. The OS taint was restored; namespace cleanup completed after
+19 observations within the existing deadline. Archive SHA256:
+ead096e0fbcf38cc040ac8fddc61dd1540d60a11c84310cdd92746fae1441a23.
+This qualifies those three cases on the joined revision-9 runtime and
+candidate kernel #45, not revision 10 or the complete security feature set.
+The Linux control plane and official test binary were unchanged; the fixture
+used the standard test repository override.
+
+crio10-package-set-r1 prepared the verified offline 20-package dependency
+set for the fresh storage-comparison guest, including CRI-O revision 10 and
+CRI tools revision 5. Kernel archive identity was verified separately in
+crio-softupdates-candidate-inputs-r1. Neither preparation is a guest boot or
+installation result.
