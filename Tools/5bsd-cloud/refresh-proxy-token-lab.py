@@ -10,8 +10,14 @@ p.add_argument('--worker-port',type=int,default=22241)
 p.add_argument('--worker-key',type=Path)
 p.add_argument('--api-address',default='172.30.55.1')
 p.add_argument('--node',default='5bsd-worker')
+p.add_argument('--cp-control-path',type=Path,help='Reuse a caller-owned lab SSH connection')
+p.add_argument('--worker-control-path',type=Path,help='Reuse a caller-owned lab SSH connection')
+p.add_argument('--ssh-timeout',type=int,default=180,help='SSH operation observation limit; API request deadline remains 20s')
 a=p.parse_args();cp=a.control_plane.resolve();worker=a.worker.resolve()
 if not all(x.is_relative_to('/usr/obj') for x in (cp,worker)):p.error('lab paths under /usr/obj required')
+if not 60<=a.ssh_timeout<=600:p.error('SSH observation timeout must be 60..600 seconds')
+for path in (a.cp_control_path,a.worker_control_path):
+ if path is not None and (not path.resolve().is_relative_to('/usr/obj') or len(str(path.resolve()).encode())>=104):p.error('short lab SSH control paths under /usr/obj required')
 key=(a.worker_key or cp/'id_ed25519').resolve()
 if not key.is_relative_to('/usr/obj') or not all(1<=v<=65535 for v in (a.cp_port,a.worker_port)):p.error('valid lab key and ports required')
 address=ipaddress.ip_address(a.api_address)
@@ -20,8 +26,11 @@ if not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?',a.node):p.error('v
 expected='/usr/local/bin/kube-proxy --config=/usr/local/etc/kubernetes/kube-proxy.yaml --hostname-override='+a.node+' --v=2'
 def run(target,args,data=None):
  d,port,user=(cp,str(a.cp_port),'tester') if target=='cp' else (worker,str(a.worker_port),'root')
- ssh=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(d/'known_hosts'),'-i',str(cp/'id_ed25519' if target=='cp' else key),'-p',port,user+'@127.0.0.1']
- r=subprocess.run(ssh+[shlex.join(args)],input=data,capture_output=True,text=True,timeout=60)
+ ssh=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=45','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(d/'known_hosts'),'-i',str(cp/'id_ed25519' if target=='cp' else key),'-p',port,user+'@127.0.0.1']
+ control=a.cp_control_path if target=='cp' else a.worker_control_path
+ if control is not None:
+  ssh[-1:-1]=['-o','ControlMaster=auto','-o','ControlPersist=300','-o','ControlPath='+str(control.resolve())]
+ r=subprocess.run(ssh+[shlex.join(args)],input=data,capture_output=True,text=True,timeout=a.ssh_timeout)
  if r.returncode:raise RuntimeError('lab operation failed (credential output suppressed)')
  return r.stdout
 run('cp',['test','-f','/etc/5bsd-cloud-disposable'])
