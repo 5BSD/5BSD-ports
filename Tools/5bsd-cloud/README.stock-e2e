@@ -41,6 +41,21 @@ correct worker placement, image identities, taint restoration and cleanup.
 The test bodies, fixtures and assertions are unchanged. Neither selection
 is Kubernetes conformance certification or full feature acceptance.
 
+The --suite security-nonewprivs selection contains the three stock
+AllowPrivilegeEscalation cases: false, true and unset for UID 1000. It
+requires three Succeeded alpine-nnp-* pods in security-context-test-*
+namespaces. Upstream tests assert the effective UID; the runner also checks
+placement, image identity for native overrides, taint restoration and cleanup.
+Use --native-nonewprivs-digest sha256:<manifest> only with this suite after
+publishing the verified native fixture as 5bsd/nonewprivs:1.4. This uses the
+same standard repository override as native agnhost. The two native fixture
+options are mutually exclusive. Definition checks match the three names in
+the recorded official binary inventory and preserve all four previous suites;
+stock-e2e-nonewprivs-client-dryrun-r1 verified the exact selection with the
+official binary on the idle Linux client, without credentials or workloads.
+The ten evidence-helper tests pass. Native runtime qualification remains
+pending; selection alone is not an execution result.
+
 Preflight requires exactly two Ready nodes: a Linux control plane with its
 control-plane NoSchedule taint, and a FreeBSD worker (5bsd-pf-worker by
 default) whose only taint is 5bsd.io/os=freebsd:NoSchedule. The API must pass

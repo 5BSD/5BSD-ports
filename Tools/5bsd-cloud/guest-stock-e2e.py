@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run stock ConfigMap/Secret E2E cases on a marked, single-worker lab cluster."""
+"""Run selected stock Kubernetes E2E cases on a marked, single-worker lab cluster."""
 import argparse,hashlib,json,os,re,subprocess,time
 from pathlib import Path
 from stock_e2e_evidence import observe_pod, validate_pods, wait_for_readyz
@@ -7,10 +7,17 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--work',type=Path,required=True)
 p.add_argument('--binary',type=Path,required=True)
 p.add_argument('--node',default='5bsd-pf-worker')
-p.add_argument('--suite',choices=['configmap-env','configmap-secret','configmap-secret-volumes','volume-updates'],default='configmap-env')
+p.add_argument('--suite',choices=['configmap-env','configmap-secret','configmap-secret-volumes','volume-updates','security-nonewprivs'],default='configmap-env')
 p.add_argument('--kubeconfig',type=Path,default=Path('/etc/kubernetes/admin.conf'))
 p.add_argument('--native-agnhost-digest',help='Verified native agnhost manifest SHA256; uses the disposable loopback registry')
+p.add_argument('--native-nonewprivs-digest',help='Verified native nonewprivs manifest SHA256; uses the disposable loopback registry')
 a=p.parse_args();w=a.work.resolve()
+if a.native_agnhost_digest and a.native_nonewprivs_digest:p.error('select only one native fixture')
+if a.native_nonewprivs_digest:
+ if a.suite!='security-nonewprivs':p.error('native nonewprivs requires the security suite')
+ if not re.fullmatch('sha256:[0-9a-f]{64}',a.native_nonewprivs_digest):p.error('native manifest SHA256 required')
+fixture_digest=a.native_agnhost_digest or a.native_nonewprivs_digest
+fixture_name='nonewprivs' if a.native_nonewprivs_digest else 'agnhost'
 if a.native_agnhost_digest:
  if a.suite not in ('configmap-secret-volumes','volume-updates'):p.error('native agnhost is qualified only by agnhost volume suites')
  if not re.fullmatch('sha256:[0-9a-f]{64}',a.native_agnhost_digest):p.error('native manifest SHA256 required')
@@ -25,6 +32,7 @@ os.umask(0o077);w.mkdir()
 binary_hash='5ceb789ac25b3b3031a0f389373766cb77e7d18998c6c4d45a4a7a18aa71ee91'
 expected={'[sig-node] ConfigMap should be consumable via environment variable [NodeConformance] [Conformance]','[sig-node] ConfigMap should be consumable via the environment [NodeConformance] [Conformance]'}
 namespace_pod_counts={'configmap-':2}
+pod_name_prefixes=('pod-configmaps-','pod-secrets-','pod-secret-')
 if a.suite=='configmap-secret':
  expected={
   '[sig-node] ConfigMap should be consumable as environment variable names with various prefixes [Conformance]',
@@ -64,15 +72,24 @@ if a.suite=='volume-updates':
  }
  namespace_pod_counts={'configmap-':2,'secrets-':1}
  lifecycle='continuous'
+if a.suite=='security-nonewprivs':
+ prefix='[sig-node] Security Context when creating containers with AllowPrivilegeEscalation '
+ expected={
+  prefix+'should allow privilege escalation when true [LinuxOnly] [NodeConformance]',
+  prefix+'should allow privilege escalation when not explicitly set and uid != 0 [LinuxOnly] [NodeConformance]',
+  prefix+'should not allow privilege escalation when false [LinuxOnly] [NodeConformance] [Conformance]',
+ }
+ namespace_pod_counts={'security-context-test-':3}
+ pod_name_prefixes=('alpine-nnp-',)
 namespace_prefixes=tuple(namespace_pod_counts)
 focus='('+'|'.join(re.escape(n)+'$' for n in sorted(expected))+')'
 k=['kubectl',kubeconfig,'--request-timeout=30s']
-r={'result':'RUNNING','scope':'Selected unchanged official Kubernetes E2E ConfigMap/Secret cases; not full conformance','suite':a.suite,'lifecycle':lifecycle,'expected_pods_by_namespace_prefix':namespace_pod_counts,'expected':sorted(expected),'binary_sha256':binary_hash,'taint_removed':False,'taint_restored':False}
-if a.native_agnhost_digest:
+r={'result':'RUNNING','scope':'Selected unchanged official Kubernetes E2E cases; not full conformance','suite':a.suite,'lifecycle':lifecycle,'expected_pods_by_namespace_prefix':namespace_pod_counts,'expected':sorted(expected),'binary_sha256':binary_hash,'taint_removed':False,'taint_restored':False}
+if fixture_digest:
  mapping=w/'image-repositories.yaml'
  mapping.write_text('promoterE2eRegistry: 127.0.0.1:5000/5bsd\n')
  e2e_env['KUBE_TEST_REPO_LIST']=str(mapping)
- r['fixture_override']={'repository_list':mapping.read_text(),'expected_image':'127.0.0.1:5000/5bsd/agnhost@'+a.native_agnhost_digest,'scope':'native 5BSD fixture; unchanged upstream test binary and assertions'}
+ r['fixture_override']={'repository_list':mapping.read_text(),'expected_image':'127.0.0.1:5000/5bsd/'+fixture_name+'@'+fixture_digest,'scope':'native 5BSD fixture; unchanged upstream test binary and assertions'}
 watch=None;stream=None;original=None
 
 def save():
@@ -183,12 +200,12 @@ finally:
    observed={}
    for e in watch_events():
     pod=e.get('object',{});m=pod.get('metadata',{})
-    if m.get('namespace','').startswith(namespace_prefixes) and m.get('name','').startswith(('pod-configmaps-','pod-secrets-','pod-secret-')):
+    if m.get('namespace','').startswith(namespace_prefixes) and m.get('name','').startswith(pod_name_prefixes):
      observed[m['uid']]=observe_pod(observed.get(m['uid'],{}),pod)
    r['observed_test_pods']=observed
    if r['result']=='TESTS_PASSED_CLEANUP_PENDING':
     validate_pods(observed,a.node,namespace_pod_counts,lifecycle)
-    if a.native_agnhost_digest:
+    if fixture_digest:
      expected_image=r['fixture_override']['expected_image']
      assert all(image==expected_image for pod in observed.values() for image in pod['images']),'native fixture image identity mismatch'
     if lifecycle=='continuous':
