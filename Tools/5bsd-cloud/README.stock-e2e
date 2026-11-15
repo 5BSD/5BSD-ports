@@ -217,7 +217,9 @@ lease duration 60s, renew deadline 40s, retry period 5s. This allows longer
 API scheduling delays and also lengthens failover. It is not a production
 recommendation, Kubernetes fork, or change to upstream E2E deadlines.
 The helper requires a terminal --completed-run result with restored taint
-and no remaining test namespaces, and refuses any active e2e.test process.
+and confirms namespace removal and the OS taint through fresh local API reads.
+It refuses an active e2e.test or the original test runner. A later successful
+cleanup observation does not overwrite the failed run or its cleanup deadline.
 Use a new --work directory under /var/tmp; manifest backups and hashes remain
 in that guest. It refuses existing custom timing rather than overwriting it.
 After applying, require observe-control-plane-stability.py to pass before
@@ -229,3 +231,14 @@ This optional disposable-Linux-lab configuration does not change 5BSD base
 build inputs, security enforcement, packaging or publication contracts;
 no build-bsd frontend/backend change is required. It is not applied by the
 normal bootstrap and is not a customer-cluster requirement.
+
+Candidate native volume repetition, stock-e2e-candidate-native-volumes-r3:
+11 selected, 10 passed, 1 failed in 544.549 seconds. The failing ConfigMap
+mapping/non-root case stopped in BeforeEach waiting for the namespace default
+ServiceAccount. Controller-manager logs captured API lease-update timeout
+and lost leadership. Cleanup restored the worker OS taint but exceeded its
+120-second namespace observation deadline with configmap-3678 still present.
+The overall result remains FAIL. Evidence archive SHA256:
+56a755b1b7f07644004a3c823fc59d349f4a862931af15c426d2236b3b87131e.
+A later cleanup readback or lab configuration change must be recorded
+separately, never substituted into this run's result.

@@ -43,7 +43,21 @@ def main():
     proof = json.loads(run.read_text())
     assert proof['result'] in ('PASS', 'FAIL'), 'test run is not terminal'
     assert proof.get('taint_restored') is True
-    assert proof.get('remaining_test_namespaces') == [], 'namespace cleanup incomplete'
+    # FAIL can be recorded before finally finishes; reject its live runner too.
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdigit(): continue
+        try: arguments = (proc/'cmdline').read_bytes().split(b'\0')
+        except FileNotFoundError: continue
+        assert os.fsencode(str(run.parent)) not in arguments, 'test runner still active'
+    kube = ['kubectl', '--kubeconfig=/etc/kubernetes/admin.conf', '--request-timeout=20s']
+    namespaces = json.loads(subprocess.check_output(kube+['get','namespaces','-o','json'], timeout=30))
+    prefixes = tuple(proof['expected_pods_by_namespace_prefix'])
+    assert prefixes and all(prefixes), 'missing test namespace scope'
+    remaining = [n['metadata']['name'] for n in namespaces['items']
+                 if n['metadata']['name'].startswith(prefixes)]
+    assert not remaining, 'test namespaces still present: '+repr(remaining)
+    node = json.loads(subprocess.check_output(kube+['get','node','5bsd-pf-worker','-o','json'], timeout=30))
+    assert {'key':'5bsd.io/os','value':'freebsd','effect':'NoSchedule'} in node['spec'].get('taints',[])
     work = a.work.resolve()
     assert work.is_relative_to('/var/tmp') and not work.exists()
     manifests = Path('/etc/kubernetes/manifests')
@@ -57,7 +71,9 @@ def main():
     os.umask(0o077)
     work.mkdir(mode=0o700)
     report = {'result': 'PLANNED', 'scope': 'Disposable two-vCPU TCG lab only; standard upstream flags, longer leadership failover; no workload acceptance or production recommendation',
-              'completed_run': str(run), 'flags': list(FLAGS), 'applied': [], 'manifests': {}}
+              'completed_run': str(run), 'completed_run_sha256': sha(run.read_bytes()),
+              'live_cleanup': {'remaining_test_namespaces': remaining, 'taint_present': True},
+              'original_remaining_namespaces': proof.get('remaining_test_namespaces'), 'flags': list(FLAGS), 'applied': [], 'manifests': {}}
     def save():
         (work/'result.json').write_text(json.dumps(report, indent=2)+'\n')
     for path, raw, new, mode in changes:
