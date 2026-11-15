@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	3
+PORTREVISION=	4
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -15,7 +15,7 @@ USE_GITHUB=	yes
 GH_ACCOUNT=	dfr
 GH_TAGNAME=	d7a2e71d1dea1c22559a97dbb873c523b4431407
 
-# Build the same source list as upstream //ocijail:ocijail. Its two header
+# Build the upstream runtime plus local resource extensions. Its two header
 # dependencies are bundled in the pinned source, so no private Bazel cache
 # archive or network access during compilation is required.
 BUILD_WRKSRC=	${WRKSRC}/ocijail
