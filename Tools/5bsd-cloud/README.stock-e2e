@@ -153,3 +153,20 @@ The official E2E binary, test bodies and assertions were unchanged. These
 are native-fixture repetitions of eleven existing cases, not eleven new
 distinct tests: total distinct coverage remains 25, with eleven now also
 qualified using the native fixture. Joined worker CRI-O/kernel unchanged.
+
+Native update qualification: stock-e2e-native-updates-r2 passed all three
+selected cases in 330.101462139 seconds. Seven stable container identities
+on three pods were observed Ready on the joined worker with zero restarts,
+and every image ID matched the native manifest. Taint restoration and
+namespace cleanup passed (three observations). The Secret containers
+exited 143 at 12:22:41Z, after their case ended successfully at
+12:22:36.546928359Z and namespace teardown began; the timeline audit is
+retained. No assertion, test deadline or lifecycle gate was relaxed.
+
+The first native update attempt (r1) failed the control-plane etcd readiness
+check before workload execution or taint mutation. Read-only follow-up
+observed restored readiness twice, both nodes Ready, roughly 2 GiB available
+memory, high CPU pressure and slow etcd operations. The unchanged retry
+passed; this does not prove a sole cause or resolve control-plane instability.
+There remain 25 distinct passing cases, now 14 with both native and Linux
+fixture coverage. The joined worker remains on CRI-O 8/kernel #44.

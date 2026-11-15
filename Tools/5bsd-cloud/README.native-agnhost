@@ -62,8 +62,14 @@ paths, explicit modes, non-root access and Secret fsGroup. All eleven pods
 completed on the joined 5BSD worker using the manifest above; taint and
 namespace cleanup passed. The runner uses the standard repository-list
 override with 5bsd/agnhost:2.63.0 and validates observed image digests.
-The other fourteen of the 25 distinct passing cases remain Linux-fixture
-coverage only. Native live updates and broader command coverage are pending.
+Native live updates also pass all three unchanged cases in
+stock-e2e-native-updates-r2, with seven stable container identities and no
+observed restarts. Optional ConfigMap/Secret source creation/deletion and
+changed contents passed, as did namespace cleanup and taint restoration.
+The first attempt's control-plane readiness failure is retained separately.
+Fourteen of the 25 distinct cases now have both native and Linux fixture
+coverage; the other eleven remain Linux-fixture coverage only. Broader
+agnhost command coverage and full Kubernetes conformance remain pending.
 
 Build frontend review: this adds a normal userland test-fixture port and a
 lab OCI builder. It does not alter base/hardware build inputs, security
