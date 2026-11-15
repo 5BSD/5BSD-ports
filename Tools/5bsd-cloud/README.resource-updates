@@ -1,0 +1,62 @@
+ocijail resource updates
+========================
+
+The candidate adds `ocijail update --resources FILE CONTAINER`, with `-` for
+stdin, matching CRI-O's existing runtime invocation. It currently implements
+only OCI cpu.cpus through cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL).
+The runtime locks the container state, requires created/running status and a
+matching jail identity, validates the entire resource request, and makes one
+kernel operation. It does not walk PIDs or install periodic RSS rules.
+The kernel validates parent/descendant CPU-set constraints before changing
+any masks. A request that would empty a descendant CPU set can fail; callers
+must preserve their old allocation on failure. Explicit per-thread affinity
+can further constrain the jail mask.
+
+Empty cpu/memory objects and empty cpu.cpus/cpu.mems strings are accepted as
+no-ops, accommodating CRI-O's serialized resource defaults. Other resource
+fields are rejected, including memory limits, CPU quota/period/shares, NUMA
+placement, PIDs, devices and unified cgroup settings. Combining cpu.cpus with
+an unsupported field rejects the whole update. This is CPU placement, not
+CPU-time quota, reservation or hard memory enforcement. Initial create-time
+resource enforcement and Kubernetes in-place resize remain separate work.
+No new kernel or build-bsd/backend contract is introduced by this port change.
+
+The unprivileged ocijail-update-resources-test.cpp covers 39 parser cases.
+Compile with the freshly patched WRKSRC and its bundled json headers; the
+port package build report records those inputs. The guest regression test
+runs an uninstalled runtime beside native/Linux probes in an otherwise idle,
+marked two-core disposable guest. It must be copied to a fresh directory
+with ocijail, probe-freebsd and probe-linux. It preserves command results,
+rejects a different hostname/CPU count or pre-existing jails, cleans its own
+containers and checks that the installed runtime is unchanged. It must not
+be run on the host or an occupied worker.
+
+Qualified candidate (2026-11-15)
+-------------------------------
+Port ocijail-0.6.1.20261016_3: ocijail-update-port-r2 PASS for checksum, fresh
+stage, plist, package and 39 resource parser cases. The package payload matches
+the staged executable. ocijail-update-regressions-r1 passes all 12 unchanged
+upstream create-validation tests. Runtime binary SHA256:
+2ffcd9509dc3b867ae9cd8ee36b3c7e27a5c9809679ae03b8d4a07d86361f229.
+
+ocijail-update-runtime-r3 PASS on the idle two-vCPU kernel-46 guest (22250),
+using the candidate alongside the installed runtime. Native and Linux probes
+pass created/running updates, narrowing/expansion, all observed thread masks,
+exec inheritance, rejection of jail-root expansion beyond its jail, malformed
+requests, offline CPUs, mixed supported/unsupported fields, no-op updates,
+concurrent calls, stopped/missing containers and parent-jail constraints.
+Failed requests preserve the previous jail mask and state bytes. Cleanup has
+no errors or surviving jails; the installed runtime is unchanged. The evidence
+contains 190 recorded command operations, not 190 independent test cases.
+Guest evidence SHA256:
+4dcca9a04bc0b10637c0fbd88d9c39007356c01e353c1ee964544d73f0211f1d.
+
+Earlier failed runs remain available: runtime-r1 was a harness CPU-versus-NUMA
+mask parsing error; runtime-r2 found an invalid use of the jail string getter.
+The latter is fixed by resolving the known jail name and comparing its JID,
+before any affinity mutation. Both failures cleaned up completely.
+
+The new candidate is not installed on the joined worker. CRI-O UpdateContainer-
+Resources and Kubernetes CPU-manager/resize integration need separate live
+qualification. These results do not establish initial create-time limits,
+CPU quota/shares, memory limits, OOM attribution or full Kubernetes conformance.
