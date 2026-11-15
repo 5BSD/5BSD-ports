@@ -1,6 +1,6 @@
 --- /dev/null
 +++ pkg/validate/security_context_unix.go
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,355 @@
 +//go:build linux || freebsd
 +
 +/*
@@ -23,24 +23,28 @@
 +
 +import (
 +	"context"
++	"os"
++	"strings"
++	"time"
++
 +	. "github.com/onsi/ginkgo/v2"
 +	. "github.com/onsi/gomega"
 +	internalapi "k8s.io/cri-api/pkg/apis"
 +	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
-+	"os"
++
 +	"sigs.k8s.io/cri-tools/pkg/framework"
-+	"strings"
-+	"time"
 +)
 +
 +var _ = framework.KubeDescribe("Security Context", func() {
 +	f := framework.NewDefaultCRIFramework()
++
 +	var (
 +		rc               internalapi.RuntimeService
 +		ic               internalapi.ImageManagerService
 +		podID, podLogDir string
 +		podConfig        *runtimeapi.PodSandboxConfig
 +	)
++
 +	BeforeEach(func() {
 +		rc = f.CRIClient.CRIRuntimeClient
 +		ic = f.CRIClient.CRIImageClient
@@ -52,6 +56,7 @@
 +			By("delete PodSandbox")
 +			Expect(rc.RemovePodSandbox(ctx, podID)).NotTo(HaveOccurred())
 +		}
++
 +		if podLogDir != "" {
 +			os.RemoveAll(podLogDir)
 +		}
@@ -206,7 +211,6 @@
 +			By("Check whether rootfs is read-only")
 +			checkRootfs(ctx, podConfig, logPath, readOnlyRootfs)
 +		})
-+
 +	})
 +})
 +

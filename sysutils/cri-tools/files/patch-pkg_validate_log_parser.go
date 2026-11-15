@@ -1,6 +1,6 @@
 --- /dev/null
 +++ pkg/validate/log_parser.go
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,88 @@
 +/*
 +Copyright 2017 The Kubernetes Authors.
 +
@@ -22,6 +22,7 @@
 +import (
 +	"bufio"
 +	"context"
++	"errors"
 +	"fmt"
 +	"io"
 +	"strings"
@@ -33,20 +34,25 @@
 +// so callers inspecting a running container can still observe its output.
 +func readCRILog(ctx context.Context, input io.Reader) ([]logMessage, error) {
 +	var messages []logMessage
++
 +	pending := make(map[streamType]int)
++
 +	scanner := bufio.NewScanner(input)
 +	for scanner.Scan() {
 +		if err := ctx.Err(); err != nil {
 +			return nil, err
 +		}
++
 +		fields := strings.SplitN(scanner.Text(), " ", 4)
 +		if len(fields) != 4 {
-+			return nil, fmt.Errorf("invalid CRI log: expected four fields")
++			return nil, errors.New("invalid CRI log: expected four fields")
 +		}
++
 +		timestamp, err := time.Parse(time.RFC3339Nano, fields[0])
 +		if err != nil {
 +			return nil, fmt.Errorf("invalid CRI timestamp: %w", err)
 +		}
++
 +		stream := streamType(fields[1])
 +		if stream != stdoutType && stream != stderrType {
 +			return nil, fmt.Errorf("invalid CRI stream %q", fields[1])
@@ -56,24 +62,30 @@
 +		if tag != "P" && tag != "F" {
 +			return nil, fmt.Errorf("invalid CRI log tag %q", fields[2])
 +		}
++
 +		index, found := pending[stream]
 +		if !found {
 +			index = len(messages)
 +			messages = append(messages, logMessage{timestamp: timestamp, stream: stream})
 +		}
++
 +		messages[index].log += fields[3]
 +		if tag == "P" {
 +			pending[stream] = index
 +		} else {
 +			messages[index].log += "\n"
++
 +			delete(pending, stream)
 +		}
 +	}
++
 +	if err := scanner.Err(); err != nil {
 +		return nil, err
 +	}
++
 +	if err := ctx.Err(); err != nil {
 +		return nil, err
 +	}
++
 +	return messages, nil
 +}

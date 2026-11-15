@@ -1,6 +1,6 @@
 --- /dev/null
 +++ pkg/validate/log_parser_test.go
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,78 @@
 +/*
 +Copyright 2017 The Kubernetes Authors.
 +
@@ -21,17 +21,20 @@
 +
 +import (
 +	"context"
-+	"github.com/onsi/gomega"
-+	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 +	"os"
 +	"path/filepath"
 +	"reflect"
 +	"strings"
 +	"testing"
++
++	"github.com/onsi/gomega"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 +)
 +
++//nolint:paralleltest // parseLogLine uses Gomega's process-wide failure handler; keep this wrapper integration test serial.
 +func TestCRILogLogicalLines(t *testing.T) {
 +	const stamp = "2026-11-14T13:05:33.867416334Z "
++
 +	tests := []struct {
 +		name    string
 +		records []string
@@ -49,21 +52,27 @@
 +	for _, tc := range tests {
 +		t.Run(tc.name, func(t *testing.T) {
 +			gomega.RegisterTestingT(t)
++
 +			var input strings.Builder
 +			for _, record := range tc.records {
 +				input.WriteString(stamp + record + "\n")
 +			}
++
 +			dir := t.TempDir()
-+			if err := os.WriteFile(filepath.Join(dir, "container.log"), []byte(input.String()), 0600); err != nil {
++			if err := os.WriteFile(filepath.Join(dir, "container.log"), []byte(input.String()), 0o600); err != nil {
 +				t.Fatal(err)
 +			}
++
 +			got := parseLogLine(context.Background(), &runtimeapi.PodSandboxConfig{LogDirectory: dir}, "container.log")
-+			var lines []string
-+			var streams []streamType
++
++			lines := make([]string, 0, len(got))
++			streams := make([]streamType, 0, len(got))
++
 +			for _, msg := range got {
 +				lines = append(lines, msg.log)
 +				streams = append(streams, msg.stream)
 +			}
++
 +			if !reflect.DeepEqual(lines, tc.want) || !reflect.DeepEqual(streams, tc.streams) {
 +				t.Fatalf("lines=%q streams=%q; want lines=%q streams=%q", lines, streams, tc.want, tc.streams)
 +			}

@@ -1,6 +1,6 @@
 --- /dev/null
 +++ pkg/validate/log_parser_errors_test.go
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,53 @@
 +/*
 +Copyright 2017 The Kubernetes Authors.
 +
@@ -31,18 +31,25 @@
 +
 +func (brokenLogReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 +func TestCRILogRejectsMalformed(t *testing.T) {
++	t.Parallel()
++
 +	for _, input := range []string{"bad", "2026-11-14T13:05:33Z stdout", "invalid stdout F text", "2026-11-14T13:05:33Z other F text", "2026-11-14T13:05:33Z stdout X text"} {
 +		if _, err := readCRILog(context.Background(), strings.NewReader(input)); err == nil {
 +			t.Errorf("accepted %q", input)
 +		}
 +	}
 +}
++
 +func TestCRILogReadErrors(t *testing.T) {
++	t.Parallel()
++
 +	if _, err := readCRILog(context.Background(), brokenLogReader{}); !errors.Is(err, io.ErrUnexpectedEOF) {
 +		t.Fatalf("read error=%v", err)
 +	}
++
 +	ctx, cancel := context.WithCancel(context.Background())
 +	cancel()
++
 +	if _, err := readCRILog(ctx, strings.NewReader("")); !errors.Is(err, context.Canceled) {
 +		t.Fatalf("context error=%v", err)
 +	}
