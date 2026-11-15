@@ -11,7 +11,7 @@ def check(record, fetch_root=None):
     if not re.fullmatch(r"[0-9a-f]{40}", record["commit"]):
         raise ValueError("invalid pin for " + record["name"])
     url, ref = record["url"], record["ref"]
-    if not url.startswith("https://github.com/") or not ref.startswith("refs/heads/"):
+    if not re.fullmatch(r"https://github.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git", url) or not re.fullmatch(r"refs/heads/[A-Za-z0-9_./-]+", ref):
         raise ValueError("unexpected upstream/ref")
     result = subprocess.run(["git", "ls-remote", "--exit-code", url, ref],
                             check=True, capture_output=True, text=True, timeout=90)
@@ -20,6 +20,7 @@ def check(record, fetch_root=None):
     if len(matches) != 1 or not re.fullmatch(r"[0-9a-f]{40}", matches[0]):
         raise ValueError("missing or ambiguous upstream ref")
     head = matches[0]
+    evidence = {}
     if fetch_root is not None:
         name = record["name"]
         if not re.fullmatch(r"[a-z0-9-]+", name):
@@ -28,9 +29,30 @@ def check(record, fetch_root=None):
         new_cache = not repo.exists()
         if new_cache:
             subprocess.run(["git", "init", "--bare", str(repo)], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(repo), "fetch", "--no-tags",
-                        *(["--depth=1"] if new_cache else []), url, head], check=True, capture_output=True, timeout=300)
-    return {**record, "observed": head,
+        def git(*argv):
+            return subprocess.check_output(["git", "--no-replace-objects", "-C", str(repo), *argv], text=True).strip()
+        if git("rev-parse", "--is-bare-repository") != "true":
+            raise ValueError("fetch cache must be a bare repository")
+        selected = {"pin": record["commit"], "observed": head}
+        if record.get("reviewed_head"):
+            if not re.fullmatch(r"[0-9a-f]{40}", record["reviewed_head"]):
+                raise ValueError("invalid reviewed head")
+            selected["reviewed"] = record["reviewed_head"]
+        retained = {label: "refs/5bsd/" + label + "/" + commit for label, commit in selected.items()}
+        # Commit-addressed refs retain every observation across refresh and GC.
+        # Fetch never moves package/fork refs or merges worktrees.
+        refspecs = [commit + ":" + retained[label] for label, commit in sorted(selected.items())]
+        subprocess.run(["git", "-C", str(repo), "fetch", "--atomic", "--no-tags",
+                        *(["--depth=1"] if new_cache else []), url, *refspecs],
+                       check=True, capture_output=True, timeout=300)
+        for label, commit in selected.items():
+            if git("rev-parse", "--verify", retained[label] + "^{commit}") != commit:
+                raise ValueError("fetched object differs from selected commit: " + label)
+        evidence = {"fetched_repository": str(repo), "retained_refs": retained,
+                    "cached_commits": selected,
+                    "shallow_repository": git("rev-parse", "--is-shallow-repository") == "true",
+                    "compatibility": "NOT_TESTED", "ancestry": "NOT_ASSESSED"}
+    return {**record, **evidence, "observed": head,
             "status": "UNCHANGED" if head == record["commit"] else "UPDATE_AVAILABLE"}
 
 def main():

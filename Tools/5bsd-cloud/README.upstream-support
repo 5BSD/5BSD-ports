@@ -1,0 +1,90 @@
+Support-port upstream tracking and pin audit
+===========================================
+The authoritative upstreams.json and releases.json already track cri-tools,
+conmon and etcd. This batch does not add duplicate manifests, change source pins,
+merge branches or infer that an available upstream revision is qualified.
+
+Current local audit (support-port-tracking-r1/result.json):
+- cri-tools: port SHA88d8ad9d40f82726fda53c2d271e6172b4c619c9,
+  reviewed release v1.36.0; 12 local patch files parsed.
+- conmon: checksum-pinned v2.2.1, reviewed peeled release commit
+  c8cc2c4db27531bd4e084ce7857f73cd21ee639d; 2 local patch files parsed.
+- etcd36: checksum-pinned v3.6.16, reviewed peeled release commit
+  0b065e61c679ea81f6862bb24c9815f7fc673966; no local patch files.
+All three Makefile/source/release mappings are CONSISTENT. This is a local
+metadata check, not a new remote observation, patch-application check, build,
+runtime test or claim that remaining upstream differences have been merged.
+The existing conmon reviewed_head note remains source-only evidence; it is not
+promoted to the package pin or blanket evidence for newer branch heads.
+
+Branch-cache gap and correction
+-------------------------------
+Previously check-upstreams.py fetched only the observed branch head and left it
+referenced only by FETCH_HEAD. It did not ensure the baseline package pin or
+reviewed head was cached, verify the fetched object type/identity, or retain old
+observations across refresh and garbage collection. It now fetches these exact
+commits into commit-addressed refs in a separate bare cache:
+  refs/5bsd/pin/<commit>
+  refs/5bsd/observed/<commit>
+  refs/5bsd/reviewed/<commit>       when reviewed_head is recorded
+Fetch uses --atomic and --no-tags; depth=1 is used ONLY for a newly created cache.
+Existing shallow/full history is not truncated. Every selected ref is verified
+with ^{commit}, so an annotated tag object's SHA cannot masquerade as the peeled
+commit. Non-bare caches are refused. Branch names, tags and port checkouts are
+not updated. Retained observations intentionally consume cache space until an
+explicit reviewed pruning decision; this tool never auto-prunes them.
+
+Results record retained_refs, cached_commits, fetched_repository and whether
+history is shallow. ancestry=NOT_ASSESSED and compatibility=NOT_TESTED remain
+explicit. Snapshot availability is not ancestry completeness, even for a cache
+without shallow boundaries. The usual remote tracking operation remains:
+  python3.12 Tools/5bsd-cloud/check-upstreams.py \
+    --fetch-root /usr/obj/<upstream-cache> > /usr/obj/<branch-report.json>
+Exit1 means reviewable updates were observed; exit2 means at least one error.
+This implementation batch performed no external fetch/check and observed no new
+remote commit. Its fetch regression tests route Git to tiny temporary local
+repositories, including an unrelated force-pushed branch and garbage collection.
+
+Support-port audit
+------------------
+check-support-port-tracking.py fills the separate audit gap left by the existing
+Kubernetes/CRI-O-specific check-upstream-impact.py. The new tool checks only the
+three named support ports and reuses current branch/release manifests. It checks
+repository identity, exact commit/release correspondence, literal Makefile source
+selection and distinfo presence, then records all port-input and patch hashes.
+Unsupported/ambiguous Makefile assignments fail closed instead of executing
+Makefile expressions or silently guessing. Added/deleted patch paths are both
+inventoried; ambiguous headers are reported explicitly as unparsed, not clean.
+CONSISTENT describes pin metadata only, not patch parsing/completeness or safety.
+
+Local-only audit:
+  python3.12 Tools/5bsd-cloud/check-support-port-tracking.py \
+    --ports /usr/obj/5BSD-ports-kubernetes \
+    --work /usr/obj/<new-support-port-audit>
+Optional snapshot overlap against an existing successful branch report/cache:
+  python3.12 Tools/5bsd-cloud/check-support-port-tracking.py \
+    --ports /usr/obj/5BSD-ports-kubernetes \
+    --work /usr/obj/<new-support-port-overlap> \
+    --branch-report /usr/obj/<branch-report.json> --cache /usr/obj/<upstream-cache>
+The report must match current URL/ref/baseline metadata; both exact commit objects
+must exist. No automatic fetch or repair occurs. Git replacement objects, external
+diffs and textconv are disabled. The diff inventories changed paths and overlap
+with local patch paths; absence of overlap does not rule out semantic, Makefile,
+dependency or runtime interactions. Patch application is NOT_TESTED. A recorded
+reviewed_head is marked applicable only when it exactly matches the observed
+comparison commit. Inputs are hashed and rechecked before reporting consistency.
+No automatic patch deletion, rebase, merge, PR or package promotion is performed.
+
+Offline validation:
+  python3.12 Tools/5bsd-cloud/test-support-port-tracking.py
+  python3.12 Tools/5bsd-cloud/test-upstream-cache-history.py
+Eight audit tests cover SHA/tag pins, repository/version drift, ambiguity,
+checksums, patch inventories and real cached Git snapshot overlap. The cache
+regression verifies preserved existing ancestry, bounded fresh fetches, retained
+pin/reviewed/old/new observations after force-push+GC, non-bare cache refusal and
+rejection of annotated tag object identities. No heavy builds or VM/API activity.
+
+build-bsd.c assessed: these tracking/audit tools change no source pins, system
+build inputs, security policy, staging, packaging or publication requirements.
+No build frontend/backend changes are needed. Source tracking is not signing,
+verified boot or protection against compromised root.

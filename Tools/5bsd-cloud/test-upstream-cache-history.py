@@ -51,4 +51,39 @@ with tempfile.TemporaryDirectory(prefix='5bsd-upstream-history-') as tmp:
   assert result['latest_commit']==heads[-1]
   assert git('-C',repo,'rev-list','--count',heads[-1])==('3' if complete else '1')
   assert (repo/'shallow').exists()!=complete
-print('PASS: branch and release refresh preserve existing ancestry; fresh fetches remain bounded')
+ # Pin, reviewed head and every observation must survive FETCH_HEAD replacement
+ # and garbage collection, including a force-pushed upstream branch.
+ record={'name':'fixture','url':url,'ref':'refs/heads/main','commit':heads[0], 'reviewed_head':heads[1]}
+ with patch.object(m.subprocess,'run',side_effect=local_run):
+  first=m.check(record,fresh)
+ assert first['cached_commits']=={'pin':heads[0],'observed':heads[-1],'reviewed':heads[1]}
+ git('-C',source,'checkout','--orphan','replacement')
+ (source/'file').write_text('unrelated replacement')
+ git('-C',source,'add','file')
+ git('-C',source,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','replacement')
+ replacement=git('-C',source,'rev-parse','HEAD')
+ git('-C',source,'update-ref','refs/heads/main',replacement)
+ with patch.object(m.subprocess,'run',side_effect=local_run):
+  second=m.check(record,fresh)
+ assert second['observed']==replacement
+ git('-C',fresh/'fixture.git','gc','--prune=now')
+ for label,commit in [('pin',heads[0]),('reviewed',heads[1]),('observed',heads[-1]),('observed',replacement)]:
+  assert git('-C',fresh/'fixture.git','rev-parse','refs/5bsd/'+label+'/'+commit+'^{commit}')==commit
+ assert second['compatibility']=='NOT_TESTED' and second['ancestry']=='NOT_ASSESSED'
+ # A tag-object hash must never be accepted as a pinned commit hash.
+ git('-C',source,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','tag','-a','annotated','-m','tag object')
+ tag_object=git('-C',source,'rev-parse','refs/tags/annotated')
+ invalid=dict(record,commit=tag_object)
+ with patch.object(m.subprocess,'run',side_effect=local_run):
+  try:m.check(invalid,fresh)
+  except ValueError as error:assert 'differs from selected commit' in str(error)
+  else:raise AssertionError('tag object accepted as exact commit')
+ # Refuse an existing non-bare cache before fetching into its working tree.
+ normal=root/'normal';normal.mkdir()
+ git('clone',local,normal/'fixture.git')
+ with patch.object(m.subprocess,'run',side_effect=local_run):
+  try:m.check(record,normal)
+  except ValueError as error:assert 'bare repository' in str(error)
+  else:raise AssertionError('non-bare cache accepted')
+
+print('PASS: existing history retained; fresh fetch bounded; pinned/reviewed/observed commits survive refresh, force-push and GC')
