@@ -31,7 +31,11 @@ def main():
     parser.add_argument('--cluster-address', required=True, help='private IPv4 interface/prefix')
     parser.add_argument('--ufs-softupdates', choices=('disabled', 'enabled'), default='disabled',
                         help='explicit lab filesystem setting; default preserves existing images')
+    parser.add_argument('--root-size-gib', type=int, default=12,
+                        help='initial UFS size in GiB (8-128); avoids later guest disk growth')
     args = parser.parse_args()
+    if not 8 <= args.root_size_gib <= 128:
+        parser.error('root size must be between 8 and 128 GiB')
     base, work = args.base.resolve(), args.work.resolve()
     for path in (base, work):
         if not path.is_relative_to('/usr/obj') or re.search(r'[\s\\,]', str(path)):
@@ -85,8 +89,9 @@ def main():
                 raise ValueError('base link changed: '+logical)
         elif kind != 'dir' or not stat.S_ISDIR(st.st_mode):
             raise ValueError('base directory type changed: '+logical)
-    if shutil.disk_usage(work.parent).free < 27*1024**3:
-        parser.error('27 GiB image headroom required')
+    required_gib = 2 * args.root_size_gib + 3
+    if shutil.disk_usage(work.parent).free < required_gib*1024**3:
+        parser.error(f'{required_gib} GiB image headroom required')
     os.umask(0o077)
     work.mkdir(mode=0o700)
     overlay = work/'overlay'
@@ -97,7 +102,7 @@ def main():
               'builder_sha256':digest(Path(__file__)), 'metadata_parser_sha256':digest(helper),
               'scope':'Unsigned normal-boot disposable lab image; no boot, runtime, signature or conformance qualification',
               'hostname':args.hostname, 'cluster_address':str(address), 'overlays':{},
-              'ufs_softupdates_requested':args.ufs_softupdates}
+              'ufs_softupdates_requested':args.ufs_softupdates, 'root_size_gib':args.root_size_gib}
     def save():
         (work/'inputs.json').write_text(json.dumps(report,indent=2)+'\n')
     save()
@@ -128,7 +133,7 @@ def main():
         report['manifest_sha256'] = digest(manifest)
         commands = [
             ['makefs','-t','ffs','-o',
-             'version=2,softupdates=1' if args.ufs_softupdates == 'enabled' else 'version=2','-s','12g','-N',str(root/'etc'),str(work/'root.ufs'),str(manifest)],
+             'version=2,softupdates=1' if args.ufs_softupdates == 'enabled' else 'version=2','-s',f'{args.root_size_gib}g','-N',str(root/'etc'),str(work/'root.ufs'),str(manifest)],
             ['mkimg','-s','gpt','-b',str(root/'boot/pmbr'),'-p','freebsd-boot:='+str(root/'boot/gptboot'),'-p','freebsd-ufs:='+str(work/'root.ufs'),'-o',str(work/'guest.img')]]
         report['commands'] = commands
         save()

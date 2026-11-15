@@ -80,3 +80,13 @@ pending. No async mount or write-cache safety relaxation is introduced.
 This disposable image setting consumes existing verified base staging and
 does not change base/hardware build, signing or publication contracts;
 no build-bsd backend change is required.
+
+The matching-base image builder also accepts --root-size-gib (8-128, default
+12). It records the initial size and reserves space for both the UFS image
+and assembled disk plus 3 GiB. The softupdates comparison image is queued
+with 16 GiB from creation, avoiding online growth. Eight generated-command
+checks cover both filesystem settings at sizes 8, 12, 16 and 128; invalid
+sizes 7 and 129 are rejected before input access. Full image construction
+and guest qualification remain pending in crio-softupdates-plan-r1.
+The existing guest and new image differ in cache/filesystem history; a later
+full-suite pass alone must not be described as isolated causal proof.
