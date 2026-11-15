@@ -299,3 +299,16 @@ removed the worker taint or executed test cases. Preserve this as a failed
 qualification attempt, not a readonly-container failure or pass. Archive:
 8f1edc700c305c7687d047b3ab455450cee05e9719fd20b9b80e476338651e53.
 No base/runtime policy, build-bsd staging or publication behavior changes.
+
+The repeat stock-e2e-candidate-linux-readonly-r2 passes both unchanged official
+cases on the joined kernel-45/CRI-O-9/kubelet-6 worker. The original Linux
+BusyBox image is sha256:0ffbe172f8d245c83f285c6992b452c53d085661e03ddfd3b484332026e6c8bb.
+The readonly container exits 1/Error for the original touch command; the
+writable control exits 0/Completed. Both have one container ID and zero
+restarts, and are placed on 5bsd-pf-worker. The OS taint is restored and both
+test namespaces are gone. The collected report, result and command hashes
+match the guest files; the local evidence reader independently accepts the
+lifecycle observations. Archive SHA256:
+7b41c558957c27509f7c14a193b24200a9065496f47bdc9120c2b710182db5cb.
+This proves these two Linux-container root-filesystem cases, not native-image
+coverage, arbitrary mount isolation, or full Kubernetes conformance.

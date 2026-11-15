@@ -1,4 +1,4 @@
-Kubernetes qualification status — 2026-11-15 17:58 UTC
+Kubernetes qualification status — 2026-11-15 18:02 UTC
 ====================================================
 
 Scope: Kubernetes only. OpenStack was explicitly removed by the user.
@@ -69,9 +69,12 @@ Work now in flight
   Evidence: kubelet6-package-registration-r3. The prior package and SQLite
   backup are retained in the guest. The eight metadata validator tests pass.
 
-* The new readonly-rootfs selection has sixteen passing evidence-helper
-  regressions. Its first live attempt failed API readiness before any test
-  case or taint change. Events now establish that failed liveness probes
+* Both unchanged official readonly-rootfs cases now pass with original Linux
+  BusyBox on kernel 45 / CRI-O 9 / kubelet 6. Expected write failure and the
+  writable control are observed without restarts; taint and namespace cleanup
+  pass. Evidence: stock-e2e-candidate-linux-readonly-r2. The sixteen evidence
+  helper regressions pass. Its first live attempt failed API readiness before
+  any test case or taint change. Events now establish that failed liveness probes
   triggered etcd's restart at 17:28:52; it exited cleanly after SIGTERM.
   The API subsequently failed its service-IP repair startup hook. CPU pressure
   is observed, but the underlying cause of the probe timeouts is not proven.
