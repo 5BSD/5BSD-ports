@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Apply explicit slow-TCG lab leadership timing after a completed test run."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+FLAGS = ('--leader-elect-lease-duration=60s',
+         '--leader-elect-renew-deadline=40s',
+         '--leader-elect-retry-period=5s')
+
+
+def transform(text):
+    marker = '    - --leader-elect=true\n'
+    if text.count(marker) != 1:
+        raise ValueError('expected one enabled leader-election command')
+    if any(flag.split('=')[0] in text for flag in FLAGS):
+        raise ValueError('existing leadership timing requires explicit review')
+    return text.replace(marker, marker + ''.join('    - '+f+'\n' for f in FLAGS))
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--completed-run', type=Path, required=True)
+    parser.add_argument('--work', type=Path, required=True)
+    parser.add_argument('--apply', action='store_true')
+    a = parser.parse_args()
+    assert os.geteuid() == 0 and os.uname().sysname == 'Linux'
+    assert Path('/etc/5bsd-cloud-disposable').is_file()
+    assert subprocess.check_output(['hostname'], text=True).strip() == 'linux-matching-cp'
+    assert os.cpu_count() == 2
+    probe = subprocess.run(['pgrep', '-x', 'e2e.test'], capture_output=True)
+    assert probe.returncode == 1, 'test process active or process lookup failed'
+    run = a.completed_run.resolve()
+    assert run.is_relative_to('/var/tmp') and run.name == 'result.json'
+    proof = json.loads(run.read_text())
+    assert proof['result'] in ('PASS', 'FAIL'), 'test run is not terminal'
+    assert proof.get('taint_restored') is True
+    assert proof.get('remaining_test_namespaces') == [], 'namespace cleanup incomplete'
+    work = a.work.resolve()
+    assert work.is_relative_to('/var/tmp') and not work.exists()
+    manifests = Path('/etc/kubernetes/manifests')
+    changes = []
+    for component in ('kube-controller-manager', 'kube-scheduler'):
+        path = manifests/(component+'.yaml')
+        assert path.is_file() and not path.is_symlink()
+        raw = path.read_bytes()
+        new = transform(raw.decode()).encode()
+        changes.append((path, raw, new, path.stat().st_mode & 0o777))
+    os.umask(0o077)
+    work.mkdir(mode=0o700)
+    report = {'result': 'PLANNED', 'scope': 'Disposable two-vCPU TCG lab only; standard upstream flags, longer leadership failover; no workload acceptance or production recommendation',
+              'completed_run': str(run), 'flags': list(FLAGS), 'applied': [], 'manifests': {}}
+    def save():
+        (work/'result.json').write_text(json.dumps(report, indent=2)+'\n')
+    for path, raw, new, mode in changes:
+        (work/(path.name+'.before')).write_bytes(raw)
+        (work/(path.name+'.after')).write_bytes(new)
+        report['manifests'][path.name] = {'before_sha256': sha(raw), 'after_sha256': sha(new), 'mode': oct(mode)}
+    save()
+    if a.apply:
+        try:
+            for path, raw, new, mode in changes:
+                assert path.read_bytes() == raw, 'manifest changed after preparation'
+                # Temporary file outside kubelet's watched manifest directory.
+                fd, temporary = tempfile.mkstemp(prefix='.5bsd-leader-', dir=manifests.parent)
+                try:
+                    with os.fdopen(fd, 'wb') as stream:
+                        stream.write(new)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                        os.fchmod(stream.fileno(), mode)
+                    os.replace(temporary, path)
+                finally:
+                    if os.path.exists(temporary): os.unlink(temporary)
+                report['applied'].append(path.name)
+                save()
+            report['result'] = 'APPLIED_REQUIRES_STABILITY_CHECK'
+        except Exception as error:
+            report.update(result='FAILED_INSPECT_BEFORE_RETRY', error=repr(error))
+            save()
+            raise
+    save()
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == '__main__':
+    main()

@@ -203,3 +203,29 @@ memory, high CPU pressure and slow etcd operations. The unchanged retry
 passed; this does not prove a sole cause or resolve control-plane instability.
 There remain 25 distinct passing cases, now 14 with both native and Linux
 fixture coverage. The joined worker remains on CRI-O 8/kernel #44.
+
+Slow-TCG leadership configuration (opt-in lab accommodation)
+----------------------------------------------------------
+candidate-controller-diagnostics-r1 captured a controller-manager lease
+update deadline and loss of leadership during the candidate volume suite.
+One case then failed before volume assertions while waiting for its default
+ServiceAccount. Preserve that result; it is not a successful volume test.
+
+The guest-linux-leader-timing.py helper prepares, and only with --apply
+installs, standard upstream leader-election flags in the marked Linux lab:
+lease duration 60s, renew deadline 40s, retry period 5s. This allows longer
+API scheduling delays and also lengthens failover. It is not a production
+recommendation, Kubernetes fork, or change to upstream E2E deadlines.
+The helper requires a terminal --completed-run result with restored taint
+and no remaining test namespaces, and refuses any active e2e.test process.
+Use a new --work directory under /var/tmp; manifest backups and hashes remain
+in that guest. It refuses existing custom timing rather than overwriting it.
+After applying, require observe-control-plane-stability.py to pass before
+running more workloads, then repeat the failed unchanged suite. A successful
+configuration write alone is not evidence that instability is fixed.
+The three test-linux-leader-timing.py tests exercise exact flag-only changes
+and rejection of missing, disabled, duplicated and already-customized inputs.
+This optional disposable-Linux-lab configuration does not change 5BSD base
+build inputs, security enforcement, packaging or publication contracts;
+no build-bsd frontend/backend change is required. It is not applied by the
+normal bootstrap and is not a customer-cluster requirement.
