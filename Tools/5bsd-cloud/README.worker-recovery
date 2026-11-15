@@ -90,3 +90,39 @@ Build frontend review: this maintenance changes disposable guest packages,
 boot selection and rc configuration, not base build inputs, security policy,
 staging, signing or publication contracts. No build-bsd backend change is
 required. No host package installation or reboot was performed.
+
+2026-11-15 kubelet revision 6 qualification
+-----------------------------------------
+The joined worker now has kubelet 1.36.1.g20260724_6 installed; kernel 45 and
+CRI-O revision 9 remain unchanged. The verified binary is
+821728dc3c9b950447f8b1173bce8cc35ca4bbe22b0bfa4dd912858e717a3a5b.
+The package is
+2f43d4573bd12ccd0a12dfbca32de6efe64ab757ba299c3ae5aa966016e28275.
+
+The binary-only updater was followed by offline package installation to keep
+the package database accurate. The packaged rc script is byte-identical to
+that already tested. Package checksum validation passes and both supervisor
+and child PIDs remain unchanged by package installation. Evidence:
+kubelet6-package-registration-r3. The earlier attempts are retained: r1 was
+cancelled before apply for a launcher placeholder error; r2 stopped before
+installation because pkg no longer supports its historical backup command.
+The supported pkg shell .backup command preserved SQLite consistently before
+r3 installed the verified archive. The prior package is also retained.
+
+Before that package reconciliation, guest-kubelet-supervision.sh passed both
+child termination/automatic respawn and intentional service stop/start.
+API readback after restart has a fresh Ready heartbeat, the same Node UID and
+BootID, and matching kernel version and OS image. Existing native and Linux
+probes retain their pod/container identities and restart counts, and respond
+through API exec as uid 1000. Evidence: kubelet-node-info-supervision-r1,
+candidate-node-metadata-after-restart-r1, kubelet-node-info-workloads-r2.
+Their existing restart counts are 1/1/0, not zero; no additional restarts were
+introduced by kubelet maintenance. A revision-6 guest reboot and changed
+BootID remain unqualified. Do not reuse the earlier reboot as that proof.
+
+This package and lab evidence change no base build, staging, signing or
+publication contract; build-bsd and its backends require no changes here.
+
+Post-package workload readback also passes in kubelet-node-info-workloads-r3:
+all three probes remain Ready with unchanged IDs/restart counts and correct
+OS/uid responses through API exec.

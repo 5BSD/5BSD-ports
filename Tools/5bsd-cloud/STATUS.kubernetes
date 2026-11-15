@@ -1,4 +1,4 @@
-Kubernetes qualification status — 2026-11-15 17:35 UTC
+Kubernetes qualification status — 2026-11-15 17:58 UTC
 ====================================================
 
 Scope: Kubernetes only. OpenStack was explicitly removed by the user.
@@ -54,24 +54,31 @@ Work now in flight
   a mixed-fixture run, not a claim that every fixture is native.
 
 * Kubelet revision 6 fills BootID, KernelVersion and OSImage using existing
-  kernel/OS metadata. Build, package and all 12 cadvisor tests now pass,
-  including the direct kernel/adapter check. Port commit: bc29ae7f3d.
-  Guest/API readback and restart/reboot validation remain required; the
-  maintained updater has a prepared deployment plan but has not been applied.
-  Evidence: kubelet-node-info-r1, kubelet-node-info-package-r1 and
-  kubelet-node-info-deploy-plan-r1.
-  The eight evidence-validator regressions pass and reject the real revision-5
-  empty-field baseline; this is not a revision-6 runtime pass.
+  kernel/OS metadata. Build, package and all 12 cadvisor tests pass, including
+  the direct kernel/adapter check. Port commit: bc29ae7f3d. The binary is now
+  deployed on the joined worker. API readback matches the guest kernel and OS.
+  Automatic supervisor recovery and intentional stop/start pass; a fresh Ready
+  heartbeat retains the same Node UID and BootID. All three existing native
+  and Linux probes respond through API exec with unchanged container IDs and
+  restart counts. Guest reboot/changed-BootID proof remains required.
+  Evidence: kubelet-node-info-package-r1, kubelet-node-info-deploy-r1,
+  candidate-node-metadata-after-update-r1, kubelet-node-info-supervision-r1,
+  candidate-node-metadata-after-restart-r1, kubelet-node-info-workloads-r2.
+  The offline package installation now records revision 6, passes package
+  checksum verification and preserves the same running supervisor/child PIDs.
+  Evidence: kubelet6-package-registration-r3. The prior package and SQLite
+  backup are retained in the guest. The eight metadata validator tests pass.
 
 * The new readonly-rootfs selection has sixteen passing evidence-helper
   regressions. Its first live attempt failed API readiness before any test
-  case or taint change. The Linux API/etcd have restarted again; diagnostics
-  capture etcd SIGTERM and the service-IP repair startup-hook failure.
-  The termination cause remains unproven. Require fresh API/leadership
-  stability before applying the kubelet update or rerunning cluster E2E.
-  Evidence: stock-e2e-candidate-linux-readonly-r1 and
-  candidate-control-restarts-r1. Earlier successful runs remain valid
-  historical evidence, not a claim of current control-plane availability.
+  case or taint change. Events now establish that failed liveness probes
+  triggered etcd's restart at 17:28:52; it exited cleanly after SIGTERM.
+  The API subsequently failed its service-IP repair startup hook. CPU pressure
+  is observed, but the underlying cause of the probe timeouts is not proven.
+  A later three-sample API/controller/scheduler stability check passed before
+  kubelet deployment. This is bounded recovery evidence, not sustained uptime.
+  Evidence: stock-e2e-candidate-linux-readonly-r1, candidate-etcd-events-r1,
+  candidate-control-restarts-r1, candidate-after-readonly-stability-r1.
 
 Still required for the requested end state
 -----------------------------------------
