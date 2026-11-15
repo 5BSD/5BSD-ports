@@ -1,0 +1,55 @@
+NoNewPrivs CRI qualification
+===========================
+
+The security-nonewprivs suite in check-cri-sandbox-lab.py selects exactly
+two upstream CRI tests. With RunAsUser=1000, the fixed set-user-ID fixture
+must report effective UID 1000 when NoNewPrivs=true and UID 0 when false.
+The test bodies, assertions, one-minute deadline and four-second polling
+interval are unchanged. cri-tools revision 5 moves the existing context
+and image constant from the Linux file to the linux || freebsd shared file.
+
+The runner requires the upstream registry.k8s.io/e2e-test-images/nonewprivs:1.3
+fixture already cached, with Linux/amd64 config ID
+3e3d1785c0b6ea425c9206b489e187bd62b6dff42ec9451a7ad4c88b1886b86e.
+It rejects absent or mismatched fixtures before staging the binary or
+changing services. test-cri-nonewprivs-selection.py exercises those guards
+using the actual candidate binary's dry-run selection and stub SSH.
+Use --standalone-worker and --stage-test-binary for the dedicated empty
+CRI guest; the runner requires kubelet absent throughout and audits cleanup.
+
+Evidence under /usr/obj/5BSD-kubernetes-upstream:
+- cri-tools-revision5-build-r1: fresh checksum, patch, source equivalence,
+  compilation, staging, plist and package checks PASS.
+- cri-nonewprivs-registration-r1: all previous 65 functional cases retained;
+  exactly these two cases added. Registration alone is not runtime acceptance.
+- cri-nonewprivs-selection-r1/r2: missing, wrong and valid fixture guard checks PASS.
+- cri-full67-selection-r1 and cri-full67-fixture-guards-r1: exact full-suite
+  selection, generated safeguards and fixture rejection checks PASS.
+- cri-image-inventory-r6 and cri-image-inventory-revision5-remote-r1: reused
+  metadata was rebound after byte-identical constant/blob checks; fresh public
+  manifest identity checks PASS. The full suite checks the NoNewPrivs cached
+  identity and rejects overlap with its destructive image tests.
+- cri-nonewprivs-image-pull-r1: immutable manifest/config/layer hashes verified;
+  final fixture program is root-owned, mode 06755. Linux/amd64 manifest:
+  sha256:f6b1c4aef11b116c2a065ea60ed071a8f205444f1897bed9aa2e98a5d78cbdae.
+- cri-nonewprivs-cache-r1: guest cache identity matches.
+- cri-nonewprivs-linux-r1: both unchanged upstream cases PASS on the dedicated
+  two-vCPU 5BSD CRI guest with CRI-O revision 9 and MAC enforcement enabled.
+  No container, sandbox, jail, mount or storage-worker differences remained;
+  kubelet stayed absent and the privately staged candidate binary was removed.
+
+Candidate critest SHA256:
+212a9e4f5230c4b9d8c8bf405c16f3a44f917997a3af235b6bd54d1fac647300.
+The previous 65-case runs used revision 4. These separate two-case results
+are not a complete 67-case rerun. Linux cross-build, upstream formatting, Linux execution of all 122 registered
+(117 functional) cases in dry-run mode, and Linux log-parser regressions pass
+in cri-tools-revision5-checks-r1 and cri-tools-revision5-linux-execution-r1.
+A complete 67-case guest run is in progress under crio9-full67-linux-r1; it
+is not yet accepted. A native 5BSD fixture remains pending. No customer
+control-plane change, runtime patch, kernel patch or host installation was
+needed for this test enablement. The unchanged upstream nnp.go source uses
+only fmt and os.Geteuid, but a native image is not yet qualified.
+
+Build frontend review: these test-tool and lab-harness changes do not alter
+base/hardware build inputs, staging, enforcement policy, signing or publication
+contracts. No build-bsd or maintained backend change is required.

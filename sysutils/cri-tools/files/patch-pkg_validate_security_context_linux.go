@@ -1,6 +1,14 @@
 --- pkg/validate/security_context_linux.go.orig
 +++ pkg/validate/security_context_linux.go
-@@ -307,156 +307,6 @@
+@@ -42,7 +42,6 @@
+ 
+ const (
+ 	nginxContainerImage string = framework.DefaultRegistryE2ETestImagesPrefix + "nginx:1.14-2"
+-	noNewPrivsImage     string = framework.DefaultRegistryE2ETestImagesPrefix + "nonewprivs:1.3"
+ 	usernsSize          int    = 65536
+ 	usernsHostID        int    = 65536
+ )
+@@ -307,156 +306,6 @@
  	})
  
  	Context("bucket", func() {
@@ -157,7 +165,58 @@
  		It("runtime should support Privileged is true", func(ctx SpecContext) {
  			By("create pod")
  
-@@ -1225,119 +1075,10 @@
+@@ -1005,50 +854,6 @@
+ 		})
+ 	})
+ 
+-	Context("NoNewPrivs", func() {
+-		BeforeEach(func(ctx SpecContext) {
+-			podID, podConfig, podLogDir = createPodSandboxWithLogDirectory(ctx, rc)
+-		})
+-
+-		createContainerWithNoNewPrivs := func(ctx context.Context, name string, noNewPrivs bool, uid int64) string {
+-			By("create container " + name)
+-			containerConfig := &runtimeapi.ContainerConfig{
+-				Metadata: framework.BuildContainerMetadata(name, framework.DefaultAttempt),
+-				Image:    &runtimeapi.ImageSpec{Image: noNewPrivsImage},
+-				Linux: &runtimeapi.LinuxContainerConfig{
+-					SecurityContext: &runtimeapi.LinuxContainerSecurityContext{
+-						NoNewPrivs: noNewPrivs,
+-						RunAsUser: &runtimeapi.Int64Value{
+-							Value: uid,
+-						},
+-					},
+-				},
+-				LogPath: name + ".log",
+-			}
+-			containerID := framework.CreateContainer(ctx, rc, ic, containerConfig, podID, podConfig)
+-
+-			// wait container started and check the status.
+-			startContainer(ctx, rc, containerID)
+-			Eventually(func() runtimeapi.ContainerState {
+-				return getContainerStatus(ctx, rc, containerID).GetState()
+-			}, time.Minute, time.Second*4).Should(Equal(runtimeapi.ContainerState_CONTAINER_EXITED))
+-
+-			return containerID
+-		}
+-
+-		It("should not allow privilege escalation when true", func(ctx SpecContext) {
+-			containerName := "alpine-nnp-true-" + framework.NewUUID()
+-			createContainerWithNoNewPrivs(ctx, containerName, true, 1000)
+-			matchContainerOutput(ctx, podConfig, containerName, "Effective uid: 1000\n")
+-		})
+-
+-		It("should allow privilege escalation when false", func(ctx SpecContext) {
+-			containerName := "alpine-nnp-false-" + framework.NewUUID()
+-			createContainerWithNoNewPrivs(ctx, containerName, false, 1000)
+-			matchContainerOutput(ctx, podConfig, containerName, "Effective uid: 0\n")
+-		})
+-	})
+-
+ 	Context("UserNamespaces", func() {
+ 		var (
+ 			podName string
+@@ -1225,119 +1030,10 @@
  	})
  })
  
@@ -277,7 +336,7 @@
  }
  
  // createNamespacePodSandbox creates a PodSandbox with different NamespaceOption config for creating containers.
-@@ -1379,40 +1120,6 @@
+@@ -1379,40 +1075,6 @@
  	}
  
  	return framework.CreateContainer(ctx, rc, ic, containerConfig, podID, podConfig), containerConfig.GetLogPath()

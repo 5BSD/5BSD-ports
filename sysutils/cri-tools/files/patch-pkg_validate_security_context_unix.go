@@ -1,6 +1,6 @@
 --- /dev/null
 +++ pkg/validate/security_context_unix.go
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,401 @@
 +//go:build linux || freebsd
 +
 +/*
@@ -34,6 +34,8 @@
 +
 +	"sigs.k8s.io/cri-tools/pkg/framework"
 +)
++
++const noNewPrivsImage string = framework.DefaultRegistryE2ETestImagesPrefix + "nonewprivs:1.3"
 +
 +var _ = framework.KubeDescribe("Security Context", func() {
 +	f := framework.NewDefaultCRIFramework()
@@ -212,6 +214,50 @@
 +			checkRootfs(ctx, podConfig, logPath, readOnlyRootfs)
 +		})
 +	})
++	Context("NoNewPrivs", func() {
++		BeforeEach(func(ctx SpecContext) {
++			podID, podConfig, podLogDir = createPodSandboxWithLogDirectory(ctx, rc)
++		})
++
++		createContainerWithNoNewPrivs := func(ctx context.Context, name string, noNewPrivs bool, uid int64) string {
++			By("create container " + name)
++			containerConfig := &runtimeapi.ContainerConfig{
++				Metadata: framework.BuildContainerMetadata(name, framework.DefaultAttempt),
++				Image:    &runtimeapi.ImageSpec{Image: noNewPrivsImage},
++				Linux: &runtimeapi.LinuxContainerConfig{
++					SecurityContext: &runtimeapi.LinuxContainerSecurityContext{
++						NoNewPrivs: noNewPrivs,
++						RunAsUser: &runtimeapi.Int64Value{
++							Value: uid,
++						},
++					},
++				},
++				LogPath: name + ".log",
++			}
++			containerID := framework.CreateContainer(ctx, rc, ic, containerConfig, podID, podConfig)
++
++			// wait container started and check the status.
++			startContainer(ctx, rc, containerID)
++			Eventually(func() runtimeapi.ContainerState {
++				return getContainerStatus(ctx, rc, containerID).GetState()
++			}, time.Minute, time.Second*4).Should(Equal(runtimeapi.ContainerState_CONTAINER_EXITED))
++
++			return containerID
++		}
++
++		It("should not allow privilege escalation when true", func(ctx SpecContext) {
++			containerName := "alpine-nnp-true-" + framework.NewUUID()
++			createContainerWithNoNewPrivs(ctx, containerName, true, 1000)
++			matchContainerOutput(ctx, podConfig, containerName, "Effective uid: 1000\n")
++		})
++
++		It("should allow privilege escalation when false", func(ctx SpecContext) {
++			containerName := "alpine-nnp-false-" + framework.NewUUID()
++			createContainerWithNoNewPrivs(ctx, containerName, false, 1000)
++			matchContainerOutput(ctx, podConfig, containerName, "Effective uid: 0\n")
++		})
++	})
++
 +})
 +
 +// matchContainerOutput matches log line in container logs.
