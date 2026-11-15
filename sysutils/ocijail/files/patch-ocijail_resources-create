@@ -1,17 +1,19 @@
 --- ocijail/create.cpp.orig
 +++ ocijail/create.cpp
-@@ -16,6 +16,7 @@
+@@ -16,6 +16,8 @@
  #include "ocijail/jail.h"
  #include "ocijail/mount.h"
  #include "ocijail/process.h"
 +#include "ocijail/resource.h"
++#include "ocijail/update_resources.h"
  #include "ocijail/tty.h"
  
  namespace fs = std::filesystem;
-@@ -404,6 +405,9 @@
+@@ -404,6 +406,10 @@
          jconf.set("host", jail::INHERIT);
      }
  
++    const auto cpu_mask = create_cpu_mask(config);
 +    const auto memory_limit = rss_limit(config);
 +    const auto memory_rule = rss_rule(std::get<std::string>(jconf.at("name")), memory_limit);
 +
@@ -43,10 +45,15 @@
              // If the create failed, we need to clean up: unmount the volumes and
              // delete the state.
              j.remove();
-@@ -549,6 +556,8 @@
+@@ -549,6 +558,13 @@
  
          char status = 0;
          try {
++            // Place the jail before entering it or executing container hooks.
++            if (cpu_mask && ::cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL,
++                    j.jid(), sizeof(*cpu_mask), &*cpu_mask) < 0)
++                throw std::system_error(errno, std::system_category(),
++                                        "setting initial jail CPU affinity");
 +            // Install before entering the jail; inability to enforce fails create.
 +            add_rss_rule(memory_rule);
              // Our part of create: execute any hooks, enter the jail and
