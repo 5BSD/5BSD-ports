@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import copy
 import unittest
-from stock_e2e_evidence import observe_pod, validate_pods
+from stock_e2e_evidence import observe_pod, validate_pods, wait_for_readyz
 
 
 class EvidenceTests(unittest.TestCase):
@@ -55,6 +55,47 @@ class EvidenceTests(unittest.TestCase):
         pod = self.pod(); pod['status']['containerStatuses'][0]['containerID'] = 'cri://new'
         observe_pod(first, pod)
         self.assertEqual(first, saved)
+
+
+class ReadinessTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.budgets = []
+
+    def sleep(self, duration):
+        self.now += duration
+
+    def wait(self, outcomes, timeout=30):
+        outcomes = iter(outcomes)
+        def probe(budget):
+            self.budgets.append(budget)
+            return next(outcomes)
+        wait_for_readyz(probe, timeout=timeout, interval=5,
+                        clock=lambda: self.now, sleep=self.sleep)
+
+    def test_transient_failure_requires_two_consecutive_healthy_responses(self):
+        self.wait([False, True, False, True, True])
+        self.assertEqual(len(self.budgets), 5)
+        self.assertEqual(self.now, 20)
+
+    def test_persistent_failure_never_passes(self):
+        with self.assertRaises(TimeoutError):
+            self.wait([False] * 10, timeout=12)
+        self.assertEqual(self.budgets, [12, 7, 2])
+        self.assertEqual(self.now, 12)
+
+    def test_healthy_response_after_deadline_does_not_pass(self):
+        def probe(budget):
+            self.now += budget
+            return True
+        with self.assertRaises(TimeoutError):
+            wait_for_readyz(probe, timeout=10, clock=lambda: self.now, sleep=self.sleep)
+
+    def test_unexpected_probe_error_is_not_hidden(self):
+        def probe(budget):
+            raise ValueError('broken probe')
+        with self.assertRaisesRegex(ValueError, 'broken probe'):
+            wait_for_readyz(probe, clock=lambda: self.now, sleep=self.sleep)
 
 
 if __name__ == '__main__':

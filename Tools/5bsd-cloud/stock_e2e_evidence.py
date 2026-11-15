@@ -1,4 +1,5 @@
-"""Pod lifecycle evidence for stock E2E runs; never substitutes for test results."""
+"""Readiness and pod lifecycle evidence; never substitutes for test results."""
+import time
 
 
 def observe_pod(previous, pod):
@@ -49,3 +50,26 @@ def validate_pods(observed, node, counts, lifecycle='succeeded'):
               set(pod['container_ids_seen']) != set(pod['container_names']) or
               any(len(ids) != 1 for ids in pod['container_ids_seen'].values())):
             raise ValueError('missing continuous running-container evidence')
+
+
+def wait_for_readyz(probe, timeout=180, interval=5, clock=time.monotonic, sleep=time.sleep):
+    """Require two consecutive healthy observations before any cluster mutation.
+
+    probe receives its remaining per-call budget and records its own evidence.
+    A false response resets the streak. Unexpected exceptions propagate.
+    """
+    if timeout <= 0 or interval <= 0:
+        raise ValueError('positive readiness budgets required')
+    deadline = clock() + timeout
+    consecutive = 0
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise TimeoutError('control-plane readiness did not stabilize before deadline')
+        healthy = probe(min(45, remaining))
+        consecutive = consecutive + 1 if healthy else 0
+        if clock() >= deadline:
+            raise TimeoutError('control-plane readiness observation exceeded deadline')
+        if consecutive == 2:
+            return
+        sleep(min(interval, deadline - clock()))

@@ -44,7 +44,14 @@ is Kubernetes conformance certification or full feature acceptance.
 Preflight requires exactly two Ready nodes: a Linux control plane with its
 control-plane NoSchedule taint, and a FreeBSD worker (5bsd-pf-worker by
 default) whose only taint is 5bsd.io/os=freebsd:NoSchedule. The API must pass
-/readyz. The runner temporarily removes only the worker's lab taint, using
+/readyz twice consecutively, five seconds apart, within a 180-second
+preflight budget. Failed responses reset the healthy streak; each probe is
+bounded by the remaining budget (at most 45 seconds). Every response or
+timeout is retained in readyz-before-N stdout/stderr files and result.json.
+Persistent failure stops the run before taint changes or workload creation.
+This startup gate does not change upstream assertions or test timeouts, and
+preflight failures do not count as executed or passing test cases.
+The runner temporarily removes only the worker's lab taint, using
 UID and original-taint preconditions, so stock tests can schedule without
 manifest edits. It restores the taint even after test failure, checks the
 node UID, and preserves unrelated concurrent changes. A restoration failure
@@ -118,7 +125,8 @@ its containers exited 143 during namespace teardown, after that upstream
 case passed; the timeline audit is retained. This lifecycle is intentional
 for the update fixtures and does not relax completion-based test checks.
 
-The evidence helper has six focused unit tests. Replaying the earlier
+The evidence helper has ten focused unit tests, including transient and
+persistent readiness failures, deadline expiry, and unexpected probe errors. Replaying the earlier
 2-, 6- and 11-pod successful runs through it also passed. Combined with the
 environment/API and volume-read suites, there are 25 distinct passing stock
 E2E cases, 20 of which create worker workloads. These remain Linux fixtures

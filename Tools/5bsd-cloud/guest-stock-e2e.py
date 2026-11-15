@@ -2,7 +2,7 @@
 """Run stock ConfigMap/Secret E2E cases on a marked, single-worker lab cluster."""
 import argparse,hashlib,json,os,re,subprocess,time
 from pathlib import Path
-from stock_e2e_evidence import observe_pod, validate_pods
+from stock_e2e_evidence import observe_pod, validate_pods, wait_for_readyz
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--work',type=Path,required=True)
 p.add_argument('--binary',type=Path,required=True)
@@ -77,8 +77,13 @@ watch=None;stream=None;original=None
 
 def save():
  t=w/'result.tmp';t.write_text(json.dumps(r,indent=2)+'\n');t.replace(w/'result.json')
-def api(args,name):
- z=subprocess.run(k+args,capture_output=True,text=True,timeout=45)
+def api(args,name,timeout=45):
+ try:z=subprocess.run(k+args,capture_output=True,text=True,timeout=timeout)
+ except subprocess.TimeoutExpired as error:
+  for suffix,value in [('stdout',error.stdout),('stderr',error.stderr)]:
+   if isinstance(value,bytes):value=value.decode(errors='replace')
+   (w/(name+'.'+suffix)).write_text(value or '')
+  raise
  (w/(name+'.stdout')).write_text(z.stdout);(w/(name+'.stderr')).write_text(z.stderr)
  if z.returncode:raise RuntimeError(name+' API failed')
  return z.stdout
@@ -101,7 +106,13 @@ try:
  dry=[str(a.binary),'--ginkgo.dry-run','--ginkgo.no-color','--ginkgo.fail-on-empty','--ginkgo.focus='+focus,'--ginkgo.json-report='+str(w/'selection.json')]
  with (w/'selection.log').open('w') as out:z=subprocess.run(dry,stdout=out,stderr=subprocess.STDOUT,timeout=120,env=e2e_env)
  assert z.returncode==0 and {n for n,_ in selected(w/'selection.json')}==expected and len(selected(w/'selection.json'))==len(expected),'unexpected stock test selection'
- assert api(['get','--raw=/readyz'],'readyz-before').strip()=='ok'
+ r['readiness_preflight']={'budget_seconds':180,'required_consecutive_healthy':2,'observations':[]};save()
+ def readiness_probe(timeout):
+  observations=r['readiness_preflight']['observations'];item={'attempt':len(observations)+1}
+  try:item['healthy']=api(['get','--raw=/readyz'],'readyz-before-'+str(item['attempt']),timeout=timeout).strip()=='ok'
+  except (RuntimeError,subprocess.TimeoutExpired) as error:item.update(healthy=False,error=repr(error))
+  observations.append(item);save();return item['healthy']
+ wait_for_readyz(readiness_probe)
  nodes=json.loads(api(['get','nodes','-o','json'],'nodes-before'))['items']
  assert len(nodes)==2,'requires exactly two lab nodes'
  original=next(n for n in nodes if n['metadata']['name']==a.node)
