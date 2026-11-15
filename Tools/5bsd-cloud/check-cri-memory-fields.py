@@ -6,6 +6,17 @@ import json
 from pathlib import Path
 
 
+def uint64(value):
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError('measurement must be an unsigned integer')
+    if isinstance(value, str) and (not value.isascii() or not value.isdigit()):
+        raise ValueError('measurement must be an unsigned decimal integer')
+    number = int(value)
+    if not 0 <= number <= 2**64 - 1:
+        raise ValueError('measurement is outside uint64 range')
+    return number
+
+
 def validate(containers, sandboxes, expected):
     if not expected or len(set(expected.values())) != len(expected):
         raise ValueError('nonempty distinct expected pod UIDs required')
@@ -14,14 +25,14 @@ def validate(containers, sandboxes, expected):
     checked = []
 
     def memory(value):
-        if int(value.get('timestamp', 0)) <= 0:
+        if uint64(value.get('timestamp', 0)) <= 0:
             raise ValueError('missing memory observation timestamp')
         resident = []
         for field in ('usageBytes', 'rssBytes', 'workingSetBytes'):
             raw = value.get(field)
             if not isinstance(raw, dict) or 'value' not in raw:
                 raise ValueError('missing measured '+field)
-            resident.append(int(raw['value']))
+            resident.append(uint64(raw['value']))
         if min(resident) <= 0 or len(set(resident)) != 1:
             raise ValueError('probe resident fields must be positive and consistent')
         for field in ('availableBytes', 'pageFaults', 'majorPageFaults'):

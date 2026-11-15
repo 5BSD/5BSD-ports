@@ -18,6 +18,15 @@ class MemoryEvidenceTests(unittest.TestCase):
     def test_valid_identity_and_fields(self):
         self.assertEqual(len(validate(*self.fixture())), 1)
 
+    def test_reject_malformed_counters(self):
+        for value in (True, 4096.5, -1, 2**64, "4096.5", "-1", ""):
+            with self.subTest(value=value):
+                containers, pods, expected = self.fixture()
+                for field in ('usageBytes', 'rssBytes', 'workingSetBytes'):
+                    pods['stats'][0]['linux']['memory'][field] = {'value': value}
+                with self.assertRaises(ValueError):
+                    validate(containers, pods, expected)
+
     def test_reject_incomplete_or_misleading_evidence(self):
         for case in ('empty', 'missing-container', 'wrong-uid', 'duplicate', 'unknown-zero', 'missing-rss', 'zero-resident', 'missing-time'):
             with self.subTest(case=case):
