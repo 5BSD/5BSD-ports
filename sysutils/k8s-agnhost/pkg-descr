@@ -1,0 +1,5 @@
+Native FreeBSD build of Kubernetes' agnhost end-to-end test binary, using
+all commands from the pinned upstream source. This package contains the
+static binary; it is not the upstream Linux container image and does not
+include its external utilities, certificates or registry fixture data.
+Individual commands and native OCI images require separate qualification.

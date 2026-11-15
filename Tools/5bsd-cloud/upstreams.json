@@ -7,9 +7,10 @@
     "port": "sysutils/kubelet",
     "related_ports": [
       "sysutils/kubernetes-control-plane",
-      "sysutils/kubernetes-pause"
+      "sysutils/kubernetes-pause",
+      "sysutils/k8s-agnhost"
     ],
-    "note": "Worker, native control-plane and pause ports share this reviewed source pin; update and qualify them together.",
+    "note": "Worker, native control-plane, pause and agnhost ports share this reviewed source pin; update and qualify them together.",
     "fork_base_commit": "756939600b9a7180fc2df6550a4585b638875e67",
     "fork_base_note": "Actual merge base is the v1.36.1 release commit. The ancestry report compares the fork with target v1.36.6; that target is not the fork base. No unresolved shallow boundary in the recorded audit."
   },

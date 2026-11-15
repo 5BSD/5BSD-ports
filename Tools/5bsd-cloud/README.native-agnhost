@@ -1,0 +1,66 @@
+Native agnhost fixture
+=====================
+
+sysutils/k8s-agnhost builds the complete upstream agnhost command set from
+the same reviewed Kubernetes source pin as kubelet. The package version
+tracks that source snapshot; the executable reports agnhost 2.63.0. The
+port checks the upstream VERSION file before compiling. CGO_ENABLED is a
+ports make variable, not an extra GO_ENV entry, so the framework does not
+override it. The package contains a static FreeBSD binary and installs no
+service. Registration in upstreams.json keeps source updates coordinated.
+
+Build through the normal ports checksum/stage/check-plist/package targets,
+with work directories under /usr/obj, MAKE_JOBS_NUMBER equal to hw.ncpu,
+and the shared /usr/obj/5BSD-heavy-build.lock at low priority. Do not install
+on the host for qualification. No base or hardware repository is involved.
+
+build-native-agnhost-image.py --work /usr/obj/native-agnhost-image \
+  --build-report /usr/obj/verified-package/result.json \
+  --base-image /usr/obj/identified-native-utility-image
+
+The build report must record PASS for result, checksum, stage, check-plist
+and package, package_payload_matches_stage=true, the staged binary path and
+SHA256, and its version. The builder rechecks the binary hash and native
+static identity. It validates the native base config, compressed blob
+hashes/sizes and uncompressed layer identities before adding the binary.
+The base directory contains an OCI layout in oci/; the current qualified
+utility base is native-cri-image-r1, an identified installed-host utility
+fixture, not a coherent staged-world/release image.
+
+The added layer provides /agnhost, /agnhost-2, /uploads and generated
+fixture-only identity databases with disabled passwords. It includes
+user-defined-in-image (UID/GID 1000) and group-defined-in-image (GID 50000),
+matching the upstream fixture's supplemental-group identities. It does not
+copy host password databases. The image config uses os=freebsd, amd64,
+entrypoint /agnhost and default command pause.
+
+This is not full parity with the upstream Linux Docker image: external
+DNS/network programs, porter TLS data and fake-registry data are not yet
+bundled. A compiled command is not proof that its external dependencies or
+platform behavior work. Qualify commands and image variants explicitly.
+
+Evidence under /usr/obj/5BSD-kubernetes-upstream:
+- native-agnhost-build-r1: full native source build, no source patches.
+- native-agnhost-port-r2: fresh checksum/stage/plist/package completed;
+  its post-build audit failed on a package-path lookup and is retained.
+- native-agnhost-package-audit-r3: correct work/pkg payload matches stage;
+  FreeBSD/static identity, version, native file-read/mode/owner smoke PASS.
+- native-agnhost-image-r1 and native-agnhost-image-audit-r1: OCI identities,
+  generated users/groups and private identity modes verified; mismatched
+  binary rejected before output creation.
+- native-agnhost-publish-r1: new 5bsd/native-agnhost:v2630-r1 uploaded only
+  to the marked disposable registry, stored manifest digest verified.
+
+Image digest:
+sha256:6fdba7ac2010568c9cf4ae12b83285c2b692859bf0948dd870b4e1e76a11cff3
+Native binary SHA256:
+377585370665bdd0ed47c227892c0d30f66a0eecb428cdcc54bc9ad1b98a4051
+
+Container and native-image Kubernetes E2E qualification remain pending.
+The 25 passing stock E2E cases recorded elsewhere used Linux fixtures.
+
+Build frontend review: this adds a normal userland test-fixture port and a
+lab OCI builder. It does not alter base/hardware build inputs, security
+policy, staging, signing or system publication contracts; build-bsd and its
+backends need no change. No host installation, upgrade or reboot was done.
+The lab image upload is not bundle-signature or verified-boot validation.

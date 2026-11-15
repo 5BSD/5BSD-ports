@@ -620,6 +620,7 @@
     SUBDIR += jtransfer
     SUBDIR += jvmtop
     SUBDIR += k3b
+    SUBDIR += k8s-agnhost
     SUBDIR += k8temp
     SUBDIR += k9s
     SUBDIR += kapp
