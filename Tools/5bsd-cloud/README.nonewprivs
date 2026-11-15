@@ -172,3 +172,19 @@ set for the fresh storage-comparison guest, including CRI-O revision 10 and
 CRI tools revision 5. Kernel archive identity was verified separately in
 crio-softupdates-candidate-inputs-r1. Neither preparation is a guest boot or
 installation result.
+
+Fresh soft-updates guest: crio-softupdates-first-boot-r1 passed SSH identity,
+two-CPU and MAC-enforcement checks and read back UFS soft updates enabled.
+crio-softupdates-provision-r1 verified all 737 alternate kernel/module hashes
+and installed the offline 20-package set, including CRI-O revision 10.
+crio-softupdates-candidate-boot-r1 verified the one-shot kernel #45 boot and
+matching module path with enforcement still enabled. The original boot kernel
+is retained; no host installation or reboot occurred.
+crio-softupdates-runtime-start-r1 started CRI-O, and the maintained network
+helper configured bridge/host-local/portmap plus PF local delivery on the
+isolated 10.246.8.0/24 pod subnet. Registry loopback delivery returned HTTP
+success. These are configuration checks, not workload/network acceptance.
+Fixture caching and the full 67-case CRI run remain to be qualified on this
+guest. Its new filesystem/cache history prevents attributing any later speed
+change solely to soft updates. Existing base staging and maintained lab
+helpers were used; build-bsd build/publication contracts are unchanged.
