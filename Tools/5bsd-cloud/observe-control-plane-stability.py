@@ -68,15 +68,18 @@ def run(args):
  return subprocess.check_output(k+args,text=True,timeout=30)
 r={'api_ready':run(['get','--raw=/readyz']),
    'pod':json.loads(run(['-n','kube-system','get','pod','kube-controller-manager-linux-matching-cp','-o','json'])),
-   'lease':json.loads(run(['-n','kube-system','get','lease','kube-controller-manager','-o','json']))}
+   'lease':json.loads(run(['-n','kube-system','get','lease','kube-controller-manager','-o','json'])),
+   'scheduler_pod':json.loads(run(['-n','kube-system','get','pod','kube-scheduler-linux-matching-cp','-o','json'])),
+   'scheduler_lease':json.loads(run(['-n','kube-system','get','lease','kube-scheduler','-o','json']))}
 r['guest_time']=time.time()
 r['pressure']={name:Path('/proc/pressure/'+name).read_text() for name in ('cpu','memory','io')}
 print(json.dumps(r))
 '''
-    result = {'result': 'RUNNING', 'scope': 'Three bounded read-only observations of API readiness and advancing controller leadership; not sustained availability or workload acceptance', 'samples': []}
+    result = {'result': 'RUNNING', 'scope': 'Three bounded read-only observations of API readiness and advancing controller-manager and scheduler leadership; not sustained availability or workload acceptance', 'samples': []}
     def save():
         (w/'result.json').write_text(json.dumps(result, indent=2)+'\n')
     previous = None
+    previous_scheduler = None
     save()
     try:
         for index in range(3):
@@ -88,8 +91,10 @@ print(json.dumps(r))
                 raise RuntimeError('health collection failed: '+str(z.returncode))
             sample = json.loads(z.stdout)
             current = assess(sample, previous)
-            result['samples'].append({'index': index, 'elapsed_seconds': time.monotonic()-start, 'controller': current, 'pressure': sample['pressure']})
+            scheduler = assess(dict(sample, pod=sample['scheduler_pod'], lease=sample['scheduler_lease']), previous_scheduler)
+            result['samples'].append({'index': index, 'elapsed_seconds': time.monotonic()-start, 'controller': current, 'scheduler': scheduler, 'pressure': sample['pressure']})
             previous = current
+            previous_scheduler = scheduler
             save()
             if index < 2:
                 time.sleep(5)

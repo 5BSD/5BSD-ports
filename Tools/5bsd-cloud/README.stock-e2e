@@ -261,3 +261,14 @@ The test namespace was still pending at application time; stability and
 post-recovery cleanup are separate required checks. No finalizers, test
 assertions, test deadlines, 5BSD kernel or customer cluster were changed.
 All five helper tests pass, including rejection of live namespaces or pods.
+
+Post-application readback in candidate-leader-recovery-readback-r1 found no
+remaining ConfigMap/Secret test namespaces. Both replacement controller and
+scheduler pods were Ready with the intended flags and zero restarts. The
+original failed suite and cleanup timeout remain unchanged. Stability r1
+observed controller container creation; r2 passed one observation of both
+leaders but then failed API readyz on etcd. Sustained stability is not proven,
+and workload repetition remains gated. The maintained stability observer now
+checks both leaders for readiness, unchanged identity/restarts and advancing
+leases; its four assessor tests pass. This read-only test-tool change has no
+base build or publication impact.
