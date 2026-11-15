@@ -11,7 +11,8 @@ The default kubeconfig is /etc/kubernetes/admin.conf on the control-plane
 VM. --kubeconfig accepts an existing private file on the test client. The
 runner does not copy credentials, change API TLS settings, or configure a
 new client. The Linux guest needs /etc/5bsd-cloud-disposable, kubectl and
-Python 3. An existing lab client must already have authorized API access.
+Python 3. Keep stock_e2e_evidence.py beside the runner when staging it. An
+existing lab client must already have authorized API access.
 
 The runner pins the official Linux v1.36.1 E2E binary by SHA256 and dry-runs
 exact selection of the requested cases. The default --suite configmap-env
@@ -25,8 +26,18 @@ cases (six ConfigMap and five Secret), including mappings, explicit file
 modes, non-root access and Secret fsGroup. Tests labelled LinuxOnly remain
 selected: these fixtures use Linux containers, and the upstream comments
 explain that Windows lacks the tested Unix permissions. A skipped selected
-case still fails acceptance. Update propagation, optional/immutable sources,
-multiple-volume and CSI tests are separate outstanding coverage.
+case still fails acceptance. Immutable sources, multiple-volume, CSI and
+projected-volume variants remain separate coverage.
+--suite volume-updates selects three unchanged live-update cases: ConfigMap
+value replacement and optional ConfigMap/Secret create/update/delete. They
+create two ConfigMap pods (one and three containers) and one three-container
+Secret pod. The official tests verify initial and changed contents through
+container logs; the runner separately requires each pod to have been Running
+with every container Ready, with stable container IDs and zero observed
+restarts. Final cleanup may terminate these intentionally long-running
+containers, so Succeeded is not required for this suite. The other suites
+retain their Succeeded requirement. All suites require upstream test success,
+correct worker placement, image identities, taint restoration and cleanup.
 The test bodies, fixtures and assertions are unchanged. Neither selection
 is Kubernetes conformance certification or full feature acceptance.
 
@@ -40,7 +51,8 @@ node UID, and preserves unrelated concurrent changes. A restoration failure
 fails the run and requires follow-up; never restart just because SSH times
 out without inspecting the persistent guest results and active processes.
 
-Every selected test must pass. Recorded pod watch events must prove exactly
+Every selected test must pass. For the completion-based suites, recorded
+pod watch events must prove exactly
 two pods for configmap-env, six for configmap-secret (three per namespace
 family), or eleven for configmap-secret-volumes (six ConfigMap, five Secret),
 reached Succeeded on the requested
@@ -95,3 +107,20 @@ with configmap-secret, this is 22 distinct stock E2E cases, 17 of which
 create worker workloads. The Linux scheduler restarted during this run;
 that instability remains recorded despite test success. No guest binary
 or kernel was changed.
+
+Update qualification: stock-e2e-volume-updates-r1 passed all three cases in
+383.532057679 seconds. Seven container IDs across three pods stayed stable
+with zero observed restarts; every container was observed Ready on the
+5BSD worker. The stock assertions verified changed file contents, including
+optional-source creation/deletion. Cleanup and taint restoration passed
+(four namespace observations). The Secret pod later reported Failed because
+its containers exited 143 during namespace teardown, after that upstream
+case passed; the timeline audit is retained. This lifecycle is intentional
+for the update fixtures and does not relax completion-based test checks.
+
+The evidence helper has six focused unit tests. Replaying the earlier
+2-, 6- and 11-pod successful runs through it also passed. Combined with the
+environment/API and volume-read suites, there are 25 distinct passing stock
+E2E cases, 20 of which create worker workloads. These remain Linux fixtures
+on the joined 5BSD worker; native-fixture and full-conformance coverage are
+separate.

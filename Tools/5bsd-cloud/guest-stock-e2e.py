@@ -2,11 +2,12 @@
 """Run stock ConfigMap/Secret E2E cases on a marked, single-worker lab cluster."""
 import argparse,hashlib,json,os,re,subprocess,time
 from pathlib import Path
+from stock_e2e_evidence import observe_pod, validate_pods
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--work',type=Path,required=True)
 p.add_argument('--binary',type=Path,required=True)
 p.add_argument('--node',default='5bsd-pf-worker')
-p.add_argument('--suite',choices=['configmap-env','configmap-secret','configmap-secret-volumes'],default='configmap-env')
+p.add_argument('--suite',choices=['configmap-env','configmap-secret','configmap-secret-volumes','volume-updates'],default='configmap-env')
 p.add_argument('--kubeconfig',type=Path,default=Path('/etc/kubernetes/admin.conf'))
 a=p.parse_args();w=a.work.resolve()
 if not Path('/etc/5bsd-cloud-disposable').is_file():p.error('marked disposable Linux test client required')
@@ -47,11 +48,19 @@ if a.suite=='configmap-secret-volumes':
   '[sig-storage] Secrets should be consumable from pods in volume with mappings and Item Mode set [LinuxOnly] [NodeConformance] [Conformance]',
  }
  namespace_pod_counts={'configmap-':6,'secrets-':5}
+lifecycle='succeeded'
+if a.suite=='volume-updates':
+ expected={
+  '[sig-storage] ConfigMap updates should be reflected in volume [NodeConformance] [Conformance]',
+  '[sig-storage] ConfigMap optional updates should be reflected in volume [NodeConformance] [Conformance]',
+  '[sig-storage] Secrets optional updates should be reflected in volume [NodeConformance] [Conformance]',
+ }
+ namespace_pod_counts={'configmap-':2,'secrets-':1}
+ lifecycle='continuous'
 namespace_prefixes=tuple(namespace_pod_counts)
-expected_pods=sum(namespace_pod_counts.values())
 focus='('+'|'.join(re.escape(n)+'$' for n in sorted(expected))+')'
 k=['kubectl',kubeconfig,'--request-timeout=30s']
-r={'result':'RUNNING','scope':'Selected unchanged official Kubernetes E2E ConfigMap/Secret cases; not full conformance','suite':a.suite,'expected_pods_by_namespace_prefix':namespace_pod_counts,'expected':sorted(expected),'binary_sha256':binary_hash,'taint_removed':False,'taint_restored':False}
+r={'result':'RUNNING','scope':'Selected unchanged official Kubernetes E2E ConfigMap/Secret cases; not full conformance','suite':a.suite,'lifecycle':lifecycle,'expected_pods_by_namespace_prefix':namespace_pod_counts,'expected':sorted(expected),'binary_sha256':binary_hash,'taint_removed':False,'taint_restored':False}
 watch=None;stream=None;original=None
 
 def save():
@@ -152,12 +161,13 @@ finally:
    for e in watch_events():
     pod=e.get('object',{});m=pod.get('metadata',{})
     if m.get('namespace','').startswith(namespace_prefixes) and m.get('name','').startswith(('pod-configmaps-','pod-secrets-','pod-secret-')):
-     observed[m['uid']]={'namespace':m['namespace'],'name':m['name'],'node':pod.get('spec',{}).get('nodeName'),'phase':pod.get('status',{}).get('phase'),'images':[c.get('imageID') for c in pod.get('status',{}).get('containerStatuses',[])]}
+     observed[m['uid']]=observe_pod(observed.get(m['uid'],{}),pod)
    r['observed_test_pods']=observed
    if r['result']=='TESTS_PASSED_CLEANUP_PENDING':
-    assert len(observed)==expected_pods and all(v['node']==a.node and v['phase']=='Succeeded' and all(v['images']) and v['images'] for v in observed.values()),'missing proof of successful worker placement/image identity'
-    for prefix,count in namespace_pod_counts.items():
-     assert sum(v['namespace'].startswith(prefix) for v in observed.values())==count,'missing workload coverage for '+prefix
+    validate_pods(observed,a.node,namespace_pod_counts,lifecycle)
+    if lifecycle=='continuous':
+     for prefix,counts in {'configmap-':[1,3],'secrets-':[3]}.items():
+      assert sorted(len(v['container_names']) for v in observed.values() if v['namespace'].startswith(prefix))==counts,'unexpected update-test container layout'
     assert r['taint_restored'];r['result']='PASS'
  except Exception as e:r.update(result='FAIL',evidence_error=repr(e))
  save()
