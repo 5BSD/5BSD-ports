@@ -56,8 +56,14 @@ sha256:6fdba7ac2010568c9cf4ae12b83285c2b692859bf0948dd870b4e1e76a11cff3
 Native binary SHA256:
 377585370665bdd0ed47c227892c0d30f66a0eecb428cdcc54bc9ad1b98a4051
 
-Container and native-image Kubernetes E2E qualification remain pending.
-The 25 passing stock E2E cases recorded elsewhere used Linux fixtures.
+Native-image Kubernetes volume qualification now passes eleven unchanged
+upstream cases in stock-e2e-native-volumes-r1: ConfigMap/Secret reads, mapped
+paths, explicit modes, non-root access and Secret fsGroup. All eleven pods
+completed on the joined 5BSD worker using the manifest above; taint and
+namespace cleanup passed. The runner uses the standard repository-list
+override with 5bsd/agnhost:2.63.0 and validates observed image digests.
+The other fourteen of the 25 distinct passing cases remain Linux-fixture
+coverage only. Native live updates and broader command coverage are pending.
 
 Build frontend review: this adds a normal userland test-fixture port and a
 lab OCI builder. It does not alter base/hardware build inputs, security

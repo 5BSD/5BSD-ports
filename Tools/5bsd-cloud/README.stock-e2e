@@ -124,3 +124,32 @@ environment/API and volume-read suites, there are 25 distinct passing stock
 E2E cases, 20 of which create worker workloads. These remain Linux fixtures
 on the joined 5BSD worker; native-fixture and full-conformance coverage are
 separate.
+
+Native fixture qualification uses --native-agnhost-digest sha256:<manifest>
+with configmap-secret-volumes or volume-updates. The runner writes the
+standard KUBE_TEST_REPO_LIST YAML override for promoterE2eRegistry, pointing
+to 127.0.0.1:5000/5bsd. Publish the verified native image as
+5bsd/agnhost:2.63.0 and verify the worker registry tunnel before running.
+The stock test binary and assertions remain unchanged; this substitutes
+the native fixture and is recorded explicitly. Every observed workload
+container image ID must match the supplied manifest digest. Ambient
+KUBE_TEST_REPO and KUBE_TEST_REPO_LIST are removed for every run, so an
+inherited shell setting cannot silently change the fixture selection.
+
+The loopback HTTP registry is confined to the disposable guest's existing
+authenticated SSH tunnel. Historical publisher guest_reference fields use
+an older subnet and do not prove reachability from the selected worker.
+This lab fixture override changes no base build, signing, or publication
+contract; no build-bsd backend change is required.
+
+Native volume qualification: stock-e2e-native-volumes-r1 passed all eleven
+selected cases in 421.215014426 seconds, using the standard image repository
+override above. Eleven native agnhost pods reached Succeeded on the joined
+5BSD worker, with the expected manifest digest in every container status.
+Taint restoration and namespace cleanup passed (three observations). The
+initial ConfigMap cache timeout recovered; control-plane CPU pressure and
+controller/scheduler restarts remain recorded, not resolved by this pass.
+The official E2E binary, test bodies and assertions were unchanged. These
+are native-fixture repetitions of eleven existing cases, not eleven new
+distinct tests: total distinct coverage remains 25, with eleven now also
+qualified using the native fixture. Joined worker CRI-O/kernel unchanged.

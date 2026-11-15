@@ -9,7 +9,14 @@ p.add_argument('--binary',type=Path,required=True)
 p.add_argument('--node',default='5bsd-pf-worker')
 p.add_argument('--suite',choices=['configmap-env','configmap-secret','configmap-secret-volumes','volume-updates'],default='configmap-env')
 p.add_argument('--kubeconfig',type=Path,default=Path('/etc/kubernetes/admin.conf'))
+p.add_argument('--native-agnhost-digest',help='Verified native agnhost manifest SHA256; uses the disposable loopback registry')
 a=p.parse_args();w=a.work.resolve()
+if a.native_agnhost_digest:
+ if a.suite not in ('configmap-secret-volumes','volume-updates'):p.error('native agnhost is qualified only by agnhost volume suites')
+ if not re.fullmatch('sha256:[0-9a-f]{64}',a.native_agnhost_digest):p.error('native manifest SHA256 required')
+# Prevent ambient image overrides from silently changing the claimed fixtures.
+e2e_env=os.environ.copy()
+for key in ('KUBE_TEST_REPO','KUBE_TEST_REPO_LIST'):e2e_env.pop(key,None)
 if not Path('/etc/5bsd-cloud-disposable').is_file():p.error('marked disposable Linux test client required')
 if w.exists() or not str(w).startswith('/var/tmp/5bsd-e2e-'):p.error('new /var/tmp/5bsd-e2e- directory required')
 if not a.kubeconfig.is_file() or a.kubeconfig.stat().st_mode & 0o077:p.error('private kubeconfig required')
@@ -61,6 +68,11 @@ namespace_prefixes=tuple(namespace_pod_counts)
 focus='('+'|'.join(re.escape(n)+'$' for n in sorted(expected))+')'
 k=['kubectl',kubeconfig,'--request-timeout=30s']
 r={'result':'RUNNING','scope':'Selected unchanged official Kubernetes E2E ConfigMap/Secret cases; not full conformance','suite':a.suite,'lifecycle':lifecycle,'expected_pods_by_namespace_prefix':namespace_pod_counts,'expected':sorted(expected),'binary_sha256':binary_hash,'taint_removed':False,'taint_restored':False}
+if a.native_agnhost_digest:
+ mapping=w/'image-repositories.yaml'
+ mapping.write_text('promoterE2eRegistry: 127.0.0.1:5000/5bsd\n')
+ e2e_env['KUBE_TEST_REPO_LIST']=str(mapping)
+ r['fixture_override']={'repository_list':mapping.read_text(),'expected_image':'127.0.0.1:5000/5bsd/agnhost@'+a.native_agnhost_digest,'scope':'native 5BSD fixture; unchanged upstream test binary and assertions'}
 watch=None;stream=None;original=None
 
 def save():
@@ -87,7 +99,7 @@ save()
 try:
  assert hashlib.sha256(a.binary.read_bytes()).hexdigest()==binary_hash,'binary identity changed'
  dry=[str(a.binary),'--ginkgo.dry-run','--ginkgo.no-color','--ginkgo.fail-on-empty','--ginkgo.focus='+focus,'--ginkgo.json-report='+str(w/'selection.json')]
- with (w/'selection.log').open('w') as out:z=subprocess.run(dry,stdout=out,stderr=subprocess.STDOUT,timeout=120)
+ with (w/'selection.log').open('w') as out:z=subprocess.run(dry,stdout=out,stderr=subprocess.STDOUT,timeout=120,env=e2e_env)
  assert z.returncode==0 and {n for n,_ in selected(w/'selection.json')}==expected and len(selected(w/'selection.json'))==len(expected),'unexpected stock test selection'
  assert api(['get','--raw=/readyz'],'readyz-before').strip()=='ok'
  nodes=json.loads(api(['get','nodes','-o','json'],'nodes-before'))['items']
@@ -116,7 +128,7 @@ try:
  assert watch.poll() is None and (w/'pod-watch.json').stat().st_size>0,'pod observer did not start'
  command=[str(a.binary),kubeconfig,'--provider=skeleton','--node-os-distro=custom','--ginkgo.no-color','--ginkgo.fail-on-empty','--ginkgo.focus='+focus,'--ginkgo.timeout=15m','--ginkgo.json-report='+str(w/'report.json'),'--report-dir='+str(w/'reports')]
  (w/'command.json').write_text(json.dumps(command,indent=2)+'\n')
- with (w/'run.log').open('w') as out:z=subprocess.run(command,stdout=out,stderr=subprocess.STDOUT,timeout=960)
+ with (w/'run.log').open('w') as out:z=subprocess.run(command,stdout=out,stderr=subprocess.STDOUT,timeout=960,env=e2e_env)
  r['test_exit']=z.returncode;r['cases']=selected(w/'report.json');save()
  assert z.returncode==0 and len(r['cases'])==len(expected) and {n for n,_ in r['cases']}==expected and all(state=='passed' for _,state in r['cases']),'upstream E2E failure'
  r['result']='TESTS_PASSED_CLEANUP_PENDING'
@@ -165,6 +177,9 @@ finally:
    r['observed_test_pods']=observed
    if r['result']=='TESTS_PASSED_CLEANUP_PENDING':
     validate_pods(observed,a.node,namespace_pod_counts,lifecycle)
+    if a.native_agnhost_digest:
+     expected_image=r['fixture_override']['expected_image']
+     assert all(image==expected_image for pod in observed.values() for image in pod['images']),'native fixture image identity mismatch'
     if lifecycle=='continuous':
      for prefix,counts in {'configmap-':[1,3],'secrets-':[3]}.items():
       assert sorted(len(v['container_names']) for v in observed.values() if v['namespace'].startswith(prefix))==counts,'unexpected update-test container layout'
