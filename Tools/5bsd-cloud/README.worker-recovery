@@ -1,0 +1,86 @@
+Joined worker candidate and reboot qualification
+================================================
+
+Evidence: /usr/obj/5BSD-kubernetes-upstream/joined-worker-candidate-apply-r1
+and joined-worker-candidate-plan-r1, recorded 2026-11-15.
+
+The two-CPU/2 GiB worker 5bsd-pf-worker (SSH 22247) now runs the candidate
+previously exercised by the Linux and native-fixture full65 CRI suites:
+- CRI-O package 1.37.0.g20260806_9, binary SHA256
+  7dc7f8997c3ea3266d6729abce14536c17cfd2cedbdf413dfbd5bf32f4bc3ff9.
+- Kernel #45, SHA256
+  cfd3152c3d1c34c7b5bbab2caf5e03fd1aefc6052d1a552c2738f10b44639bda,
+  with its matching modules under /boot/kernel.pipe-reopen-r2.
+- Kubelet package registration reconciled to 1.36.1.g20260724_5. Its binary
+  did not change: the old package DB recorded revision 1 while the deployed
+  binary already matched revision 5 exactly.
+
+All 737 staged kernel/module hashes and three transferred package hashes
+were verified before maintenance. The exact prior CRI-O package and original
+/boot/kernel were retained. The kernel came from the maintained buildkernel
+and installkernel staging targets. This is unsigned lab qualification, not
+release publication, verified boot, or a host upgrade. Both guest boots used
+nextboot to select the alternate kernel; the default kernel is unchanged.
+
+The node was cordoned using UID/spec preconditions. Configuration, kubelet
+credentials and package DB backups stayed in the guest's mode-0700 work
+directory. No administrative kubeconfig was exported to another test client.
+The existing hash-verified offline pkg-static was used, without repository
+access. Only cri-o and kubelet package records changed. Runtime, CNI, storage
+and proxy configuration hashes remained unchanged during package installation.
+
+Two stopped preparation attempts are preserved. The available pkg-static has
+no backup command; the later resume copied local.sqlite with no nonempty WAL
+or journal and matching source/copy hashes before and after. The first resume
+also rejected the controller-added node.kubernetes.io/unschedulable taint;
+the corrected guard accepts that specific cordon taint and no unrelated one.
+Neither stopped attempt shut down services or installed packages.
+
+Boot testing exposed an earlier lab configuration error: a unique Ethernet
+address and IPv4 address had been combined in one ifconfig_vtnet1 invocation.
+The live pre-reboot setup worked, but that stored command did not restore the
+private network on boot. The rc configuration was split into:
+
+    ifconfig_vtnet1="ether 52:54:00:55:07:02"
+    ifconfig_vtnet1_alias0="inet 172.30.57.4/24"
+
+The existing persistent route to 10.246.0.0/24 via 172.30.57.1 was retained.
+A subsequent normal shutdown/startup proved both settings took effect without
+manual network repair. The original QEMU process uses a duplicate hardware
+MAC; next-run-command.json already specifies unique hardware MACs for its
+next launch. Preserve the actual run-command.json as historical evidence.
+
+CRI-O and kube-proxy had previously been started manually. Their existing rc
+services are now enabled alongside kubelet. kube_proxy_flags preserves the
+node hostname override and verbosity used by the lab credential refresher.
+The proxy still uses a one-hour lab credential; production renewal remains
+unqualified. Registry SSH tunnels are external lab infrastructure and were
+explicitly restored after each guest reboot.
+
+The original lab probes had restartPolicy Never and remained terminated after
+maintenance. Their full failed objects were retained before UID-preconditioned
+deletion. Replacement probes use Always, the same pinned images, non-root
+identity and readiness probes, and normal scheduler placement. Do not count
+that replacement as recovery of the old Never-policy pods.
+
+The subsequent reboot recovery-verification/result.json is PASS:
+- Same Kubernetes node UID, Ready, and a kubelet lease renewed after boot.
+- Original schedulability and OS taint restored; MAC enforcement remains 1.
+- Both Always-policy pod UIDs unchanged across reboot, with new container
+  IDs, restart count 1, expected image IDs, and Ready status.
+- Cross-node HTTP from the Linux control-plane host reached both containers;
+  response OS, UID/GID 1000, hostname and per-request pod logs were checked.
+- Private interface, route and all three rc services recovered automatically.
+- Captured boot observations reported no panic, fatal trap or WITNESS warning.
+
+This is focused lifecycle and direct IPv4 TCP evidence. Earlier 25 distinct
+stock E2E case passes (14 with both Linux and native fixtures) used the older
+joined-worker runtime/kernel and must not be relabelled as candidate passes.
+PF Service-policy checks and stock E2E repetition on the combined candidate
+are separate qualification steps. IPv6, NetworkPolicy, resource enforcement,
+full conformance and multi-node endurance remain separate work.
+
+Build frontend review: this maintenance changes disposable guest packages,
+boot selection and rc configuration, not base build inputs, security policy,
+staging, signing or publication contracts. No build-bsd backend change is
+required. No host package installation or reboot was performed.
