@@ -57,9 +57,11 @@ removed and kubelet remained absent. Do not reuse this guest for another
 suite until runtime operations and cleanup have been resolved and audited.
 Runtime logs and goroutine snapshots show delayed cancellation, recursive
 storage deletion, and a duplicate index-removal error. The latter has an
-isolated candidate fix and five-case regression queued in
-crio-cleanup-index-r1; it is not yet tested or deployed. The creation delay
-is not diagnosed. See failure-timeline.json and cri-full67-runtime-stacks-r1/r2.
+localized fix in CRI-O revision 10. crio-cleanup-index-r2 demonstrates
+the canceled-create regression fails without the fix and all five removal
+cases pass with it, including preservation of storage errors. The first
+attempt lacked upstream test build tags; its failure is retained in r1.
+The creation delay is not diagnosed. See failure-timeline.json and cri-full67-runtime-stacks-r1/r2.
 The native 5BSD fixture is now built; runtime qualification remains pending.
 No customer control-plane change, runtime patch, kernel patch or host
 installation was needed for this test enablement. The unchanged upstream
@@ -93,11 +95,11 @@ no build-bsd backend change is required.
 
 The matching-base image builder also accepts --root-size-gib (8-128, default
 12). It records the initial size and reserves space for both the UFS image
-and assembled disk plus 3 GiB. The softupdates comparison image is queued
+and assembled disk plus 3 GiB. The softupdates comparison image was built
 with 16 GiB from creation, avoiding online growth. Eight generated-command
 checks cover both filesystem settings at sizes 8, 12, 16 and 128; invalid
-sizes 7 and 129 are rejected before input access. Full image construction
-and guest qualification remain pending in crio-softupdates-plan-r1.
+sizes 7 and 129 are rejected before input access. Image construction passed in crio-softupdates-plan-r1; the image in
+crio-softupdates-base-image-r1 has not been booted or qualified.
 The existing guest and new image differ in cache/filesystem history; a later
 full-suite pass alone must not be described as isolated causal proof.
 
@@ -134,3 +136,20 @@ sha256:e575baa342199cba6af70c5cd0f99ffa062ccc7afe3b445cb0b70042043f308a.
 This is neither a signed production image nor a native runtime test pass.
 Use the stock Kubernetes suite's standard repository override for native
 qualification; do not replace the fixed upstream Linux CRI fixture tag.
+
+CRI-O revision 10 qualification: crio-cleanup-package-r1 passed the maintained
+package build and verified packaged patched sources match the regression
+sources. crio-cleanup-deploy-r1 installed the verified binary only in the
+dedicated CRI guest. crio10-container-basic-r1 passed all 14 unchanged upstream
+container lifecycle cases; no sandbox, container, jail, mount or storage
+worker differences remained. Evidence archive SHA256:
+775deb7d9b7bdad7eaaecd704605282b9bf535dd34e0d4b05e7b5de97e3d0493.
+This does not qualify the full 67-case suite or prove deadline cancellation
+under slow storage is fixed. The joined worker still uses revision 9.
+These port-only changes do not alter base build inputs, staging, signing or
+publication contracts; no build-bsd frontend/backend changes are required.
+
+stock-e2e-nonewprivs-client-dryrun-r1 passed selection of exactly three
+unchanged official Kubernetes AllowPrivilegeEscalation cases on the idle
+Linux client. Only the public test binary was transferred; no cluster
+credentials or workloads were used. Native runtime qualification is pending.
