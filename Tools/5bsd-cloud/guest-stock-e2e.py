@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Run two stock ConfigMap E2E cases on a marked, single-worker lab cluster."""
+import argparse,hashlib,json,os,re,subprocess,time
+from pathlib import Path
+p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('--work',type=Path,required=True)
+p.add_argument('--binary',type=Path,required=True)
+p.add_argument('--node',default='5bsd-pf-worker')
+p.add_argument('--kubeconfig',type=Path,default=Path('/etc/kubernetes/admin.conf'))
+a=p.parse_args();w=a.work.resolve()
+if not Path('/etc/5bsd-cloud-disposable').is_file():p.error('marked disposable Linux test client required')
+if w.exists() or not str(w).startswith('/var/tmp/5bsd-e2e-'):p.error('new /var/tmp/5bsd-e2e- directory required')
+if not a.kubeconfig.is_file() or a.kubeconfig.stat().st_mode & 0o077:p.error('private kubeconfig required')
+kubeconfig='--kubeconfig='+str(a.kubeconfig.resolve())
+os.umask(0o077);w.mkdir()
+binary_hash='5ceb789ac25b3b3031a0f389373766cb77e7d18998c6c4d45a4a7a18aa71ee91'
+expected={'[sig-node] ConfigMap should be consumable via environment variable [NodeConformance] [Conformance]','[sig-node] ConfigMap should be consumable via the environment [NodeConformance] [Conformance]'}
+focus='('+'|'.join(re.escape(n)+'$' for n in sorted(expected))+')'
+k=['kubectl',kubeconfig,'--request-timeout=30s']
+r={'result':'RUNNING','scope':'Two unchanged official Kubernetes E2E ConfigMap cases; not full conformance','expected':sorted(expected),'binary_sha256':binary_hash,'taint_removed':False,'taint_restored':False}
+watch=None;stream=None;original=None
+
+def save():
+ t=w/'result.tmp';t.write_text(json.dumps(r,indent=2)+'\n');t.replace(w/'result.json')
+def api(args,name):
+ z=subprocess.run(k+args,capture_output=True,text=True,timeout=45)
+ (w/(name+'.stdout')).write_text(z.stdout);(w/(name+'.stderr')).write_text(z.stderr)
+ if z.returncode:raise RuntimeError(name+' API failed')
+ return z.stdout
+
+def selected(path):
+ reports=json.loads(path.read_text())
+ return [(' '.join(x['ContainerHierarchyTexts']+[x['LeafNodeText']]),x['State']) for suite in reports for x in suite['SpecReports'] if x.get('LeafNodeType')=='It' and x['State']!='skipped']
+
+def watch_events():
+ data=(w/'pod-watch.json').read_text();decoder=json.JSONDecoder();events=[]
+ while data.strip():
+  data=data.lstrip()
+  try:event,end=decoder.raw_decode(data)
+  except json.JSONDecodeError:break
+  events.append(event);data=data[end:]
+ return events
+save()
+try:
+ assert hashlib.sha256(a.binary.read_bytes()).hexdigest()==binary_hash,'binary identity changed'
+ dry=[str(a.binary),'--ginkgo.dry-run','--ginkgo.no-color','--ginkgo.fail-on-empty','--ginkgo.focus='+focus,'--ginkgo.json-report='+str(w/'selection.json')]
+ with (w/'selection.log').open('w') as out:z=subprocess.run(dry,stdout=out,stderr=subprocess.STDOUT,timeout=120)
+ assert z.returncode==0 and {n for n,_ in selected(w/'selection.json')}==expected and len(selected(w/'selection.json'))==2,'unexpected stock test selection'
+ assert api(['get','--raw=/readyz'],'readyz-before').strip()=='ok'
+ nodes=json.loads(api(['get','nodes','-o','json'],'nodes-before'))['items']
+ assert len(nodes)==2,'requires exactly two lab nodes'
+ original=next(n for n in nodes if n['metadata']['name']==a.node)
+ assert original['metadata']['labels']['kubernetes.io/os']=='freebsd'
+ assert original['spec'].get('taints')==[{'key':'5bsd.io/os','value':'freebsd','effect':'NoSchedule'}],'unexpected worker taints'
+ assert not original['spec'].get('unschedulable',False)
+ for n in nodes:
+  assert any(c['type']=='Ready' and c['status']=='True' for c in n['status']['conditions']),n['metadata']['name']+' not Ready'
+  if n is not original:
+   assert n['metadata']['labels']['kubernetes.io/os']=='linux'
+   assert any(t['key']=='node-role.kubernetes.io/control-plane' and t['effect']=='NoSchedule' for t in n['spec'].get('taints',[]))
+ before=json.loads(api(['get','namespaces','-o','json'],'namespaces-before'))
+ baseline={n['metadata']['uid'] for n in before['items']}
+ api(['get','pods','-A','-o','json'],'pods-before')
+ patch=[{'op':'test','path':'/metadata/uid','value':original['metadata']['uid']},{'op':'test','path':'/spec/taints','value':original['spec']['taints']},{'op':'remove','path':'/spec/taints'}]
+ # Mark restoration required before the request: an observation timeout may
+ # happen after a successful API write.
+ r['taint_removed']=True;save()
+ api(['patch','node',a.node,'--type=json','-p',json.dumps(patch)],'remove-lab-taint')
+ stream=(w/'pod-watch.json').open('w');err=(w/'pod-watch.stderr').open('w')
+ watch=subprocess.Popen(['kubectl',kubeconfig,'--request-timeout=0','get','pods','-A','--watch','--output-watch-events','-o','json'],stdout=stream,stderr=err)
+ end=time.monotonic()+40
+ while (w/'pod-watch.json').stat().st_size==0 and watch.poll() is None and time.monotonic()<end:time.sleep(.5)
+ assert watch.poll() is None and (w/'pod-watch.json').stat().st_size>0,'pod observer did not start'
+ command=[str(a.binary),kubeconfig,'--provider=skeleton','--node-os-distro=custom','--ginkgo.no-color','--ginkgo.fail-on-empty','--ginkgo.focus='+focus,'--ginkgo.timeout=15m','--ginkgo.json-report='+str(w/'report.json'),'--report-dir='+str(w/'reports')]
+ (w/'command.json').write_text(json.dumps(command,indent=2)+'\n')
+ with (w/'run.log').open('w') as out:z=subprocess.run(command,stdout=out,stderr=subprocess.STDOUT,timeout=960)
+ r['test_exit']=z.returncode;r['cases']=selected(w/'report.json');save()
+ assert z.returncode==0 and len(r['cases'])==2 and {n for n,_ in r['cases']}==expected and all(state=='passed' for _,state in r['cases']),'upstream E2E failure'
+ r['result']='TESTS_PASSED_CLEANUP_PENDING'
+except Exception as e:r.update(result='FAIL',error=repr(e))
+finally:
+ if watch is not None:
+  watch.terminate()
+  try:watch.wait(timeout=15)
+  except subprocess.TimeoutExpired:watch.kill();watch.wait()
+  stream.close();err.close()
+ if r['taint_removed']:
+  try:
+   current=json.loads(api(['get','node',a.node,'-o','json'],'restore-node'))
+   assert current['metadata']['uid']==original['metadata']['uid'],'worker replaced; refusing restoration'
+   taints=current['spec'].get('taints',[])
+   if not any(t==original['spec']['taints'][0] for t in taints):
+    assert not any(t['key']=='5bsd.io/os' for t in taints),'worker OS taint changed'
+    patch=[{'op':'test','path':'/metadata/uid','value':original['metadata']['uid']},{'op':'test','path':'/spec','value':current['spec']},{'op':'add','path':'/spec/taints','value':taints+original['spec']['taints']}]
+    api(['patch','node',a.node,'--type=json','-p',json.dumps(patch)],'restore-lab-taint')
+   verified=json.loads(api(['get','node',a.node,'-o','json'],'node-after'))
+   assert original['spec']['taints'][0] in verified['spec'].get('taints',[])
+   r['taint_restored']=True
+  except Exception as e:r.update(result='FAIL',restoration_error=repr(e))
+ try:
+  if original is not None and 'baseline' in locals():
+   # Upstream namespace deletion is asynchronous. Observe completion without
+   # deleting/finalizing objects ourselves or weakening the no-leftovers gate.
+   cleanup_deadline=time.monotonic()+120
+   cleanup_attempt=0
+   while True:
+    cleanup_attempt+=1
+    after=json.loads(api(['get','namespaces','-o','json'],'namespaces-after-'+str(cleanup_attempt)))
+    r['remaining_test_namespaces']=[n['metadata']['name'] for n in after['items'] if n['metadata']['uid'] not in baseline and n['metadata']['name'].startswith('configmap-')]
+    r['namespace_cleanup_observations']=cleanup_attempt
+    save()
+    if not r['remaining_test_namespaces']:break
+    remaining=cleanup_deadline-time.monotonic()
+    assert remaining>0,'test namespaces remain after cleanup deadline'
+    time.sleep(min(2,remaining))
+  if watch is not None:
+   observed={}
+   for e in watch_events():
+    pod=e.get('object',{});m=pod.get('metadata',{})
+    if m.get('namespace','').startswith('configmap-') and m.get('name','').startswith('pod-configmaps-'):
+     observed[m['uid']]={'namespace':m['namespace'],'name':m['name'],'node':pod.get('spec',{}).get('nodeName'),'phase':pod.get('status',{}).get('phase'),'images':[c.get('imageID') for c in pod.get('status',{}).get('containerStatuses',[])]}
+   r['observed_test_pods']=observed
+   if r['result']=='TESTS_PASSED_CLEANUP_PENDING':
+    assert len(observed)==2 and all(v['node']==a.node and v['phase']=='Succeeded' and all(v['images']) and v['images'] for v in observed.values()),'missing proof of successful worker placement/image identity'
+    assert r['taint_restored'];r['result']='PASS'
+ except Exception as e:r.update(result='FAIL',evidence_error=repr(e))
+ save()
+print(json.dumps(r,indent=2));raise SystemExit(r['result']!='PASS')

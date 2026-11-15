@@ -1,0 +1,62 @@
+Stock Kubernetes E2E qualification
+=================================
+
+Run guest-stock-e2e.py as root on a marked disposable Linux lab client:
+
+  nice -n 20 python3 guest-stock-e2e.py \
+    --work /var/tmp/5bsd-e2e-configmap-new \
+    --binary /path/to/verified/v1.36.1/e2e.test
+
+The default kubeconfig is /etc/kubernetes/admin.conf on the control-plane
+VM. --kubeconfig accepts an existing private file on the test client. The
+runner does not copy credentials, change API TLS settings, or configure a
+new client. The Linux guest needs /etc/5bsd-cloud-disposable, kubectl and
+Python 3. An existing lab client must already have authorized API access.
+
+The runner pins the official Linux v1.36.1 E2E binary by SHA256 and dry-runs
+exact selection of two ConfigMap environment-variable conformance cases.
+The test bodies, fixtures and assertions are unchanged. Running two cases
+is not Kubernetes conformance certification or full feature acceptance.
+
+Preflight requires exactly two Ready nodes: a Linux control plane with its
+control-plane NoSchedule taint, and a FreeBSD worker (5bsd-pf-worker by
+default) whose only taint is 5bsd.io/os=freebsd:NoSchedule. The API must pass
+/readyz. The runner temporarily removes only the worker's lab taint, using
+UID and original-taint preconditions, so stock tests can schedule without
+manifest edits. It restores the taint even after test failure, checks the
+node UID, and preserves unrelated concurrent changes. A restoration failure
+fails the run and requires follow-up; never restart just because SSH times
+out without inspecting the persistent guest results and active processes.
+
+Both tests must pass. Recorded pod watch events must prove exactly two test
+pods reached Succeeded on the requested worker with nonempty image IDs.
+New configmap-* test namespaces must disappear. Namespace deletion is
+asynchronous: the observer polls for up to 120 seconds (individual API calls
+have their own bounded timeout), retaining every response, and fails if
+namespaces remain. It does not remove finalizers or force-delete resources.
+
+Keep result.json, report.json, selection.json, pod-watch.json and command/API
+logs together. A successful upstream report alone is insufficient when
+worker placement, taint restoration or cleanup checks fail. Retain failed
+attempts separately from reruns. Other skipped upstream cases are outside
+this selection and are not counted as coverage.
+
+Low process priority is useful on these two-vCPU TCG guests, where E2E
+startup competes with the control plane. It does not change assertions or
+justify waiving control-plane readiness failures. Record activity and
+resource pressure when investigating timeouts.
+
+Customer clusters can retain a worker OS taint and use ordinary workload
+tolerations and node selectors. The temporary taint change here is a lab
+technique for running unchanged upstream tests; no customer API-server,
+scheduler or controller-manager fork is involved.
+
+Build frontend review: this lab runner changes no base build inputs,
+security policy, staging, packaging, signing or publication contracts.
+No build-bsd or maintained backend change is required.
+
+Recorded qualification: stock-e2e-configmap-r4 under
+/usr/obj/5BSD-kubernetes-upstream passed both cases, worker placement, taint
+restoration and namespace cleanup (three observations). This run used the
+existing worker's CRI-O 8/kernel #44. r3 retains its original immediate
+cleanup-observation failure even though its two upstream cases passed.
