@@ -60,10 +60,10 @@ storage deletion, and a duplicate index-removal error. The latter has an
 isolated candidate fix and five-case regression queued in
 crio-cleanup-index-r1; it is not yet tested or deployed. The creation delay
 is not diagnosed. See failure-timeline.json and cri-full67-runtime-stacks-r1/r2.
-A native 5BSD fixture remains pending. No customer
-control-plane change, runtime patch, kernel patch or host installation was
-needed for this test enablement. The unchanged upstream nnp.go source uses
-only fmt and os.Geteuid, but a native image is not yet qualified.
+The native 5BSD fixture is now built; runtime qualification remains pending.
+No customer control-plane change, runtime patch, kernel patch or host
+installation was needed for this test enablement. The unchanged upstream
+nnp.go source uses only fmt and os.Geteuid.
 
 Build frontend review: these test-tool and lab-harness changes do not alter
 base/hardware build inputs, staging, enforcement policy, signing or publication
@@ -112,3 +112,25 @@ No CRI-O restart or guest reboot was needed. This manual recovery does not
 change the original suite failure or qualify automatic cleanup behavior.
 The original post-test ListImages request timed out and left empty evidence;
 image retention is not yet verified and requires a fresh recovery inventory.
+
+Fresh image-retention audit after recovery: cri-full67-images-recovery-r1
+PASS found the same 12 baseline images and byte-identical inventory JSON.
+The original empty images-after.json remains preserved; this later audit
+does not turn the failed suite into a pass.
+
+Native fixture package: native-agnhost-port-r3 PASS checksum, stage, plist
+and package checks. k8s-agnhost revision 1 packages unchanged agnhost plus
+k8s-nnp built from the unchanged pinned upstream nonewprivs 1.4 source.
+Both package files are root:wheel mode 0555; no host set-ID file is installed.
+The OCI builder requires verified package payload evidence for the selected
+binary; only the fixture layer sets /usr/local/bin/nnp to root:root 06755.
+The legacy agnhost image manifest remains unchanged, and invalid selected
+binary evidence is rejected before output (native-fixture-proof-guards-r1).
+
+The native-nonewprivs-image-r1 image and private lab registry upload in
+native-nonewprivs-publish-r1 passed hash, freebsd/amd64, ownership and mode
+validation. Private tag: 5bsd/nonewprivs:1.4; manifest:
+sha256:e575baa342199cba6af70c5cd0f99ffa062ccc7afe3b445cb0b70042043f308a.
+This is neither a signed production image nor a native runtime test pass.
+Use the stock Kubernetes suite's standard repository override for native
+qualification; do not replace the fixed upstream Linux CRI fixture tag.
