@@ -44,12 +44,22 @@ The previous 65-case runs used revision 4. These separate two-case results
 are not a complete 67-case rerun. Linux cross-build, upstream formatting, Linux execution of all 122 registered
 (117 functional) cases in dry-run mode, and Linux log-parser regressions pass
 in cri-tools-revision5-checks-r1 and cri-tools-revision5-linux-execution-r1.
-A complete 67-case guest run is in progress under crio9-full67-linux-r1; it
-has reported a five-minute CreateContainer deadline failure for an nginx
-host-port fixture and cannot be accepted. Runtime logs and a goroutine
-snapshot show delayed cancellation followed by recursive storage deletion;
-the creation delay is not diagnosed. See failure-timeline.json in that run
-and cri-full67-runtime-stacks-r1. Final suite cleanup is still pending.
+The full 67-case run in crio9-full67-linux-r1 FAILED at the one-hour suite
+limit: 13 passed, 4 failed and 1 timed out; 49 selected functional cases did
+not run. Setup deadlines affected the nginx host-port case and all three
+multi-container cases. The host-network port-forward case was interrupted
+by the suite timeout. These are not five demonstrated networking defects.
+The structured report and archive were collected (archive SHA256
+1bc9ad8adf26c65cadd6f7815e7f47de7ee48e9d43fc5bffb49f655f0237186e).
+Cleanup also failed: four sandbox records, three jails, six mounts and an
+active storage-untar worker remained. The privately staged test binary was
+removed and kubelet remained absent. Do not reuse this guest for another
+suite until runtime operations and cleanup have been resolved and audited.
+Runtime logs and goroutine snapshots show delayed cancellation, recursive
+storage deletion, and a duplicate index-removal error. The latter has an
+isolated candidate fix and five-case regression queued in
+crio-cleanup-index-r1; it is not yet tested or deployed. The creation delay
+is not diagnosed. See failure-timeline.json and cri-full67-runtime-stacks-r1/r2.
 A native 5BSD fixture remains pending. No customer
 control-plane change, runtime patch, kernel patch or host installation was
 needed for this test enablement. The unchanged upstream nnp.go source uses
