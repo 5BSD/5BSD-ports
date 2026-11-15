@@ -225,3 +225,44 @@ qualification on this combination remain pending. The filesystem
 and cache history differ from earlier observations; no single-variable
 performance claim is made. These runtime/test changes do not change the
 build-bsd staging, signing or publication contracts.
+
+Linux lab control-plane investigation: candidate-apiserver-diagnostics-r2
+captures the fatal start-service-ip-repair-controllers post-start hook failure,
+not merely a failed liveness probe. The pinned upstream storage_core.go gives
+this initialization one minute; that binary and deadline remain unchanged.
+Read-only candidate-cpu-weights-r1 shows etcd requested 100m CPU, its pod
+cpu.weight was 4 versus API-server weight 10, and its cgroup had substantial
+CPU pressure with no quota throttling. Memory availability was ample in the
+separate pressure snapshot. These observations support investigating CPU
+contention but do not prove it is the sole cause of the restart loop.
+
+An explicit disposable-lab helper, guest-linux-etcd-cpu.py, plans/applies only
+100m -> 500m CPU request in the expected kubeadm etcd manifest. It requires
+the marked Linux two-vCPU control plane, rejects an active e2e.test and custom
+resource blocks, keeps private before/after copies outside the watched manifest
+directory, and binds atomic application to the inspected SHA256. It changes
+neither CPU limits, memory requests, binaries, data, probes nor test deadlines.
+Five transformation/rejection tests pass in test-linux-etcd-cpu.py.
+Use --work /var/tmp/5bsd-etcd-cpu-plan-* for a plan; apply using a fresh work
+directory, --apply and --expected-before-sha256 from that plan. This is an
+optional lab tuning tool, not a default bootstrap or customer requirement.
+
+candidate-etcd-cpu-apply-r1 records APPLIED_REQUIRES_STABILITY_CHECK, manifest
+SHA256 before c687b48e01a0f49a1813bb33e29cee1a141e4bef656bfbffa551d4a540371c1e,
+after 9161ea44520eb8a6b725f96eff36ebb1980b187edbdbe90eca69e63ea078bca1.
+Application is not evidence of recovery. Verify actual cgroup adoption and
+API/leadership stability before any new cluster E2E. The independent standalone
+CRI full67 run remains active. No base build inputs, security, staging,
+verification, signing or publication contracts change; build-bsd is unaffected.
+
+Resource-profile readback: candidate-cpu-weights-r2 still observed the old etcd
+process and pod weight 4 despite the changed manifest, so adoption was not
+claimed then. candidate-cpu-weights-r3 observed the new etcd process and pod
+weight 20. candidate-etcd-cpu-stability-r1 failed with Forbidden during API
+initialization. Read-only candidate-bootstrap-auth-r1 then found all readiness
+checks passing and the original admin role binding unchanged; no RBAC grants
+were added. candidate-etcd-cpu-stability-r2 passed three normal-admin checks
+with advancing controller/scheduler leases, unchanged holders, pod UIDs and
+restart counts across samples. Guest CPU pressure remained high. This is a
+bounded recovery observation after a resource change and associated restart,
+not sustained availability or proof that CPU weight alone caused recovery.
