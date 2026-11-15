@@ -45,7 +45,12 @@ are not a complete 67-case rerun. Linux cross-build, upstream formatting, Linux 
 (117 functional) cases in dry-run mode, and Linux log-parser regressions pass
 in cri-tools-revision5-checks-r1 and cri-tools-revision5-linux-execution-r1.
 A complete 67-case guest run is in progress under crio9-full67-linux-r1; it
-is not yet accepted. A native 5BSD fixture remains pending. No customer
+has reported a five-minute CreateContainer deadline failure for an nginx
+host-port fixture and cannot be accepted. Runtime logs and a goroutine
+snapshot show delayed cancellation followed by recursive storage deletion;
+the creation delay is not diagnosed. See failure-timeline.json in that run
+and cri-full67-runtime-stacks-r1. Final suite cleanup is still pending.
+A native 5BSD fixture remains pending. No customer
 control-plane change, runtime patch, kernel patch or host installation was
 needed for this test enablement. The unchanged upstream nnp.go source uses
 only fmt and os.Geteuid, but a native image is not yet qualified.
@@ -53,3 +58,25 @@ only fmt and os.Geteuid, but a native image is not yet qualified.
 Build frontend review: these test-tool and lab-harness changes do not alter
 base/hardware build inputs, staging, enforcement policy, signing or publication
 contracts. No build-bsd or maintained backend change is required.
+
+Storage-delay investigation (qualification remains incomplete):
+The full67 run also timed out creating the first HTTPD container in the
+multi-container network case, before network assertions. Snapshots in
+cri-full67-runtime-stacks-r2 and cri-full67-storage-child-r1/r2 show
+CreateContainer waiting for storage-untar; its CPU time advances and its
+main thread moves through UFS create/write operations. cri-full67-storage-io-r1
+observed 15-18 disk writes/s and 65-67 ms average write latency in two intervals.
+cri-full67-ufs-flags-r1 confirms soft updates disabled. These observations
+do not establish a sole cause or a fix. The active guest is unchanged.
+
+build-matching-base-image.py now accepts --ufs-softupdates enabled|disabled,
+with disabled preserving the existing default. It verifies the generated
+superblock with dumpfs before assembling the disk and records requested and
+observed settings. makefs-softupdates-audit-r1 verifies both flag values on
+tiny unmounted images. makefs-softupdates-readback-r1 exercises the actual
+verification block against both images: matching requests pass and both
+mismatches are rejected. A fresh-guest performance and CRI comparison remains
+pending. No async mount or write-cache safety relaxation is introduced.
+This disposable image setting consumes existing verified base staging and
+does not change base/hardware build, signing or publication contracts;
+no build-bsd backend change is required.
