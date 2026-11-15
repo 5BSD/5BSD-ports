@@ -71,13 +71,19 @@ The subsequent reboot recovery-verification/result.json is PASS:
 - Cross-node HTTP from the Linux control-plane host reached both containers;
   response OS, UID/GID 1000, hostname and per-request pod logs were checked.
 - Private interface, route and all three rc services recovered automatically.
-- Captured boot observations reported no panic, fatal trap or WITNESS warning.
+- The boot observer detected no panic, fatal trap, lock-order reversal or
+  non-sleepable-lock diagnostic in its captured observation window.
 
 This is focused lifecycle and direct IPv4 TCP evidence. Earlier 25 distinct
 stock E2E case passes (14 with both Linux and native fixtures) used the older
 joined-worker runtime/kernel and must not be relabelled as candidate passes.
-PF Service-policy checks and stock E2E repetition on the combined candidate
-are separate qualification steps. IPv6, NetworkPolicy, resource enforcement,
+PF Service-policy checks passed subsequently in candidate-nodeports-r1: all
+eight IPv4 TCP Cluster/Local NodePort transitions to native/Linux pods passed,
+including Local source-IP preservation and expected PF rule readback. Both
+temporary Services were deleted; an additional readback found neither
+NodePort match nor NAT tag remaining for their ports. This does not cover
+remote endpoints or IPv6. Stock E2E repetition on the combined candidate
+is a separate qualification step. IPv6, NetworkPolicy, resource enforcement,
 full conformance and multi-node endurance remain separate work.
 
 Build frontend review: this maintenance changes disposable guest packages,
