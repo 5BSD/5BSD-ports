@@ -1,6 +1,6 @@
 --- /dev/null
 +++ ocijail/update_resources.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,69 @@
 +#pragma once
 +
 +#include <sys/param.h>
@@ -53,5 +53,20 @@
 +        rest.remove_prefix(comma + 1);
 +    }
 +    return mask;
++}
++// Initial placement uses the same CPU-list validation as an update. Other
++// resource fields retain their existing create-time behavior; this does not
++// claim CPU quota, memory or NUMA enforcement.
++inline std::optional<cpuset_t> create_cpu_mask(const nlohmann::json& config) {
++    const nlohmann::json* value = &config;
++    for (const auto* key : {"linux", "resources", "cpu"}) {
++        if (!value->is_object())
++            throw std::runtime_error("invalid OCI resource object");
++        if (!value->contains(key) || (*value)[key].is_null()) return std::nullopt;
++        value = &(*value)[key];
++    }
++    if (!value->is_object()) throw std::runtime_error("invalid OCI CPU object");
++    if (!value->contains("cpus")) return std::nullopt;
++    return update_cpu_mask(nlohmann::json{{"cpu", {{"cpus", (*value)["cpus"]}}}});
 +}
 +} // namespace ocijail
