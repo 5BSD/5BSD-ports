@@ -7,7 +7,7 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--work',type=Path,required=True)
 p.add_argument('--binary',type=Path,required=True)
 p.add_argument('--node',default='5bsd-pf-worker')
-p.add_argument('--suite',choices=['configmap-env','configmap-secret','configmap-secret-volumes','volume-updates','security-nonewprivs'],default='configmap-env')
+p.add_argument('--suite',choices=['configmap-env','configmap-secret','configmap-secret-volumes','volume-updates','security-nonewprivs','security-run-as-user'],default='configmap-env')
 p.add_argument('--kubeconfig',type=Path,default=Path('/etc/kubernetes/admin.conf'))
 p.add_argument('--native-agnhost-digest',help='Verified native agnhost manifest SHA256; uses the disposable loopback registry')
 p.add_argument('--native-nonewprivs-digest',help='Verified native nonewprivs manifest SHA256; uses the disposable loopback registry')
@@ -81,6 +81,14 @@ if a.suite=='security-nonewprivs':
  }
  namespace_pod_counts={'security-context-test-':3}
  pod_name_prefixes=('alpine-nnp-',)
+if a.suite=='security-run-as-user':
+ prefix='[sig-node] Security Context When creating a container with runAsUser '
+ expected={
+  prefix+'should run the container with uid 65534 [LinuxOnly] [NodeConformance] [Conformance]',
+  prefix+'should run the container with uid 0 [LinuxOnly] [NodeConformance]',
+ }
+ namespace_pod_counts={'security-context-test-':2}
+ pod_name_prefixes=('busybox-user-',)
 namespace_prefixes=tuple(namespace_pod_counts)
 focus='('+'|'.join(re.escape(n)+'$' for n in sorted(expected))+')'
 k=['kubectl',kubeconfig,'--request-timeout=30s']

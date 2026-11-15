@@ -56,6 +56,16 @@ official binary on the idle Linux client, without credentials or workloads.
 The ten evidence-helper tests pass. Native runtime qualification remains
 pending; selection alone is not an execution result.
 
+The --suite security-run-as-user selection contains the two stock runAsUser
+cases for UID 0 and UID 65534, using the original upstream BusyBox fixture.
+The upstream command checks id -u and requires pod success. The runner also
+requires exactly two Succeeded busybox-user-* pods on the selected worker,
+image identity evidence, restored taints and namespace cleanup. Native fixture
+overrides are not accepted for this suite. The official binary selected exactly
+these two cases in stock-e2e-run-as-user-client-dryrun-r1 without credentials
+or workloads. Existing suite blocks and all ten evidence-helper tests remain
+unchanged/passing. Runtime qualification is pending.
+
 Preflight requires exactly two Ready nodes: a Linux control plane with its
 control-plane NoSchedule taint, and a FreeBSD worker (5bsd-pf-worker by
 default) whose only taint is 5bsd.io/os=freebsd:NoSchedule. The API must pass
