@@ -330,3 +330,39 @@ worker-scoped proxy credential was renewed before testing. The six activity
 samples in candidate-run-as-user-activity-r1 record host/VM CPU, sensors and
 disk counters; physical power is unavailable. These tests use the existing
 joined worker, not the separate PF-fixed/CRI-O revision-10 full67 candidate.
+
+PF/CRI candidate milestone: crio10-full67-pf-fixed-r1 passes all 67 selected
+functional CRI cases in one run, 16:24:24--17:16:35 UTC on 2026-11-15. All
+selected cases passed; five benchmarks were excluded. Initial image,
+container, sandbox, mount, jail and PF redirect inventories were restored,
+with no remaining storage workers. Guest archive SHA256:
+84ddee4057cce3ca0868c6a12b5a11bcab7d14ddb9f0ec48da9e5bd9bae9ed45.
+This uses CRI-O revision 10 and kernel 46 with PF local filtering enabled;
+it is the FreeBSD-compiled functional selection, not the larger Linux build's
+117 functional cases or full Kubernetes conformance.
+
+Dev kernel commit 2963c7e6cad records the local-delivery feature and checksum
+fix with its manual and standard test packaging. Runtime/manual source hashes
+match the tested candidate. pf-local-checksum-atf-fixed-r3 passes all six ATF
+cases, adding IPv4/IPv6 UDP with odd/even payload lengths, exact request/reply
+integrity and zero checksum/length/socket-drop counter deltas for filter_local
+0 and 1. Every cleanup exits zero and no jails remain. Archive SHA256:
+4850e5c23e23d991b47a65ca5bbfa0128e477f555623860f714b1fe0a3521320.
+This is not the complete PF suite. No host installation/reboot occurred and
+no build-bsd staging, signing or publication contract changed.
+
+stock-e2e-candidate-native-volumes-r4 now passes all eleven native-fixture
+ConfigMap/Secret volume-read cases. Every observed pod succeeded on the 5BSD
+worker with zero restarts, original taints restored and no test namespaces
+remaining. The official binary/assertions and native fixture are unchanged.
+Archive SHA256: 3d2e75ff5c375b29fc5c09f9d08a1ee63619e31b5d6b49e38ac2791962c27310.
+This closes the previous run's selected-case gap after control-plane recovery;
+it does not prove every storage feature or erase the earlier timeout.
+
+CRI-O commit 480a1e6ba4 records the exact 62 port inputs matching the qualified
+revision-10 package and runtime (crio10-port-commit-audit-r1). Only its category
+entry was staged; other pending Kubernetes ports remain separate. Native
+workload fixtures are cached and crio10-full67-native-pf-fixed-r1 has passed
+preflight and started, with unchanged upstream fixed Linux fixtures retained.
+Kubelet's six metadata helper tests now pass; its full package/cadvisor tests
+are queued. STATUS.kubernetes gives the consolidated scope and remaining work.

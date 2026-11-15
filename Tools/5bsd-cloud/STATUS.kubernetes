@@ -1,0 +1,101 @@
+Kubernetes qualification status — 2026-11-15 17:24 UTC
+====================================================
+
+Scope: Kubernetes only. OpenStack was explicitly removed by the user.
+This is an experimental port, not complete Kubernetes support or conformance.
+Evidence directories below are under /usr/obj/5BSD-kubernetes-upstream.
+
+What is proved
+--------------
+
+* An ordinary Linux v1.36.1 control plane and a 5BSD worker have joined and
+  reached Ready. The worker uses the ported kubelet and CRI-O/conmon/ocijail.
+  Native and Linux probes run on that worker; a Linux probe runs on the control
+  plane. Existing Linux control-plane binaries/API were not forked for this.
+  Standard labels, taints, manifests, routes and runtime configuration are
+  required. This does not mean arbitrary Linux manifests work unchanged.
+
+* The joined worker (kernel 45, CRI-O revision 9, kubelet revision 5) passes
+  both unchanged official runAsUser E2E cases with original Linux BusyBox:
+  UID 0 and 65534, no restarts, correct worker placement, namespace cleanup
+  and taint restoration. Evidence: stock-e2e-candidate-linux-run-as-user-r1.
+
+* The same joined worker passes all 11 official ConfigMap/Secret volume-read
+  cases using the verified native agnhost fixture and standard repository
+  override. This covers mappings, file modes, non-root access and Secret
+  fsGroup. All pods succeeded without restarts; cleanup and taint restoration
+  passed. Evidence: stock-e2e-candidate-native-volumes-r4. The previous run's
+  service-account timeout remains preserved; no test assertions were relaxed.
+
+* The separate two-vCPU, 2 GiB worker with kernel 46 and CRI-O revision 10
+  passes all 67 functional cases compiled into the ported FreeBSD CRI test
+  binary in one run using Linux workload fixtures. Five benchmarks are
+  excluded; the larger Linux build has 117 functional cases. All runtime,
+  image and PF redirect inventories are restored after the run.
+  Evidence: crio10-full67-pf-fixed-r1. This is not Kubernetes conformance.
+
+* That candidate passes six isolated-VNET PF local-delivery ATF cases:
+  IPv4/IPv6 enable/disable and isolation, TCP TSO, and UDP request/reply payload
+  and checksum integrity with filtering off/on. Cleanup passes. This is not
+  the entire PF suite or IPv6 Kubernetes service/NetworkPolicy acceptance.
+  Evidence: pf-local-checksum-atf-fixed-r3. Base commit: 2963c7e6cad.
+
+* CRI-O revision 10 checksum, patch, stage, plist and package checks pass.
+  All 62 committed input files match the package build, and its binary matches
+  the guest that passed the 67-case run. Port commit: 480a1e6ba4.
+  Evidence: crio-cleanup-package-r1, crio10-port-commit-audit-r1.
+
+Work now in flight
+------------------
+
+* crio10-full67-native-pf-fixed-r1 is running on the standalone candidate with
+  native default/web/host-network workload fixtures. Fixed upstream Linux
+  image-management, HTTPD and NoNewPrivs fixtures remain unchanged. This is
+  a mixed-fixture run, not a claim that every fixture is native.
+
+* Kubelet revision 6 fills BootID, KernelVersion and OSImage using existing
+  kernel/OS metadata. Six native helper tests pass. Full compilation,
+  cadvisor adapter tests, packaging, guest/API readback and restart/reboot
+  validation remain required. Package build is queued at the shared lock.
+  Evidence: kubelet-node-info-r1; future package: kubelet-node-info-package-r1.
+  The eight evidence-validator regressions pass and reject the real revision-5
+  empty-field baseline; this is not a revision-6 runtime pass.
+
+Still required for the requested end state
+-----------------------------------------
+
+* Qualify the combined newest kernel/runtime/kubelet on joined workers,
+  including authenticated lifecycle/recovery and both container ABIs.
+* Implement and prove hard CPU/memory limits, resource updates, aggregate
+  enforcement and OOM attribution. The experimental RSS signal rule is not
+  a hard allocation limit. Ocijail does not yet implement OCI update.
+* Complete networking coverage: UDP/IPv6 services and policy, supported
+  production networking configuration, failure/recovery and isolation.
+  Earlier IPv4 HTTP/DNS proofs do not establish every network path.
+* Complete persistent storage/CSI, broader security, upstream test coverage,
+  a native control plane with both Linux and 5BSD workers, and 4–6 small-VM
+  mixed-workload endurance. Qualify kubectl, minikube and k9s beyond smoke tests.
+* Provide maintained image publication/registry trust, credential renewal,
+  upstream tracking/rebases and install/upgrade documentation.
+* Resolve the separate UFS disk-growth panic. Its dump and matching symbols
+  are retained; there is no verified fix. Current candidate disks were created
+  at the required size rather than grown online.
+
+Compatibility limits that must remain explicit
+---------------------------------------------
+
+The API currently accepts only linux/windows in Pod spec.os.name. The ported
+kubelet still rejects explicit spec.os.name=linux on a FreeBSD worker; current
+mixed-ABI workload proofs omit this field and use explicit scheduling/runtime
+configuration. Do not relabel the worker as Linux or claim this gap is solved.
+
+An unmodified Linux control plane is compatible with the demonstrated worker
+paths; this does not make the FreeBSD kubelet/runtime unmodified upstream or
+establish native-control-plane feature parity. Optional CPU/leader settings
+used for the loaded two-vCPU TCG lab are recorded separately from customer
+requirements. Timeouts and failed runs remain part of the evidence.
+
+No host upgrade or reboot was performed. The tested PF kernel is installed
+only in disposable guests. No verified-boot or compromised-root protection
+claim follows from these build/test results. OpenES jail policy and additional
+Podman networking integration remain deferred until core Kubernetes support.

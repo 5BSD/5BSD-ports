@@ -53,8 +53,10 @@ options are mutually exclusive. Definition checks match the three names in
 the recorded official binary inventory and preserve all four previous suites;
 stock-e2e-nonewprivs-client-dryrun-r1 verified the exact selection with the
 official binary on the idle Linux client, without credentials or workloads.
-The ten evidence-helper tests pass. Native runtime qualification remains
-pending; selection alone is not an execution result.
+The ten evidence-helper tests pass. Native execution subsequently passed all
+three cases in stock-e2e-candidate-native-nonewprivs-r2, with verified native
+image identities, restored taints and no remaining test namespaces. This is
+selected security coverage, not general native Kubernetes conformance.
 
 The --suite security-run-as-user selection contains the two stock runAsUser
 cases for UID 0 and UID 65534, using the original upstream BusyBox fixture.
@@ -64,7 +66,10 @@ image identity evidence, restored taints and namespace cleanup. Native fixture
 overrides are not accepted for this suite. The official binary selected exactly
 these two cases in stock-e2e-run-as-user-client-dryrun-r1 without credentials
 or workloads. Existing suite blocks and all ten evidence-helper tests remain
-unchanged/passing. Runtime qualification is pending.
+unchanged/passing. stock-e2e-candidate-linux-run-as-user-r1 subsequently passed
+both cases on the 5BSD worker using upstream Linux BusyBox, with zero observed
+restarts, restored taints and no remaining test namespaces. Evidence archive
+SHA256: 5ae4695c06ea2b73d4774c17b6452d4d5ce8ecf26a7d5b7e1d2b9336d88be36d.
 
 Preflight requires exactly two Ready nodes: a Linux control plane with its
 control-plane NoSchedule taint, and a FreeBSD worker (5bsd-pf-worker by
