@@ -266,3 +266,67 @@ with advancing controller/scheduler leases, unchanged holders, pod UIDs and
 restart counts across samples. Guest CPU pressure remained high. This is a
 bounded recovery observation after a resource change and associated restart,
 not sustained availability or proof that CPU weight alone caused recovery.
+
+Further recovery readback: candidate-cluster-recovery-inventory-r1 observes
+both nodes Ready and the existing linux-cp-probe, linux-probe and native-probe
+pods Running/Ready with their recorded UIDs. No stock-test namespaces remain.
+candidate-proxy-refresh-r3 refreshed only the worker's existing one-hour proxy
+credential; production automatic renewal remains unqualified.
+
+The same readback exposes empty 5BSD node BootID, KernelVersion and OSImage.
+The pinned FreeBSD cadvisor adapter returns an empty VersionInfo and omits
+MachineInfo.BootID. The kernel already supplies the read-only 16-byte
+kern.boot_id, and the guest supplies kern.osrelease and /etc/os-release.
+Kubelet revision 6 is prepared under kubelet-node-info-r1: consume these
+existing sources, parse OS metadata without executing it, and avoid zeroing
+valid resource capacity if optional boot-ID reading fails. No machine/system
+UUID is invented. Its four changed/new cadvisor patches apply to the exact
+upstream pin and reproduce the reviewed sources. Focused native helper tests
+are queued at the shared build lock; no unit, package or live-API pass is
+claimed yet. Full package and reboot-identity validation remain required.
+This is port-only metadata work, not a new base-kernel/build-bsd contract.
+
+Live CRI observation: crio10-full67-pf-fixed-activity-r1 records six samples
+of host sensors and identified QEMU CPU/disk counters; these do not prove
+readiness, and physical power is unavailable. crio10-full67-progress-r1 uses
+Ginkgo's source-verified SIGINFO progress handler on the exact test binary.
+It observed a streaming case creating its sandbox; a later read-only CRI-O
+snapshot (crio10-full67-runtime-stacks-r1) observed sandbox/container removal
+in the common storage library's directory cleanup path. These observations
+show changing work, not a diagnosed stall or a completed suite result.
+
+Node metadata evidence: candidate-node-metadata-baseline-r1 compares an API
+snapshot with the identified joined worker's kern.boot_id, kern.osrelease and
+/etc/os-release. Revision 5 reports all three API fields empty, so this is
+FAIL_METADATA, not a readiness failure. The raw snapshots and the validator
+used at collection time are retained. node-metadata-evidence-unit-r1 passes
+eight validator regressions and confirms the CLI rejects this real baseline.
+This proves the evidence gate detects the existing defect; it does not qualify
+revision 6, whose native Go helper tests remain queued behind the build lock.
+The prepared package build now also requires the complete cadvisor package's
+make test target, including TestFreeBSDNodeMetadataFromKernel, before packaging.
+
+Use node_metadata_evidence.py --node-snapshot NODE.json --kernel-snapshot
+KERNEL.json for comparison after collecting both through identified endpoints.
+The kernel snapshot has node_name, boot_id_hex (16 raw kern.boot_id bytes in
+lowercase hex), kernel_version and os_image. Add --previous-node-snapshot,
+--previous-kernel-snapshot and --transition kubelet-restart or guest-reboot
+for lifecycle comparison. Each snapshot must match its own kernel observation;
+a kubelet restart preserves boot ID, a guest reboot changes it, and both must
+preserve Kubernetes Node UID. The helper does not authenticate the collection
+endpoints or establish readiness. No base build, signing, staging, publication
+or security contract changes; build-bsd is unaffected.
+
+Joined-worker security qualification: stock-e2e-candidate-linux-run-as-user-r1
+passes both unchanged official Kubernetes runAsUser cases (UID 0 and 65534).
+The two Linux busybox containers ran on 5bsd-pf-worker and reached Succeeded
+with zero restarts. Both namespaces disappeared and the original OS taint was
+restored. Upstream reported 2 passed, 0 failed, 7,577 unselected cases; this is
+not full conformance. Guest evidence SHA256:
+5ae4695c06ea2b73d4774c17b6452d4d5ce8ecf26a7d5b7e1d2b9336d88be36d.
+The ordinary Linux control plane passed a fresh three-sample readiness and
+leadership gate in candidate-before-run-as-user-stability-r1. Its existing
+worker-scoped proxy credential was renewed before testing. The six activity
+samples in candidate-run-as-user-activity-r1 record host/VM CPU, sensors and
+disk counters; physical power is unavailable. These tests use the existing
+joined worker, not the separate PF-fixed/CRI-O revision-10 full67 candidate.
