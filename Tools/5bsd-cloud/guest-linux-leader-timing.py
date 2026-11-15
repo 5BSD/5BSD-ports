@@ -22,6 +22,13 @@ def transform(text):
     return text.replace(marker, marker + ''.join('    - '+f+'\n' for f in FLAGS))
 
 
+def validate_terminating(namespace, pods):
+    if not namespace['metadata'].get('deletionTimestamp') or namespace['status'].get('phase') != 'Terminating':
+        raise ValueError('test namespace is not being deleted')
+    if pods['items']:
+        raise ValueError('test pods still present')
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -31,6 +38,8 @@ def main():
     parser.add_argument('--completed-run', type=Path, required=True)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--allow-terminating-cleanup', action='store_true',
+                        help='repair controller while deleted test namespaces have no pods; does not qualify cleanup')
     a = parser.parse_args()
     assert os.geteuid() == 0 and os.uname().sysname == 'Linux'
     assert Path('/etc/5bsd-cloud-disposable').is_file()
@@ -53,9 +62,14 @@ def main():
     namespaces = json.loads(subprocess.check_output(kube+['get','namespaces','-o','json'], timeout=30))
     prefixes = tuple(proof['expected_pods_by_namespace_prefix'])
     assert prefixes and all(prefixes), 'missing test namespace scope'
-    remaining = [n['metadata']['name'] for n in namespaces['items']
-                 if n['metadata']['name'].startswith(prefixes)]
-    assert not remaining, 'test namespaces still present: '+repr(remaining)
+    pending = [n for n in namespaces['items'] if n['metadata']['name'].startswith(prefixes)]
+    remaining = [n['metadata']['name'] for n in pending]
+    if remaining:
+        assert a.allow_terminating_cleanup, 'test namespaces still present: '+repr(remaining)
+        for namespace in pending:
+            pods = json.loads(subprocess.check_output(kube+['get','pods','-n',namespace['metadata']['name'],'-o','json'], timeout=30))
+            validate_terminating(namespace, pods)
+
     node = json.loads(subprocess.check_output(kube+['get','node','5bsd-pf-worker','-o','json'], timeout=30))
     assert {'key':'5bsd.io/os','value':'freebsd','effect':'NoSchedule'} in node['spec'].get('taints',[])
     work = a.work.resolve()
@@ -72,7 +86,9 @@ def main():
     work.mkdir(mode=0o700)
     report = {'result': 'PLANNED', 'scope': 'Disposable two-vCPU TCG lab only; standard upstream flags, longer leadership failover; no workload acceptance or production recommendation',
               'completed_run': str(run), 'completed_run_sha256': sha(run.read_bytes()),
-              'live_cleanup': {'remaining_test_namespaces': remaining, 'taint_present': True},
+              'live_cleanup': {'remaining_test_namespaces': remaining, 'taint_present': True,
+                               'terminating_without_pods': bool(remaining),
+                               'scope': 'Pending namespaces require later cleanup verification; no finalizers changed'},
               'original_remaining_namespaces': proof.get('remaining_test_namespaces'), 'flags': list(FLAGS), 'applied': [], 'manifests': {}}
     def save():
         (work/'result.json').write_text(json.dumps(report, indent=2)+'\n')

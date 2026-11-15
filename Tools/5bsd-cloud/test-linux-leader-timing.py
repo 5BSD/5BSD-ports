@@ -22,4 +22,16 @@ class TimingTests(unittest.TestCase):
             with self.subTest(flag=flag),self.assertRaises(ValueError):m.transform(source)
         with self.assertRaises(ValueError):m.transform(m.transform('    - --leader-elect=true\n'))
 
+class CleanupTests(unittest.TestCase):
+    def test_terminating_empty_namespace(self):
+        m.validate_terminating({'metadata':{'deletionTimestamp':'now'},'status':{'phase':'Terminating'}},{'items':[]})
+    def test_live_namespace_or_pod_rejected(self):
+        for namespace,pods in [
+            ({'metadata':{},'status':{'phase':'Active'}},{'items':[]}),
+            ({'metadata':{'deletionTimestamp':'now'},'status':{'phase':'Active'}},{'items':[]}),
+            ({'metadata':{'deletionTimestamp':'now'},'status':{'phase':'Terminating'}},{'items':[{'metadata':{'name':'still-here'}}]}),
+        ]:
+            with self.subTest(namespace=namespace,pods=pods),self.assertRaises(ValueError):
+                m.validate_terminating(namespace,pods)
+
 if __name__=='__main__':unittest.main()
