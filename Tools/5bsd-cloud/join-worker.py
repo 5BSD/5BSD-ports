@@ -1,0 +1,107 @@
+#!/usr/bin/env python3.12
+"""Join a marked disposable 5BSD worker to an explicitly selected stock lab API."""
+import argparse
+import hashlib
+import ipaddress
+import json
+from pathlib import Path
+import re
+import shlex
+import subprocess
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('--control-plane', type=Path, required=True)
+p.add_argument('--worker', type=Path, required=True)
+p.add_argument('--worker-key', type=Path)
+p.add_argument('--work', type=Path, help='new private evidence directory; never contains the join token')
+p.add_argument('--control-plane-port', type=int, default=22240)
+p.add_argument('--worker-port', type=int, default=22241)
+p.add_argument('--api-endpoint', default='172.30.55.1:6443')
+p.add_argument('--node-ip', default='172.30.55.2')
+p.add_argument('--node-name', default='5bsd-worker')
+p.add_argument('--diagnostic-missing-pf-sysctl', action='store_true', help='lab only: skip the FreeBSD-specific PF sysctl check; leaves networking qualification incomplete')
+a = p.parse_args()
+cp, worker = a.control_plane.resolve(), a.worker.resolve()
+key = (a.worker_key or cp / 'id_ed25519').resolve()
+paths = [cp, worker, key] + ([a.work.resolve()] if a.work else [])
+if not all(path.is_relative_to('/usr/obj') for path in paths):
+    p.error('lab artifacts must be under /usr/obj')
+if not all(1024 <= port <= 65535 for port in (a.control_plane_port, a.worker_port)):
+    p.error('unprivileged SSH ports required')
+if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', a.node_name):
+    p.error('DNS-label node name required')
+try:
+    endpoint_ip, endpoint_port = a.api_endpoint.rsplit(':', 1)
+    addresses = [ipaddress.IPv4Address(endpoint_ip), ipaddress.IPv4Address(a.node_ip)]
+except ValueError:
+    p.error('IPv4 API endpoint and node address required')
+private = [ipaddress.IPv4Network(value) for value in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]
+if endpoint_port != '6443' or addresses[0] == addresses[1] or not all(any(ip in network for network in private) for ip in addresses):
+    p.error('distinct private node/API addresses and API port 6443 required')
+w = a.work.resolve() if a.work else None
+if w:
+    if w.exists():
+        p.error('new evidence directory required')
+    w.mkdir(mode=0o700)
+report = {'result': 'RUNNING', 'scope': 'kubeadm join command only; authenticated node identity, Ready and workloads require separate verification',
+          'api_endpoint': a.api_endpoint, 'node_ip': a.node_ip, 'node_name': a.node_name,
+          'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+          'diagnostic_missing_pf_sysctl': a.diagnostic_missing_pf_sysctl}
+def save():
+    if w:
+        (w / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
+def ssh(which, command, data=None):
+    port, user, directory, identity = ((a.control_plane_port, 'tester', cp, cp / 'id_ed25519') if which == 'cp'
+                                     else (a.worker_port, 'root', worker, key))
+    return subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=120',
+        '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + str(directory / 'known_hosts'),
+        '-i', str(identity), '-p', str(port), user + '@127.0.0.1', 'sh -c ' + shlex.quote(command)],
+        input=data, text=True, capture_output=True, check=True)
+written = False
+save()
+try:
+    ssh('cp', 'test -f /etc/5bsd-cloud-disposable')
+    ssh('worker', 'set -eu; test -f /tests/5bsd-cloud-disposable; '
+        'test ! -e /usr/local/etc/kubernetes/kubelet.conf; test ! -e /etc/kubernetes/kubelet.conf; '
+        'test ! -e /root/join-config.json; test ! -e /root/kubeadm-patches/kubeletconfiguration0+merge.json; '
+        'probe_status=0; pgrep -x critest > /dev/null || probe_status=$?; test "$probe_status" = 1')
+    result = ssh('cp', 'sudo kubeadm token create --ttl 30m --print-join-command')
+    words = shlex.split(result.stdout)
+    if len(words) != 7 or words[:3] != ['kubeadm', 'join', a.api_endpoint] or words[3] != '--token' or words[5] != '--discovery-token-ca-cert-hash':
+        raise ValueError('unexpected join response')
+    token, ca_hash = words[4], words[6]
+    if not re.fullmatch(r'[a-z0-9]{6}\.[a-z0-9]{16}', token) or not re.fullmatch(r'sha256:[0-9a-f]{64}', ca_hash):
+        raise ValueError('invalid bootstrap credentials')
+    config = {'apiVersion': 'kubeadm.k8s.io/v1beta4', 'kind': 'JoinConfiguration',
+        'discovery': {'bootstrapToken': {'apiServerEndpoint': a.api_endpoint, 'token': token, 'caCertHashes': [ca_hash]}},
+        'patches': {'directory': '/root/kubeadm-patches'},
+        'nodeRegistration': {'name': a.node_name, 'criSocket': 'unix:///var/run/crio/crio.sock',
+            'taints': [{'key': '5bsd.io/os', 'value': 'freebsd', 'effect': 'NoSchedule'}],
+            'kubeletExtraArgs': [{'name': 'node-ip', 'value': a.node_ip}]}}
+    # FreeBSD cAdvisor provides host statistics only. Select the standard CRI
+    # provider so CRI-O jail/container statistics reach the kubelet summary.
+    patch = {'featureGates': {'PodAndContainerStatsFromCRI': True},
+             'authentication': {'x509': {'clientCAFile': '/usr/local/etc/kubernetes/pki/ca.crt'}},
+             'staticPodPath': '/usr/local/etc/kubernetes/manifests', 'resolvConf': '/etc/resolv.conf'}
+    if a.diagnostic_missing_pf_sysctl:
+        config['nodeRegistration']['ignorePreflightErrors'] = ['Sysctl-net.pf.filter_local']
+    ssh('worker', 'set -eu; umask 077; mkdir -p /root/kubeadm-patches; set -C; cat > /root/kubeadm-patches/kubeletconfiguration0+merge.json', json.dumps(patch))
+    written = True
+    ssh('worker', 'set -eu; umask 077; set -C; cat > /root/join-config.json', json.dumps(config))
+    ssh('worker', 'PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin; export PATH; '
+        'umask 077; kubeadm join --config /root/join-config.json > /root/kubeadm-join.log 2>&1')
+    report['result'] = 'JOIN_COMMAND_PASS'
+except Exception:
+    # SSH errors can leave a remote command active. Do not retry automatically
+    # and do not print exceptions that might include bootstrap response text.
+    report.update(result='FAILED_INSPECT_BEFORE_RETRY', error='Inspect guest state and /root/kubeadm-join.log; remote completion may be unknown')
+finally:
+    if written:
+        try:
+            ssh('worker', 'rm -f /root/join-config.json')
+            report['credential_file_removed'] = True
+        except Exception:
+            report.update(result='FAILED_INSPECT_BEFORE_RETRY', credential_file_removed=False)
+    save()
+print(json.dumps(report, indent=2))
+raise SystemExit(report['result'] != 'JOIN_COMMAND_PASS')
