@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	10
+PORTREVISION=	14
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -11,7 +11,7 @@ LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
 RUN_DEPENDS=	conmon>=2.2.1_11:sysutils/conmon \
-		ocijail>=0.6.1.20261016_2:sysutils/ocijail \
+		ocijail>=0.6.1.20261016_4:sysutils/ocijail \
 		containernetworking-plugins>=0.6_21:net/containernetworking-plugins \
 		container-libs-common>=0:sysutils/containers-common
 USES=		go:1.26,modules
