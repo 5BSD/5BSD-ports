@@ -100,3 +100,15 @@ sizes 7 and 129 are rejected before input access. Full image construction
 and guest qualification remain pending in crio-softupdates-plan-r1.
 The existing guest and new image differ in cache/filesystem history; a later
 full-suite pass alone must not be described as isolated causal proof.
+
+Post-failure recovery completed in cri-full67-sandbox-recovery-r1. After
+recording the failed suite, an identity-guarded SIGTERM stopped its abandoned
+storage-untar child (cri-full67-unpack-recovery-r1). Normal CRI stop/remove
+then succeeded for all four recorded test sandboxes. The recovery audit
+found no sandbox, container, jail or storage worker; mounts and PF redirect
+rules matched the pre-test baseline. Archive SHA256:
+622c097a47dff8c0e0eced50ad000a3b08241d335977acf21b3dfadfe870ab78.
+No CRI-O restart or guest reboot was needed. This manual recovery does not
+change the original suite failure or qualify automatic cleanup behavior.
+The original post-test ListImages request timed out and left empty evidence;
+image retention is not yet verified and requires a fresh recovery inventory.
