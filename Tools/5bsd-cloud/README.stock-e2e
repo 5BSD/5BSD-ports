@@ -277,3 +277,25 @@ and workload repetition remains gated. The maintained stability observer now
 checks both leaders for readiness, unchanged identity/restarts and advancing
 leases; its four assessor tests pass. This read-only test-tool change has no
 base build or publication impact.
+
+Read-only-root-filesystem coverage
+---------------------------------
+
+--suite security-readonly-rootfs selects the two official BusyBox write tests:
+readOnlyRootFilesystem=true must fail the write, while false must succeed.
+The test bodies, commands and images are unchanged. Supplemental evidence
+requires exactly one container per pod, the explicit true/false settings,
+the original touch command, correct worker/image identity, stable container
+IDs and no restarts. The readonly case must terminate with exit 1/Error and
+phase Failed; the writable control must terminate with exit 0/Completed and
+phase Succeeded. Startup failure, OOM or crash does not satisfy this gate.
+Both settings must be observed, and normal taint/namespace cleanup applies.
+
+stock-e2e-readonly-definition-r1 matches exactly two official-binary names
+and passes all sixteen evidence-helper tests. The first live attempt,
+stock-e2e-candidate-linux-readonly-r1, failed its 180-second API readiness
+preflight: connection refusal, TLS handshake and response timeouts. It never
+removed the worker taint or executed test cases. Preserve this as a failed
+qualification attempt, not a readonly-container failure or pass. Archive:
+8f1edc700c305c7687d047b3ab455450cee05e9719fd20b9b80e476338651e53.
+No base/runtime policy, build-bsd staging or publication behavior changes.

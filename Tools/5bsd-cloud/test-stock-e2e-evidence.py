@@ -57,6 +57,69 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(first, saved)
 
 
+class ReadonlyEvidenceTests(unittest.TestCase):
+    def records(self):
+        result = {}
+        for readonly in (False, True):
+            name = 'busybox-readonly-'+str(readonly).lower()+'-test'
+            pod = {'metadata': {'name': name, 'namespace': 'security-context-test-1'},
+                   'spec': {'nodeName': 'worker', 'containers': [
+                       {'name': name, 'command': ['sh', '-c', 'touch checkfile'],
+                        'securityContext': {'readOnlyRootFilesystem': readonly}}]},
+                   'status': {'phase': 'Failed' if readonly else 'Succeeded',
+                              'containerStatuses': [
+                                  {'name': name, 'containerID': 'cri://'+name,
+                                   'imageID': 'sha256:fixture', 'restartCount': 0,
+                                   'state': {'terminated': {
+                                       'exitCode': 1 if readonly else 0,
+                                       'reason': 'Error' if readonly else 'Completed'}}}]}}
+            result[str(readonly)] = observe_pod({}, pod)
+        return result
+
+    def check(self, records):
+        validate_pods(records, 'worker', {'security-context-test-': 2}, 'readonly-rootfs')
+
+    def test_opposite_write_results_required(self):
+        self.check(self.records())
+        records = self.records()
+        records['True']['phase'] = 'Succeeded'
+        with self.assertRaises(ValueError): self.check(records)
+
+    def test_crash_or_oom_is_not_readonly_enforcement(self):
+        for code, reason in ((137, 'OOMKilled'), (139, 'Error'), (0, 'Completed')):
+            records = self.records()
+            name = records['True']['container_names'][0]
+            records['True']['terminated'][name] = {'exitCode': code, 'reason': reason}
+            with self.subTest(code=code):
+                with self.assertRaises(ValueError): self.check(records)
+
+    def test_startup_failure_is_not_readonly_enforcement(self):
+        records = self.records()
+        records['True']['terminated'] = {}
+        records['True']['container_ids_seen'] = {}
+        with self.assertRaises(ValueError): self.check(records)
+
+    def test_writable_control_must_succeed(self):
+        records = self.records()
+        records['False']['phase'] = 'Failed'
+        with self.assertRaises(ValueError): self.check(records)
+
+    def test_both_settings_required(self):
+        records = self.records()
+        records['True'] = copy.deepcopy(records['False'])
+        with self.assertRaises(ValueError): self.check(records)
+
+    def test_altered_command_restart_or_replacement_rejected(self):
+        for change in ('command', 'restart', 'replacement'):
+            records = self.records()
+            pod = records['True'];name = pod['container_names'][0]
+            if change == 'command': pod['commands'][name] = ['false']
+            elif change == 'restart': pod['max_restart_count'] = 1
+            else: pod['container_ids_seen'][name].append('cri://replacement')
+            with self.subTest(change=change):
+                with self.assertRaises(ValueError): self.check(records)
+
+
 class ReadinessTests(unittest.TestCase):
     def setUp(self):
         self.now = 0

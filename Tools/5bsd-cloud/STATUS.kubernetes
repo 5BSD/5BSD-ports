@@ -1,4 +1,4 @@
-Kubernetes qualification status — 2026-11-15 17:24 UTC
+Kubernetes qualification status — 2026-11-15 17:35 UTC
 ====================================================
 
 Scope: Kubernetes only. OpenStack was explicitly removed by the user.
@@ -54,12 +54,24 @@ Work now in flight
   a mixed-fixture run, not a claim that every fixture is native.
 
 * Kubelet revision 6 fills BootID, KernelVersion and OSImage using existing
-  kernel/OS metadata. Six native helper tests pass. Full compilation,
-  cadvisor adapter tests, packaging, guest/API readback and restart/reboot
-  validation remain required. Package build is queued at the shared lock.
-  Evidence: kubelet-node-info-r1; future package: kubelet-node-info-package-r1.
+  kernel/OS metadata. Build, package and all 12 cadvisor tests now pass,
+  including the direct kernel/adapter check. Port commit: bc29ae7f3d.
+  Guest/API readback and restart/reboot validation remain required; the
+  maintained updater has a prepared deployment plan but has not been applied.
+  Evidence: kubelet-node-info-r1, kubelet-node-info-package-r1 and
+  kubelet-node-info-deploy-plan-r1.
   The eight evidence-validator regressions pass and reject the real revision-5
   empty-field baseline; this is not a revision-6 runtime pass.
+
+* The new readonly-rootfs selection has sixteen passing evidence-helper
+  regressions. Its first live attempt failed API readiness before any test
+  case or taint change. The Linux API/etcd have restarted again; diagnostics
+  capture etcd SIGTERM and the service-IP repair startup-hook failure.
+  The termination cause remains unproven. Require fresh API/leadership
+  stability before applying the kubelet update or rerunning cluster E2E.
+  Evidence: stock-e2e-candidate-linux-readonly-r1 and
+  candidate-control-restarts-r1. Earlier successful runs remain valid
+  historical evidence, not a claim of current control-plane availability.
 
 Still required for the requested end state
 -----------------------------------------

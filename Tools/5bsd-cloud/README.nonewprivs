@@ -366,3 +366,26 @@ workload fixtures are cached and crio10-full67-native-pf-fixed-r1 has passed
 preflight and started, with unchanged upstream fixed Linux fixtures retained.
 Kubelet's six metadata helper tests now pass; its full package/cadvisor tests
 are queued. STATUS.kubernetes gives the consolidated scope and remaining work.
+
+Kubelet metadata package: kubelet-node-info-package-r1 passes checksum, patch,
+stage, the full cadvisor package test target (12 tests, no skips/failures),
+plist and package checks. TestFreeBSDNodeMetadataFromKernel compares the
+adapter directly against kernel metadata. Package SHA256:
+2f43d4573bd12ccd0a12dfbca32de6efe64ab757ba299c3ae5aa966016e28275;
+binary SHA256: 821728dc3c9b950447f8b1173bce8cc35ca4bbe22b0bfa4dd912858e717a3a5b.
+Commit bc29ae7f3d records the exact experimental kubelet port inputs and its
+category entry; other pending ports were not staged. Deployment plan
+kubelet-node-info-deploy-plan-r1 uses the maintained updater and retains its
+rollback path. No guest was changed; API/restart/reboot validation is pending.
+
+The readonly-rootfs E2E selection and stronger terminal-evidence gate pass
+six new helper regressions (16 total). Its first live attempt failed before
+cluster mutation because the API did not recover within readiness preflight.
+candidate-readonly-preflight-diagnostics-r1 records connection/TLS failures,
+98 percent guest CPU pressure, negligible memory pressure and about 2 GiB
+available memory. candidate-control-restarts-r1 records etcd receiving SIGTERM
+at 17:28:59 and the API service-IP repair startup hook failing at 17:32:20.
+The initiating etcd termination cause is not established by these captures;
+CPU contention is not treated as proof of causation or an excuse to pass.
+Host/QEMU activity samples are retained separately. No deadlines or API
+binaries were changed, and no immediate retry was launched.

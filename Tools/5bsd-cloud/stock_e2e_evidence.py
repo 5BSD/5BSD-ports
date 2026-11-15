@@ -25,6 +25,11 @@ def observe_pod(previous, pod):
         'node': spec.get('nodeName'), 'phase': status.get('phase'),
         'images': [c.get('imageID') for c in containers],
         'container_names': sorted(names), 'status_complete': complete,
+        'readonly_rootfs': {c['name']: c.get('securityContext', {}).get('readOnlyRootFilesystem')
+                            for c in spec.get('containers', [])},
+        'commands': {c['name']: c.get('command') for c in spec.get('containers', [])},
+        'terminated': {c['name']: c.get('state', {}).get('terminated', {})
+                       for c in containers},
         'container_ids_seen': ids, 'ready_nodes': sorted(n for n in ready_nodes if n),
         'max_restart_count': max([previous.get('max_restart_count', 0)] +
                                  [c.get('restartCount', 0) for c in containers]),
@@ -32,13 +37,14 @@ def observe_pod(previous, pod):
 
 
 def validate_pods(observed, node, counts, lifecycle='succeeded'):
-    if lifecycle not in ('succeeded', 'continuous'):
+    if lifecycle not in ('succeeded', 'continuous', 'readonly-rootfs'):
         raise ValueError('unknown pod lifecycle')
     if len(observed) != sum(counts.values()):
         raise ValueError('unexpected number of test pods')
     for prefix, count in counts.items():
         if sum(p['namespace'].startswith(prefix) for p in observed.values()) != count:
             raise ValueError('missing workload coverage for ' + prefix)
+    readonly_modes = []
     for pod in observed.values():
         if (pod['node'] != node or not pod['status_complete'] or
                 not pod['images'] or not all(pod['images'])):
@@ -46,10 +52,33 @@ def validate_pods(observed, node, counts, lifecycle='succeeded'):
         if lifecycle == 'succeeded':
             if pod['phase'] != 'Succeeded':
                 raise ValueError('test pod did not succeed')
+        elif lifecycle == 'readonly-rootfs':
+            names = pod['container_names']
+            if len(names) != 1:
+                raise ValueError('readonly test must contain one container')
+            name = names[0]
+            readonly = pod.get('readonly_rootfs', {}).get(name)
+            if type(readonly) is not bool:
+                raise ValueError('readonly test setting is missing')
+            readonly_modes.append(readonly)
+            if not pod['name'].startswith('busybox-readonly-'+str(readonly).lower()+'-'):
+                raise ValueError('readonly setting does not match the test pod')
+            terminal = pod.get('terminated', {}).get(name, {})
+            if (pod.get('commands', {}).get(name) != ['sh', '-c', 'touch checkfile'] or
+                    pod['phase'] != ('Failed' if readonly else 'Succeeded') or
+                    terminal.get('exitCode') != (1 if readonly else 0) or
+                    terminal.get('reason') != ('Error' if readonly else 'Completed') or
+                    pod['max_restart_count'] != 0 or
+                    set(pod['container_ids_seen']) != {name} or
+                    len(pod['container_ids_seen'][name]) != 1):
+                raise ValueError('readonly write result lacks expected terminal evidence')
         elif (pod['ready_nodes'] != [node] or pod['max_restart_count'] != 0 or
               set(pod['container_ids_seen']) != set(pod['container_names']) or
               any(len(ids) != 1 for ids in pod['container_ids_seen'].values())):
             raise ValueError('missing continuous running-container evidence')
+
+    if lifecycle == 'readonly-rootfs' and sorted(readonly_modes) != [False, True]:
+        raise ValueError('readonly and writable control cases are both required')
 
 
 def wait_for_readyz(probe, timeout=180, interval=5, clock=time.monotonic, sleep=time.sleep):
