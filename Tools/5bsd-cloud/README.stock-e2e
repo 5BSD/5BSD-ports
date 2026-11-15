@@ -251,3 +251,13 @@ case where the failing controller must recover before deletion can finish.
 Require fresh namespace absence before another workload run. Active test
 processes, a running test runner, live test pods and non-deleting namespaces
 still block configuration changes.
+
+candidate-leader-timing-plan-r1 refused while configmap-3678 still existed.
+Fresh diagnostics confirmed it was Terminating with no pods. The explicit
+recovery plan r2 then passed, and candidate-leader-timing-apply-r1 installed
+only the three leadership flags in both controller-manager and scheduler
+manifests. Original manifests and before/after hashes remain in the guest.
+The test namespace was still pending at application time; stability and
+post-recovery cleanup are separate required checks. No finalizers, test
+assertions, test deadlines, 5BSD kernel or customer cluster were changed.
+All five helper tests pass, including rejection of live namespaces or pods.
