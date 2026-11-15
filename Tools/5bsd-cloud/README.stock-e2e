@@ -20,7 +20,13 @@ selects all eleven ConfigMap/Secret conformance cases from the pinned
 common/node/configmap.go and secrets.go files: six workload cases plus five
 API validation/lifecycle cases. The broader selection includes unusual
 environment prefixes, object updates, patch/list/delete and empty-key
-validation. Volume projections and other suites are separate coverage.
+validation. --suite configmap-secret-volumes selects eleven volume-read
+cases (six ConfigMap and five Secret), including mappings, explicit file
+modes, non-root access and Secret fsGroup. Tests labelled LinuxOnly remain
+selected: these fixtures use Linux containers, and the upstream comments
+explain that Windows lacks the tested Unix permissions. A skipped selected
+case still fails acceptance. Update propagation, optional/immutable sources,
+multiple-volume and CSI tests are separate outstanding coverage.
 The test bodies, fixtures and assertions are unchanged. Neither selection
 is Kubernetes conformance certification or full feature acceptance.
 
@@ -35,8 +41,9 @@ fails the run and requires follow-up; never restart just because SSH times
 out without inspecting the persistent guest results and active processes.
 
 Every selected test must pass. Recorded pod watch events must prove exactly
-two pods for configmap-env, or six for configmap-secret (three each in
-configmap-* and secrets-* namespaces), reached Succeeded on the requested
+two pods for configmap-env, six for configmap-secret (three per namespace
+family), or eleven for configmap-secret-volumes (six ConfigMap, five Secret),
+reached Succeeded on the requested
 worker with nonempty image IDs. The five API-only cases do not count as
 worker workload coverage. New test namespaces in every selected family must
 disappear. Namespace deletion is asynchronous: the observer polls for up to 120 seconds (individual API calls
@@ -76,3 +83,15 @@ namespaces disappeared after three cleanup observations and the lab taint
 was restored. The prior two cases are included in this eleven-case total.
 No native-image, projected-volume, resource-limit or full-conformance claim
 is implied by this selection. No cluster binary or guest kernel changed.
+
+Volume qualification: stock-e2e-configmap-secret-volumes-r1 passed eleven
+unchanged cases in 506.863870197 seconds, including the first agnhost image
+pull. All eleven pods reached Succeeded on the 5BSD worker (six ConfigMap,
+five Secret); image IDs were recorded. Explicit modes, mapped paths,
+non-root reads and Secret fsGroup passed. Namespace cleanup (three
+observations) and taint restoration passed. The upstream suite's other
+7568 skipped specs were outside selection and are not counted. Combined
+with configmap-secret, this is 22 distinct stock E2E cases, 17 of which
+create worker workloads. The Linux scheduler restarted during this run;
+that instability remains recorded despite test success. No guest binary
+or kernel was changed.

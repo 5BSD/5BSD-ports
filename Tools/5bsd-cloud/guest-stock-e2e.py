@@ -6,7 +6,7 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--work',type=Path,required=True)
 p.add_argument('--binary',type=Path,required=True)
 p.add_argument('--node',default='5bsd-pf-worker')
-p.add_argument('--suite',choices=['configmap-env','configmap-secret'],default='configmap-env')
+p.add_argument('--suite',choices=['configmap-env','configmap-secret','configmap-secret-volumes'],default='configmap-env')
 p.add_argument('--kubeconfig',type=Path,default=Path('/etc/kubernetes/admin.conf'))
 a=p.parse_args();w=a.work.resolve()
 if not Path('/etc/5bsd-cloud-disposable').is_file():p.error('marked disposable Linux test client required')
@@ -32,6 +32,21 @@ if a.suite=='configmap-secret':
   '[sig-node] Secrets should patch a secret [Conformance]',
  }
  namespace_pod_counts={'configmap-':3,'secrets-':3}
+if a.suite=='configmap-secret-volumes':
+ expected={
+  '[sig-storage] ConfigMap should be consumable from pods in volume [NodeConformance] [Conformance]',
+  '[sig-storage] ConfigMap should be consumable from pods in volume as non-root [NodeConformance] [Conformance]',
+  '[sig-storage] ConfigMap should be consumable from pods in volume with defaultMode set [LinuxOnly] [NodeConformance] [Conformance]',
+  '[sig-storage] ConfigMap should be consumable from pods in volume with mappings [NodeConformance] [Conformance]',
+  '[sig-storage] ConfigMap should be consumable from pods in volume with mappings and Item mode set [LinuxOnly] [NodeConformance] [Conformance]',
+  '[sig-storage] ConfigMap should be consumable from pods in volume with mappings as non-root [NodeConformance] [Conformance]',
+  '[sig-storage] Secrets should be consumable from pods in volume [NodeConformance] [Conformance]',
+  '[sig-storage] Secrets should be consumable from pods in volume as non-root with defaultMode and fsGroup set [LinuxOnly] [NodeConformance] [Conformance]',
+  '[sig-storage] Secrets should be consumable from pods in volume with defaultMode set [LinuxOnly] [NodeConformance] [Conformance]',
+  '[sig-storage] Secrets should be consumable from pods in volume with mappings [NodeConformance] [Conformance]',
+  '[sig-storage] Secrets should be consumable from pods in volume with mappings and Item Mode set [LinuxOnly] [NodeConformance] [Conformance]',
+ }
+ namespace_pod_counts={'configmap-':6,'secrets-':5}
 namespace_prefixes=tuple(namespace_pod_counts)
 expected_pods=sum(namespace_pod_counts.values())
 focus='('+'|'.join(re.escape(n)+'$' for n in sorted(expected))+')'
