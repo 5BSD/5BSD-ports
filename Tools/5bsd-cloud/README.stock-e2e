@@ -14,9 +14,15 @@ new client. The Linux guest needs /etc/5bsd-cloud-disposable, kubectl and
 Python 3. An existing lab client must already have authorized API access.
 
 The runner pins the official Linux v1.36.1 E2E binary by SHA256 and dry-runs
-exact selection of two ConfigMap environment-variable conformance cases.
-The test bodies, fixtures and assertions are unchanged. Running two cases
-is not Kubernetes conformance certification or full feature acceptance.
+exact selection of the requested cases. The default --suite configmap-env
+selects two ConfigMap environment-variable cases. --suite configmap-secret
+selects all eleven ConfigMap/Secret conformance cases from the pinned
+common/node/configmap.go and secrets.go files: six workload cases plus five
+API validation/lifecycle cases. The broader selection includes unusual
+environment prefixes, object updates, patch/list/delete and empty-key
+validation. Volume projections and other suites are separate coverage.
+The test bodies, fixtures and assertions are unchanged. Neither selection
+is Kubernetes conformance certification or full feature acceptance.
 
 Preflight requires exactly two Ready nodes: a Linux control plane with its
 control-plane NoSchedule taint, and a FreeBSD worker (5bsd-pf-worker by
@@ -28,10 +34,12 @@ node UID, and preserves unrelated concurrent changes. A restoration failure
 fails the run and requires follow-up; never restart just because SSH times
 out without inspecting the persistent guest results and active processes.
 
-Both tests must pass. Recorded pod watch events must prove exactly two test
-pods reached Succeeded on the requested worker with nonempty image IDs.
-New configmap-* test namespaces must disappear. Namespace deletion is
-asynchronous: the observer polls for up to 120 seconds (individual API calls
+Every selected test must pass. Recorded pod watch events must prove exactly
+two pods for configmap-env, or six for configmap-secret (three each in
+configmap-* and secrets-* namespaces), reached Succeeded on the requested
+worker with nonempty image IDs. The five API-only cases do not count as
+worker workload coverage. New test namespaces in every selected family must
+disappear. Namespace deletion is asynchronous: the observer polls for up to 120 seconds (individual API calls
 have their own bounded timeout), retaining every response, and fails if
 namespaces remain. It does not remove finalizers or force-delete resources.
 
@@ -60,3 +68,11 @@ Recorded qualification: stock-e2e-configmap-r4 under
 restoration and namespace cleanup (three observations). This run used the
 existing worker's CRI-O 8/kernel #44. r3 retains its original immediate
 cleanup-observation failure even though its two upstream cases passed.
+
+Expanded qualification: stock-e2e-configmap-secret-r1 passed all eleven
+cases in 94.938791833 seconds. Six Linux BusyBox pods reached Succeeded on
+the FreeBSD worker (three ConfigMap and three Secret); all selected test
+namespaces disappeared after three cleanup observations and the lab taint
+was restored. The prior two cases are included in this eleven-case total.
+No native-image, projected-volume, resource-limit or full-conformance claim
+is implied by this selection. No cluster binary or guest kernel changed.

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run two stock ConfigMap E2E cases on a marked, single-worker lab cluster."""
+"""Run stock ConfigMap/Secret E2E cases on a marked, single-worker lab cluster."""
 import argparse,hashlib,json,os,re,subprocess,time
 from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--work',type=Path,required=True)
 p.add_argument('--binary',type=Path,required=True)
 p.add_argument('--node',default='5bsd-pf-worker')
+p.add_argument('--suite',choices=['configmap-env','configmap-secret'],default='configmap-env')
 p.add_argument('--kubeconfig',type=Path,default=Path('/etc/kubernetes/admin.conf'))
 a=p.parse_args();w=a.work.resolve()
 if not Path('/etc/5bsd-cloud-disposable').is_file():p.error('marked disposable Linux test client required')
@@ -15,9 +16,27 @@ kubeconfig='--kubeconfig='+str(a.kubeconfig.resolve())
 os.umask(0o077);w.mkdir()
 binary_hash='5ceb789ac25b3b3031a0f389373766cb77e7d18998c6c4d45a4a7a18aa71ee91'
 expected={'[sig-node] ConfigMap should be consumable via environment variable [NodeConformance] [Conformance]','[sig-node] ConfigMap should be consumable via the environment [NodeConformance] [Conformance]'}
+namespace_pod_counts={'configmap-':2}
+if a.suite=='configmap-secret':
+ expected={
+  '[sig-node] ConfigMap should be consumable as environment variable names with various prefixes [Conformance]',
+  '[sig-node] ConfigMap should be consumable via environment variable [NodeConformance] [Conformance]',
+  '[sig-node] ConfigMap should be consumable via the environment [NodeConformance] [Conformance]',
+  '[sig-node] ConfigMap should fail to create ConfigMap with empty key [Conformance]',
+  '[sig-node] ConfigMap should run through a ConfigMap lifecycle [Conformance]',
+  '[sig-node] ConfigMap should update ConfigMap successfully [NodeConformance] [Conformance]',
+  '[sig-node] Secrets should be consumable as environment variable names variable names with various prefixes [Conformance]',
+  '[sig-node] Secrets should be consumable from pods in env vars [NodeConformance] [Conformance]',
+  '[sig-node] Secrets should be consumable via the environment [NodeConformance] [Conformance]',
+  '[sig-node] Secrets should fail to create secret due to empty secret key [Conformance]',
+  '[sig-node] Secrets should patch a secret [Conformance]',
+ }
+ namespace_pod_counts={'configmap-':3,'secrets-':3}
+namespace_prefixes=tuple(namespace_pod_counts)
+expected_pods=sum(namespace_pod_counts.values())
 focus='('+'|'.join(re.escape(n)+'$' for n in sorted(expected))+')'
 k=['kubectl',kubeconfig,'--request-timeout=30s']
-r={'result':'RUNNING','scope':'Two unchanged official Kubernetes E2E ConfigMap cases; not full conformance','expected':sorted(expected),'binary_sha256':binary_hash,'taint_removed':False,'taint_restored':False}
+r={'result':'RUNNING','scope':'Selected unchanged official Kubernetes E2E ConfigMap/Secret cases; not full conformance','suite':a.suite,'expected_pods_by_namespace_prefix':namespace_pod_counts,'expected':sorted(expected),'binary_sha256':binary_hash,'taint_removed':False,'taint_restored':False}
 watch=None;stream=None;original=None
 
 def save():
@@ -45,7 +64,7 @@ try:
  assert hashlib.sha256(a.binary.read_bytes()).hexdigest()==binary_hash,'binary identity changed'
  dry=[str(a.binary),'--ginkgo.dry-run','--ginkgo.no-color','--ginkgo.fail-on-empty','--ginkgo.focus='+focus,'--ginkgo.json-report='+str(w/'selection.json')]
  with (w/'selection.log').open('w') as out:z=subprocess.run(dry,stdout=out,stderr=subprocess.STDOUT,timeout=120)
- assert z.returncode==0 and {n for n,_ in selected(w/'selection.json')}==expected and len(selected(w/'selection.json'))==2,'unexpected stock test selection'
+ assert z.returncode==0 and {n for n,_ in selected(w/'selection.json')}==expected and len(selected(w/'selection.json'))==len(expected),'unexpected stock test selection'
  assert api(['get','--raw=/readyz'],'readyz-before').strip()=='ok'
  nodes=json.loads(api(['get','nodes','-o','json'],'nodes-before'))['items']
  assert len(nodes)==2,'requires exactly two lab nodes'
@@ -75,7 +94,7 @@ try:
  (w/'command.json').write_text(json.dumps(command,indent=2)+'\n')
  with (w/'run.log').open('w') as out:z=subprocess.run(command,stdout=out,stderr=subprocess.STDOUT,timeout=960)
  r['test_exit']=z.returncode;r['cases']=selected(w/'report.json');save()
- assert z.returncode==0 and len(r['cases'])==2 and {n for n,_ in r['cases']}==expected and all(state=='passed' for _,state in r['cases']),'upstream E2E failure'
+ assert z.returncode==0 and len(r['cases'])==len(expected) and {n for n,_ in r['cases']}==expected and all(state=='passed' for _,state in r['cases']),'upstream E2E failure'
  r['result']='TESTS_PASSED_CLEANUP_PENDING'
 except Exception as e:r.update(result='FAIL',error=repr(e))
 finally:
@@ -106,7 +125,7 @@ finally:
    while True:
     cleanup_attempt+=1
     after=json.loads(api(['get','namespaces','-o','json'],'namespaces-after-'+str(cleanup_attempt)))
-    r['remaining_test_namespaces']=[n['metadata']['name'] for n in after['items'] if n['metadata']['uid'] not in baseline and n['metadata']['name'].startswith('configmap-')]
+    r['remaining_test_namespaces']=[n['metadata']['name'] for n in after['items'] if n['metadata']['uid'] not in baseline and n['metadata']['name'].startswith(namespace_prefixes)]
     r['namespace_cleanup_observations']=cleanup_attempt
     save()
     if not r['remaining_test_namespaces']:break
@@ -117,11 +136,13 @@ finally:
    observed={}
    for e in watch_events():
     pod=e.get('object',{});m=pod.get('metadata',{})
-    if m.get('namespace','').startswith('configmap-') and m.get('name','').startswith('pod-configmaps-'):
+    if m.get('namespace','').startswith(namespace_prefixes) and m.get('name','').startswith(('pod-configmaps-','pod-secrets-','pod-secret-')):
      observed[m['uid']]={'namespace':m['namespace'],'name':m['name'],'node':pod.get('spec',{}).get('nodeName'),'phase':pod.get('status',{}).get('phase'),'images':[c.get('imageID') for c in pod.get('status',{}).get('containerStatuses',[])]}
    r['observed_test_pods']=observed
    if r['result']=='TESTS_PASSED_CLEANUP_PENDING':
-    assert len(observed)==2 and all(v['node']==a.node and v['phase']=='Succeeded' and all(v['images']) and v['images'] for v in observed.values()),'missing proof of successful worker placement/image identity'
+    assert len(observed)==expected_pods and all(v['node']==a.node and v['phase']=='Succeeded' and all(v['images']) and v['images'] for v in observed.values()),'missing proof of successful worker placement/image identity'
+    for prefix,count in namespace_pod_counts.items():
+     assert sum(v['namespace'].startswith(prefix) for v in observed.values())==count,'missing workload coverage for '+prefix
     assert r['taint_restored'];r['result']='PASS'
  except Exception as e:r.update(result='FAIL',evidence_error=repr(e))
  save()
