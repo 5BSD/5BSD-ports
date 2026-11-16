@@ -1,0 +1,146 @@
+Kubelet candidate7 topology qualification: offline checks and isolated-guest plan
+===============================================================================
+
+Status: source/offline tooling only. No guest collection, observer build, policy
+startup probe, or full topology qualification was performed by this batch.
+Candidate7 reporting does not implement static CPU allocation, CPU bandwidth,
+shares, or hard memory enforcement. Successful mapping is not placement safety.
+
+Maintained tools inspected
+-------------------------
+build-kubelet-package.py requires the selected cadvisor/CM policy tests and
+hashes the candidate inputs. check-kubelet-units.py can build selected suite
+binaries but contains no native topology observer. deploy-kubelet-package-lab.py
+preserves the running worker and checks same-UID Ready plus fresh Lease and
+machine counts. It intentionally does not check full topology. Kubelet excludes
+CPUTopologyMetrics, so its three machine count metrics cannot supply CPU -> NUMA
+node -> socket -> core -> thread mapping. Do not infer a topology from counts.
+
+check-kubelet-topology-lab.py is a read-only offline evidence checker. It has no
+SSH, guest creation, package installation, service-management, or subprocess
+execution capability. Successful output is OFFLINE_EVIDENCE_CONSISTENT with
+live_run_verified=false and hashes of the exact input bytes. It establishes
+consistency of supplied evidence only, not authenticity, provenance, actual
+process exit, baseline startup, or residual process absence. A stale/fabricated
+log or self-derived oracle cannot qualify a live run. The eventual collector
+must independently bind those facts; this tool is not a replacement collector.
+Input files are limited to 4 MiB each before parsing.
+
+Offline invocations
+-------------------
+  python3.12 check-kubelet-topology-lab.py mapping \
+    --machine machine.json --oracle oracle.json
+  python3.12 check-kubelet-topology-lab.py unavailable \
+    --machine unavailable-machine.json --capacity 2 --physical-cores 2
+  python3.12 check-kubelet-topology-lab.py default-none --config configz.json
+  python3.12 check-kubelet-topology-lab.py refusal \
+    --baseline baseline-config.json --attempted attempted-config.json \
+    --case cpu-static --exit-code 1 --log current-process.log
+  python3.12 test-kubelet-topology-lab.py
+
+machine.json uses raw cAdvisor MachineInfo JSON field names, including
+num_cores, num_physical_cores, num_sockets and topology. Oracle example for one
+socket with two cores (an expectation, not collected evidence):
+  {"online":[0,1],"topology":[{"node_id":0,"cores":[
+    {"socket_id":0,"core_id":0,"thread_ids":[0]},
+    {"socket_id":0,"core_id":1,"thread_ids":[1]}]}]}
+The checker compares every CPU/domain/socket/core tuple, domain IDs including
+memory-only domains, logical capacity and distinct socket/core counts. It
+rejects missing topology, duplicate logical CPUs/domains/core groups, cores
+split across domains, incorrect counts, invented NUMA memory/distances/cache
+metadata, and incomplete oracle CPU coverage. Sparse CPU IDs and repeated core
+IDs on different sockets are valid. Arrays may be reordered. Scope is small
+lab machines: CPU/socket/core IDs 0..4095 and domain IDs 0..255.
+
+unavailable checks empty mapping, zero sockets, and unchanged logical/physical
+capacity. Supply independently captured kern.smp.cpus and kern.smp.cores values as
+--capacity and --physical-cores. A physical count does not establish mapping. default-none accepts actual upstream
+empty/default spellings and rejects policy options/reservations. Its configz
+wrapper is {"kubeletconfig":{...}}; for negative runs wrap the exact decoded
+attempted config in that envelope, without adding defaulted values afterward.
+Neither command establishes a successful kubelet startup or Ready node.
+
+refusal compares the attempted configuration against a valid baseline with
+exactly one selected field changed and requires an ordinary nonzero exit
+(excluding timeout/exec/signal exit statuses) plus the exact candidate FreeBSD
+refusal diagnostic. Generic YAML/bootstrap/CRI failures cannot pass. Supported
+cases: cpu-static, cpu-options, topology-policy, topology-scope,
+topology-options, memory-static, memory-reservation, reserved-cpus. The values
+and diagnostics are listed in CASES in the checker and correspond to the
+maintained resource_policy_freebsd.go patch. Diagnostics are checked in plain
+or JSON-escaped log text. This is not a general Kubernetes config validator.
+If upstream validation rejects a case before the FreeBSD guard, report that
+case as not exercised, retain its focused Go unit coverage, and design a valid
+isolated guard probe; do not replace the expected diagnostic with a generic
+failure or relax production validation to get a green result.
+
+Planned collection contract (not yet implemented or run)
+--------------------------------------------------------------------
+1. Reuse the maintained disposable lab provisioning and identity patterns.
+   Use a new marked two-vCPU VM, unique hostuuid/hostname/node UID, unique guest
+   ports/disks, own kubelet state/certificates, and its own CRI endpoint. Never
+   run a second kubelet against the working worker's state or CRI. Pin the
+   complete candidate7 build receipt, archive and extracted binary hashes,
+   observer source and binary hash, guest kernel identity and QEMU command.
+   Keep all artifacts under /usr/obj; no host install or reboot.
+2. Build a small read-only observer from the exact patched kubelet cadvisor
+   package, using its exported New()/MachineInfo() path, or a package-local Go
+   test observer that calls the production constructor and native discovery.
+   Serialize the full returned MachineInfo, not a copied/reimplemented reader.
+   Record constructor arguments, source hashes and executed binary identity.
+   This observer is NOT supplied or built in this batch. Review its constructor
+   side effects first; use only an isolated guest even for the observer. A fake
+   sysfs reader/unit fixture is useful unit coverage, never native evidence.
+3. Establish the independent oracle from explicit QEMU SMP/NUMA configuration
+   AND guest kernel observations: kern.sched.topology_spec, CPU root/process
+   masks, native domain masks, and all online CPUs' four linsysfs topology
+   files. Record the exact root-owned linsysfs mount identity and native query
+   returns. QEMU's command alone does not guarantee exposed guest CPU IDs or
+   domains. Resolve disagreements as failures; never derive the expected map
+   from the observer output being tested. Record physical core equivalence and
+   allowed kernel numbering translations explicitly before comparison.
+4. Collect two unchanged native observations in a quiet small guest; measure
+   elapsed time/CPU time and record host/guest load. Production already takes
+   two snapshots internally; repeated full scans can be O(N^2). Do not infer
+   large-machine scalability from two CPUs. No broad FBT DTrace on the host.
+5. Positive matrix, sequential to keep CPU load low: one socket/two cores;
+   one socket/one SMT core/two threads; two sockets/one core each. Add a two
+   domain configuration only when the guest actually exposes both domains.
+   If the emulator or kernel cannot represent a shape, mark unsupported,
+   not passing. Synthetic sparse IDs and memory-only domains stay offline
+   fixtures unless a real guest provides them.
+6. Default-none matrix: a trusted existing linsysfs mount with native discovery,
+   then a separate clone with topology unavailable (missing mount); never alter
+   the working worker's mount. For each, retain full MachineInfo, configz,
+   same-UID Ready, post-start advancing Lease and a small real workload result.
+   The native mapping case must pass mapping, unavailable must pass unavailable,
+   both must pass default-none. Preserve useful capacity and actionable
+   unavailable diagnostics. Non-amd64/nocgo fallback remains build/unit coverage
+   until an actual corresponding guest is qualified; do not fake its native run.
+7. Negative policy matrix: start a valid none-policy baseline in the isolated
+   clone first, preserving exact config/hash and PID/start timestamp evidence.
+   Stop its supervisor and prove both child and supervisor absent. Run the
+   exact candidate in foreground with one policy field changed, using only the
+   clone's state, CRI, credentials and listener ports. Bound observation using
+   the recorded PID/start identity; a deadline expiration is inconclusive,
+   never successful rejection. Capture the actual wait status and that single
+   process's new log, config and before/after identity. Verify no residual
+   kubelet process/supervisor and no accepted pods or allocation state changes.
+   Keep the suite behind the valid-baseline gate. Restore the clone baseline
+   after each case and demonstrate its restart before the next batch.
+8. Hash and retain all raw evidence and the independent oracle. Run this
+   checker on the collected files; combine its results with the collector's
+   identity, provenance, baseline, wait-status and residual-process checks.
+   Only that complete reviewed record can qualify the selected guest cases.
+   Mapping still does not qualify static policy, resource enforcement,
+   Kubernetes conformance, or process placement. CPU_WHICH_PID reports a union
+   of thread masks, so discovery cannot prove every thread is unrestricted.
+
+Build frontend integration
+--------------------------
+These three new files only interpret evidence and document future disposable
+VM qualification. Existing builder/deployer/source inputs remain unchanged.
+No base, hardware, signing, packaging or publication contract changes, so no
+build-bsd.c/backend modification is needed. A future native observer must be
+integrated into maintained port qualification tooling with exact source/binary
+provenance before use; do not use a one-off replacement for normal builds.
