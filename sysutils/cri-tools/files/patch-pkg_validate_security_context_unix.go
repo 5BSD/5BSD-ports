@@ -1,6 +1,6 @@
 --- /dev/null
 +++ pkg/validate/security_context_unix.go
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,560 @@
 +//go:build linux || freebsd
 +
 +/*
@@ -23,7 +23,9 @@
 +
 +import (
 +	"context"
++	"fmt"
 +	"os"
++	"slices"
 +	"strings"
 +	"time"
 +
@@ -63,6 +65,163 @@
 +			os.RemoveAll(podLogDir)
 +		}
 +	})
++	Context("SupplementalGroupsPolicy", func() {
++		BeforeEach(func(ctx SpecContext) {
++			By("skip if the runtime does not support SupplementalGroupsPolicy")
++
++			statusResponse, err := rc.Status(ctx, false)
++			Expect(err).NotTo(HaveOccurred())
++
++			if statusResponse.GetFeatures() == nil || !statusResponse.GetFeatures().GetSupplementalGroupsPolicy() {
++				Skip("The runtime does not support SupplementalGroupsPolicy feature")
++			}
++		})
++
++		When("SupplementalGroupsPolicy=Merge (Default)", func() {
++			It("if the container's primary UID belongs to some groups in the image, runtime should add SupplementalGroups to them", func(ctx SpecContext) {
++				By("create pod")
++
++				podID, podConfig, podLogDir = createPodSandboxWithLogDirectory(ctx, rc)
++
++				By("create container for security context SupplementalGroups")
++
++				supplementalGroup := int64(1234)
++				containerName := "container-with-SupplementalGroupsPolicyMerge-" + framework.NewUUID()
++				logPath := containerName + ".log"
++				containerConfig := &runtimeapi.ContainerConfig{
++					Metadata: framework.BuildContainerMetadata(containerName, framework.DefaultAttempt),
++					Image:    &runtimeapi.ImageSpec{Image: testImagePreDefinedGroup},
++					Command:  []string{"sh", "-c", "id -G; sleep infinity"},
++					Linux: &runtimeapi.LinuxContainerConfig{
++						SecurityContext: &runtimeapi.LinuxContainerSecurityContext{
++							RunAsUser:          &runtimeapi.Int64Value{Value: imagePredefinedGroupUID},
++							SupplementalGroups: []int64{supplementalGroup},
++						},
++					},
++					LogPath: logPath,
++				}
++				containerID := framework.CreateContainer(ctx, rc, ic, containerConfig, podID, podConfig)
++
++				By("start container")
++				startContainer(ctx, rc, containerID)
++
++				Eventually(func(g Gomega) {
++					containerStatus := getContainerStatus(ctx, rc, containerID)
++					g.Expect(containerStatus.GetState()).To(Equal(runtimeapi.ContainerState_CONTAINER_RUNNING))
++					// In testImagePreDefinedGroup,
++					// - its default user is default-user(uid=1000)
++					// - default-user belongs to group-defined-in-image(gid=50000) in /etc/group
++					// And, SupplementalGroupsPolicy is Merge(default)
++					//
++					// Thus, firstly attached process identity of the first container processes should be
++					// - uid: 1000 (RunAsUser)
++					// - gid: 1000 (default group for uid=1000)
++					// - supplementary groups
++					//   - 1000: self
++					//   - 1234: SupplementalGroups
++					//   - 50000: groups defined in the container image (/etc/group)
++					if containerStatus.GetUser() != nil && containerStatus.GetUser().GetLinux() != nil {
++						slices.Sort(containerStatus.GetUser().GetLinux().GetSupplementalGroups())
++					}
++
++					g.Expect(containerStatus.GetUser()).To(BeEquivalentTo(&runtimeapi.ContainerUser{
++						Linux: &runtimeapi.LinuxContainerUser{
++							Uid:                imagePredefinedGroupUID,
++							Gid:                imagePredefinedGroupUID,
++							SupplementalGroups: []int64{imagePredefinedGroupUID, supplementalGroup, imagePredefinedGroupGID},
++						},
++					}))
++					g.Expect(parseLogLine(ctx, podConfig, logPath)).NotTo(BeEmpty())
++				}, time.Minute, time.Second*4).Should(Succeed())
++
++				// $ id -G
++				// 1000 1234 50000
++				expectedOutput := fmt.Sprintf("%d %d %d\n", imagePredefinedGroupUID, supplementalGroup, imagePredefinedGroupGID)
++
++				By("verify groups for the first process of the container")
++				verifyLogContents(ctx, podConfig, logPath, expectedOutput, stdoutType)
++
++				By("verify groups for 'exec'-ed process of container")
++
++				command := []string{"id", "-G"}
++				o := execSyncContainer(ctx, rc, containerID, command)
++				Expect(o).To(BeEquivalentTo(expectedOutput))
++			})
++		})
++		When("SupplementalGroupsPolicy=Strict", func() {
++			It("even if the container's primary UID belongs to some groups in the image, runtime should not add SupplementalGroups to them", func(ctx SpecContext) {
++				By("create pod")
++
++				podID, podConfig, podLogDir = createPodSandboxWithLogDirectory(ctx, rc)
++
++				By("create container for security context SupplementalGroups")
++
++				supplementalGroup := int64(1234)
++				containerName := "container-with-SupplementalGroupsPolicyMerge-" + framework.NewUUID()
++				logPath := containerName + ".log"
++				containerConfig := &runtimeapi.ContainerConfig{
++					Metadata: framework.BuildContainerMetadata(containerName, framework.DefaultAttempt),
++					Image:    &runtimeapi.ImageSpec{Image: testImagePreDefinedGroup},
++					Command:  []string{"sh", "-c", "id -G; sleep infinity"},
++					Linux: &runtimeapi.LinuxContainerConfig{
++						SecurityContext: &runtimeapi.LinuxContainerSecurityContext{
++							RunAsUser:                &runtimeapi.Int64Value{Value: imagePredefinedGroupUID},
++							SupplementalGroups:       []int64{supplementalGroup},
++							SupplementalGroupsPolicy: runtimeapi.SupplementalGroupsPolicy_Strict,
++						},
++					},
++					LogPath: logPath,
++				}
++				containerID := framework.CreateContainer(ctx, rc, ic, containerConfig, podID, podConfig)
++
++				By("start container")
++				startContainer(ctx, rc, containerID)
++
++				Eventually(func(g Gomega) {
++					containerStatus := getContainerStatus(ctx, rc, containerID)
++					g.Expect(containerStatus.GetState()).To(Equal(runtimeapi.ContainerState_CONTAINER_RUNNING))
++					// In testImagePreDefinedGroup,
++					// - its default user is default-user(uid=1000)
++					// - default-user belongs to group-defined-in-image(gid=50000) in /etc/group
++					// And, SupplementalGroupsPolicy is Strict
++					//
++					// Thus, firstly attached process identity of the first container processes should be
++					// (5000(defined in /etc/group) is not appended to supplementary groups)
++					// - uid: 1000 (RunAsUser)
++					// - gid: 1000 (default group for uid=1000)
++					// - supplementary groups
++					//   - 1000: self
++					//   - 1234: SupplementalGroups
++					if containerStatus.GetUser() != nil && containerStatus.GetUser().GetLinux() != nil {
++						slices.Sort(containerStatus.GetUser().GetLinux().GetSupplementalGroups())
++					}
++
++					g.Expect(containerStatus.GetUser()).To(BeEquivalentTo(&runtimeapi.ContainerUser{
++						Linux: &runtimeapi.LinuxContainerUser{
++							Uid:                imagePredefinedGroupUID,
++							Gid:                imagePredefinedGroupUID,
++							SupplementalGroups: []int64{imagePredefinedGroupUID, supplementalGroup},
++						},
++					}))
++					g.Expect(parseLogLine(ctx, podConfig, logPath)).NotTo(BeEmpty())
++				}, time.Minute, time.Second*4).Should(Succeed())
++
++				// $ id -G
++				// 1000 1234
++				expectedOutput := fmt.Sprintf("%d %d\n", imagePredefinedGroupUID, supplementalGroup)
++
++				By("verify groups for the first process of the container")
++				verifyLogContents(ctx, podConfig, logPath, expectedOutput, stdoutType)
++
++				By("verify groups for 'exec'-ed process of container")
++
++				command := []string{"id", "-G"}
++				o := execSyncContainer(ctx, rc, containerID, command)
++				Expect(o).To(BeEquivalentTo(expectedOutput))
++			})
++		})
++	})
++
 +	Context("bucket", func() {
 +		It("runtime should support SupplementalGroups", func(ctx SpecContext) {
 +			By("create pod")
