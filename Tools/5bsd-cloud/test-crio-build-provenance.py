@@ -31,17 +31,22 @@ class ProvenanceTests(unittest.TestCase):
     def test_existing_work_rejected_before_build(self):
         # /usr/obj itself is guaranteed to exist; guard must precede mkdir/make.
         argv = ['builder', '--ports', '/usr/obj', '--database', '/usr/obj',
-                '--work', '/usr/obj']
-        with patch.object(sys, 'argv', argv), patch.object(builder.subprocess, 'run') as run, patch.object(builder.subprocess, 'check_output') as output, contextlib.redirect_stderr(io.StringIO()):
+                '--work', '/usr/obj', '--candidate-record', '/usr/obj/unused-record',
+                '--candidate-record-sha256', '0' * 64]
+        with patch.object(sys, 'argv', argv), patch.object(builder.subprocess, 'run') as run, patch.object(builder.subprocess, 'check_output') as output, contextlib.redirect_stderr(io.StringIO()) as errors:
             with self.assertRaises(SystemExit) as error: builder.main()
             self.assertEqual(error.exception.code, 2)
+            self.assertIn("new work directory and private package database required", errors.getvalue())
             run.assert_not_called(); output.assert_not_called()
 
     def test_outside_object_root_rejected(self):
         argv = ['builder', '--ports', '/tmp', '--database', '/usr/obj',
-                '--work', '/usr/obj/new-uncreated-test']
-        with patch.object(sys, 'argv', argv), patch.object(builder.subprocess, 'run') as run, contextlib.redirect_stderr(io.StringIO()):
+                '--work', '/usr/obj/new-uncreated-test', '--candidate-record',
+                '/usr/obj/unused-record', '--candidate-record-sha256', '0' * 64]
+        with patch.object(sys, 'argv', argv), patch.object(builder.subprocess, 'run') as run, contextlib.redirect_stderr(io.StringIO()) as errors:
             with self.assertRaises(SystemExit) as error: builder.main()
-            self.assertEqual(error.exception.code, 2); run.assert_not_called()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("all paths must be under /usr/obj", errors.getvalue())
+            run.assert_not_called()
 
 if __name__ == '__main__': unittest.main()

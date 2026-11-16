@@ -1,0 +1,40 @@
+CRI-O dedicated Linux handler qualification
+===========================================
+Revision15 source is promoted; native compilation, Go/Ginkgo execution and guest
+qualification are pending. Do not advertise explicit Linux Pod OS support yet:
+kubelet admission/capability integration is a separate feature batch.
+
+The explicit nondefault required_image_os="linux" runtime handler selects and
+checks native-architecture Linux OCI metadata for workload pulls, image status,
+container creation and start. Native infrastructure pause retains its existing
+path. Policy is bound to the persisted sandbox handler with a daemon-owned
+receipt; caller CRI annotations remain unchanged across save/load/List/Status.
+Changed policy after administrative restart invalidates existing receipts.
+Checkpoint and image-volume paths are rejected for this dedicated handler.
+Ordinary mixed/native configuration retains its prior behavior. OCI metadata
+validation is not ELF attestation or protection against a compromised host root.
+
+The maintained builder requires both --candidate-record and an independently
+reviewed --candidate-record-sha256. The reviewed record is:
+/usr/obj/5BSD-kubernetes-upstream/crio-linux-handler-source-r7/build-support/review-record.json
+SHA256 a94ac9f04ea52e5bd30a83972cd0af8e581e09fa0c3658bd15b5af60f7c49c75
+It pins110 port inputs,10022 full source entries, builder helpers and go.mk.
+Source files, module/vendor inputs and workspace presence are checked around
+native tiers. Five sequential tiers require named Go execution and33 specific
+Ginkgo specs, including ordinary runtime regressions. Raw Go, stderr and Ginkgo
+report hashes are retained. Existing resource regression gates remain required.
+
+Use build-crio-package.py within run-heavy-build.py for the whole transaction,
+with a new /usr/obj work directory and reviewed private package database. Keep
+all logical CPUs and nice20. Pin the builder, full-source gate, dependency helper
+and external record as queue inputs. Never substitute a partial/stub Go module.
+Deployment additionally requires the updated full-tier provenance verification;
+that integration is pending. This source commit authorizes no guest upgrade.
+
+Validation: parent independently ran12 archive offline tests, then13 checks
+across maintained provenance guards, full-source gate and archive acceptance
+following promotion. These are overlapping fixture suites, not native tests.
+The archive-specific acceptance test remains in the archive: its paths depend
+on candidate layout. Helper-local tests live in test-crio-full-source-gate.py.
+No base ABI, staging, signing or publication contract changes; existing ports
+workflow applies and build-bsd frontend/backend need no changes for this batch.

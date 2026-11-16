@@ -5,6 +5,7 @@ Uses existing build dependencies and a private guest package database. Never
 installs on the host. Run after timed guest tests, since compilation uses all CPUs.
 """
 import argparse
+from crio_full_source_gate import qualify, verify_source
 import hashlib
 import json
 import os
@@ -25,12 +26,16 @@ def inputs(port):
     return {str(p.relative_to(port)): sha(p) for p in sorted(files)}
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ports', type=Path, required=True)
     parser.add_argument('--database', type=Path, required=True)
     parser.add_argument('--work', type=Path, required=True)
-    args = parser.parse_args()
+    parser.add_argument('--candidate-record', type=Path, required=True)
+    parser.add_argument('--candidate-record-sha256', required=True)
+    args = parser.parse_args(argv)
+    if bool(args.candidate_record) != bool(args.candidate_record_sha256):
+        parser.error('candidate record and external SHA256 required together')
     ports, database, work = [x.resolve() for x in
                              (args.ports, args.database, args.work)]
     if not all(x.is_relative_to('/usr/obj') for x in (ports, database, work)):
@@ -39,10 +44,27 @@ def main():
         parser.error('new work directory and private package database required')
     port = ports / 'sysutils/cri-o'
     before = inputs(port)
+    candidate = None
+    if args.candidate_record:
+        if sha(args.candidate_record) != args.candidate_record_sha256:
+            parser.error("review record hash mismatch")
+        candidate = json.loads(args.candidate_record.read_text())
+        if candidate.get("revision") != 15 or candidate.get("status") != "SOURCE_ONLY_NOT_COMPILED_NOT_RUN":
+            parser.error("this reviewed builder requires candidate revision15; no implicit legacy mode")
+        if set(candidate.get("qualification_helpers", {})) != {"build-crio-package.py", "crio_full_source_gate.py", "package_runtime_dependencies.py"}:
+            parser.error("complete qualification helper identity required")
+        for name, expected in candidate["qualification_helpers"].items():
+            if sha(Path(__file__).with_name(name)) != expected:
+                parser.error("qualification helper changed: " + name)
+        if candidate.get("ports_framework_inputs") != {"Mk/Uses/go.mk": sha(ports / "Mk/Uses/go.mk")}:
+            parser.error("reviewed ports Go build rules changed")
+        if before != candidate["port_inputs"]:
+            parser.error("candidate port inputs differ from review record")
     cpus = int(subprocess.check_output(['sysctl', '-n', 'hw.ncpu']))
     os.umask(0o077)
     work.mkdir()
     shutil.copyfile(__file__, work / 'builder.py')
+    shutil.copyfile(Path(__file__).with_name('crio_full_source_gate.py'), work / 'crio_full_source_gate.py')
     shutil.copyfile(Path(__file__).with_name('package_runtime_dependencies.py'),
                     work / 'package_runtime_dependencies.py')
     # Copy the database: package metadata must not depend on a live guest DB.
@@ -62,6 +84,8 @@ def main():
                 'PKG_DBDIR=' + str(work / 'package-db'), 'NO_DEPENDS=yes',
                 'MAKE_JOBS_NUMBER=' + str(cpus)]
         for target in ('checksum', 'patch'):
+            if candidate is not None and any(sha(Path(__file__).with_name(n)) != h for n, h in candidate['qualification_helpers'].items()):
+                raise ValueError('qualification helper changed')
             if inputs(port) != before:
                 raise ValueError('port inputs changed during qualification')
             command = ['nice', '-n', '20', *base, target]
@@ -72,9 +96,20 @@ def main():
                                stderr=subprocess.STDOUT, check=True)
             report[target] = 'PASS'
             save()
+        if candidate is not None and any(sha(Path(__file__).with_name(n)) != h for n, h in candidate['qualification_helpers'].items()):
+            raise ValueError('qualification helper changed')
         if inputs(port) != before:
             raise ValueError('port inputs changed during qualification')
         wrkdir = work / 'workdirs' / str(port).lstrip('/') / 'work'
+        if candidate is not None:
+            roots = list(wrkdir.glob('cri-o-*/go.mod'))
+            if len(roots) != 1:
+                raise ValueError('expected exactly one complete module')
+            candidate_source = roots[0].parent
+            report['full_source_tiers'] = qualify(candidate_source, work, env, cpus,
+                                                   args.candidate_record, args.candidate_record_sha256)
+            report['candidate_record_sha256'] = args.candidate_record_sha256
+            save()
         # Run focused platform tests before the expensive production build.
         # Reuse the same work-local Go cache for tests and compilation.
         source = next(wrkdir.glob('cri-o-*/server/resource_update_freebsd.go'), None)
@@ -171,6 +206,12 @@ def main():
         if inputs(port) != before:
             raise ValueError('port inputs changed during validation')
         for target in ('stage', 'check-plist', 'package'):
+            if candidate['ports_framework_inputs'] != {'Mk/Uses/go.mk': sha(ports / 'Mk/Uses/go.mk')}:
+                raise ValueError('ports Go build rules changed')
+            if candidate is not None:
+                verify_source(candidate_source, candidate)
+                if sha(args.candidate_record) != args.candidate_record_sha256:
+                    raise ValueError('review record changed')
             if inputs(port) != before:
                 raise ValueError('port inputs changed during qualification')
             command = ['nice', '-n', '20', *base, target]
@@ -183,6 +224,10 @@ def main():
             save()
         if inputs(port) != before:
             raise ValueError('port inputs changed during qualification')
+        if candidate is not None:
+            verify_source(candidate_source, candidate)
+            if any(sha(Path(__file__).with_name(n)) != h for n,h in candidate['qualification_helpers'].items()):
+                raise ValueError('qualification helper changed')
         binary = wrkdir / 'stage/usr/local/bin/crio'
         archives = list((wrkdir / 'pkg').glob('*.pkg'))
         if len(archives) != 1:
