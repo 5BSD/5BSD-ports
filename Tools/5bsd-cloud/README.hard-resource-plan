@@ -1,0 +1,429 @@
+Hard resource enforcement: source-backed implementation plan
+==========================================================
+2026-11-16. DESIGN ONLY. No kernel changes, compilation, performance measurements,
+VM tests or enforcement qualification accompany this document. Reviewed /usr/src
+HEAD 21993359c4654657484201fa3a4c0800c4924146 (clean at inspection), the current
+README.cpu-manager-audit and candidates/cri-hard-resource-validation/README.
+Source line numbers below refer to that snapshot. The CPU topology audit predates
+its candidate implementation; this document does not assess that candidate.
+
+Conclusion
+----------
+Jail cpusets and racct ancestor accounting are useful existing primitives, but
+neither supplies hierarchical CPU bandwidth or page-charge hard memory limits.
+Do not promote the isolated CRI rejection candidate as implementation: its shares
+rejection would reject ordinary kubelet creation. Exclusive CPU-placement implementation and qualification can proceed independently
+of the full memory controller. Do not claim complete Guaranteed Pod resource
+semantics until BOTH actual resource enforcement and manager wiring work.
+
+Reuse the prison ancestry and lifetime machinery, existing VM pagers/reclaim,
+ULE scheduling, upstream CPU-manager allocator, and runtime transaction machinery.
+A new small refcounted resource-domain substrate attached to prisons is justified
+by page charges outliving processes/jails and by pod/container hierarchy. Avoid
+building another user-space quota daemon or a parallel jail hierarchy. No existing
+hard resource-domain substrate was found in the inspected sys/kern, sys/vm and
+sys/dev/dq paths; this is a scoped source finding, not a repository-wide proof.
+
+What the existing code actually does
+-----------------------------------
+* sys/kern/kern_racct.c:143 marks RSS reclaimable, not deniable; :175 marks PCTCPU
+  decaying. :385-395 adds accounting through every pr_parent; :850-863 moves
+  process accounting on credential changes. Reuse semantics and reporting where
+  appropriate, not its global accounting lock in scheduler/VM critical paths.
+* sys/vm/vm_swapout.c:355-410 samples process resident pages and deactivates pages
+  after excess. This cannot reserve a charge before fault/allocation and summing
+  process RSS cannot establish single ownership of shared pages.
+* sys/kern/kern_racct.c:1121-1178 scans processes, computes decaying CPU usage and
+  throttles/wakes at a one-second loop. It is not an aggregate period/quota budget.
+* sys/sys/jail.h:278-292 has prison refs, immutable parent and prison_racct proxy;
+  :316-320 gives the name-associated racct proxy. A name or numeric JID alone is
+  not an allocation lifetime identity. kern_jail.c:3540,3744,3921 handles deferred
+  prison dereference/destruction; new resource references must integrate here.
+* sys/kern/sched_ule.c:2323,2714,2824,2901 implements switch, clock, choose and add.
+  :2462 changes process nice. Per-process nice is not aggregate group shares: a
+  fork-heavy container would gain weight. CPU placement remains kern_cpuset's job.
+* sys/vm/vm_fault.c:1063 handles COW; :1384 allocates fault pages; :2432 allocates
+  copy pages. vm_page.c:2025,2038,2112,2287,2357 covers normal and contiguous
+  allocation; :1888 replacement and :4119 freeing need charge conservation.
+* sys/vm/vm_object.c:1442,1632,1769 splits/collapses objects. Object-only charging
+  is insufficient where pages within one object have different charge owners.
+  swap_pager.c:1432,1569,1633 covers swap-in/out; residency and swap ownership
+  cannot be inferred merely from which thread invokes the pager.
+* sys/vm/vm_pageout.c:1954 scans the global process list for OOM. A jail charge
+  failure must NOT invoke this global selection path as its recovery strategy.
+* sys/dev/dq/dq_queue.c:1034,1135-1150 implements outstanding object/requester
+  queue quotas. These govern queue occupancy, not resident bytes or CPU time.
+  dq_pager.c:74 defines its own pager; its forwarded work and resident pages
+  need explicit attribution in the new controller, not another quota mechanism.
+
+Batch 1: one lifetime, hierarchy and transactional control ABI
+------------------------------------------------------------
+Introduce a refcounted domain associated with each controlled prison, immutable
+parent-domain reference and unique generation/identity independent of JID/name.
+Preserve prison containment for nested-jail ancestry, with explicit resource-domain
+pod parents independent of NETNS. The follow-up source review below settles this:
+pod-network containers are child prisons, but hostNetwork containers need explicit
+pod-domain grouping. A pod domain aggregates container domains, restart overlap and
+sandbox overhead; sandbox replacement must not bypass the intended Pod-level budget.
+
+Keep domains alive while children, charges, pending reclaim, scheduling timers or
+OOM events reference them. Jail removal disallows new attachment but cannot erase
+charged cache pages. On final retirement either retain a dying domain until its
+charges drain or transfer charges to the ancestor WITHOUT reducing that ancestor's
+usage. Prefer retaining identity so events remain attributable to stopped containers.
+Never recycle a domain ID while a saved runtime handle can still refer to it.
+
+Expose versioned feature discovery, create/configure/readback, generation-checked
+atomic update, counters and durable sequence-numbered OOM events. A privileged
+host fd/handle bound to identity is preferable to repeated name lookup. ABI must
+validate widths/overflow, units, unlimited values and unknown fields. Container
+root must not raise limits, change parent or write host policy. Do not grant general
+resource-control access by exposing a host device to the jail. Kernel capabilities
+must distinguish accounting, bandwidth, weights and full memory coverage.
+
+Bind before any workload/hook runs; fork/exec inherit, descendants cannot escape.
+The source-backed launch design below replaces a blanket populated-address-space
+jail_attach rejection, which would break normal ocijail creation. It proposes a
+privileged exec transition and controlled hook launch, with arbitrary application
+migration unsupported until charge transfer exists. Freeze policy changes versus
+attach/exit without sleeping under scheduler locks. Write a lock-order/lifetime
+design before implementing cross-subsystem hooks.
+
+Tests: stale handles and reused names/JIDs, nested aggregate reservations,
+concurrent reserve/release/update rollback, fork/attach/exit races, jail removal
+with outstanding references, privilege and cross-jail denials, unknown ABI fields.
+This batch alone advertises no enforcement.
+
+Batch 2: aggregate CPU bandwidth (independent of memory implementation)
+---------------------------------------------------------------------
+Implement runtime accounting at actual execution boundaries and a bounded deadline
+for depletion, not only the coarse statistical clock. Budget is CPU nanoseconds
+summed over ALL concurrent threads/descendants. Each runnable controlled entity
+requires budget from every limited ancestor. Reserve per-CPU execution grants from
+the common ancestor budgets before dispatch; return unused grants on deschedule.
+Specify grant bounds, rounding and cross-period behavior so multi-core execution
+cannot multiply the configured quota. Charge user and attributable kernel runtime;
+explicitly specify interrupt/kernel-worker treatment. No unused-period burst unless
+an explicit supported ABI feature requests it.
+
+Use replenishment timers and scheduler eligibility, with throttled queues separate
+from runnable queues, to avoid repeated scans of ineligible threads. Update choose,
+add, wakeup, migration, switch and preemption paths together; account time before
+moving CPU/domain. A remotely exhausted budget must trigger bounded rescheduling.
+Kernel non-preemptible sections need a documented overshoot bound and accounting
+debt; claiming literal zero nanosecond overshoot would be false. Replenishment must
+not lose a wakeup when update, exit and timer fire together. Reject unsupported
+scheduling classes in controlled workloads until their interaction is enforced.
+
+Tests: two-core guest with one, many threads and fork descendants consuming the
+same quota; nested quotas with different periods; idle and oversubscribed cases;
+quota increase/decrease/unlimited transitions; timer/update/exit races; affinity
+migration; sleeping/wakeup and signal delivery while throttled. Kernel counters
+must prove granted+consumed budgets and explain bounded debt. Under host load,
+wall time alone cannot prove the upper bound or adequate CPU delivery. Test
+invariants independently, then guest CPU-time ratios only in stable measured windows.
+
+Batch 3: hierarchical weighted CPU competition
+--------------------------------------------
+Implement group selection in ULE, retaining within-group thread scheduling. Use
+hierarchical service accounting/virtual runtime or equivalent runnable group queues;
+choose a concrete algorithm after a scheduler locking/performance prototype. Weight
+belongs to the container/pod domain, not to each thread. Competition occurs among
+runnable sibling groups, respects quota eligibility and cpusets, and lends idle
+capacity. Keep unconstrained host tasks explicitly in the root competition model.
+A share-to-nice mapping or fixed CPU partition does not implement this feature.
+
+Tests: equal/unequal weights, one versus many threads, fork churn, nested siblings,
+partial cpuset overlap, quota-throttled siblings and idle borrowing. Check service
+accounting invariants, starvation bounds and measured CPU-time ratios with tolerance
+and enough samples. Compare no-domain scheduler overhead and contended scalability;
+no specific acceptable regression threshold is established by this document.
+
+Batch 4: complete memory charge ownership, then scoped reclaim/OOM
+---------------------------------------------------------------
+Define the contract before exporting memory capability. Charge actual resident
+anonymous and file-cache pages, shared memory/tmpfs, and attributable kernel memory
+required by the chosen contract. Track swap separately with explicit supported
+swap policy. Do not silently omit page cache, DQ pages or buffered writes and claim
+memory.max equivalence. Kernel/socket/UMA allocation coverage is a major unresolved
+inventory, not a detail that can be deferred after claiming full memory support.
+
+Suggested ownership: first charged allocation owns a physical page once; multiple
+mappings do not duplicate it. Fork shares existing charges, COW reserves a new
+charge to the writer's domain before publishing the copy. Read-ahead and asynchronous
+I/O carry the initiating domain explicitly; curproc in a pager/worker is insufficient.
+Cross-domain shared cache remains with its charge owner until release/explicit
+transfer; document this policy rather than promise each mapper is charged equally.
+Charge metadata survives object split/collapse, replacement, compression if any,
+swap-out/in and jail death. Large-page allocation reserves the whole allocation;
+promotion/demotion cannot create or drop charges. Wired pages remain charged.
+
+Reserve against all ancestors before making new memory usable; rollback every
+failed allocation/pager/COW path exactly once. Reservations themselves count toward
+the limit so concurrent CPUs cannot overshoot. Define per-CPU batching such that
+outstanding reserved bytes stay charged globally. Do not block/reclaim while holding
+object/page or scheduler locks required by the reclaim path: release/revalidate and
+retry, with bounded progress and explicit fault-result translation.
+
+Reclaim pages charged to the limiting domain and descendants; global page queues
+alone cannot locate that set efficiently. Reuse VM reclaim/pager operations with
+charge-owner indexes or filtered queues, not a second independent pager. Handle
+dirty/wired/unreclaimable pages and shared mappings explicitly. If reclaim cannot
+satisfy a charge, select victim(s) only in the failed limiting domain subtree;
+coordinate concurrent OOMs per domain and preserve a durable victim/event identity.
+Decide single-victim versus group kill explicitly (including how protected processes
+are handled); default runtime policy must preserve correct CRI OOMKilled reporting.
+An ancestor OOM may select a child victim but never an unrelated host/sibling outside
+that ancestor. An independent true host OOM remains a distinct event.
+
+Limit reduction needs defined semantics: proposed synchronous reclaim/kill then
+commit only when within the new limit, otherwise fail and retain old limit. This
+is a deliberate ABI choice, not a claim of matching every Linux write semantic.
+Runtime must not falsely persist a lower limit after failed enforcement. Global OOM,
+SIGKILL from a user, quota refusal and scoped OOM must remain distinguishable.
+
+Tests: exact page reservation boundaries; multi-process anonymous growth; forks
+before/after limits and COW; shared pages across siblings; file cache/read-ahead,
+buffered write and mmap; tmpfs/shm; swap; DQ-backed mappings; wired/large pages;
+ancestor pressure; charges after last process/jail exit; limit decrease failures;
+OOM concurrency and victim/event scope. Verify unrelated host and sibling sentinel
+survival, no leaked charges after cleanup, and memory charged before visibility.
+Use kernel fault injection for rollback paths, plus native and Linux workloads.
+No single malloc-until-killed test establishes the complete contract.
+
+Batch 5: runtime and Kubernetes integration/qualification
+-------------------------------------------------------
+Implement OCI create/update/readback atomically against kernel domain identities,
+validate before side effects and again after NRI, and persist acknowledged state.
+Map CRI CPU quota/period/shares, memory and cpuset without silent omission; define
+zero/unlimited/default semantics against pinned upstream conversion code. Recover
+kernel identity/configuration after runtime restart and retain OOM attribution after
+jail exit. A failed update must not produce a mixed kernel/checkpoint state.
+
+Replace isolated rejection helpers with capability-driven enforcement as each
+controller qualifies. Independently wire upstream CPU-manager admission/lifecycle/
+checkpoint/pod-resources as described in README.cpu-manager-audit and qualify
+exclusive placement. Preserve upstream Guaranteed eligibility and original limits;
+report unimplemented memory/bandwidth semantics explicitly instead of stripping
+limits or describing successful placement as full Guaranteed resource support. Test native/Linux
+parity, sandbox+container aggregation, restart overlap, failed create cleanup,
+concurrent update, runtime/kubelet restart and scoped OOM CRI status. Run applicable
+upstream resource/CPU-manager tests plus live manifests against the unchanged Linux
+control plane. Report each feature separately; these tests are not full conformance.
+
+Build frontend and publication integration
+-----------------------------------------
+Reviewed usr.sbin/bsd-build/build-bsd.c (kernel option gating :198-260, :406-409;
+package backend :889-905) and Makefile:542 maintained package target inclusion.
+This read-only design changes no build inputs or policy, so no frontend edit now.
+Implementation must add public ABI headers/install rules, kernel config/files and
+options where needed, manuals and tests through maintained /usr/src paths. Build
+plans/verification must report selected controller capabilities and ABI compatibility;
+if adding an option, teach frontend/backend config validation and guest prerequisite
+checks together. Do not make build-bsd depend on an external one-off test wrapper.
+Exercise existing system-packages/hardware-packages-check/publish-packages workflow
+and preserve kernel/hardware identity and test-kernel publication safeguards.
+Use /usr/obj, all logical CPUs for compilation; publication buildworld requires
+WITH_MALLOC_PRODUCTION=yes. Combined verified publication alone advances latest.
+No host installation/reboot is authorized by this plan. Bundle signing is not
+verified boot or protection from compromised root; none was tested here.
+
+Follow-up: concrete runtime hierarchy and launch boundary
+-------------------------------------------------------
+Inspected patched CRI-O source C beneath:
+/usr/obj/5BSD-kubernetes-upstream/crio-resource-ordering-package-r1/workdirs/
+usr/obj/5BSD-ports-kubernetes/sysutils/cri-o/work/
+cri-o-ae934645818a4fbdc23769d60a9cd5de0fe79c84
+and ocijail source O beneath:
+/usr/obj/5BSD-kubernetes-upstream/ocijail-update-port-r1/workdirs/
+usr/obj/5BSD-ports-kubernetes/sysutils/ocijail/work/
+ocijail-d7a2e71d1dea1c22559a97dbb873c523b4431407/ocijail
+plus current maintained ocijail patches (the older O tree does not contain the
+latest cpuset-create insertion). These are source findings, not live observations.
+
+C/server/sandbox_run_freebsd.go:613-638 supplies NETNS path sb.ID(), omits the
+managed namespace for hostNetwork, and adds vnet=new only for non-host networking.
+C/internal/config/nsmgr/nsmgr_freebsd.go:27-48 explicitly skips Host namespaces.
+C/internal/factory/container/namespaces_freebsd.go:9-16 converts that NETNS path
+to org.freebsd.parentJail. Therefore ordinary pod-network containers ARE children
+of the sandbox jail; host-network containers do NOT get this parent annotation.
+C/internal/lib/sandbox/sandbox_freebsd.go:64-68 requires infra when pod networking
+is used, but permits dropping it otherwise. A controller relying exclusively on
+prison ancestry would fail to aggregate hostNetwork pods with this runtime.
+
+Choose explicit resource-domain parent mapping for pods, independent of NETNS:
+root domain -> stable Pod UID domain -> sandbox incarnation domain -> container
+incarnation domains. The stable Pod owner is scoped to the authenticated node/runtime
+owner, as detailed below. Bind each actual sandbox/container prison to its domain once, before
+workload entry; nested prisons inherit child domains beneath the binding. For
+pod-network containers this agrees with existing prison ancestry. For hostNetwork
+it aggregates sibling prisons under the same pod resource domain without changing
+networking or introducing a fake NETNS. No sandbox prison is required merely to
+keep the pod domain alive. A privileged owner handle plus child/charge references
+keeps it alive even where DropInfraCtr is used. Preserve prison containment as an
+additional constraint: explicit mapping must not escape an existing constrained
+prison's domain subtree. Runtime-generated mapping must not accept a user-supplied
+annotation as authority to select another pod or root domain.
+
+Sandbox and container domains are incarnation-specific beneath a stable Pod UID
+aggregate. Replacing a sandbox retains the aggregate and cannot reset its charges
+or CPU budget. This hierarchy is required from the first ABI; the follow-up below
+specifies recovery, retirement and ownership.
+
+O/create.cpp:240-243 reads parentJail; :313-318 creates parent.id or id and persist;
+:483-502 raises the parent's children.max if needed and creates the jail from the
+host (despite the old comment saying attach first). :514 forks after creation;
+parent saves JID/PID and runs createRuntime hooks. Child :606 runs createContainer
+hooks BEFORE jail_attach at :609, waits on the start FIFO, runs startContainer
+hooks :642, then execs :645. The current maintained patch-ocijail_resources-create
+places cpuset enforcement before those child hooks. The fork still inherits the
+runtime address space. Merely adding jail_attach rejection for populated VM spaces
+would break every create, not just an unusual corner case.
+O/exec.cpp:59 onward also loads state and looks up JID; detached exec forks, then
+attaches and execs; foreground exec likewise needs the resource transition.
+O/delete.cpp:77 removes the jail; domain teardown must retain pending charges and
+OOM records beyond that removal. Runtime identity verification must precede entry
+and updates; lookup by JID alone is insufficient once identity-bound handles exist.
+
+Recommended future launch design: a privileged, identity-bound exec transition
+that selects the target domain for creation of the NEW executable image, before
+its anonymous/page-cache allocations, and commits membership with successful exec.
+This is a proposed kernel extension, not an existing API. Keep inherited physical
+page ownership consistent with first-charge semantics; do not relabel all shared
+host pages on jail_attach. Reject arbitrary migration of a populated application
+VM into a controlled domain until an explicit charge-transfer implementation exists.
+The trusted runtime preparation phase stays host infrastructure, with a bounded,
+audited bootstrap; it must not execute user-supplied hook code before the domain
+transition. Execute createContainer hooks through separate domain-bound exec
+children while retaining their required host filesystem namespace, and start hooks
+through domain-bound exec children after jail entry. This requires process-domain
+binding independent of prison attachment, restricted to the host controller; once
+workload execution starts it cannot rebind itself. Failed exec must roll back pending
+membership/reservations and leave the old helper state intact. Audit exec VM reuse,
+image activator and dynamic-loader paths before finalizing this API; atomicity is
+an implementation requirement, not proven by this source review. Both normal and
+detached exec must use the same transition and restart-safe domain identity.
+
+Bounded first kernel batch, with no enforcement claim
+----------------------------------------------------
+Implement only refcounted resource-domain identity, immutable parent, root-only
+create/open/read/retire control, prison association at jail creation and inherited
+association for child jails, versioned ABI with feature bitmap and generation-safe
+handles. Include explicit pod parents so hostNetwork works; do not key lifetime on
+jail name. Reject rebinding an existing prison. No CPU/memory configuration fields
+may return success as enforced in this batch: unsupported controllers return
+EOPNOTSUPP and capabilities report none. Defer process exec transition and charge
+metadata to later batches, but make the lifetime model accommodate their references.
+
+Tests for this first batch can be completed without a controller: create/destroy,
+parent-before-child retirement, dangling handle retention, JID/name reuse, stale
+identity rejection, nested jail inheritance, failed jail-create rollback, host-only
+privilege checks, forbidden cycles/reparenting, concurrent open/retire and ABI
+size/version/overflow handling. Add kernel/user test and installed-header/manual
+integration together. Existing plain jails must have unchanged behavior. Follow
+maintained build-bsd/base staging and verification rather than adding a one-off
+kernel build. This is concrete substrate progress, not a memory/CPU-limit feature.
+
+Follow-up: stable Pod ownership is required in the first ABI
+----------------------------------------------------------
+The first ABI must support root -> stable Pod UID aggregate -> sandbox incarnation
+-> container incarnation, not defer the aggregate until later. Domain primitives
+can remain workload-agnostic, but runtime persistence and tests must exercise all
+four levels from the start. Quota and weight belong at the stable Pod aggregate
+when representing Pod-level policy; placing full identical quotas/weights on each
+sandbox independently would multiply entitlement during overlap. Container-level
+policy remains on individual container domains. Sandbox overhead and residual
+charges are descendants of the same stable aggregate; do not sum overlapping
+sandbox resource declarations into a larger Pod entitlement.
+
+Evidence (C and O are the pinned source roots above; K is
+/usr/obj/5BSD-kubernetes-upstream/kubernetes):
+* C/internal/lib/sandbox/builder.go:305-326 requires namespace/name/UID but names
+  sandboxes with UID AND attempt, and creates a fresh sandbox ID. Reservation at
+  C/server/sandbox_run_freebsd.go:74-91 is for that attempt-qualified name, not a
+  global prohibition on multiple sandboxes of the same Pod UID.
+* K/pkg/kubelet/kuberuntime/kuberuntime_sandbox.go:87-88 separately carries UID and
+  attempt. kuberuntime_manager.go:1468-1480 normally stops old sandboxes before
+  replacement and aborts on stop error. That normal sequencing does not prove
+  physical cache charges or OOM references vanish; stopped sandboxes can remain
+  until GC. :2022-2066 processes multiple sandbox statuses for one Pod.
+* C/server/sandbox_remove.go:47-92 removes containers, infra, networking, namespaces
+  then releases the sandbox name and index, returning early on several failures.
+  Removal is not an atomic proof of resource retirement.
+* C/server/server.go:157-270 restores sandboxes and containers from storage and
+  attempts cleanup on restore failures. A kernel domain cannot be forgotten merely
+  because that userspace restore failed or its storage record was deleted.
+* K/pkg/kubelet/cm/pod_container_manager_linux.go:77-95 applies
+  ResourceConfigForPod to the Pod container, whose name is derived from pod.UID
+  at :124. This stable Pod policy survives sandbox incarnation changes.
+* K/pkg/kubelet/kuberuntime/kuberuntime_sandbox_linux.go:69-75 sends calculated
+  sandbox resources and overhead separately. Those fields must not be mistaken
+  for authorization to allocate another whole Pod budget per sandbox. Porting
+  this conversion and the applicable Pod manager is still required: the inspected
+  maintained FreeBSD patches did not establish that full path.
+
+Ownership and creation protocol
+-------------------------------
+Use a persisted privileged owner identity for the node/runtime installation plus
+Pod UID as the lookup key; namespace/name are audit metadata, not identity. Do not
+use daemon PID, runtime restart generation or sandbox attempt as the Pod key. Kernel
+handles have independent unguessable/opaque identity plus generation and cannot be
+rebound by supplied text. CRI metadata is trusted only from the authorized local
+CRI client; a matching UID in an unprivileged annotation grants no access. Multiple
+unrelated runtime installations must not collide by UID, while handlers belonging
+to the SAME Kubernetes Pod owner must share its aggregate even if implementations
+differ. Establish one host-side owner registry/manager if multiple runtimes serve
+that owner; do not silently split policy across handlers.
+
+Create-or-open the stable aggregate atomically under its privileged owner key before
+creating any sandbox child. Persist an intent containing owner, Pod UID, aggregate
+identity and expected policy revision before creating externally visible resources;
+then persist the sandbox/container child identities before releasing workloads.
+Kernel and storage cannot be one transaction, so implement idempotent reconciliation
+of every crash point rather than pretend two writes are atomic. Reopening the same
+Pod never replenishes budget or zeroes counters. Verify all existing parent bindings
+and identities; mismatch fails closed and is reported, not repaired by adopting a
+same-named jail or creating a fresh unlimited parent.
+
+Policy updates use compare-and-swap revision under the stable owner. Old sandbox
+attempts cannot overwrite newer Pod policy during restore or delayed create. CRI
+attempt is not a sufficient resource-spec revision: kubelet in-place resize and
+resource changes need the maintained update path with acknowledged ordering. The
+first lifetime-only ABI need not encode policy but must preserve generation-safe
+identity and atomic create-or-open; later controllers add revisioned policy updates.
+
+Restart, orphan and deletion rules
+---------------------------------
+On CRI-O restart enumerate persisted identities AND live kernel domains under the
+owner. Reconcile known domains without resetting them; classify unknown live domains
+as quarantined orphans retaining their existing ancestor charges/budgets. Do not
+kill/adopt them by matching JID or user-visible name. Missing userspace storage is
+not authority to erase a live aggregate. Unreferenced intent records can be rolled
+back only after verifying no attached prisons, workload references, outstanding
+charges or events remain. Recovery tests must include failure after kernel creation
+but before storage commit and the reverse order.
+
+StopPodSandbox and RemovePodSandbox retire only their incarnation children. Neither
+proves the Kubernetes Pod is deleted. The stable aggregate is retired by explicit
+kubelet Pod-manager deletion/reconciliation authority, analogous to the Pod cgroup
+lifecycle, after preventing new child creation. CRI has no separate DeletePod UID
+operation to infer from an arbitrary sandbox removal. Add the maintained FreeBSD
+Pod-manager/controller integration for this signal; do not use a timeout or current
+zero sandbox count as deletion proof. Release after all child/charge/event references
+drain. If the Pod is still live, a period with zero sandboxes keeps the owner entry
+and policy. New Pods with the same name and different UID get separate domains.
+A removed Pod's residual cache charges remain attributed to its dying domain and
+ancestors; a replacement UID must not inherit them by name.
+
+Tests added to the bounded ABI/lifetime batch: same UID/two sandbox attempts share
+one aggregate; different UID/same name does not; repeated create-or-open is atomic;
+unprivileged spoofing and foreign-owner adoption fail; stale child/parent handles
+cannot bind reused names; child retirement leaves stable parent open. Later resource
+tests must prove overlapping attempts cannot multiply budget or weight, old residual
+pages remain charged, restart does not reset quota, stale policy writes fail, and
+OOM attribution names the victim incarnation under the correct stable Pod.
+
+Build-bsd assessment remains unchanged for this documentation-only refinement.
+The first implementation must install/test the identity ABI and expose capability
+absence through the normal maintained kernel/staging workflow. No frontend or
+backend edits, builds, guests, or enforcement tests occurred in this review.
