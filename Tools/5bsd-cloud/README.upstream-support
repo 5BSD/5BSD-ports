@@ -88,3 +88,23 @@ build-bsd.c assessed: these tracking/audit tools change no source pins, system
 build inputs, security policy, staging, packaging or publication requirements.
 No build frontend/backend changes are needed. Source tracking is not signing,
 verified boot or protection against compromised root.
+
+Release-cache retention and observation times
+---------------------------------------------
+check-releases.py retains each observed tag/commit at
+refs/5bsd/release-observations/<tag>/<commit>. A moved upstream tag therefore
+preserves earlier observations; existing refs/5bsd/releases/<tag> stay intact.
+Release caches must be bare. Fetch uses --atomic --no-tags and depth=1 only for
+new caches; exact retained commit identities are verified with replacement
+objects disabled. No cache pruning or package pin updates occur.
+Reports distinguish MATCHES_REVIEWED_COMMIT from UNPINNED_DISCOVERY_ONLY and
+leave ancestry NOT_ASSESSED and compatibility NOT_TESTED. Both branch and release
+reports now include UTC observation_started_at/observation_finished_at; historical
+reports without timestamps do not acquire invented observation dates.
+
+Offline validation: python3.12 Tools/5bsd-cloud/test-release-cache-retention.py
+Six local-Git cases cover moved-tag retention after GC, legacy refs, non-bare
+refusal, changed pinned baseline, bounded fresh discovery, replacement objects,
+and atomic failure without partially updated refs. No external fetch is needed.
+Podman currently has no tracking manifest entry; the separate discovery proposal
+in upstream-coverage-source-r1 does not establish a reviewed baseline commit.

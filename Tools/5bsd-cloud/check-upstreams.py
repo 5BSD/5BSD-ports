@@ -1,6 +1,7 @@
 #!/usr/bin/env python3.12
 """Compare reviewed pins to upstream refs; never merge or alter package pins."""
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import subprocess
 import sys
 
 def check(record, fetch_root=None):
+    started = datetime.now(timezone.utc).isoformat()
     if not re.fullmatch(r"[0-9a-f]{40}", record["commit"]):
         raise ValueError("invalid pin for " + record["name"])
     url, ref = record["url"], record["ref"]
@@ -53,6 +55,7 @@ def check(record, fetch_root=None):
                     "shallow_repository": git("rev-parse", "--is-shallow-repository") == "true",
                     "compatibility": "NOT_TESTED", "ancestry": "NOT_ASSESSED"}
     return {**record, **evidence, "observed": head,
+            "observation_started_at": started, "observation_finished_at": datetime.now(timezone.utc).isoformat(),
             "status": "UNCHANGED" if head == record["commit"] else "UPDATE_AVAILABLE"}
 
 def main():

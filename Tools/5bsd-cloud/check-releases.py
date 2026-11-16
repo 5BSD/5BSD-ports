@@ -1,6 +1,7 @@
 #!/usr/bin/env python3.12
 """Track stable upstream patch releases separately from prototype fork branches."""
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -50,6 +51,7 @@ def select_release(text, baseline):
             'status': 'UPDATE_AVAILABLE' if latest > current else 'UNCHANGED'}
 
 def check(record, fetch_root=None):
+    started = datetime.now(timezone.utc).isoformat()
     name, url, baseline = record['name'], record['url'], record['baseline']
     if not re.fullmatch(r'[a-z0-9-]+', name) or not re.fullmatch(r'https://github.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git', url):
         raise ValueError('invalid release source')
@@ -67,15 +69,25 @@ def check(record, fetch_root=None):
         new_cache = not repo.exists()
         if new_cache:
             subprocess.run(['git', 'init', '--bare', str(repo)], check=True, capture_output=True)
+        def git(*args):
+            return subprocess.check_output(['git', '--no-replace-objects', '-C', str(repo), *args], text=True).strip()
+        if git('rev-parse','--is-bare-repository') != 'true':
+            raise ValueError('release cache must be a bare repository')
         refs = {baseline: result['baseline_commit'], result['latest_tag']: result['latest_commit']}
-        refspecs = [commit + ':refs/5bsd/releases/' + tag for tag, commit in sorted(refs.items())]
-        subprocess.run(['git', '-C', str(repo), 'fetch', '--no-tags', *(['--depth=1'] if new_cache else []), url, *refspecs], check=True, capture_output=True, timeout=300)
+        retained = {tag:'refs/5bsd/release-observations/'+tag+'/'+commit for tag,commit in refs.items()}
+        refspecs = [commit + ':' + retained[tag] for tag,commit in sorted(refs.items())]
+        subprocess.run(['git', '--no-replace-objects', '-C', str(repo), 'fetch', '--atomic', '--no-tags', *(['--depth=1'] if new_cache else []), url, *refspecs], check=True, capture_output=True, timeout=300)
         for label in ['baseline', 'latest']:
             commit = result[label + '_commit']
-            actual = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--verify', commit + '^{commit}'], text=True).strip()
+            tag = baseline if label == 'baseline' else result['latest_tag']
+            actual = git('rev-parse', '--verify', retained[tag] + '^{commit}')
             if actual != commit:
                 raise ValueError('fetched object is not the selected commit')
-        result['fetched_repository'] = str(repo)
+        result.update(fetched_repository=str(repo), retained_refs=retained,
+                      cached_commits=refs, shallow_repository=git('rev-parse','--is-shallow-repository')=='true',
+                      ancestry='NOT_ASSESSED',compatibility='NOT_TESTED')
+    result.update(observation_started_at=started, observation_finished_at=datetime.now(timezone.utc).isoformat(),
+                  baseline_identity='MATCHES_REVIEWED_COMMIT' if record.get('pinned_baseline_commit') else 'UNPINNED_DISCOVERY_ONLY')
     return result
 
 def main():
