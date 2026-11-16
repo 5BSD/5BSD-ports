@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "status": "PROMOTION_DRAFT_NOT_INSTALLED",
+  "source_archive": "/usr/obj/5BSD-kubernetes-upstream/staged-elf-audit-producer-r8",
+  "source_manifest_sha256": "06040fd3dfb87c97167f2898b21e8deb94d3c5f2a2cf9391b61c203b81d33668",
+  "files_sha256": {
+    "README": "a4e16e5b83c685545a310b666fe4c3b1302e7aa6f5eff47495ad50b31490efdb",
+    "audit-staged-elf.py": "052cdc4757e7b7fbd8d82fdfe390ffa57249391b31cea7cb618fb71b5d8d28eb",
+    "check-staged-elf-payload.py": "8cb5b6ff6cf074039498106c79f366680bd8d39138047f55c496b5ac4addae14",
+    "gtest_build_evidence.py": "fa14d0402a73ba911e91eaf1bc7a55c6cdd4304c2f0ce104f06342fb656e6386",
+    "test-alias.py": "f758e7c26464e14fad8d567c0d68761f9c7557cead52473d8b081189a5999e10",
+    "test-audit.py": "0bcde3988f72bc4add03191d936672545cd49bf64571f6439222d987843e1317",
+    "test-consumer.py": "b047e52fa12a82749baa3012e19fa2307cee33a3b2394a076df73dfd570530cd",
+    "test-gtest-evidence.py": "c9097da2e3396a11477710db9a26f67f426a9b28228b7895315369cedd4ef3dc",
+    "test-gtest-lineage.py": "832328ca99003b9afda016176e9e4baaadcda2851d2748391437979654556e17",
+    "test-layouts.py": "df22502fd7d49db16361693eb9e1171e81deba4f75cc9336a562cd03bdf3f65d",
+    "test-segment-regression.py": "324a38b6fd181709f19d30b34f2c63afc8330fbfa1a985257244324567807a31"
+  }
+}
