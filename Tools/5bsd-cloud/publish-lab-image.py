@@ -2,19 +2,19 @@
 """Publish one verified OCI layout to the marked disposable registry, not a public registry."""
 import argparse, hashlib, json, re, socket, subprocess, time, urllib.request, urllib.error
 from pathlib import Path
+from oci_lab_graph import verify_layout,copy_command,verify_registry_graph,INDEX,MANIFEST
 p=argparse.ArgumentParser(description=__doc__)
 for n in ('work','control-plane','image'):p.add_argument('--'+n,type=Path,required=True)
 p.add_argument('--repository',required=True)
 p.add_argument('--tag',required=True)
+p.add_argument('--mixed-index',action='store_true',help='require exactly FreeBSD+Linux same-arch OCI children')
+p.add_argument('--expected-digest',help='externally reviewed root digest; required for mixed index')
 a=p.parse_args();w=a.work.resolve()
+if a.mixed_index and not a.expected_digest:p.error('mixed index requires external expected digest')
 if w.exists() or not all(x.resolve().is_relative_to('/usr/obj') for x in (w,a.control_plane,a.image)):p.error('new work and input paths under /usr/obj required')
 if not re.fullmatch('5bsd/[a-z0-9-]+',a.repository) or not re.fullmatch('[a-z0-9][a-z0-9.-]{0,127}',a.tag):p.error('simple lab repository/tag required')
-w.mkdir(mode=0o700);layout=a.image/'oci';index=json.loads((layout/'index.json').read_text());descriptor=index['manifests'][0]
-if len(index['manifests'])!=1:p.error('one manifest required')
-digest=descriptor['digest']
-if not re.fullmatch('sha256:[0-9a-f]{64}',digest):p.error('invalid digest')
-data=(layout/'blobs/sha256'/digest.split(':')[1]).read_bytes()
-if hashlib.sha256(data).hexdigest()!=digest.split(':')[1]:p.error('manifest identity mismatch')
+layout=a.image/'oci';graph=verify_layout(layout,a.expected_digest,mixed=a.mixed_index);digest=graph['root']['digest']
+w.mkdir(mode=0o700)
 cp=a.control_plane;s=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=45','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(cp/'known_hosts'),'-i',str(cp/'id_ed25519'),'-p','22240']
 r={'result':'RUNNING','scope':'private disposable registry upload only; not public publication or signature verification','manifest':digest};tunnel=None
 try:
@@ -36,12 +36,11 @@ try:
    with urllib.request.urlopen(base+'/v2/'+a.repository+'/manifests/'+a.tag,timeout=15):raise RuntimeError('tag already exists; refusing replacement')
   except urllib.error.HTTPError as error:
    if error.code!=404:raise
-  cmd=['skopeo','copy','--preserve-digests','--dest-tls-verify=false','oci:'+str(layout)+':v1',f'docker://127.0.0.1:{port}/'+a.repository+':'+a.tag]
+  cmd=copy_command(layout,f'docker://127.0.0.1:{port}/'+a.repository+':'+a.tag,a.mixed_index)
   with (w/'upload.log').open('w') as out:subprocess.run(cmd,check=True,stdout=out,stderr=subprocess.STDOUT,timeout=300)
-  request=urllib.request.Request(base+'/v2/'+a.repository+'/manifests/'+a.tag,headers={'Accept':'application/vnd.oci.image.manifest.v1+json'})
-  with urllib.request.urlopen(request,timeout=30) as response:stored=response.read()
-  (w/'registry-manifest.json').write_bytes(stored)
-  if hashlib.sha256(stored).hexdigest()!=digest.split(':')[1]:raise RuntimeError('registry digest mismatch')
+  readback=verify_registry_graph(base,a.repository,a.tag,graph,urllib.request.urlopen,w/'registry-manifest.json')
+  if verify_layout(layout,digest,mixed=a.mixed_index)!=graph:raise RuntimeError('source graph changed during publication')
+  r.update(verified_readback=readback,images=graph['images'],mixed_index=a.mixed_index)
   r.update(result='PASS',guest_reference='172.30.55.1:5000/'+a.repository+'@'+digest)
 except Exception as error:r.update(result='FAIL',error=str(error))
 finally:

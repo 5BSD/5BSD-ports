@@ -1,0 +1,58 @@
+Mixed FreeBSD/Linux OCI fixture — isolated source candidate
+==========================================================
+No registry contact, guest action, image publication, compilation or maintained
+file edit occurred. Nine offline tests pass; they use synthetic blobs and do
+not establish executable userland or a working runtime.
+
+build-mixed-lab-index.py takes --native and --linux pointing directly to existing
+OCI layouts, externally reviewed --native-digest and --linux-digest, and a new
+--work under /usr/obj. Inputs also must reside under /usr/obj. The maintained
+build-probe-images.py produces oci-freebsd and oci-linux with real compiled
+payloads; build-native-cri-image.py produces work/oci, but its host utility
+fixture is not a coherent staged-world release. Reuse separately verified image
+build receipts and executable payload qualifications when selecting inputs.
+This combiner does not compile, pull, invent missing blobs, or alter input OS
+metadata. The two input graphs must be actual OCI image manifests tagged v1,
+with FreeBSD and Linux configs for one architecture, amd64 or arm64.
+
+Every referenced manifest, config and layer must exist as a regular local blob
+with exact descriptor size and SHA256. Config OS/architecture must agree with
+any input descriptor platform. Output child platforms come from verified config
+bytes. Both child graphs are copied, then verified again; input graphs are also
+reverified before a successful receipt. Rootfs diff_ids are checked against
+actual decompressed layer bytes without filesystem extraction. Supported layers
+are OCI tar and gzip tar; zstd/external blobs/nested indices/variants are rejected.
+Bounds: 128 layers per child, 8 GiB per blob and decompressed layer, 32 GiB unique
+compressed graph, 4 MiB JSON metadata. A failed build leaves its new output for
+inspection and never emits a successful receipt. Output index bytes and ordering
+(FreeBSD then Linux) are deterministic; source manifest/config bytes are retained
+unchanged. Distinct configs and explicit platform descriptors prevent silently
+using one child for both OS selections.
+
+The isolated publish-lab-image.py delta preserves existing single-image CLI and
+copy behavior. Add --mixed-index --expected-digest sha256:... for the new fixture.
+Its existing --image argument is the combiner's work directory (containing oci).
+It retains the marked private control-plane SSH tunnel, restrictive repository
+and tag validation, existing-tag refusal and tunnel cleanup. Mixed publication
+uses skopeo copy --all --preserve-digests; ordinary single-image copy does not gain
+--all. Source graph is verified before upload and after readback. The tag digest,
+index, both child manifests, configs, and every layer are fetched and verified
+by actual size and SHA256; registry-manifest.json retains the exact tag bytes.
+A missing child or corrupt layer cannot yield PASS merely because the index is
+present. Failures retain FAIL plus upload/tunnel logs. It never publishes to a
+public registry. Existing-tag check is not an atomic registry-side reservation;
+use exclusive unique private-lab tags and serialize publishers.
+
+Acceptance still pending: actual skopeo preservation of this nested OCI index,
+registry readback, default/native versus dedicated/Linux selection from the SAME
+index digest, distinct resulting config/image IDs, and concurrent default/Linux
+pull coalescing separation. Default runtime's platform-selection settings must
+be recorded rather than assumed. The frozen single-manifest handler harness is
+unchanged and does not claim these scenarios. Config OS labels and blob identity
+do not themselves prove the binaries execute correctly; that needs existing
+payload build evidence and real guest workloads. No timing/performance claim.
+
+Build-bsd assessment: this is private lab fixture composition/publication, not
+base package publishing, staged-world validation, hardware staging, verified
+boot or a new signing policy. No build-bsd frontend/backend changes required.
+Hashes provide input/content identity, not protection against compromised root.
