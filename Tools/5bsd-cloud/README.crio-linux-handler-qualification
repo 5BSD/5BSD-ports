@@ -97,14 +97,42 @@ Success is published only after input identities and raw evidence hashes close.
 
 Evidence limits and failure recovery
 -----------------------------------
-Required pending acceptance scenario: selection from one digest-pinned OCI
-index containing BOTH FreeBSD and Linux images for the same architecture,
-with distinct expected IDs, through default and dedicated handlers. No such
-registry fixture has been verified in this source-only task. Current pulls use
-single-manifest fixtures and must NOT be counted as mixed-index selection
-proof, including when they hit cache. The runner's success is scoped only to
-its named owned-handler scenarios; full handler acceptance still requires the
-mixed-index scenario and separately qualified concurrent pull coalescing.
+Optional mixed-platform index qualification
+-------------------------------------------
+Set mixed_index.reference to one repository@sha256 digest containing both native
+FreeBSD and Linux images for the guest architecture. Supply mixed_index.receipt,
+receipt_sha256, layout, ids.{freebsd,linux} (distinct config digests without the
+sha256 prefix), and fixture_source_sha256 for the maintained workload-probe.go.
+The layout must come from build-mixed-lab-index.py. Prepare mode checks the entire
+OCI graph, sizes, layer hashes and diff_ids through the maintained validator,
+checks the externally pinned receipt bytes and source identity, and pins every
+input through the final guard. Local validation does not establish publication
+or registry availability; make the approved digest available before execution.
+
+After the original scenarios clean up, the optional phase pulls that same index
+through default and dedicated Linux handlers. Three two-request batches exercise
+cross-handler, same-native and same-Linux selection with separate process output,
+errors and exit status. Each selected image must have its expected config ID.
+The phase then runs each image sequentially with /probe serve, verifies actual
+ContainerStatus.imageId, and requires ExecSync /probe exit 0 to print the exact
+expected runtime GOOS. ContainerStatus.imageRef is retained separately and need
+not equal the config ID. The fixtures require no /bin/sh. Sequential workloads
+avoid competing for their host-network port 8080; an unrelated listener causes
+an inconclusive run, never forced cleanup of that listener.
+
+Concurrent client results do not prove backend overlap, cold-cache transfers or
+singleflight coalescing. The report explicitly sets coalescing_observed=false;
+images are never deleted to force cache misses. Backend coalescing requires its
+own source/runtime evidence. Runs without mixed_index retain their original
+scope and cannot count as mixed-index selection proof.
+
+Offline verification comprises 15 mixed tests and 9 existing handler tests.
+Temporary OCI graphs use real maintained graph construction and validation;
+their tiny tar payloads are unit data, not runnable workload images. Local shell
+workers test concurrent launch and separate child failure handling. Receipt
+and metadata drift, wrong selected IDs and wrong GOOS must fail. These checks
+have passed offline; native probe compilation and live mixed-index execution
+remain pending. No full runtime or Kubernetes acceptance is asserted.
 
 Every RPC's input/output, stderr, guest activity observations and host load are
 retained. No measured timing/performance thresholds are asserted. Negative

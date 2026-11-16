@@ -51,6 +51,45 @@ def validate_configuration(c):
  if c.get('graphroot')!='/var/db/containers/storage':raise ValueError('only audited vfs graphroot supported')
  return c
 
+def verify_mixed(c):
+ """Local digest/layout pinning only; no registry publication or guest calls."""
+ mixed=c.get('mixed_index')
+ if mixed is None:return {}
+ receipt=Path(mixed['receipt']);layout=Path(mixed['layout'])
+ if receipt.is_symlink() or not receipt.is_file():raise ValueError('mixed receipt must be regular')
+ with receipt.open('rb') as stream:raw=stream.read(4*1024*1024+1)
+ if len(raw)>4*1024*1024 or hashlib.sha256(raw).hexdigest()!=mixed['receipt_sha256']:raise ValueError('mixed receipt changed or oversized')
+ proof=json.loads(raw)
+ pins={str(receipt):mixed['receipt_sha256']}
+ source=Path(__file__).with_name('workload-probe.go')
+ pins[str(source)]=mixed['fixture_source_sha256']
+ helper=Path(__file__).with_name('oci_lab_graph.py')
+ for path in (layout/'index.json',layout/'oci-layout',helper):
+  if path.is_symlink() or not path.is_file() or path.stat().st_size>4*1024*1024:raise ValueError('mixed metadata/helper must be bounded regular file')
+  pins[str(path)]=sha(path)
+ if proof.get('result')!='LAYOUT_VERIFIED_NOT_PUBLISHED':raise ValueError('mixed layout receipt required')
+ reference=mixed['reference']
+ if not re.fullmatch(r'[a-z0-9._:/-]+@sha256:[0-9a-f]{64}',reference) or reference.split('@')[1]!=proof['root_digest']:raise ValueError('mixed reference digest mismatch')
+ import oci_lab_graph
+ if Path(oci_lab_graph.__file__).resolve()!=helper.resolve():raise ValueError('mixed helper import path mismatch')
+ graph=oci_lab_graph.verify_layout(layout,expected=proof['root_digest'],mixed=True)
+ if graph['images']!=proof['images'] or graph['blobs']!=proof['blobs']:raise ValueError('mixed receipt graph mismatch')
+ for digest in graph['blobs']:
+  pins[str(layout/'blobs/sha256'/image_id(digest))]=image_id(digest)
+ expected={}
+ for item in graph['images']:
+  platform=item['platform'];osname=platform['os'];config_digest=item['config_digest']
+  if platform['architecture']!=c['architecture']:raise ValueError('mixed platform mismatch')
+  config=oci_lab_graph.load_blob(layout,graph['blobs'][config_digest],True)
+  if config.get('config',{}).get('Cmd')!=['/probe','serve']:raise ValueError('mixed probe config mismatch')
+  expected[osname]=image_id(config_digest)
+ if mixed['ids']!=expected or expected['freebsd']==expected['linux']:raise ValueError('mixed expected image IDs differ from configs')
+ for name,digest in pins.items():
+  path=Path(name)
+  if path.is_symlink() or not path.is_file() or sha(path)!=digest:raise ValueError('mixed input changed during validation: '+name)
+ return pins
+
+
 class Lab:
  def __init__(self,c,work):
   self.c=c;self.work=work;self.sequence=0;self.owned_pods={};self.owned_containers=set();self.backups={};self.prepared_specs={};self.remote='/tmp/'+work.name
@@ -127,8 +166,8 @@ class Lab:
   annotations={'qualification.5bsd/name':name,'qualification.5bsd/run':self.work.name}
   config={'metadata':{'name':name,'namespace':'qualification','uid':name},'logDirectory':self.remote,'annotations':annotations,'linux':{'securityContext':{'namespaceOptions':{'network':'NODE','pid':'POD','ipc':'POD'}}}}
   result=self.rpc('RunPodSandbox',{'runtimeHandler':handler,'config':config});pid=image_id(result['podSandboxId']);self.owned_pods[pid]={'config':config,'handler':handler};self.save();return pid
- def create(self,pid,name,image,expected_error=None):
-  req={'podSandboxId':pid,'sandboxConfig':self.owned_pods[pid]['config'],'config':{'metadata':{'name':name},'image':{'image':image},'command':['/bin/sh','-c','sleep 3600'],'logPath':name+'.log','linux':{'securityContext':{}}}}
+ def create(self,pid,name,image,expected_error=None,command=None):
+  req={'podSandboxId':pid,'sandboxConfig':self.owned_pods[pid]['config'],'config':{'metadata':{'name':name},'image':{'image':image},'command':command if command is not None else ['/bin/sh','-c','sleep 3600'],'logPath':name+'.log','linux':{'securityContext':{}}}}
   before=self.storage_snapshot() if expected_error else None
   result=self.rpc('CreateContainer',req,expected_error)
   if expected_error:
@@ -146,6 +185,48 @@ class Lab:
   marker='QUALIFICATION_USERLAND_EXECUTED'
   output=self.rpc('ExecSync',{'containerId':cid,'cmd':['/bin/sh','-c',"printf '%s\\n' "+marker+" > /tmp/qualification-owned; cat /tmp/qualification-owned"],'timeout':120})
   if output['exitCode']!=0 or base64.b64decode(output['stdout']).decode()!=marker+'\n':raise ValueError('userland filesystem/exec workload failed')
+ def mixed_pull_batch(self,handlers,label):
+  # One owned SSH command launches two native probes concurrently; this proves
+  # request isolation only, not that the server actually coalesced cache misses.
+  reference=self.c['mixed_index']['reference'];commands=[];paths=[]
+  for n,handler in enumerate(handlers):
+   path=self.remote+'/mixed-'+label+'-'+str(n);paths.append(path)
+   request=json.dumps({'rpc':'PullImage','request':{'image':{'image':reference,'runtimeHandler':handler}},'timeout':600})
+   commands.append('(set +e; printf %s '+quote(request)+' | '+quote(self.remote+'/probe')+' > '+quote(path+'.out')+' 2> '+quote(path+'.err')+'; status=$?; printf "%s\\n" "$status" > '+quote(path+'.status')+') &')
+  self.run('set -C; '+' '.join(commands)+' wait',timeout=660)
+  results=[]
+  for path in paths:
+   status=self.run('cat '+quote(path+'.status')).strip()
+   raw=self.run('cat '+quote(path+'.out'));self.run('cat '+quote(path+'.err'))
+   if status!=b'0':raise ValueError('concurrent pull process failed')
+   result=json.loads(raw)
+   if result.get('error'):raise ValueError('concurrent pull failed: '+result['error'])
+   results.append(image_id(result['response']['imageRef']))
+  return results
+ def mixed_qualification(self,default):
+  mixed=self.c.get('mixed_index')
+  if mixed is None:return
+  if self.owned_pods or self.owned_containers:raise ValueError('mixed phase requires owned cleanup first')
+  self.report['mixed_index']={'reference':mixed['reference'],'cases':[], 'coalescing_observed':False};self.save()
+  for label,handlers,oses in [('cross',[default,self.c['handler']],['freebsd','linux']),('same-native',[default,default],['freebsd','freebsd']),('same-linux',[self.c['handler'],self.c['handler']],['linux','linux'])]:
+   selected=self.mixed_pull_batch(handlers,label)
+   if selected!=[mixed['ids'][osname] for osname in oses]:raise ValueError('mixed concurrent selection mismatch')
+   self.report['mixed_index']['cases'].append({'batch':label,'handlers':handlers,'ids':selected});self.save()
+  for osname,handler in [('freebsd',default),('linux',self.c['handler'])]:
+   selected=image_id(self.rpc('PullImage',{'image':{'image':mixed['reference'],'runtimeHandler':handler}})['imageRef'])
+   if selected!=mixed['ids'][osname]:raise ValueError('mixed sequential selection mismatch')
+   pid=self.pod('mixed-'+osname,handler)
+   cid=self.create(pid,'mixed-'+osname,selected,command=['/probe','serve'])
+   self.rpc('StartContainer',{'containerId':cid})
+   status=self.rpc('ContainerStatus',{'containerId':cid})['status']
+   if status['state']!='CONTAINER_RUNNING':raise ValueError('mixed probe not running')
+   if image_id(status.get('imageId',''))!=selected:raise ValueError('mixed runtime image ID mismatch')
+   # runtime.GOOS is printed by the actual selected executable, not uname.
+   proof=self.rpc('ExecSync',{'containerId':cid,'cmd':['/probe','exit','0'],'timeout':120})
+   if proof['exitCode']!=0 or base64.b64decode(proof['stdout'],validate=True)!=('probe exit 0 os='+osname+'\n').encode():raise ValueError('mixed runtime GOOS proof mismatch')
+   self.report['mixed_index']['cases'].append({'handler':handler,'id':selected,'status_image_id':status['imageId'],'status_image_ref':status.get('imageRef',''),'runtime_goos':osname});self.save()
+   self.sandbox_metadata();self.cleanup() # /probe serve owns8080; only one at a time.
+  self.report['phases'].append('mixed-index-selection-runtime-goos-concurrent-controls');self.save()
  def sandbox_metadata(self):
   listed={p['id']:p for p in self.rpc('ListPodSandbox').get('items',[])}
   for pid,owned in self.owned_pods.items():
@@ -199,6 +280,7 @@ class Lab:
   self.rpc('PullImage',{'image':{'image':native['reference'],'runtimeHandler':self.c['handler']}},'does not satisfy required linux/')
   self.sandbox_metadata();self.report['phases'].append('pull-cache-create-exec-default-controls');self.save()
   self.cleanup()
+  self.mixed_qualification(default)
   cases={}
   for name in ('persisted-success','missing-id','missing-image','wrong-image','missing-receipt','config-drift'):
    pid=self.pod(name,self.c['handler']);cid=self.create(pid,name,linux['id']);cases[name]=(pid,cid)
@@ -250,6 +332,7 @@ def main():
  spec=importlib.util.spec_from_file_location('probe_builder',Path(__file__).with_name('build-cri-policy-probe.py'));builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
  if builder.verify_elf(c['probe'],c['architecture'])!=receipt.get('elf'):raise ValueError('probe ELF receipt mismatch')
  pinned={str(x):sha(x) for x in [a.config,Path(__file__),Path(__file__).with_name('build-cri-policy-probe.py'),Path(c['key']),Path(c['known_hosts']),Path(c['probe']),Path(c['probe_receipt']),Path(__file__).with_name('cri-policy-probe.go'),Path(c['build_item']['build_report']),Path(c['build_item']['candidate_record']),a.tools/'crio_build_provenance.py',a.tools/'crio_full_source_gate.py']}
+ pinned.update(verify_mixed(c))
  if sha(a.config)!=hashlib.sha256(config_raw).hexdigest():raise ValueError('configuration changed during preparation')
  os.umask(0o077);w.mkdir();(w/'input-pins.json').write_text(json.dumps(pinned,indent=2)+'\n')
  lab=Lab(c,w);lab.report.update(build=build,result='PREPARED_NOT_RUN');lab.save()
