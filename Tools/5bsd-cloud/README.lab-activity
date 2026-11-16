@@ -1,0 +1,39 @@
+Lab activity observations
+=========================
+monitor-lab.py samples host CPU/load/sensors and explicitly identified QEMU
+processes through read-only HMP commands. It never starts, stops, resets or
+reconfigures a guest. Select the current PID and monitor socket from the owned
+VM's recorded launch command before running; do not infer ownership from a port.
+
+Example (replace the PID and socket with verified current identities):
+ python3.12 -B monitor-lab.py \
+   --work /usr/obj/5BSD-kubernetes-upstream/activity-NEW \
+   --vm worker:PID:/usr/obj/5BSD-kubernetes-upstream/OWNED-VM/monitor.sock \
+   --block-stats --samples 6 --interval 10
+
+The output directory must be new and under /usr/obj. Repeat --vm for multiple
+owned VMs. Sampling is bounded to 1..360 observations, with 1..30 seconds between
+observations; command/socket delays add to that interval. Each sample is printed,
+appended to samples.jsonl and published as live.json. result.json records OBSERVED,
+not a health or acceptance verdict. Observation errors remain in the individual
+samples; an OBSERVED receipt alone does not establish that every probe succeeded.
+
+CPU time advancing and QEMU 'running' distinguish activity from a stopped process.
+They do not prove SSH, etcd, API readiness or workload progress. Disk counters show
+I/O activity, not filesystem consistency or guest health. Host load and busy CPU
+can establish contention, but correlation does not prove why a guest timed out.
+Use authenticated readiness checks and bounded workload assertions separately.
+Do not extend acceptance deadlines or discard failed tests based on these samples.
+
+physical_power_watts is null: no electrical-power sensor is measured. CPU0
+frequency/temperature are reported sensor observations, not power measurements
+or proof of sustained throttling. Aggregate CPU/core usage is an estimate from
+process CPU time and elapsed sampling time. It is not a benchmark.
+
+Recorded live use includes control-plane-outage-activity-r1 and
+control-plane-recovery-activity-r1 under /usr/obj/5BSD-kubernetes-upstream.
+The latter completed two observations on 2026-11-16, with CPU, run-state and
+block counters available; it intentionally did not measure API readiness.
+
+This helper changes no base build inputs, kernel/security policy, staging,
+signing or publication contract; build-bsd requires no update for this tool.
