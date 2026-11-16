@@ -106,5 +106,12 @@ Offline validation: python3.12 Tools/5bsd-cloud/test-release-cache-retention.py
 Six local-Git cases cover moved-tag retention after GC, legacy refs, non-bare
 refusal, changed pinned baseline, bounded fresh discovery, replacement objects,
 and atomic failure without partially updated refs. No external fetch is needed.
-Podman currently has no tracking manifest entry; the separate discovery proposal
-in upstream-coverage-source-r1 does not establish a reviewed baseline commit.
+Podman is included in releases.json as UNPINNED_DISCOVERY_ONLY, using the
+checksum-pinned port's v5.8.9 baseline and declared upstream repository. The
+2026-11-16 query in podman-release-observation-r1 observed v5.8.10 in that minor
+series. It did not fetch source, change the port, establish distfile/tag equivalence,
+or qualify compatibility. A reviewed baseline commit must be established before
+claiming baseline identity protection; the observed tag SHA alone is insufficient.
+Branch tracking remains separate and requires an explicitly reviewed commit pin.
+This addition changes discovery metadata only; no build-bsd, base, packaging,
+staging, signing or publication contract changes are required.

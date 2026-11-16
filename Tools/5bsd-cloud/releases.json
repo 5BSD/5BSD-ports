@@ -75,5 +75,14 @@
     "ports": [
       "sysutils/kubectl"
     ]
+  },
+  {
+    "name": "podman",
+    "url": "https://github.com/podman-container-tools/podman.git",
+    "baseline": "v5.8.9",
+    "ports": [
+      "sysutils/podman"
+    ],
+    "note": "Discovery only for the checksum-pinned v5.8.9 port. Remote tag observations do not establish equivalence to its distfile or qualify updates; no reviewed baseline commit is pinned."
   }
 ]
