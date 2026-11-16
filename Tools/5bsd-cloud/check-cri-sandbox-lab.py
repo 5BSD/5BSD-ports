@@ -455,11 +455,15 @@ try:
         transfer = subprocess.run(ssh + [shlex.join(['tar', '-cf', '-', '-C', guest, '--', *evidence_files])],
                                   stdout=output, stderr=subprocess.PIPE, timeout=180)
     (w / 'evidence-transfer.stderr').write_bytes(transfer.stderr)
-    assert transfer.returncode == 0, 'evidence transfer failed; raw archive and guest files retained'
-    evidence = read_evidence_archive(archive_path, evidence_files)
+    # A hard timeout can prevent Ginkgo from creating report.json. Preserve
+    # other validated diagnostics without treating incomplete evidence as PASS.
+    evidence = read_evidence_archive(archive_path, evidence_files, allow_missing=True)
     report['evidence_archive_sha256'] = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    report['evidence_files_missing'] = sorted(set(evidence_files) - set(evidence))
+    report['evidence_transfer_exit_code'] = transfer.returncode
     for name, data in evidence.items():
         (w / name).write_bytes(data)
+    assert transfer.returncode == 0 and not report['evidence_files_missing'], 'evidence transfer incomplete; validated diagnostics, raw archive and guest files retained'
     if a.stage_test_binary:
         cleanup = subprocess.run(ssh + ['test "$(sha256 -q ' + shlex.quote(test_binary) + ')" = ' +
                                   shlex.quote(a.critest_sha256) + ' && rm ' + shlex.quote(test_binary)],

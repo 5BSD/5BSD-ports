@@ -2,7 +2,12 @@
 import tarfile
 
 
-def read_evidence_archive(path, expected):
+def read_evidence_archive(path, expected, *, allow_missing=False):
+    """Read validated members; partial mode is for failure diagnostics only.
+
+    Callers accepting missing files must report them and cannot infer success
+    from this function returning. All member/path/type checks still apply.
+    """
     expected = tuple(expected)
     if not expected or len(set(expected)) != len(expected):
         raise ValueError("empty or duplicate evidence names")
@@ -18,7 +23,7 @@ def read_evidence_archive(path, expected):
             if len(data) != member.size:
                 raise ValueError("truncated evidence: " + member.name)
             files[member.name] = data
-    if set(files) != set(expected):
+    if not allow_missing and set(files) != set(expected):
         raise ValueError("missing evidence: " + ", ".join(sorted(set(expected) - set(files))))
     return files
 

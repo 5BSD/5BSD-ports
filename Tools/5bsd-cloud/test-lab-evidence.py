@@ -62,6 +62,36 @@ class EvidenceTests(unittest.TestCase):
             with self.subTest(names=names), self.assertRaises(ValueError):
                 read_evidence_archive(self.path, names)
 
+class PartialEvidenceTests(unittest.TestCase):
+    setUp = EvidenceTests.setUp
+    archive = EvidenceTests.archive
+
+    def test_partial_missing_diagnostics(self):
+        self.archive([('run.log', tarfile.REGTYPE, b'timeout output')])
+        result = read_evidence_archive(self.path, ('run.log', 'report.json'), allow_missing=True)
+        self.assertEqual(result, {'run.log': b'timeout output'})
+        self.assertEqual(set(('run.log', 'report.json')) - set(result), {'report.json'})
+
+    def test_partial_still_rejects_invalid_members(self):
+        cases = [
+            [('run.log', tarfile.REGTYPE, b'ok'), ('../escape', tarfile.REGTYPE, b'bad')],
+            [('run.log', tarfile.REGTYPE, b'ok'), ('run.log', tarfile.REGTYPE, b'again')],
+        ]
+        cases += [[('run.log', kind, b'')] for kind in
+                  (tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.DIRTYPE, tarfile.FIFOTYPE)]
+        for rows in cases:
+            with self.subTest(rows=rows):
+                self.archive(rows)
+                with self.assertRaises(ValueError):
+                    read_evidence_archive(self.path, ('run.log', 'report.json'), allow_missing=True)
+
+    def test_partial_still_rejects_truncated_payload(self):
+        self.archive([('run.log', tarfile.REGTYPE, b'x' * 2048)])
+        self.path.write_bytes(self.path.read_bytes()[:700])
+        with self.assertRaises(tarfile.ReadError):
+            read_evidence_archive(self.path, ('run.log', 'report.json'), allow_missing=True)
+
+
 class StorageWorkerTests(unittest.TestCase):
     def test_workers_and_observers(self):
         processes = (
