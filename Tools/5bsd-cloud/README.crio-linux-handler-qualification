@@ -1,0 +1,131 @@
+Dedicated Linux handler disposable guest qualification — SOURCE ONLY
+===================================================================
+No Go probe was compiled; no SSH, service, mount, image pull or guest mutation
+has been performed by this batch. Python offline tests use injected transport
+responses. They do not demonstrate a functioning runtime or accepted workload.
+
+The package remains the separately queued/promoted CRI-O15 candidate, with its
+r7 full-source record. This harness does not change queued source, builder or
+port inputs. The separate Status capability producer/consumer is owned by the
+UDP agent and is not a prerequisite or an asserted result here. Passing these
+scenarios would not make explicit Linux Pod OS admission work in kubelet.
+
+Concrete prerequisites
+----------------------
+- Verified completed CRI-O package build/deploy provenance, matching current
+  port inputs and the external r7 record. Deploy separately with maintained
+  tools only after parent review. This runner never installs packages.
+- An idle disposable two-vCPU standalone guest: exact hostname, hostuuid,
+  kern.version, boottime and native arch; MAC enforcement1 and lab marker;
+  no kubelet/critest, no pods/containers/jails. All checks happen again around
+  restarts. The marker is a conventional gate, not a root-compromise defense.
+- Existing audited vfs graphroot and explicit ocijail default configuration.
+  Pin original config bytes and actual crio/ocijail/conmon binary SHA256s.
+  Preserve native pause_image; pin its native cached image identity too.
+- Already cached digest-pinned Linux/native/pause images with expected image
+  IDs. ImageStatus verbose info must confirm native arch and Linux/FreeBSD OCI
+  platform. Supply single-image manifest references for native-negative pull;
+  a manifest-list selection error is not the same failure as post-pull platform
+  rejection. Do not remove images or alter the shared storage image database.
+- A separately built native cri-policy-probe with BUILT_NOT_RUN receipt pinned
+  to the same verified CRI-O build/source record and reviewed probe source.
+
+Why a native CRI probe
+----------------------
+The pinned crictl CLI lacks ImageSpec.RuntimeHandler for PullImage. Its default
+pull cannot qualify dedicated-handler selection. cri-policy-probe.go uses the
+real vendored CRI API and grpc packages from the complete reviewed CRI-O module.
+It invokes only an explicit list of CRI RPCs over the fixed local Unix socket;
+it contains no runtime implementation or fixture fallback. Inputs and outputs
+are bounded, each call has a deadline, and errors remain structured CRI errors.
+The probe cannot hard-cancel an already accepted daemon-side mutation. A host
+SSH or RPC timeout is INCONCLUSIVE and stops the run without retries/cleanup.
+
+Build the probe only in the normal run-heavy-build.py serialized slot after the
+CRI-O build passes. build-cri-policy-probe.py accepts --tools, --ports, --source,
+--build-item, --probe-source, external --probe-source-sha256, and new /usr/obj
+--work. It verifies full CRI-O source before/after, uses native Go all CPUs and
+nice20 with real vendor dependencies, and binds source/compiler/helper inputs,
+command/log/binary hashes and CRI-O build record in a BUILT_NOT_RUN receipt.
+GOARCH comes from native hw.machine_arch; GOENV is off and inherited Go,
+compiler, loader and feature overrides are discarded. The built ELF header is
+checked against that architecture and checked again against the pinned guest
+architecture before transfer. The real vendor build of an external main.go is
+still UNRUN: source review alone does not establish that command compiles.
+This is not probe execution evidence. No copied/stub module is accepted.
+
+Runner and scenarios
+--------------------
+qualify-crio-linux-handler-lab.py --tools <maintained tools> --config <reviewed
+JSON> --work <new /usr/obj path> is prepare-only. Adding --execute is the only
+execution path; do not run it before source review and the native build gates.
+
+Configuration JSON contains hostname, hostuuid, kern_version, boot_time,
+architecture (amd64/arm64), ssh_port, key, known_hosts, handler (qual-linux-*),
+graphroot=/var/db/containers/storage, ports, build_item (the maintained deploy
+provenance item, including external candidate record/digest), config_sha256,
+crio_sha256, ocijail_sha256, conmon_sha256, probe path/SHA256, probe_receipt
+path/SHA256, and images.{linux,native,pause}.{reference,id}. No placeholders are
+accepted as live evidence. Guest identity values must come from preflight, not
+an injected fixture. Work and raw request/config backups are mode077-protected.
+
+The runner adds one dedicated nondefault handler, preserving the original TOML
+bytes plus an appended section; a parsed comparison proves every existing
+configuration value unchanged. It batches: handler-aware pulls/cache checks;
+Linux exec/filesystem workload; ordinary default Linux and native controls;
+native Create/Pull rejection; exact original caller annotations and standard
+runtime_handler in both actual List/Status responses; persisted positive start;
+missing image ID, nonexistent image, native stored image and missing private
+receipt rejection; and config receipt drift. For drift, runtime_root gains /.
+so its string identity changes without moving runtime state to a new directory.
+This tests the binding rule, not an upgrade to a different runtime binary.
+
+Owned persisted metadata mutations target only the exact container/sandbox IDs
+created in this run, under the audited vfs userdata config.json paths, with the
+daemon stopped. Original bytes and hashes are retained before atomic writes;
+mode/uid/gid are preserved. Restore refuses intervening modified bytes. Container
+and sandbox identity annotations must match the owned ID. Missing receipt is
+removed from the top-level private OCI annotation, never caller CRI metadata.
+
+Five batched stop/start cycles cover enabling the handler, persisted corruption,
+config drift, restored valid policy/metadata for owned cleanup, and original
+config restoration. Default policy never changes. Cleanup uses only recorded
+owned IDs and first verifies that live inventories match that set exactly; no
+wildcard deletion, image removal, PF flush, mount cleanup or host operation.
+Original config bytes/mode/ownership, binaries and cached IDs are checked again.
+Success is published only after input identities and raw evidence hashes close.
+
+Evidence limits and failure recovery
+-----------------------------------
+Required pending acceptance scenario: selection from one digest-pinned OCI
+index containing BOTH FreeBSD and Linux images for the same architecture,
+with distinct expected IDs, through default and dedicated handlers. No such
+registry fixture has been verified in this source-only task. Current pulls use
+single-manifest fixtures and must NOT be counted as mixed-index selection
+proof, including when they hit cache. The runner's success is scoped only to
+its named owned-handler scenarios; full handler acceptance still requires the
+mixed-index scenario and separately qualified concurrent pull coalescing.
+
+Every RPC's input/output, stderr, guest activity observations and host load are
+retained. No measured timing/performance thresholds are asserted. Negative
+Create snapshots prove no RETAINED storage/jail changes, not absence of every
+transient syscall; the separate source tests prove guard placement before the
+storage mock boundary. Host-network workloads intentionally do not qualify CNI,
+PF, Service traffic, kubelet scheduling or all upstream CRI conformance.
+
+Any failed command, unavailable RPC, timeout, unexpected foreign workload,
+changed input or incomplete cleanup gives INCONCLUSIVE_INSPECT_BEFORE_RECOVERY.
+The runner does not blindly replay the command or restore configuration while
+a remote action may still be running. result.json retains owned IDs, last
+command, config hash and backup original/modified hashes; raw stdin identifies
+an interrupted Run/Create whose returned ID might not have reached the host.
+Inspect live daemon/workload identity and command completion first. Recovery
+must restore only hash-matching owned paths while the daemon is confirmed
+stopped, restore valid dedicated config before removing owned objects, then
+restore the original config. This batch does not implement an automated
+recovery command; failure inspection remains an explicit operational step.
+
+Build-bsd assessment: no base ABI, staged world, signing, packaging/publication
+or hardware contract changes. This is disposable-lab ports qualification;
+normal build-bsd workflows remain unchanged. Bundle/provenance hashes do not
+provide verified boot or protection against compromised root.
