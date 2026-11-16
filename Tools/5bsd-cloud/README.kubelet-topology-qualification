@@ -206,3 +206,26 @@ collection contract still applies. Offline tests are in
  test-kubelet-topology-observer.py; they exercise receipt/source confinement,
 source mutation/escaping links, compile-only command shape and production-call
 selection. No compiler or native guest execution is represented by those tests.
+
+Observer build environment correction
+-------------------------------------
+The first observer compilation (kubelet-topology-observer-build-r1) failed with
+inconsistent vendoring before producing a binary. Its receipt/logs remain
+failure evidence. The standalone observer command had forced GOWORK=off and
+bypassed the qualified port GO_ENV, unlike the successful kubelet7 build.
+
+The maintained observer now invokes the same port do-build target with only
+GO_TARGET=./cmd/5bsd-topology-observer:topology-observer changed. This preserves
+workspace discovery, vendored module handling, native cgo compiler/link flags,
+GOMAXPROCS=all available CPUs, and the port's GOPROXY=off behavior. It does not
+regenerate vendor files, download modules, stage/install a package, or alter
+production kubelet sources. The new isolated observer tree is still hashed
+before and after compilation. The resolved port environment, make dry-run
+command, go.work identity, ports Go framework hashes and final native cgo build
+metadata are retained. Old failed work directories cannot be reused.
+
+Eight offline observer-builder tests and a real read-only make -n do-build
+inspection validate the command/environment correction. Compilation and guest
+execution of this correction remain separate pending qualifications. This is
+an auxiliary port test build; no /usr/src build-bsd frontend/backend/staging or
+publication contract changes are required.

@@ -125,9 +125,28 @@ def source_manifest(source):
     return entries
 
 
-def build_command(output, cpus):
+def build_command(base, cpus):
     require(type(cpus) is int and cpus > 0,'positive CPU count required')
-    return ['nice','-n','20','go126','build','-buildvcs=false','-mod=vendor','-p',str(cpus),'-o',str(output),'./cmd/5bsd-topology-observer']
+    require('MAKE_JOBS_NUMBER='+str(cpus) in base,'port CPU budget differs')
+    return ['nice','-n','20',*base,'GO_TARGET=./cmd/5bsd-topology-observer:topology-observer','do-build']
+
+
+def port_build_inputs(text, source, work):
+    names = ('GO_ENV','GO_BUILDFLAGS','GO_CMD','GO_WRKSRC','GO_WRKDIR_BIN','SETENVI')
+    lines = text.splitlines()
+    require(len(lines) == len(names),'ambiguous port build environment')
+    values = dict(zip(names, lines))
+    assignments = dict(item.split('=',1) for item in shlex.split(values['GO_ENV']))
+    require(assignments.get('CGO_ENABLED') == '1','port must enable native cgo')
+    require(assignments.get('GOTOOLCHAIN') == 'local','port toolchain must be local')
+    require('GOWORK' not in assignments,'unexpected port workspace override')
+    require('-mod=vendor' in shlex.split(values['GO_BUILDFLAGS']),'vendored port build required')
+    require(shlex.split(values['SETENVI']) == ['/usr/bin/env','-i'],'isolated port environment required')
+    require(Path(values['GO_WRKSRC']).resolve() == source,'port Go source mismatch')
+    output = Path(values['GO_WRKDIR_BIN']).resolve()
+    require(output.is_relative_to((work/'workdirs').resolve()),'port binary output escapes work tree')
+    require((source/'go.work').is_file(),'production workspace missing')
+    return values, output/'topology-observer'
 
 
 def validate_build_metadata(text):
@@ -154,13 +173,14 @@ def main():
     here=Path(__file__).resolve()
     helper=here.with_name('deploy-kubelet-package-lab.py')
     builder=here.with_name('build-kubelet-package.py')
-    identities={str(x):sha(x) for x in (here,helper,builder,a.build_report)}
+    identities={str(x):sha(x) for x in (here,helper,builder,a.build_report,a.ports/'Mk/Uses/go.mk',a.ports/'Mk/bsd.port.mk')}
     verify=load_helper(helper).verify
     proof=verify(a.build_report,a.ports)
     cpus=int(subprocess.check_output(['sysctl','-n','hw.ncpu'],text=True))
     require(cpus > 0,'invalid available logical CPUs')
     env=dict(os.environ,INSTALL_AS_USER='true',GOTOOLCHAIN='local',GOMAXPROCS=str(cpus),
-             GOOS='freebsd',GOARCH='amd64',CGO_ENABLED='1',GOFLAGS='',GOWORK='off')
+             GOOS='freebsd',GOARCH='amd64',CGO_ENABLED='1',GOFLAGS='')
+    env.pop('GOWORK',None)
     os.umask(0o077);a.work.mkdir()
     shutil.copyfile(here,a.work/'builder.py')
     (a.work/'observer.go').write_text(OBSERVER)
@@ -170,9 +190,9 @@ def main():
     report={'result':'PREPARED','scope':'compile-only native observer; no native observation or guest qualification',
             'live_run_verified':False,'input_sha256':identities,'qualified_package':proof,
             'observer_source_sha256':observer_hash,'logical_cpus':cpus,'commands':[],
-            'environment':{k:env[k] for k in ('GOOS','GOARCH','CGO_ENABLED','GOTOOLCHAIN','GOMAXPROCS','GOFLAGS','GOWORK')},
+            'environment':{k:env[k] for k in ('GOOS','GOARCH','CGO_ENABLED','GOTOOLCHAIN','GOMAXPROCS','GOFLAGS')},
             'plan':[shlex.join([*base,'checksum']),shlex.join([*base,'patch']),
-                    shlex.join(build_command(a.work/'topology-observer',cpus))]}
+                    shlex.join(build_command(base,cpus))]}
     def save():
         tmp=a.work/'result.tmp';tmp.write_text(json.dumps(report,indent=2)+'\n');tmp.replace(a.work/'result.json')
     def guard():
@@ -205,8 +225,27 @@ def main():
         manifest=source_manifest(source)
         (a.work/'source-manifest.json').write_text(json.dumps(manifest,sort_keys=True,indent=2)+'\n')
         report['source_manifest_sha256']=sha(a.work/'source-manifest.json')
+        variables = ('GO_ENV','GO_BUILDFLAGS','GO_CMD','GO_WRKSRC','GO_WRKDIR_BIN','SETENVI')
+        query = [*base,*[item for name in variables for item in ('-V',name)]]
+        resolved = subprocess.check_output(query,env=env,text=True)
+        values, port_binary = port_build_inputs(resolved,source,a.work)
+        (a.work/'port-build-environment.txt').write_text(resolved)
+        report['port_build_environment'] = values
+        report['port_build_environment_sha256'] = sha(a.work/'port-build-environment.txt')
+        report['workspace_sha256'] = sha(source/'go.work')
+        command = build_command(base,cpus)
+        plan = subprocess.check_output([*command[:-1],'-n',command[-1]],env=env,text=True)
+        require('GOPROXY=off' in plan and 'GOWORK=off' not in plan,'unexpected port offline/workspace plan')
+        (a.work/'port-compile-plan.txt').write_text(plan)
+        report['port_compile_plan_sha256'] = sha(a.work/'port-compile-plan.txt')
+        require(not port_binary.exists(),'observer output already exists')
+        port_binary.parent.mkdir(parents=True,exist_ok=True)
+        run(command,'compile')
+        require(subprocess.check_output(query,env=env,text=True)==resolved,'port build environment changed')
         binary=a.work/'topology-observer'
-        run(build_command(binary,cpus),'compile',source)
+        require(port_binary.is_file() and not port_binary.is_symlink(),'missing or unsafe port observer output')
+        shutil.copyfile(port_binary,binary)
+        binary.chmod(0o500)
         require(source_manifest(source)==manifest,'isolated compilation source tree changed')
         require(sha(directory/'main.go')==observer_hash,'compiled observer source changed')
         require(binary.is_file() and binary.stat().st_size > 0,'missing compiled observer')
