@@ -28,8 +28,18 @@ Use build-crio-package.py within run-heavy-build.py for the whole transaction,
 with a new /usr/obj work directory and reviewed private package database. Keep
 all logical CPUs and nice20. Pin the builder, full-source gate, dependency helper
 and external record as queue inputs. Never substitute a partial/stub Go module.
-Deployment additionally requires the updated full-tier provenance verification;
-that integration is pending. This source commit authorizes no guest upgrade.
+Deployment of revision15 or handler-bearing patches additionally requires the
+full-tier provenance gate. Pass --candidate-record and its independently pinned
+--candidate-record-sha256 to deploy-crio-package-lab.py. Worker package selection
+JSON must carry candidate_record and candidate_record_sha256 in its cri-o item.
+The verifier checks retained builder/helper identities, exact record/report/port
+binding, complete tier receipts and actual named Go/Ginkgo PASS results, and
+rechecks all raw Go/Ginkgo/stderr hashes. A generic old build PASS cannot
+qualify a handler-bearing package. Legacy14 without handler patches retains
+its prior provenance path. Missing/skipped tests remain failures even if their
+raw log hashes are freshly recomputed. These checks do not defend against a
+compromised host root forging all evidence. Source promotion is not permission
+to bypass the remaining native and disposable-guest qualification gates.
 
 Validation: parent independently ran12 archive offline tests, then13 checks
 across maintained provenance guards, full-source gate and archive acceptance
