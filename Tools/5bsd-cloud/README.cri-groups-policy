@@ -1,0 +1,48 @@
+CRI supplemental-group policy qualification
+==========================================
+
+cri-tools1.36.0_6 moves the two unchanged upstream SupplementalGroupsPolicy
+Merge/Strict cases into shared Linux/FreeBSD registration. This is a source
+candidate: package compilation and live execution have NOT run.
+
+The full Context moved byte for byte; assertions, feature detection, deadlines,
+image and first-process/exec/ContainerStatus identity checks are unchanged.
+A feature skip is not an acceptance pass. Expected post-build inventories are
+Linux117 and FreeBSD69 functional cases, but neither is yet demonstrated for
+revision6. Historical revision5/67-case receipts remain historical evidence.
+
+check-cri-sandbox-lab.py --suite security-groups-policy selects exactly the two
+cases. It requires the usual marked guest, verified test binary and cached
+upstream fixture before test staging or service changes. Use the standalone
+worker tier with --standalone-worker and --stage-test-binary. The dedicated
+suite takes no --test-image override; the unchanged test uses:
+  gcr.io/k8s-staging-cri-tools/test-image-predefined-group:latest
+Verified Linux/amd64 manifest:
+  sha256:bfca671acb915b90e215e1c94256c004aaf80eb71273166fffc8511eb3a09c10
+Verified raw config:
+  sha256:d6aa23b8db37170a3c7d95b3113f53a253136ac39740086b8508a7d5ed212042
+Metadata verification did not pull layers, verify signatures or prove execution.
+Cache preparation must mirror this exact platform image and preserve the upstream
+reference; the runner refuses a missing/different config. Native fixture coverage
+is separate and requires an equivalent native predefined-group image.
+
+Evidence under /usr/obj/5BSD-kubernetes-upstream:
+* cri-groups-policy-source-r1: exact50-case Linux/FreeBSD inventory difference,
+  unchanged two-case source extraction, gofmt and patch application checks.
+* cri-groups-image-r1: retained failed formatted-config byte-hash check.
+* cri-groups-image-r2: raw index, platform manifest and config digest checks PASS.
+* cri-groups-fixture-download-r1: pinned layer/config sizes and digests verified;
+  layer inspection confirms UID/GID1000 and image group50000 membership. No
+  filesystem extraction, guest installation or execution.
+* cri-groups-selection-guards-r1: wrong hash and actual revision5 binary rejected
+  before SSH; exact two-name focus and standalone service handling checked.
+
+Next: fresh serialized revision6 package build, full parser unit suite, both OS
+compiled dry-run inventories, cached fixture provisioning and live two-case run.
+Only then update the full-functional inventory from67 to69 and qualify the whole
+suite. The existing full-functional runner deliberately rejects a69-case binary
+until that inventory and fixture integration are reviewed together. No older
+67-case pass is evidence for these two newly included cases.
+
+Base build-bsd inputs, staging, signing and publication contracts are unchanged;
+no base frontend/backend edit is required for this port/test-source batch.

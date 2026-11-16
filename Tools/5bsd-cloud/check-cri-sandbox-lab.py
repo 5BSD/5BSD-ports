@@ -11,7 +11,7 @@ p.add_argument('--label', required=True)
 p.add_argument('--ssh-port', type=int, default=22241, help='marked disposable worker SSH port')
 p.add_argument('--standalone-worker', action='store_true', help='require kubelet absent before/after; never start or stop it')
 p.add_argument('--probe-timeout-seconds', type=int, default=30, help='preflight crictl connection/probe budget, 5..120; upstream spec deadlines unchanged')
-p.add_argument('--suite', choices=('host-network-port-forward', 'security-identity-rootfs', 'security-nonewprivs', 'runtime-info', 'sandbox', 'idempotence-no-image', 'idempotence-existing-container', 'container-basic', 'multi-container', 'container-volume-log', 'streaming-dns-hostname', 'networking-port-forward', 'image-management', 'pod-container-benchmark', 'full-functional'), default='sandbox')
+p.add_argument('--suite', choices=('host-network-port-forward', 'security-identity-rootfs', 'security-nonewprivs', 'security-groups-policy', 'runtime-info', 'sandbox', 'idempotence-no-image', 'idempotence-existing-container', 'container-basic', 'multi-container', 'container-volume-log', 'streaming-dns-hostname', 'networking-port-forward', 'image-management', 'pod-container-benchmark', 'full-functional'), default='sandbox')
 p.add_argument('--stream-transport', choices=('spdy', 'websocket'), default='spdy')
 p.add_argument('--image-inventory', type=Path, help='hash-verified upstream image metadata report, required for image-management and full-functional')
 p.add_argument('--web-image', help='digest-pinned cached web fixture, required only for full-functional')
@@ -66,6 +66,9 @@ if a.suite == 'full-functional':
     if len(expected) != 67 or any('benchmark' in name for name in expected):
         raise RuntimeError('unexpected pinned functional inventory')
     focus = '.*'
+elif a.suite == 'security-groups-policy':
+    expected = {"[k8s.io] Security Context SupplementalGroupsPolicy when SupplementalGroupsPolicy=Merge (Default) if the container's primary UID belongs to some groups in the image, runtime should add SupplementalGroups to them", "[k8s.io] Security Context SupplementalGroupsPolicy when SupplementalGroupsPolicy=Strict even if the container's primary UID belongs to some groups in the image, runtime should not add SupplementalGroups to them"}
+    focus = '(' + '|'.join(re.escape(name) + '$' for name in sorted(expected)) + ')'
 elif a.suite == 'security-nonewprivs':
     expected = {'[k8s.io] Security Context NoNewPrivs should ' + text for text in
                 ('not allow privilege escalation when true', 'allow privilege escalation when false')}
@@ -373,6 +376,18 @@ try:
                 assert observation.returncode == 0, 'full suite workload fixtures must already be cached'
                 identity = json.loads(observation.stdout)['status']['id'].removeprefix('sha256:')
                 assert identity not in fixture_ids, 'workload fixture overlaps destructive image specs'
+
+    if a.suite == 'security-groups-policy':
+        # Upstream uses this fixed tag. Require the verified cached config before
+        # staging tests or changing services; feature skips fail the final gate.
+        reference = 'gcr.io/k8s-staging-cri-tools/test-image-predefined-group:latest'
+        config_id = 'd6aa23b8db37170a3c7d95b3113f53a253136ac39740086b8508a7d5ed212042'
+        observation = subprocess.run(ssh + [probe_budget('test -f /tests/5bsd-cloud-disposable && timeout -k 5 45 crictl --runtime-endpoint unix:///var/run/crio/crio.sock inspecti ' + shlex.quote(reference))], capture_output=True, text=True, timeout=a.probe_timeout_seconds + 150)
+        (w/'groups-fixture.json').write_text(observation.stdout)
+        (w/'groups-fixture.stderr').write_text(observation.stderr)
+        assert observation.returncode == 0, 'groups policy suite requires the upstream fixture already cached'
+        assert json.loads(observation.stdout)['status']['id'].removeprefix('sha256:') == config_id, 'upstream predefined-group fixture identity mismatch'
+        report['groups_fixture'] = {'reference': reference, 'config_id': config_id, 'platform': 'linux/amd64'}
 
     if a.suite in ('security-nonewprivs', 'full-functional'):
         # Keep the upstream fixed-tag fixture unchanged, but reject a missing
