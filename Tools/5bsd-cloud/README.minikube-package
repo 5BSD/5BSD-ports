@@ -1,0 +1,63 @@
+Minikube candidate package qualification
+========================================
+build-minikube-package.py builds only explicit candidate PORTREVISION 21 in a
+fresh /usr/obj work directory. It never installs packages or starts a VM. Candidate
+21 is unbuilt/unqualified until its own terminal receipt exists; revision 20's
+historical message-package/recovery receipts do not qualify the new binary.
+
+The port requires go-bindata for generated assets. Supply an existing verified
+staged executable under /usr/obj and its independently verified SHA256; no host
+installation is performed. Historical operator-go-bindata-build-r2 provides such
+an artifact, subject to identity verification before use. The runner checks its
+hash before/after each step along with all port inputs, the builder, go.mk and
+bsd.port.mk. Missing dependency prerequisites fail; NO_DEPENDS prevents automatic
+host dependency installation. Normal ports checksum/extract/patch behavior remains.
+
+After review and build authorization, use the maintained external queue (replace
+paths/digest with reviewed inputs; work and queue directories must be new):
+
+  python3.12 run-heavy-build.py --work /usr/obj/.../minikube-queue-r1 \
+    --timeout 7200 --input /absolute/path/build-minikube-package.py \
+    --input /usr/obj/.../go-bindata -- \
+    python3.12 /absolute/path/build-minikube-package.py \
+    --ports /usr/obj/5BSD-ports-kubernetes \
+    --work /usr/obj/5BSD-kubernetes-upstream/minikube-candidate21-r1 \
+    --expected-portrevision 21 --go-bindata /usr/obj/.../go-bindata \
+    --go-bindata-sha256 VERIFIED_SHA256
+
+Also include every selected minikube port input plus Mk/Uses/go.mk and
+Mk/bsd.port.mk as queue --input arguments to freeze them while waiting. The queue
+checks /usr/src independently; it does not infer ports inputs from command argv.
+Do not run timed guest tests concurrently with this compilation.
+
+The runner discovers all logical CPUs via hw.ncpu and sets MAKE_JOBS_NUMBER,
+GOMAXPROCS and test -p accordingly. Every make step runs at nice20. The normal
+port build generates bindata before tests. Ports do-test uses the maintained
+SETENVI/WRK_ENV/MAKE_ENV/GO_ENV and GOPROXY=off; no hand-written Go environment
+or vendor regeneration outside the normal ports extract target is substituted.
+Exact expanded test commands and Go environment are retained. Stage, check-plist
+and package use the same work tree and normal port targets.
+
+Full ./pkg/drivers/qemu and ./pkg/minikube/driver run with Go JSON and -count=1.
+The oracle requires package start/completion, at least one test per package,
+all started tests completed, no skips/failures and these exact QEMU tests:
+  TestBuiltinNetworkArgumentsLoopback
+  TestSocketVMNetNetworkArgumentsUnchanged
+  TestUnknownNetworkArgumentsRejected
+Thus an earlier failed package cannot hide behind the shell loop's last exit0.
+This is not the complete upstream minikube test suite.
+
+result.json records RUNNING, then PASS or FAIL; command logs and exit statuses
+survive failure. PASS requires one package and identical SHA256 for its extracted
+/usr/local/bin/minikube payload and staged executable. No live listener, fresh
+profile, workload or lifecycle qualification is claimed (live_qualified=false).
+No automatic retry or overwrite of a previous work directory is supported.
+
+Offline: python3.12 -B test-minikube-package-builder.py
+These parser tests do not compile Go or execute make. Live follow-up must verify
+actual QEMU listener addresses on fresh/restarted owned profiles and supported
+Service behavior; do not infer this from argument-generation tests alone.
+
+Build-bsd review: this auxiliary port runner preserves existing ports targets and
+changes no base build inputs, staging, signing, verification or publication
+contract. /usr/src/usr.sbin/bsd-build/build-bsd.c needs no change for this batch.

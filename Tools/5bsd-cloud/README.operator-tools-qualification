@@ -2,7 +2,8 @@ Kubernetes operator tools — local qualification matrix, 2026-11-16
 =================================================================
 
 Read-only audit of maintained ports and retained build/lab evidence. Versions
-below are the current checkout pins, not claims about latest upstream releases.
+below distinguish historical receipts from current candidate pins; they are not
+claims about latest upstream releases.
 No network check, compilation, guest access or deployment occurred in this audit.
 P=/usr/obj/5BSD-ports-kubernetes
 W=/usr/obj/5BSD-kubernetes-upstream
@@ -22,6 +23,10 @@ minikube 1.37.0_20       operator-minikube-       Existing two-vCPU QEMU Linux
                                                  clean first-start and workloads
                                                  remain unqualified (details below).
 
+Current minikube candidate: 1.37.0_21, source-only loopback forwarding change.
+No candidate21 Go build/test or live qualification has run. Revision20 above is
+historical evidence; its binary does not include the new forwarding patch.
+
 Source/build identity
 ---------------------
 kubectl and k9s have no local files/ source patches in these ports. kubectl
@@ -37,8 +42,9 @@ and staged binary SHA256 values were re-read and matched during this audit:
  k9s package     bc59121a9ff53c870b3d73eacfac0b107418bf4819f275ced4e4dd8b8769016e
  k9s binary      05f4ed0849fd1cfafad8f5aecf5e794ea4af1c61f29e3591eb09e20657e414ba
 
-minikube current port inputs match operator-minikube-message-package-r5. Its
-package SHA was re-read and matched:
+At the initial audit, minikube revision20 inputs matched
+operator-minikube-message-package-r5. Current candidate21 inputs differ. The
+historical revision20 package SHA was re-read and matched:
  ca9a526e58bbcdab619d9525ec158f8e90085ac52e87a9056f4b961f2d02416e
 Receipt records unchanged revision 19 binary SHA:
  2d56a84ab09fd033b0f2b9b3f3b87d877e43377a13c0e7e68b88d099c87e96a3
@@ -56,6 +62,8 @@ P/sysutils/minikube/files contains:
 * browser_unsupported: excludes FreeBSD from the unsupported fallback build tag.
 * containerd + preload tests: refuse preload extraction when ANY containerd
   namespace contains containers/tasks, including orphan tasks; query errors fail.
+* QEMU candidate21: builtin/user forwards bind SSH/Docker API to 127.0.0.1;
+  Start uses a tested argument helper. Three new Go tests are prepared, UNRUN.
 * pkg-message: explains experimental QEMU scope and host forwarding limitations.
 
 operator-minikube-driver-tests-r2 PASS contains the upstream driver package.
@@ -84,19 +92,23 @@ VirtualBox and SSH are registered but no successful live provisioning receipt wa
 located in this audit. Podman/jail support elsewhere does not enable minikube's
 unregistered Docker/Podman drivers on this platform.
 
-Pinned qemu.go:444 constructs builtin user networking with SSH and Docker API
-hostfwd tcp::port, without a loopback bind address. The maintained package message
-already records all-address exposure and experimental networking. Builtin QEMU
-network lacks the previously documented minikube service/tunnel support; do not
-claim external Service reachability from API or SSH success. Bridged networking,
-service/tunnel behavior and firewall integration need separate qualification.
+Historical revision20 qemu.go:444 constructs builtin user networking with SSH
+and Docker API hostfwd tcp::port, without a loopback bind address. Candidate21
+adds explicit 127.0.0.1 binding, consistent with existing GetIP/port allocation;
+socket_vmnet is unchanged. No public bind address setting exists in the reviewed
+QEMU driver/config mapping. Existing running VMs retain their old listeners until
+restarted with the new binary. Argument tests do not establish live socket binding.
+Builtin QEMU network lacks the previously documented minikube service/tunnel
+support; do not claim external Service reachability from API or SSH success.
+Bridged networking, service/tunnel and firewall behavior need separate qualification.
 
 Client feature gaps and concrete next batch
 -------------------------------------------
 1. Add maintained operator-tool build/evidence and lab acceptance runners. No
-   dedicated kubectl/k9s/minikube build/live runner was located among current
-   Tools/5bsd-cloud Python/shell tools; retained W receipts alone are not a
-   repeatable maintained acceptance interface. Reuse current hash-pinned package
+   dedicated kubectl/k9s build/live runner was located in the initial audit.
+   build-minikube-package.py now provides candidate21 package/test qualification
+   (source/offline tests only); see README.minikube-package. Live acceptance
+   tooling remains pending; retained W receipts alone are not that interface. Reuse current hash-pinned package
    receipts rather than recompiling unchanged binaries just for smoke tests.
 2. One run-owned namespace with scoped credentials: kubectl create/apply/get/watch,
    rollout/update/delete, logs, non-TTY/TTY exec, port-forward and interrupted
@@ -108,9 +120,9 @@ Client feature gaps and concrete next batch
 3. Reuse those fixtures for bounded k9s terminal tests: node/Pod views, logs and
    controlled navigation/resize/exit; action tests need separately scoped RBAC and
    exact owned targets. k9s-live-r1/r2 failures remain; only r3 achieved normal exit.
-4. Minikube: first review/fix builtin host-forward binding and select a supportable
-   networking mode, with focused argument-generation tests. Then create a NEW
-   isolated two-vCPU profile using the verified revision 20 package; record clean
+4. Minikube: qualify the source-only candidate21 loopback fix with its maintained
+   package/test runner, then select a supportable networking mode. Create a NEW
+   isolated two-vCPU profile using the verified candidate21 package; record clean
    start terminal result before recovery attempts. Exercise DNS, image pulls,
    Deployment update, TCP/UDP Service paths actually supported by that network,
    PVC persistence, stop/start, deletion and absence of owned QEMU/tunnel processes.
