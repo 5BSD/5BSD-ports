@@ -88,8 +88,9 @@ Planned collection contract (not yet implemented or run)
    test observer that calls the production constructor and native discovery.
    Serialize the full returned MachineInfo, not a copied/reimplemented reader.
    Record constructor arguments, source hashes and executed binary identity.
-   This observer is NOT supplied or built in this batch. Review its constructor
-   side effects first; use only an isolated guest even for the observer. A fake
+   The maintained build-kubelet-topology-observer.py now supplies this command
+   source/build path; it has not been compiled or run. Use only an isolated
+   guest even for the observer. A fake
    sysfs reader/unit fixture is useful unit coverage, never native evidence.
 3. Establish the independent oracle from explicit QEMU SMP/NUMA configuration
    AND guest kernel observations: kern.sched.topology_spec, CPU root/process
@@ -144,3 +145,64 @@ No base, hardware, signing, packaging or publication contract changes, so no
 build-bsd.c/backend modification is needed. A future native observer must be
 integrated into maintained port qualification tooling with exact source/binary
 provenance before use; do not use a one-off replacement for normal builds.
+
+Native production-path observer build helper (not yet built or run)
+----------------------------------------------------------------
+build-kubelet-topology-observer.py generates a standalone command inside a new
+patched Kubernetes source tree under /usr/obj. It imports the production
+cadvisor package and calls New(klog.Background(), nil, "/", nil, false, false),
+then MachineInfo() exactly once, encoding the complete returned object as JSON
+on stdout. No discovery algorithm or injected topology input is copied.
+Verbosity 2 retains optional-discovery reasons on stderr. An unavailable mapping
+is a legitimate observation, not a build/run failure and not mapping success.
+
+Source review: this FreeBSD New constructor stores provider/rootPath only;
+Start is a no-op and is not called. MachineInfo reads hostname, memory and
+sysctls, boot ID, and the native topology snapshot through existing production
+code. It does not contact CRI, mount filesystems, start kubelet, or change policy.
+Imports perform normal Go package initialization; no blanket claim is made
+about every transitive init beyond the reviewed constructor/observation path.
+The observer requires an existing regular disposable marker, exact expected
+hostname and hostuuid, two CPUs and enabled capability isolation before
+MachineInfo. It does not mount linsysfs or repair anything. Marker/identity
+checks prevent routine targeting mistakes, not compromised-root attacks.
+
+Preparation (still requires a completed qualified revision7 package receipt):
+  python3.12 build-kubelet-topology-observer.py \
+    --ports /usr/obj/5BSD-ports-kubernetes \
+    --work /usr/obj/kubelet-topology-observer-prepare \
+    --build-report /usr/obj/QUALIFIED-BUILD/result.json
+Default PREPARED mode writes source and an explicit plan only. It verifies the
+package receipt/artifact/test evidence using the maintained deployer verifier;
+it does not claim that compilation occurred. To actually build, coordinate the
+heavy-build window and use a distinct new work directory, e.g.:
+  lockf -k -t 300 /usr/obj/5BSD-heavy-build.lock \
+    python3.12 build-kubelet-topology-observer.py \
+      --ports /usr/obj/5BSD-ports-kubernetes \
+      --work /usr/obj/kubelet-topology-observer-build \
+      --build-report /usr/obj/QUALIFIED-BUILD/result.json --build
+The helper does not acquire its own nested lock. It uses all logical CPUs,
+installed dependencies, fresh ports checksum/patch steps, native FreeBSD/amd64
+cgo compilation, and never executes the resulting binary. It records the
+qualified package proof, helper/builder/receipt hashes, generated observer
+source, all isolated source file hashes/internal symlink targets, command logs,
+build environment and binary build metadata/hash. Escaping source symlinks,
+changed source/inputs or non-native metadata fail. Existing port/package
+builder/deployment inputs and the qualified source tree remain untouched.
+The full source manifest adds disk reads before/after compilation; this cost
+is explicit, not a zero-overhead claim. Repeated qualification verification also
+reads package artifacts and port sources. Keep this build/verification batch
+outside timed guest tests, even when it is only hashing data. BUILT_NOT_RUN is the only successful
+compilation result; it must never be read as native observation evidence.
+
+After separate reviewed guest transfer/identity verification, the actual
+read-only invocation will be:
+  ./topology-observer --expected-hostname EXACT-GUEST \
+    --expected-hostuuid EXACT-UUID > machine.json 2> observer.log
+Retain actual wait status, invocation/binary hash and surrounding guest identity
+and oracle evidence. This command does not itself authenticate the oracle,
+qualify kubelet startup/Ready, or prove static allocation. The earlier isolated
+collection contract still applies. Offline tests are in
+ test-kubelet-topology-observer.py; they exercise receipt/source confinement,
+source mutation/escaping links, compile-only command shape and production-call
+selection. No compiler or native guest execution is represented by those tests.
