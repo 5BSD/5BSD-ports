@@ -176,12 +176,17 @@ Default PREPARED mode writes source and an explicit plan only. It verifies the
 package receipt/artifact/test evidence using the maintained deployer verifier;
 it does not claim that compilation occurred. To actually build, coordinate the
 heavy-build window and use a distinct new work directory, e.g.:
-  lockf -k -t 300 /usr/obj/5BSD-heavy-build.lock \
+  python3.12 run-heavy-build.py \
+    --work /usr/obj/kubelet-topology-observer-queue-r1 --timeout 7200 \
+    --input "$PWD/build-kubelet-topology-observer.py" -- \
     python3.12 build-kubelet-topology-observer.py \
       --ports /usr/obj/5BSD-ports-kubernetes \
       --work /usr/obj/kubelet-topology-observer-build \
       --build-report /usr/obj/QUALIFIED-BUILD/result.json --build
-The helper does not acquire its own nested lock. It uses all logical CPUs,
+Use the maintained queue for hosts with mixed lockf modes; see
+README.heavy-build-queue. A blocking lockf -k waiter is unsafe when another
+owner removes the shared lock file on release. The builder does not acquire
+its own nested lock. It uses all logical CPUs,
 installed dependencies, fresh ports checksum/patch steps, native FreeBSD/amd64
 cgo compilation, and never executes the resulting binary. It records the
 qualified package proof, helper/builder/receipt hashes, generated observer

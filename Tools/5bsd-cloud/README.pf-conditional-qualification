@@ -7,6 +7,17 @@ build-record and stage-record execute builds/staging; invoke them only after
 coordination under the shared external build lock. All work lives under
 /usr/obj. Nothing installs the host, publishes packages, or reboots it.
 
+Scheduling note (2026-11-16)
+----------------------------
+Use run-heavy-build.py (see README.heavy-build-queue) for serialization.
+Blocking lockf -k waiters are unsafe while another session uses default lockf
+and removes the shared lock file on release. For a sequence
+of snapshot, world and kernel commands, queue one reviewed pipeline so the
+lock remains held throughout; each command must still pass its own evidence
+gates. Pin the pipeline, qualifier and frontend receipt with --input. Never
+wrap a queued command in another acquisition of the same lock. The queue only
+schedules work; it does not replace build-bsd or any qualification step.
+
 Frontend prerequisite and build policy
 -------------------------------------
 The installed /usr/sbin/build-bsd currently lacks --src-env-conf; its read-only
@@ -17,7 +28,9 @@ Use make -C /usr/src/usr.sbin/bsd-build -V .OBJDIR to locate that executable;
 record its source identity, build log, exit status, and binary SHA. For example,
 after the parent authorizes this build slot (commands below are not executed):
 
-lockf -k -t 3600 /usr/obj/5BSD-heavy-build.lock nice -n 20 env \
+python3.12 /usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/run-heavy-build.py \
+  --work /usr/obj/5BSD-kubernetes-upstream/frontend-queue-NEW --timeout 7200 -- \
+  nice -n 20 env \
   MAKEOBJDIRPREFIX=/usr/obj make -C /usr/src/usr.sbin/bsd-build \
   -j"$(sysctl -n hw.ncpu)" obj all
 
@@ -47,14 +60,17 @@ executable described above. Freeze /usr/src and the new qualifier throughout
 build -> stage -> prepare -> verify, including untracked K1 sources.
 
 python3.12 "$T/qualify-pf-conditional-lab.py" snapshot --work "$Q/snapshot"
-lockf -k -t 3600 /usr/obj/5BSD-heavy-build.lock nice -n 20 python3.12 \
-  "$T/qualify-pf-conditional-lab.py" build-record --kind world \
+python3.12 "$T/run-heavy-build.py" --work "$Q/world-queue" \
+  --input "$T/qualify-pf-conditional-lab.py" --input "$Q/snapshot/result.json" -- \
+  nice -n 20 python3.12 "$T/qualify-pf-conditional-lab.py" build-record --kind world \
   --frontend "$FRONTEND" --frontend-receipt "$FRONTEND_RECEIPT" --snapshot "$Q/snapshot/result.json" --work "$Q/world"
-lockf -k -t 3600 /usr/obj/5BSD-heavy-build.lock nice -n 20 python3.12 \
-  "$T/qualify-pf-conditional-lab.py" build-record --kind kernel \
+python3.12 "$T/run-heavy-build.py" --work "$Q/kernel-queue" \
+  --input "$T/qualify-pf-conditional-lab.py" --input "$Q/snapshot/result.json" -- \
+  nice -n 20 python3.12 "$T/qualify-pf-conditional-lab.py" build-record --kind kernel \
   --frontend "$FRONTEND" --frontend-receipt "$FRONTEND_RECEIPT" --snapshot "$Q/snapshot/result.json" --work "$Q/kernel"
-lockf -k -t 3600 /usr/obj/5BSD-heavy-build.lock nice -n 20 python3.12 \
-  "$T/qualify-pf-conditional-lab.py" stage-record \
+python3.12 "$T/run-heavy-build.py" --work "$Q/stage-queue" \
+  --input "$T/qualify-pf-conditional-lab.py" --input "$Q/snapshot/result.json" -- \
+  nice -n 20 python3.12 "$T/qualify-pf-conditional-lab.py" stage-record \
   --snapshot "$Q/snapshot/result.json" --world-build "$Q/world" \
   --kernel-build "$Q/kernel" --stage-work "$Q/stage" --work "$Q/stage-record"
 
