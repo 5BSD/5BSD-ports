@@ -1,0 +1,7 @@
+{
+  "/usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/check-storage-recovery.py": "a769bd0a8236189c15820eb7c4b36ba91cb420fa2daa6260a6edfbdc42b0c9f1",
+  "/usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/test-storage-worker-evidence.py": "0aa55c91c87ca77c27bab42655dbe1553ca3f7916b369e2ae582567d164c16c3",
+  "/usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/lab_evidence.py": "8db1ff6fe1b53a4afbed9936d5266aa8d2c1ead796486f5922de9002e15593d0",
+  "/usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/workload-probe.go": "3b5665d4476dfcae9767b0162d7aa96c645f989665b90d35465e7af7c006c2db",
+  "/usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/README": "2124a3868877d9071a5d4f68208e577d2ac4f1942e8555bb6ff8084802ead0a8"
+}
