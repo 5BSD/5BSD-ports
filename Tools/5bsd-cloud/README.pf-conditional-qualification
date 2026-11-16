@@ -1,0 +1,233 @@
+PF conditional UDP deletion: candidate qualification workflow
+
+This is preparation, not a record of a built or booted K1 kernel. The new
+qualify-pf-conditional-lab.py has explicit source snapshot, build-record,
+stage-record, prepare, and verify modes. It never connects to guests. Only
+build-record and stage-record execute builds/staging; invoke them only after
+coordination under the shared external build lock. All work lives under
+/usr/obj. Nothing installs the host, publishes packages, or reboots it.
+
+Frontend prerequisite and build policy
+-------------------------------------
+The installed /usr/sbin/build-bsd currently lacks --src-env-conf; its read-only
+plan uses separate argv elements '-j', '16'. Do not use it for this workflow.
+Build the current maintained usr.sbin/bsd-build target into /usr/obj first, with
+normal make obj/all targets and all logical CPUs, under the shared lock/nice20.
+Use make -C /usr/src/usr.sbin/bsd-build -V .OBJDIR to locate that executable;
+record its source identity, build log, exit status, and binary SHA. For example,
+after the parent authorizes this build slot (commands below are not executed):
+
+lockf -k -t 3600 /usr/obj/5BSD-heavy-build.lock nice -n 20 env \
+  MAKEOBJDIRPREFIX=/usr/obj make -C /usr/src/usr.sbin/bsd-build \
+  -j"$(sysctl -n hw.ncpu)" obj all
+
+The read-only make -V .OBJDIR check currently resolves to
+/usr/obj/usr/src/amd64.amd64/usr.sbin/bsd-build; use its build-bsd executable
+as FRONTEND after inspecting the successful build record. Keep stdout/stderr
+and the exact exit status under /usr/obj. No install target is invoked. Do not
+install it globally. This prerequisite has not been compiled by this work.
+The wrapper requires explicit --frontend /usr/obj/.../build-bsd and hashes it.
+A failed/unsupported plan cannot start the world/kernel command.
+
+The current /usr/src/usr.sbin/bsd-build/build-bsd.c already supports explicit
+src.conf, make.conf and src-env.conf, normal development world/kernel builds,
+and standard /usr/src + /usr/obj targets. No frontend/backend/manual policy
+change is needed. The wrapper generates WITH_TESTS=yes in private src.conf,
+empty make.conf and src-env.conf, and requests GENERIC, all CPUs, development,
+unsigned. Development retains default debug malloc. This is not a publication
+workflow; future publication requires normal production-malloc/signing gates.
+No boot verification or compromised-root protection is claimed.
+
+Reviewable build sequence (not executed here)
+--------------------------------------------
+Set T=/usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud and
+Q=/usr/obj/5BSD-kubernetes-upstream/pf-k1-qualification-r1. Create Q privately;
+every child --work below must be new. FRONTEND is the verified source-built
+executable described above. Freeze /usr/src and the new qualifier throughout
+build -> stage -> prepare -> verify, including untracked K1 sources.
+
+python3.12 "$T/qualify-pf-conditional-lab.py" snapshot --work "$Q/snapshot"
+lockf -k -t 3600 /usr/obj/5BSD-heavy-build.lock nice -n 20 python3.12 \
+  "$T/qualify-pf-conditional-lab.py" build-record --kind world \
+  --frontend "$FRONTEND" --frontend-receipt "$FRONTEND_RECEIPT" --snapshot "$Q/snapshot/result.json" --work "$Q/world"
+lockf -k -t 3600 /usr/obj/5BSD-heavy-build.lock nice -n 20 python3.12 \
+  "$T/qualify-pf-conditional-lab.py" build-record --kind kernel \
+  --frontend "$FRONTEND" --frontend-receipt "$FRONTEND_RECEIPT" --snapshot "$Q/snapshot/result.json" --work "$Q/kernel"
+lockf -k -t 3600 /usr/obj/5BSD-heavy-build.lock nice -n 20 python3.12 \
+  "$T/qualify-pf-conditional-lab.py" stage-record \
+  --snapshot "$Q/snapshot/result.json" --world-build "$Q/world" \
+  --kernel-build "$Q/kernel" --stage-work "$Q/stage" --work "$Q/stage-record"
+
+Inspect every result, not just shell exit. build-record checks real frontend
+plan, completion line, matching run status and step log; source/config drift
+fails. stage-record calls existing stage-matching-build.py, first checks actual
+make resolution of all three explicit configuration variables, then checks
+source/config identity again. These records remain development build evidence,
+not runtime proof. Source checks detect boundary drift; they do not defend
+against a malicious writer changing and restoring files between checks.
+
+Next supply passing full world-debug-audit.json/kernel-debug-audit.json in the
+stage, then run existing check-matching-stage-inputs.py --stage "$Q/stage"
+--work "$Q/candidate". Audit generation remains a prerequisite: this wrapper
+does not manufacture those reports or infer full ELF coverage from selected
+files. Use check-staged-elf-payload.py with --stage and both --audit paths,
+--work "$Q/elf" to recheck their recorded payloads. prepare-matching-base.py
+consumes --candidate "$Q/candidate/result.json" --elf-audit "$Q/elf/result.json"
+--source /usr/src --work "$Q/base". Build-matching-base-image.py then consumes
+that base, a dedicated public SSH key, a unique hostname and private cluster
+address into a new image work directory. Follow those tools' existing options.
+
+Fresh disposable guest prerequisites
+-----------------------------------
+Use maintained run-worker.py with this fresh image, its fixed two-vCPU/2GiB
+configuration, unused localhost SSH port, and a dedicated isolated lab network.
+Do not attach it to a joined worker/control-plane segment. Preserve its
+run-command.json, serial log and launch PID evidence. Never reuse an old disk
+as a fresh candidate boot. No automatic launch occurs in the new wrapper.
+
+The matching image currently defaults to serial loader configuration, without
+pf_load. Explicit reviewed disposable-guest setup must load the candidate PF
+module before qualification; root PF must remain disabled with no rules,
+states, or anchors. The test script refuses to load/flush PF itself. A verified
+Python3.12 runtime and kyua must be present; K1's fixture needs Python and the
+base image alone may not provide it. Reuse a reviewed staged runtime payload
+and record its identity; no automatic pkg bootstrap or downloads. Upstream
+pf_trans also requires working compiler, headers and make dependencies.
+These are real prerequisites, not satisfied by a successful manifest prepare.
+
+Read-only preflight must obtain exact hostname, kern.hostuuid, kern.bootfile,
+kern.version, hw.ncpu, module list, and marker. Save the expected version in
+$Q/kernel-version.txt; prepare verifies its exact newline/NUL-terminated text
+is embedded in the staged kernel. Pin the observed nonzero UUID explicitly.
+Disk kernel/module hashes plus running version and fresh launch evidence are
+provenance checks, not cryptographic attestation of loaded bytes.
+
+python3.12 "$T/qualify-pf-conditional-lab.py" prepare --work "$Q/core-plan" \
+  --snapshot "$Q/snapshot/result.json" --stage-record "$Q/stage-record/result.json" \
+  --base "$Q/base" --image "$Q/image" --candidate "$Q/candidate/result.json" \
+  --kernel-version "$Q/kernel-version.txt" --hostuuid "$GUEST_UUID" \
+  --prerequisites "$Q/guest-prerequisites.json" --tier core
+
+Review the generated guest-run.sh and manifest. Copy only that script to the
+identified disposable guest using existing scoped lab SSH credentials, execute
+it with root privileges there, retaining full transport output and exit status.
+It checks identities before any test, preserves root PF/kubelet isolation, runs
+kyua, and records results.db, JUnit, command statuses, load/uptime and before/
+after identities/interfaces/jails/PF state. Copy the exact emitted guest_work
+directory into $Q/core-evidence; retain partial evidence on every failure.
+Then run verify --manifest "$Q/core-plan/result.json" --evidence
+"$Q/core-evidence" --work "$Q/core-verdict". Do not infer PASS from an SSH
+exit or a partial log. Preflight failure before guest_work creation must still
+retain SSH stderr/exit externally. No cleanup fallback flush is authorized.
+
+Core and heavier upstream tiers
+------------------------------
+Core requires all seven udp_state_cond_test cases: conditional, securelevel,
+outbound, multiple_rdr, pass_rdr, concurrent, no_rules; local_delivery_test
+ipv4/ipv6; vnet_test isolation/limits/clones/teardown_live_states/nested.
+All 14 must pass; skip/expected failure/missing/duplicate/extra fail the oracle.
+Bounded concurrent stress does not establish deterministic scheduler coverage.
+
+Run a separate prepare with --tier upstream-trans and a different work path,
+then execute/collect/verify its script separately after core cleanup is proved.
+This runs full openbsd_regress:pf_trans, with explicitly recorded configuration
+openbsd_regress_pf_trans_timeout=60 (maximum supported by its upstream test).
+It is a heavier tier: up to 2048 fork attempts, 1023 concurrent PF opens,
+513 GETRULES and 1024 DIOCXEND cycles; ATF deadline is 1200 seconds. The two
+exact raw SUCCESS records dev-limit and iocmd-limit must both be present inside
+REGRESS_LOG markers, in addition to passing ATF/JUnit and cleanup. A loaded
+2-vCPU guest can still fail dev-limit; preserve failure and timing/load evidence
+without silently retrying, reducing scope, or calling it an ioctl regression.
+The manifest includes wrapper, corpus inputs and installed /usr/share/mk bytes.
+Use monitor-lab.py externally for host load/QEMU activity and thermal/frequency
+evidence; these are not physical power measurements.
+
+Output and limits
+-----------------
+Each host mode writes result.json: SOURCE_SNAPSHOT, BUILD_PASS_NOT_BOOTED,
+STAGE_WRAPPER_PASS, PREPARED_NOT_RUN, PASS, or FAIL with a concrete error.
+Prepare result is the signed-by-nothing manifest; its SHA binds the guest
+receipt, exact file identities, hostuuid, launch receipt, expected version and
+test selection. Source/config hashes provide reproducibility, not adversarial
+integrity. Failure retains logs rather than claiming cleanup succeeded.
+Even complete PF-case PASS sets state_invalidation_verified=false: it proves
+only selected ioctl/regression cases. A rebuilt proxy and fresh UDP persistent
+flow qualification remain required to fix the observed retained-state defect.
+
+Offline validation: python3.12 "$T/test-pf-conditional-qualification.py".
+Tests use synthetic evidence and a real read-only installed frontend plan;
+no build, guest, network, /dev/pf, publication or host mutation occurs.
+
+Review corrections: guarded provenance and staging environment
+-------------------------------------------------------------
+Build records now carry their exact kind. Stage rejects reuse of a kernel record
+as world, identical record directories, or identical frontend run identities; it
+rechecks successful exit, completion text, status and step-log hashes before and
+after staging. Stage receipts bind both build results. Existing old receipts lacking
+these fields cannot qualify this workflow.
+
+The staging environment removes the same variables as maintained build-bsd sanitize()
+(including make overrides, target/configuration and staging/publication variables),
+then explicitly supplies amd64 TARGET/TARGET_ARCH, /usr/obj and the three recorded
+config paths. Real make resolution checks all six values. The frontend plan must
+also request amd64 and explicitly assign both target variables. This closes a gap
+where inherited environment could make stage differ from the recorded build.
+
+--frontend-receipt is required for build-record. It accepts the parent's maintained
+frontend build schema: result BUILT_NOT_INSTALLED, exit_code 0, logical_cpus equal
+to all current logical CPUs, source_inputs containing the complete regular
+nonsymlink usr.sbin/bsd-build tree and hashes, binary_path/binary_sha256, commands
+[nice -n 20 make -C /usr/src/usr.sbin/bsd-build -j N obj] then the same with all,
+and logs mapping obj.log/all.log to hashes beside the receipt. The wrapper verifies
+these actual bytes. It intentionally does not tie this independent frontend build
+to unrelated repository HEAD changes. This is provenance, not attestation.
+
+Explicit guest-prerequisite receipt
+----------------------------------
+prepare now requires --prerequisites, a reviewed JSON receipt under /usr/obj:
+
+{
+  "result": "GUEST_PREREQUISITES_VERIFIED",
+  "hostuuid": "<observed pinned guest UUID>",
+  "kernel_version": "<exact expected kern.version without trailing newline>",
+  "boot_identity": "<sysctl -n kern.boottime output without trailing newline>",
+  "runtime": {
+    "commands": {"python3.12": "/usr/local/bin/python3.12", "kyua": "/usr/bin/kyua"},
+    "dependency_scope": "<reviewed payload coverage and explicit limitations>",
+    "files": {
+      "/usr/local/bin/python3.12": {"staged_path": "/usr/obj/.../python3.12", "sha256": "..."},
+      "/usr/bin/kyua": {"staged_path": "/usr/obj/.../kyua", "sha256": "..."}
+    }
+  },
+  "module_load": {
+    "command": ["kldload", "/boot/kernel/pf.ko"],
+    "exit_status": 0,
+    "before_lookup_status": 1,
+    "after_lookup_status": 0,
+    "disk_sha256": "<candidate staged pf.ko SHA256>",
+    "identity": "<complete kldstat -n pf.ko output>"
+  }
+}
+
+This receipt is produced from actual reviewed disposable-guest setup evidence,
+never invented to satisfy the schema. Preserve command logs and exits externally.
+The module lookup must be absent before loading the exact candidate path and
+present afterward. No module load is performed by the qualifier. If PF was already
+loaded, this receipt cannot be made from a guessed earlier load; arrange a fresh
+reviewed guest boot/setup. Runtime files must include the resolved executables and
+the reviewed dependencies/payload, including required shared libraries and Python
+fixture dependencies. Use actual kyua path, which may be /usr/local/bin/kyua.
+The wrapper validates declared staged payload bytes and every corresponding guest
+file before/after tests, but does not compute ELF/Python dependency closure; the
+explicit dependency_scope must accurately record that separate review.
+
+The generated script checks command resolution, boot identity and the exact observed
+module record before any tests and records/rechecks boot and module state afterward.
+These prevent accidental different runtime, reboot or changed module identity from
+passing. Module records and disk hashes do not cryptographically identify loaded
+bytes or defeat privileged forgery; no loaded-byte attestation is claimed.
+
+Offline tests now cover polluted stage environment, wrong-kind/same-directory
+records, modified completion/step evidence, staged runtime drift, incorrect module
+load provenance, reboot and module identity changes. Frontend compatibility was
+also checked read-only against the actual source-built frontend receipt.
