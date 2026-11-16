@@ -232,3 +232,82 @@ func TestTCPEchoExactAndBounded(t *testing.T) {
 		}
 	}
 }
+
+// No sockets: feed deterministic echo bytes through a single net.Conn stub.
+type persistentTCPConn struct {
+	memoryConn
+	writes    int
+	deadlines []time.Time
+}
+
+func (c *persistentTCPConn) LocalAddr() net.Addr {
+	return &net.TCPAddr{IP: net.ParseIP("10.244.1.3"), Port: 41200}
+}
+func (c *persistentTCPConn) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.ParseIP("10.96.1.9"), Port: 5353}
+}
+func (c *persistentTCPConn) Write(b []byte) (int, error) { c.writes++; return c.memoryConn.Write(b) }
+func (c *persistentTCPConn) SetDeadline(d time.Time) error {
+	c.deadlines = append(c.deadlines, d)
+	return nil
+}
+func TestPersistentTCPUsesOneConnectionAndMonotonicSequence(t *testing.T) {
+	a, b := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	c := &persistentTCPConn{memoryConn: memoryConn{input: bytes.NewReader([]byte("A " + a + b))}}
+	values := []string{strings.Repeat("c", 32), a, b}
+	index := 0
+	tokens := func() (string, error) { v := values[index]; index++; return v, nil }
+	var output bytes.Buffer
+	code := runTCPClient(c, &net.UDPAddr{IP: net.ParseIP("10.96.1.9"), Port: 5353}, time.Second, strings.NewReader("{\"phase\":\"one\",\"expect\":\"reply\",\"tag\":\"A\"}\n{\"phase\":\"two\",\"expect\":\"reply\",\"tag\":\"A\"}\n"), &output, tokens)
+	if code != 0 || c.writes != 2 || !c.closed || len(c.deadlines) != 2 {
+		t.Fatal("single-connection lifecycle", code, c.writes, c.closed)
+	}
+	decoder := json.NewDecoder(&output)
+	for i := 1; i <= 2; i++ {
+		var r map[string]any
+		if decoder.Decode(&r) != nil || r["sequence"] != float64(i) || r["connections"] != float64(1) || r["connection_id"] != values[0] || r["result"] != "PASS" {
+			t.Fatal(r)
+		}
+	}
+	var summary map[string]any
+	if decoder.Decode(&summary) != nil || summary["event"] != "summary" || summary["probes"] != float64(2) || summary["connections"] != float64(1) {
+		t.Fatal(summary)
+	}
+}
+func TestPersistentTCPBrokenStreamStopsWithoutReconnect(t *testing.T) {
+	c := &persistentTCPConn{memoryConn: memoryConn{input: bytes.NewReader([]byte("A truncated"))}}
+	var output bytes.Buffer
+	command := "{\"phase\":\"one\",\"expect\":\"reply\",\"tag\":\"A\"}\n"
+	code := runTCPClient(c, &net.UDPAddr{IP: net.ParseIP("10.96.1.9"), Port: 5353}, time.Second, strings.NewReader(command+command), &output, func() (string, error) { return strings.Repeat("a", 32), nil })
+	if code != 1 || c.writes != 1 || !c.closed {
+		t.Fatal("broken stream continued", code, c.writes)
+	}
+	var result map[string]any
+	if json.NewDecoder(&output).Decode(&result) != nil || result["observed"] != "socket_error" || result["result"] != "FAIL" {
+		t.Fatal(result)
+	}
+}
+func TestPersistentTCPEchoRetainsByteAndHardDeadlineBounds(t *testing.T) {
+	c := &persistentTCPConn{memoryConn: memoryConn{input: bytes.NewReader(bytes.Repeat([]byte("a"), 70000))}}
+	before := time.Now()
+	echoTCPBounded(c, "A", 1800*time.Second)
+	if c.output.Len() != 65538 || !c.closed || len(c.deadlines) < 3 {
+		t.Fatal("echo bounds", c.output.Len(), len(c.deadlines))
+	}
+	for _, deadline := range c.deadlines {
+		if deadline.After(before.Add(1801 * time.Second)) {
+			t.Fatal("unbounded deadline")
+		}
+	}
+}
+
+func TestPersistentTCPIdleRefreshNeverExtendsHardLifetime(t *testing.T) {
+	start := time.Unix(100, 0)
+	hard := start.Add(1800 * time.Second)
+	for _, tc := range []struct{ elapsed, want time.Duration }{{0, 30 * time.Second}, {20 * time.Second, 50 * time.Second}, {1790 * time.Second, 1800 * time.Second}, {1810 * time.Second, 1800 * time.Second}} {
+		got := tcpDeadline(start.Add(tc.elapsed), hard)
+		if !got.Equal(start.Add(tc.want)) {
+			t.Fatalf("deadline at %v: %v", tc.elapsed, got)
+		}
+	}
+}

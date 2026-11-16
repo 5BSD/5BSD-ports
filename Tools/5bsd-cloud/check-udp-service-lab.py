@@ -68,7 +68,7 @@ def inventory_time(value):
     return value['seconds'] + value['nanoseconds'] / 1e9
 
 
-def correlate_states(inventory, source, frontend, backend):
+def correlate_states(inventory, source, frontend, backend, protocol=17):
     """Read-only exact original-tuple correlation; never authorizes deletion."""
     require(type(inventory.get('schema_version')) is int and inventory.get('schema_version') == 1 and inventory.get('collector') == '5bsd-pf-state-inventory-v1'
             and inventory.get('complete') is True and inventory.get('clock') == 'guest-monotonic',
@@ -84,7 +84,7 @@ def correlate_states(inventory, source, frontend, backend):
                     for v, pattern in zip(identity, ('[0-9a-f]{16}', '[0-9a-f]{8}'))), 'invalid state identity')
         require(identity not in identities, 'duplicate state identity'); identities.add(identity)
         require(type(state.get('protocol')) is int and 0 <= state['protocol'] <= 255, 'invalid state protocol')
-        if state['protocol'] != 17: continue
+        if state['protocol'] != protocol: continue
         wire, stack = state.get('wire'), state.get('stack')
         for key in (wire, stack):
             require(isinstance(key, dict) and isinstance(key.get('addresses'), list)
@@ -164,7 +164,7 @@ class BoundedDiagnostics:
 
 
 class Client:
-    def __init__(self, lab, destination, port, source_port):
+    def __init__(self, lab, destination, port, source_port, mode='client'):
         self.lab = lab
         self.source_port = source_port
         self.destination, self.port = destination, port
@@ -173,7 +173,7 @@ class Client:
         # The static fixture closes its socket at EOF and enforces a hard
         # lifetime internally even if SSH/kubectl disappears.
         argv = lab.kubectl + ['exec', '-i', lab.fixture['client']['name'], '--',
-                             lab.fixture['client']['executable'], 'client',
+                             lab.fixture['client']['executable'], mode,
                              '--destination', destination, '--port', str(port),
                              '--source-address', lab.pods['client']['status']['podIP'],
                              '--source-port', str(source_port), '--timeout', str(getattr(lab, "client_probe_timeout", lab.args.probe_timeout)),
@@ -309,7 +309,7 @@ class ContinuousFlow:
                     try:
                         if kind == 'warmup':
                             require(self.establishment is None, 'connection warm-up already completed')
-                            answer.append(self._observe('connection-warmup', 'reply', 'A', False, warmup=True))
+                            answer.append(self._observe('connection-warmup', 'reply', payload[0], False, warmup=True))
                         elif kind == 'stage':
                             self.stage_name, self.expect, self.tag = payload
                             answer.append(None)
@@ -338,8 +338,8 @@ class ContinuousFlow:
         if isinstance(answer[0], Exception): raise answer[0]
         return answer[0]
 
-    def establish(self):
-        return self._request('warmup', ())
+    def establish(self, tag='A'):
+        return self._request('warmup', (tag,))
 
     def stage(self, name, expect='reply', tag='A'):
         self._request('stage', (name, expect, tag))
@@ -633,7 +633,7 @@ class Lab:
                 self.report['result'] = 'FAIL'
             self.save()
 
-    def state_snapshot(self, label, baseline=None):
+    def state_snapshot(self, label, baseline=None, source_port=None, backend_role='backend_a'):
         path = getattr(self.args, 'state_collector', None)
         if path is None: return None
         digest = self.command('worker', ['sha256', '-q', path], label='collector-hash-' + label).strip()
@@ -646,9 +646,9 @@ class Lab:
                 require(k not in value, 'duplicate inventory JSON key'); value[k] = v
             return value
         snapshot = correlate_states(json.loads(raw, object_pairs_hook=unique),
-                    [self.pods['client']['status']['podIP'], self.fixture['source_port']],
+                    [self.pods['client']['status']['podIP'], self.fixture['source_port'] if source_port is None else source_port],
                     [self.destination, self.udp_port],
-                    [self.pods['backend_a']['status']['podIP'], self.fixture['port']])
+                    [self.pods[backend_role]['status']['podIP'], self.fixture['port']])
         snapshot.update(label=label, collector_path=path, collector_sha256=digest,
                         inventory_sha256=hashlib.sha256(raw.encode()).hexdigest())
         snapshot['continuity_assessment'] = 'Not established by absence, changed identity/keys or incompatible lifetime; no invalidation proof'
@@ -660,10 +660,10 @@ class Lab:
         self.save()
         return snapshot
 
-    def start_flow(self, client):
+    def start_flow(self, client, tag='A'):
         flow = ContinuousFlow(client)
         try:
-            flow.establish()
+            flow.establish(tag)
         except Exception:
             flow.finish()
             raise
@@ -724,7 +724,7 @@ def validate_fixture(fixture):
     require(fixture['client']['executable'].startswith('/') and '\n' not in fixture['client']['executable'], 'absolute fixture executable path required')
 
 
-def main():
+def main(lab_class=Lab):
     parser = argparse.ArgumentParser(description=__doc__)
     for field in ('work', 'control-plane', 'worker', 'worker-key', 'fixture'):
         parser.add_argument('--' + field, type=Path, required=True)
@@ -759,7 +759,7 @@ def main():
         raise InterruptedError('qualification interrupted by signal ' + str(signum))
     signal.signal(signal.SIGINT, interrupted)
     signal.signal(signal.SIGTERM, interrupted)
-    report = Lab(args, fixture).run()
+    report = lab_class(args, fixture).run()
     print(json.dumps({'result': report['result'], 'evidence': str(args.work)}))
     return int(report['result'] != 'PASS')
 

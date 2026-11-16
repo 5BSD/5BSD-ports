@@ -179,16 +179,151 @@ func ipv4(value string, port int) (*net.UDPAddr, error) {
 	}
 	return &net.UDPAddr{IP: ip.To4(), Port: port}, nil
 }
-func echoTCP(c net.Conn, tag string) {
+func tcpDeadline(now, hard time.Time) time.Time {
+	next := now.Add(30 * time.Second)
+	if hard.Before(next) {
+		return hard
+	}
+	return next
+}
+func echoTCP(c net.Conn, tag string) { echoTCPBounded(c, tag, 30*time.Second) }
+func echoTCPBounded(c net.Conn, tag string, lifetime time.Duration) {
 	defer c.Close()
-	if c.SetDeadline(time.Now().Add(30*time.Second)) != nil {
+	hard := time.Now().Add(lifetime)
+	deadline := func() error {
+		return c.SetDeadline(tcpDeadline(time.Now(), hard))
+	}
+	if deadline() != nil {
 		return
 	}
 	if _, err := io.WriteString(c, tag+" "); err != nil {
 		return
 	}
-	// Bound one fixture connection's work and idle lifetime.
-	io.Copy(c, io.LimitReader(c, 65536))
+	// Absolute lifetime, bounded bytes and a refreshed idle deadline. No restart.
+	remaining := 65536
+	buffer := make([]byte, 4096)
+	for remaining > 0 {
+		if deadline() != nil {
+			return
+		}
+		limit := len(buffer)
+		if remaining < limit {
+			limit = remaining
+		}
+		n, err := c.Read(buffer[:limit])
+		if n > 0 {
+			if deadline() != nil {
+				return
+			}
+			written, e := c.Write(buffer[:n])
+			if e != nil || written != n {
+				return
+			}
+			remaining -= n
+		}
+		if err != nil || n == 0 {
+			return
+		}
+	}
+}
+
+// Exactly one supplied connection; this function has no dial/reconnect path.
+func runTCPClient(c net.Conn, destination *net.UDPAddr, timeout time.Duration, input io.Reader, output io.Writer, newToken func() (string, error)) int {
+	defer c.Close()
+	local, ok := c.LocalAddr().(*net.TCPAddr)
+	if !ok {
+		return 2
+	}
+	peer, ok := c.RemoteAddr().(*net.TCPAddr)
+	if !ok || !peer.IP.Equal(destination.IP) || peer.Port != destination.Port {
+		return 2
+	}
+	connection, err := newToken()
+	if err != nil {
+		return 2
+	}
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 4096), 65536)
+	enc := json.NewEncoder(output)
+	count := 0
+	failures := 0
+	backend := ""
+	for scanner.Scan() {
+		var r request
+		d := json.NewDecoder(strings.NewReader(scanner.Text()))
+		d.DisallowUnknownFields()
+		err = d.Decode(&r)
+		var extra any
+		if err != nil || d.Decode(&extra) != io.EOF || validateRequest(r) != nil || r.Expect != "reply" {
+			enc.Encode(map[string]any{"event": "input_error", "result": "FAIL"})
+			return 2
+		}
+		tok, e := newToken()
+		if e != nil {
+			return 2
+		}
+		count++
+		result := map[string]any{"phase": r.Phase, "expect": "reply", "token": tok, "source": []any{local.IP.String(), local.Port}, "destination": tuple(destination), "peer": tuple(destination), "protocol": "tcp", "connection_id": connection, "sequence": count, "connections": 1, "result": "FAIL", "observed": "socket_error"}
+		err = c.SetDeadline(time.Now().Add(timeout))
+		if err == nil {
+			var n int
+			n, err = c.Write([]byte(tok))
+			if err == nil && n != len(tok) {
+				err = io.ErrShortWrite
+			}
+		}
+		if err == nil && count == 1 {
+			prefix := make([]byte, 2)
+			_, err = io.ReadFull(c, prefix)
+			if err == nil {
+				if string(prefix) != "A " && string(prefix) != "B " {
+					err = errors.New("invalid TCP backend prefix")
+				} else {
+					backend = string(prefix[:1])
+				}
+			}
+		}
+		if err == nil {
+			reply := make([]byte, len(tok))
+			_, err = io.ReadFull(c, reply)
+			if err == nil && string(reply) != tok {
+				err = errors.New("TCP echo token mismatch")
+			}
+		}
+		if err == nil {
+			result["observed"] = "reply"
+			result["tag"] = backend
+			if backend == r.Tag {
+				result["result"] = "PASS"
+			}
+		} else {
+			result["error"] = err.Error()
+		}
+		if result["result"] != "PASS" {
+			failures++
+		}
+		if enc.Encode(result) != nil {
+			return 2
+		}
+		// A failed stream is terminal: never silently reconnect or resynchronize.
+		if failures != 0 {
+			break
+		}
+	}
+	if scanner.Err() != nil {
+		return 2
+	}
+	verdict := "PASS"
+	if count == 0 || failures > 0 {
+		verdict = "FAIL"
+	}
+	if enc.Encode(map[string]any{"event": "summary", "result": verdict, "probes": count, "failures": failures, "connections": 1, "connection_id": connection}) != nil {
+		return 2
+	}
+	if verdict != "PASS" {
+		return 1
+	}
+	return 0
 }
 func serve(address *net.UDPAddr, tag string) error {
 	udp, err := net.ListenUDP("udp4", address)
@@ -212,7 +347,7 @@ func serve(address *net.UDPAddr, tag string) error {
 			}
 			select {
 			case slots <- struct{}{}:
-				go func() { defer func() { <-slots }(); echoTCP(c, tag) }()
+				go func() { defer func() { <-slots }(); echoTCPBounded(c, tag, 1800*time.Second) }()
 			default:
 				c.Close()
 			}
@@ -298,6 +433,8 @@ func main() {
 		err = errors.New("unexpected positional arguments")
 	} else {
 		switch mode {
+		case "tcp-persistent-capabilities":
+			err = json.NewEncoder(os.Stdout).Encode(map[string]any{"protocol": "tcp-persistent-v1", "connections": 1, "server_hard_lifetime_seconds": 1800, "server_idle_seconds": 30})
 		case "identity":
 			var executable string
 			executable, err = os.Executable()
@@ -318,7 +455,7 @@ func main() {
 			if err == nil {
 				err = serve(a, *tag)
 			}
-		case "client", "tcp-client":
+		case "client", "tcp-client", "tcp-persistent-client":
 			if !(*seconds > 0 && *seconds <= 120) || *lifetime < 1 || *lifetime > 3600 {
 				err = errors.New("invalid timeout/lifetime")
 				break
@@ -338,6 +475,16 @@ func main() {
 			a, err = ipv4(*source, *sourcePort)
 			if err != nil {
 				break
+			}
+			if mode == "tcp-persistent-client" {
+				dialer := net.Dialer{Timeout: time.Duration(*seconds * float64(time.Second)), LocalAddr: &net.TCPAddr{IP: a.IP, Port: a.Port}}
+				var connection net.Conn
+				connection, err = dialer.Dial("tcp4", d.String())
+				if err != nil {
+					break
+				}
+				code := runTCPClient(connection, d, time.Duration(*seconds*float64(time.Second)), os.Stdin, os.Stdout, token)
+				os.Exit(code)
 			}
 			var c *net.UDPConn
 			c, err = net.ListenUDP("udp4", a)
