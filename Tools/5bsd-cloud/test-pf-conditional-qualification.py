@@ -37,10 +37,10 @@ class Tests(unittest.TestCase):
     def write_xml(self):
         ET.ElementTree(self.xml).write(self.work / 'results.xml')
 
-    def test_all_fourteen_pass(self):
+    def test_all_seventeen_pass(self):
         result = q.validate(self.manifest, self.work)
         self.assertEqual(result['result'], 'PASS')
-        self.assertEqual(len(result['cases']), 14)
+        self.assertEqual(len(result['cases']), 17)
         self.assertFalse(result['state_invalidation_verified'])
 
     def test_missing_case_rejected(self):
@@ -55,6 +55,27 @@ class Tests(unittest.TestCase):
         ET.SubElement(self.xml[0], 'system-err').text = 'Expected failure result details: not supported'
         self.write_xml()
         with self.assertRaisesRegex(ValueError, 'nonpassing'): q.validate(self.manifest, self.work)
+
+    def test_each_new_long_case_missing_or_skipped_rejected(self):
+        for name in ('long_ambiguous', 'long_single', 'imported_ownership'):
+            node = next(x for x in self.xml if x.get('name') == name)
+            self.xml.remove(node); self.write_xml()
+            with self.assertRaisesRegex(ValueError, 'missing'): q.validate(self.manifest, self.work)
+            self.xml.append(node)
+            skipped = ET.SubElement(node, 'skipped'); self.write_xml()
+            with self.assertRaisesRegex(ValueError, 'nonpassing'): q.validate(self.manifest, self.work)
+            node.remove(skipped); self.write_xml()
+
+    def test_old_seven_case_manifest_cannot_authorize_core(self):
+        self.manifest['cases'] = [x for x in q.CASES if x not in
+            ('udp_state_cond_test:long_ambiguous', 'udp_state_cond_test:long_single', 'udp_state_cond_test:imported_ownership')]
+        with self.assertRaisesRegex(ValueError, 'unsupported case tier'): q.guest_script(self.manifest)
+        with self.assertRaisesRegex(ValueError, 'unsupported case tier'): q.validate(self.manifest, self.work)
+
+    def test_old_nine_case_manifest_rejected(self):
+        self.manifest['cases'] = [x for x in q.CASES if x != 'udp_state_cond_test:imported_ownership']
+        with self.assertRaisesRegex(ValueError, 'unsupported case tier'): q.guest_script(self.manifest)
+        with self.assertRaisesRegex(ValueError, 'unsupported case tier'): q.validate(self.manifest, self.work)
 
     def test_duplicate_rejected(self):
         ET.SubElement(self.xml, 'testcase', classname='udp_state_cond_test', name='conditional'); self.write_xml()
@@ -100,6 +121,9 @@ class Tests(unittest.TestCase):
         self.assertLess(script.index('hw.ncpu'), script.index('test --results-file'))
         self.assertLess(script.index('sha256 -q /usr/include/net/pfvar.h'), script.index('test --results-file'))
         self.assertIn('udp_state_cond_test:no_rules', script)
+        self.assertIn('udp_state_cond_test:long_ambiguous', script)
+        self.assertIn('udp_state_cond_test:long_single', script)
+        self.assertIn('udp_state_cond_test:imported_ownership', script)
         self.assertNotIn('pfctl -F', script)
         self.assertNotIn('kldload', script)
         self.assertNotIn('pkg install', script)
@@ -294,6 +318,159 @@ class FrontendTests(unittest.TestCase):
 
     def test_object_root_rejects_home_or_tmp(self):
         with self.assertRaisesRegex(ValueError, '/usr/obj'): q.obj('/tmp')
+
+
+class RdomTests(unittest.TestCase):
+    def setUp(self):
+        # Reuse the existing synthetic PF evidence, not its test methods.
+        self.write_xml = lambda: Tests.write_xml(self)
+        Tests.setUp(self)
+        self.manifest.update(qualification_features=['rdom'], rdom_cases=q.RDOM_CASES,
+                             source_snapshot={'qualification_features': ['rdom']})
+        self.manifest['files'].update({x: 'd'*64 for x in q.RDOM_FILES})
+        identities = ''.join(x + '\n' for x in self.manifest['files'].values())
+        for suffix in ('before', 'after'):
+            (self.work / ('identities.' + suffix)).write_text(identities)
+            (self.work / ('rdom_device.' + suffix)).write_text('0:0:600:1:2:3\n')
+        for name in ('rdom-test', 'rdom-report'):
+            (self.work / (name + '-exit-status')).write_text('0\n')
+        self.rdom_xml = ET.Element('testsuite')
+        for case in q.RDOM_CASES:
+            program, name = case.split(':')
+            ET.SubElement(self.rdom_xml, 'testcase', classname=program, name=name)
+        self.write_rdom()
+
+    def write_rdom(self):
+        ET.ElementTree(self.rdom_xml).write(self.work / 'rdom-results.xml')
+
+    def test_separate_exact_eleven_metadata_only(self):
+        result = q.validate(self.manifest, self.work)
+        self.assertEqual(len(result['cases']), 17)
+        self.assertEqual(len(result['rdom']['cases']), 11)
+        self.assertTrue(result['rdom']['metadata_verified'])
+        self.assertFalse(result['rdom']['cpu_enforcement_verified'])
+        self.assertFalse(result['rdom']['memory_enforcement_verified'])
+
+    def test_each_case_missing_or_skipped_rejected(self):
+        for node in list(self.rdom_xml):
+            with self.subTest(name=node.get('name')):
+                self.rdom_xml.remove(node); self.write_rdom()
+                with self.assertRaisesRegex(ValueError, 'missing required rdom'): q.validate(self.manifest, self.work)
+                self.rdom_xml.append(node)
+                skip = ET.SubElement(node, 'skipped'); self.write_rdom()
+                with self.assertRaisesRegex(ValueError, 'nonpassing rdom'): q.validate(self.manifest, self.work)
+                node.remove(skip)
+
+    def test_duplicate_unknown_and_xfail_rejected(self):
+        for name in ('identity', 'unknown'):
+            node = ET.SubElement(self.rdom_xml, 'testcase', classname='rdom_test', name=name); self.write_rdom()
+            with self.assertRaisesRegex(ValueError, 'unexpected or duplicate rdom'): q.validate(self.manifest, self.work)
+            self.rdom_xml.remove(node)
+        ET.SubElement(self.rdom_xml[0], 'system-out').text = 'Expected failure result details'
+        self.write_rdom()
+        with self.assertRaisesRegex(ValueError, 'nonpassing rdom'): q.validate(self.manifest, self.work)
+
+    def test_device_missing_wrong_permissions_or_changed_rejected(self):
+        path = self.work / 'rdom_device.after'
+        for value in ('', '0:0:666:1:2:3\n', '0:0:600:1:2:4\n'):
+            path.write_text(value)
+            with self.assertRaisesRegex(ValueError, 'device'): q.validate(self.manifest, self.work)
+        path.unlink()
+        with self.assertRaises(FileNotFoundError): q.validate(self.manifest, self.work)
+
+    def test_execution_status_required(self):
+        for name in ('rdom-test', 'rdom-report'):
+            path = self.work / (name + '-exit-status'); path.write_text('1\n')
+            with self.assertRaisesRegex(ValueError, name): q.validate(self.manifest, self.work)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError): q.validate(self.manifest, self.work)
+            path.write_text('0\n')
+
+    def test_feature_and_inventory_fail_closed(self):
+        for value in ([], ['unknown'], ['rdom', 'rdom']):
+            self.manifest['qualification_features'] = value
+            with self.assertRaises(ValueError): q.validate(self.manifest, self.work)
+        self.manifest['qualification_features'] = ['rdom']
+        for path in q.RDOM_FILES:
+            saved = self.manifest['files'].pop(path)
+            with self.assertRaisesRegex(ValueError, 'inventory'): q.validate(self.manifest, self.work)
+            self.manifest['files'][path] = saved
+        self.manifest['rdom_cases'] = q.RDOM_CASES[:-1]
+        with self.assertRaisesRegex(ValueError, 'inventory'): q.guest_script(self.manifest)
+
+    def test_shell_orders_guards_execution_and_cleanup(self):
+        import subprocess
+        script = q.guest_script(self.manifest)
+        subprocess.run(['sh', '-n'], input=script, text=True, check=True)
+        self.assertLess(script.index('[ -c /dev/rdom ]'), script.index('kyua  test'))
+        self.assertLess(script.index('rdom-test-exit-status'), script.index('snapshot after'))
+        self.assertLess(script.index('snapshot after'), script.index('runner-exit-status'))
+        self.assertIn('pf_status rdom_device; do', script)
+        for case in q.RDOM_CASES: self.assertIn(case, script)
+        self.assertIn('[ "$rdom_status" = 0 ] && [ "$rdom_report_status" = 0 ]', script)
+
+    def test_legacy_without_selection_needs_no_rdom_evidence(self):
+        self.manifest.pop('qualification_features'); self.manifest.pop('rdom_cases'); self.manifest.pop('source_snapshot')
+        for path in self.work.glob('rdom*'): path.unlink()
+        result = q.validate(self.manifest, self.work)
+        self.assertNotIn('rdom', result)
+        self.assertNotIn('/dev/rdom', q.guest_script(self.manifest))
+
+
+class RdomPrepareTests(unittest.TestCase):
+    def setUp(self):
+        PrepareTests.setUp(self)
+        self.snapshot['qualification_features'] = ['rdom']
+        receipt = json.loads(self.stage_receipt.read_text()); receipt['source_snapshot'] = self.snapshot
+        q.save(self.stage_receipt, receipt)
+        for logical in q.RDOM_FILES:
+            path = self.base / 'root' / logical.lstrip('/')
+            path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b'rdom fixture')
+        for name in ('rdom.h', 'jail.h'):
+            path = self.source / 'sys/sys' / name
+            path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b'rdom fixture')
+        hashes = json.loads((self.base / 'files-sha256.json').read_text())
+        hashes.update({'.' + p: q.digest(self.base / 'root' / p.lstrip('/')) for p in q.RDOM_FILES})
+        q.save(self.base / 'files-sha256.json', hashes)
+        proof = json.loads((self.base / 'result.json').read_text())
+        proof['payload_hashes_sha256'] = q.digest(self.base / 'files-sha256.json'); q.save(self.base / 'result.json', proof)
+        proof = json.loads((self.image / 'inputs.json').read_text())
+        proof['base_proof_sha256'] = q.digest(self.base / 'result.json'); q.save(self.image / 'inputs.json', proof)
+
+    def prepare(self, requested=None):
+        return q.prepare(self.snapshot, self.base, self.image, self.candidate, self.version,
+            '11111111-1111-4111-8111-111111111111', self.stage_receipt,
+            prerequisites=self.prerequisite, requested_features=['rdom'] if requested is None else requested)
+
+    def test_feature_bound_complete_chain(self):
+        result = self.prepare()
+        self.assertEqual(result['qualification_features'], ['rdom'])
+        self.assertEqual(result['rdom_cases'], q.RDOM_CASES)
+        self.assertTrue(set(q.RDOM_FILES).issubset(result['files']))
+
+    def test_request_must_match_snapshot_both_directions(self):
+        with self.assertRaisesRegex(ValueError, 'features differ'): self.prepare([])
+        self.snapshot.pop('qualification_features')
+        with self.assertRaisesRegex(ValueError, 'features differ'): self.prepare()
+
+    def test_both_source_headers_bound(self):
+        for name in ('rdom.h', 'jail.h'):
+            path = self.source / 'sys/sys' / name; original = path.read_bytes(); path.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'header differs'): self.prepare()
+            path.write_bytes(original)
+
+    def test_all_staged_rdom_files_required(self):
+        for logical in q.RDOM_FILES:
+            path = self.base / 'root' / logical.lstrip('/'); original = path.read_bytes(); path.unlink()
+            with self.assertRaisesRegex(ValueError, 'missing or unsafe'): self.prepare()
+            path.write_bytes(original)
+
+    def test_rdom_test_overlay_rejected(self):
+        proof = json.loads((self.image / 'inputs.json').read_text())
+        proof['overlays'] = {'usr/tests/sys/kern/rdom_test': 'override'}
+        q.save(self.image / 'inputs.json', proof)
+        with self.assertRaisesRegex(ValueError, 'overlaid'): self.prepare()
+
 
 if __name__ == '__main__': unittest.main(verbosity=2)
 

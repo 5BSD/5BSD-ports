@@ -71,9 +71,13 @@ observe-only, with delete hard-disabled. To accept the actual fix still requires
 - reviewed enabled proxy deletion path, with exact state ID/creator/keys/retired
   token/current fence and acknowledged DELETED evidence associated with these
   transitions (aggregate journal counts/Scanned or absence alone are insufficient);
-- deterministic late old-rule creation test or a kernel quiescence proof, plus
-  periodic pending revalidation and restart cases; new post-convergence traffic
-  does not manufacture that kernel race;
+- revalidated source ordering proof for the actual kernel snapshot, plus
+  periodic pending revalidation and restart cases. The reviewed PF_LOCK spans
+  ordinary local UDP rule selection, insertion and retained-owner assignment;
+  anchor commit takes the same exclusive lock. Thus that old-rule insertion
+  cannot occur after commit. Imported states lack retained ownership and must
+  remain unresolved unsupported work. Already translated packet delivery is
+  separate. New post-convergence traffic does not prove any insertion race;
 - native/Linux fixtures, broader supported policies, and LIVE preservation of
   unrelated direct UDP and established TCP state identities under actual deletion.
 There is intentionally no switch accepting a caller-provided PASS receipt as
@@ -113,3 +117,11 @@ inventory and successful gate evidence are retained with the build. Ten offline
 builder tests pass, including rejected zero-exit event streams. These mock Go
 execution; actual Go tests, rebuilt images and guest qualification remain pending.
 Evidence: /usr/obj/5BSD-kubernetes-upstream/udp-probe-test-gate-source-r1.
+
+PF insertion ordering evidence
+------------------------------
+Source audit: /usr/obj/5BSD-kubernetes-upstream/pf-udp-inflight-lock-audit-r1.
+The audit pins the compatibility lock mapping, packet path, commit, import and
+K1 source. It is not destructive guest qualification or complete state inventory
+proof. Revalidate those hashes/paths against the eventual matched kernel build.
+No proxy deletion or scan-completion flag is enabled by this source evidence.

@@ -12,7 +12,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 SOURCE = Path('/usr/src')
-K1 = ['conditional', 'securelevel', 'outbound', 'multiple_rdr', 'pass_rdr', 'concurrent', 'no_rules']
+K1 = ['conditional', 'securelevel', 'outbound', 'multiple_rdr', 'pass_rdr', 'concurrent', 'no_rules', 'long_ambiguous', 'long_single', 'imported_ownership']
 CASES = ['udp_state_cond_test:' + name for name in K1] + [
     'local_delivery_test:ipv4', 'local_delivery_test:ipv6',
     *['vnet_test:' + name for name in ('isolation', 'limits', 'clones', 'teardown_live_states', 'nested')]]
@@ -24,6 +24,59 @@ FILES = ['/boot/kernel/kernel', '/boot/kernel/pf.ko', '/usr/include/net/pfvar.h'
          TESTDIR + 'udp_state_cond', TESTDIR + 'udp_state_cond_test',
          TESTDIR + 'udp_state_cond_fixture.py', TESTDIR + 'local_delivery_test',
          TESTDIR + 'vnet_test', TESTDIR + 'Kyuafile', '/usr/tests/sys/common/vnet.subr']
+
+RDOM_CASES = ['rdom_test:' + name for name in (
+    'identity', 'association', 'rollback', 'authority', 'abi_errors',
+    'concurrent_create', 'retire_race', 'legacy', 'depth_limit',
+    'attach_retire', 'indexed_keys')]
+RDOM_FILES = ['/usr/include/sys/rdom.h', '/usr/include/sys/jail.h',
+              '/usr/tests/sys/kern/rdom_test', '/usr/tests/sys/kern/Kyuafile']
+
+
+def features(value):
+    if value not in ([], ['rdom']):
+        raise ValueError('unsupported or duplicate qualification feature')
+    return value
+
+
+def rdom_selected(manifest):
+    selected = features(manifest.get('qualification_features', []))
+    if selected != features(manifest.get('source_snapshot', {}).get('qualification_features', [])):
+        raise ValueError('qualification feature differs from build snapshot')
+    if selected:
+        if manifest.get('rdom_cases') != RDOM_CASES or not set(RDOM_FILES).issubset(manifest['files']):
+            raise ValueError('incomplete rdom manifest inventory')
+    elif 'rdom_cases' in manifest:
+        raise ValueError('rdom inventory without explicit feature')
+    return bool(selected)
+
+
+def validate_rdom(evidence):
+    for name in ('rdom-test', 'rdom-report'):
+        if (evidence / (name + '-exit-status')).read_text().strip() != '0':
+            raise ValueError('nonzero or incomplete ' + name)
+    before = (evidence / 'rdom_device.before').read_text()
+    after = (evidence / 'rdom_device.after').read_text()
+    if before != after or not re.fullmatch(r'0:0:600:[0-9]+:[0-9]+:[0-9]+\n', before):
+        raise ValueError('rdom character device identity/permissions changed or missing')
+    root = ET.parse(evidence / 'rdom-results.xml').getroot()
+    if root.tag != 'testsuite':
+        raise ValueError('unexpected rdom JUnit root')
+    seen = set()
+    for case in root.findall('testcase'):
+        key = case.get('classname', '') + ':' + case.get('name', '')
+        if key not in RDOM_CASES or key in seen:
+            raise ValueError('unexpected or duplicate rdom case: ' + key)
+        if any(node.tag not in ('system-out', 'system-err') for node in case) or 'Expected failure result details' in ''.join(case.itertext()):
+            raise ValueError('nonpassing rdom case: ' + key)
+        seen.add(key)
+    if seen != set(RDOM_CASES):
+        raise ValueError('missing required rdom cases')
+    return {'result': 'PASS', 'cases': sorted(seen),
+            'metadata_verified': True, 'cpu_enforcement_verified': False,
+            'memory_enforcement_verified': False,
+            'junit_sha256': digest(evidence / 'rdom-results.xml'),
+            'scope': 'Domain identity/lifetime/authority metadata only; no resource limits or runtime integration'}
 
 
 def digest(path):
@@ -75,6 +128,18 @@ def selected_cases(manifest):
 
 def guest_script(manifest):
     cases = selected_cases(manifest)
+    rdom = rdom_selected(manifest)
+    rdom_guard = '[ -c /dev/rdom ]' if rdom else ''
+    rdom_snapshot = "[ -c /dev/rdom ]; stat -f '%u:%g:%Lp:%d:%i:%r' /dev/rdom > rdom_device.$1" if rdom else ''
+    rdom_run = """rdom_status=0
+kyua test --results-file="$w/rdom-results.db" --kyuafile=/usr/tests/sys/kern/Kyuafile \
+ """ + ' '.join(RDOM_CASES) + """ > rdom-test.log 2>&1 || rdom_status=$?
+printf '%s\\n' "$rdom_status" > rdom-test-exit-status
+rdom_report_status=0
+kyua report-junit --results-file="$w/rdom-results.db" > rdom-results.xml 2> rdom-report.stderr || rdom_report_status=$?
+printf '%s\\n' "$rdom_report_status" > rdom-report-exit-status
+""" if rdom else ''
+    rdom_final = '[ "$rdom_status" = 0 ] && [ "$rdom_report_status" = 0 ]' if rdom else ':'
     kyua_config = '-v openbsd_regress_pf_trans_timeout=60' if cases == UPSTREAM_CASES else ''
     checks = '\n'.join(f'[ "$(sha256 -q {shlex.quote(path)})" = {sha} ]' for path, sha in manifest['files'].items())
     identities = '\n'.join(f'sha256 -q {shlex.quote(path)}' for path in manifest['files'])
@@ -96,6 +161,7 @@ export PATH
 [ "$(sysctl -n kern.mac_capability_isolation.enforce)" = 1 ]
 [ "$(sysctl -n net.pf.filter_local)" = 0 ]
 kldstat -q -m pf
+{rdom_guard}
 {runtime_checks}
 [ "$(sysctl -n kern.boottime)" = {shlex.quote(prerequisite["boot_identity"])} ]
 [ "$(kldstat -n pf.ko)" = {shlex.quote(prerequisite["module_load"]["identity"].rstrip(chr(10)))} ]
@@ -114,6 +180,7 @@ identity() {{
  {identities}
 }}
 snapshot() {{
+ {rdom_snapshot}
  pfctl -sr > rules.$1
  pfctl -ss > states.$1
  pfctl -s Anchors > anchors.$1
@@ -141,19 +208,22 @@ printf '%s\\n' "$status" > test-exit-status
 report_status=0
 kyua report-junit --results-file="$w/results.db" > results.xml 2> report.stderr || report_status=$?
 printf '%s\\n' "$report_status" > report-exit-status
+{rdom_run}
 snapshot after
 cleanup=0
-for item in rules states anchors jails interfaces identities version cpus hostuuid boottime pf_module filter_local pf_status; do
+for item in rules states anchors jails interfaces identities version cpus hostuuid boottime pf_module filter_local pf_status {'rdom_device' if rdom else ''}; do
  cmp "$item.before" "$item.after" || cleanup=1
 done
 printf '%s\\n' "$cleanup" > cleanup-exit-status
 [ "$status" = 0 ] && [ "$report_status" = 0 ] && [ "$cleanup" = 0 ]
+{rdom_final}
 printf '0\\n' > runner-exit-status
 printf 'COLLECT_AND_VALIDATE %s\\n' "$w"
 '''
 
 
 def validate(manifest, evidence):
+    rdom = rdom_selected(manifest)
     cases = selected_cases(manifest)
     if (evidence / 'manifest.sha256').read_text().strip() != manifest['manifest_sha256']:
         raise ValueError('wrong qualification manifest')
@@ -208,9 +278,12 @@ def validate(manifest, evidence):
         expected = ['SUCCESS sys/net/pf_trans/dev-limit', 'SUCCESS sys/net/pf_trans/iocmd-limit']
         if sorted(records) != sorted(expected):
             raise ValueError('incomplete or nonpassing upstream targets')
-    return {'result': 'PASS', 'cases': sorted(seen), 'state_invalidation_verified': False,
+    result = {'result': 'PASS', 'cases': sorted(seen), 'state_invalidation_verified': False,
             'scope': 'Specified PF ioctl/regression cases only; no proxy fix, conformance or verified-boot claim',
             'junit_sha256': digest(evidence / 'results.xml')}
+    if rdom:
+        result['rdom'] = validate_rdom(evidence)
+    return result
 
 
 def qualification_prerequisites(path, selected, hostuuid, version):
@@ -248,7 +321,10 @@ def qualification_prerequisites(path, selected, hostuuid, version):
     return receipt, files
 
 
-def prepare(snapshot, base, image, candidate, kernel_version, hostuuid, stage_receipt, tier="core", prerequisites=None):
+def prepare(snapshot, base, image, candidate, kernel_version, hostuuid, stage_receipt, tier="core", prerequisites=None, requested_features=None):
+    selected_features = features([] if requested_features is None else requested_features)
+    if selected_features != features(snapshot.get('qualification_features', [])):
+        raise ValueError('requested features differ from build snapshot')
     if snapshot.get('result') != 'SOURCE_SNAPSHOT' or snapshot.get('tool_sha256') != digest(__file__):
         raise ValueError('invalid snapshot or changed qualification tool')
     assert_stable(snapshot, source_state())
@@ -282,7 +358,7 @@ def prepare(snapshot, base, image, candidate, kernel_version, hostuuid, stage_re
             raise ValueError('base payload metadata drift')
     hashes = json.loads((base / 'files-sha256.json').read_text())
     selected = {}
-    required = list(FILES)
+    required = list(FILES) + (RDOM_FILES if selected_features else [])
     if tier == 'upstream-trans':
         required += UPSTREAM_FILES
         required += [logical[1:] for logical in hashes if logical.startswith('./usr/share/mk/')]
@@ -297,6 +373,10 @@ def prepare(snapshot, base, image, candidate, kernel_version, hostuuid, stage_re
         selected[logical] = sha
     if selected['/usr/include/net/pfvar.h'] != digest(SOURCE / 'contrib/openbsd-pf/sys/net/pfvar.h'):
         raise ValueError('staged PF header differs from source')
+    if selected_features:
+        for name in ('rdom.h', 'jail.h'):
+            if selected['/usr/include/sys/' + name] != digest(SOURCE / 'sys/sys' / name):
+                raise ValueError('staged rdom/jail header differs from source')
     for source_name, installed_name in [('udp_state_cond_test.sh', 'udp_state_cond_test'),
                                          ('local_delivery_test.sh', 'local_delivery_test'),
                                          ('vnet_test.sh', 'vnet_test')]:
@@ -325,6 +405,9 @@ def prepare(snapshot, base, image, candidate, kernel_version, hostuuid, stage_re
             'image_work': str(image), 'cases': UPSTREAM_CASES if tier == 'upstream-trans' else CASES,
             'tier': tier, 'upstream_timeout_seconds': 60 if tier == 'upstream-trans' else None,
             'guest_work': '/tmp/5bsd-pf-conditional-' + selected['/boot/kernel/kernel'][:16] + '-' + tier}
+    if selected_features:
+        result.update(qualification_features=selected_features, rdom_cases=RDOM_CASES)
+        result['guest_work'] += '-rdom'
     assert_stable(snapshot, source_state())
     return result
 
@@ -525,10 +608,14 @@ def main():
     parser.add_argument('--hostuuid')
     parser.add_argument('--frontend-receipt', type=Path)
     parser.add_argument('--frontend', type=Path, help='Explicit source-built build-bsd executable under /usr/obj')
+    parser.add_argument('--feature', action='append', choices=['rdom'], default=[])
     parser.add_argument('--tier', choices=['core', 'upstream-trans'], default='core')
     for name in ('snapshot', 'base', 'image', 'candidate', 'kernel-version', 'manifest', 'evidence', 'world-build', 'kernel-build', 'stage-work', 'stage-record', 'prerequisites'):
         parser.add_argument('--' + name, type=Path)
     args = parser.parse_args()
+    features(args.feature)
+    if args.feature and args.mode not in ('snapshot', 'prepare'):
+        parser.error('--feature is only accepted for snapshot and prepare')
     work = args.work.resolve()
     if not work.is_relative_to('/usr/obj') or work.exists():
         parser.error('new evidence work directory under /usr/obj required')
@@ -537,6 +624,7 @@ def main():
     try:
         if args.mode == 'snapshot':
             result = {'result': 'SOURCE_SNAPSHOT', 'source': source_state(), 'tool_sha256': digest(__file__)}
+            if args.feature: result['qualification_features'] = args.feature
         elif args.mode == 'build-record':
             if args.kind not in ('world', 'kernel'): raise ValueError('explicit build kind required')
             result = build_record(json.loads(obj(args.snapshot).read_text()), work, args.kind, args.frontend, args.frontend_receipt)
@@ -544,7 +632,7 @@ def main():
             result = stage_record(json.loads(obj(args.snapshot).read_text()), work, obj(args.world_build), obj(args.kernel_build), args.stage_work)
         elif args.mode == 'prepare':
             snapshot = json.loads(obj(args.snapshot).read_text())
-            result = prepare(snapshot, obj(args.base), obj(args.image), obj(args.candidate), obj(args.kernel_version), args.hostuuid, obj(args.stage_record), args.tier, args.prerequisites)
+            result = prepare(snapshot, obj(args.base), obj(args.image), obj(args.candidate), obj(args.kernel_version), args.hostuuid, obj(args.stage_record), args.tier, args.prerequisites, args.feature)
             result['manifest_sha256'] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
             script = work / 'guest-run.sh'; script.write_text(guest_script(result)); script.chmod(0o500)
         else:

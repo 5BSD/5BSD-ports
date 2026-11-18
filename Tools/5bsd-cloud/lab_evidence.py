@@ -49,3 +49,24 @@ def storage_workers(processes):
     if not seen:
         raise ValueError("empty process inventory")
     return sorted(workers, key=lambda worker: worker['pid'])
+
+
+def owned_sandbox_ids(pods, requested):
+    """Select only exact UID/name/namespace matches from this test's journal.
+
+    Validate the entire selection before callers perform any cleanup operation.
+    """
+    import re
+    selected = set()
+    for pod in pods:
+        metadata = pod.get('metadata', {})
+        expected = requested.get(metadata.get('uid'))
+        if expected is None:
+            continue
+        if any(metadata.get(key) != expected.get(key) for key in ('uid', 'name', 'namespace')):
+            raise ValueError('sandbox identity differs from requested metadata')
+        identifier = pod.get('id', '')
+        if not isinstance(identifier, str) or not re.fullmatch('[a-f0-9]{64}', identifier):
+            raise ValueError('invalid owned sandbox ID')
+        selected.add(identifier)
+    return sorted(selected)

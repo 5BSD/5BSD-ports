@@ -1,5 +1,33 @@
 PF conditional UDP deletion: candidate qualification workflow
 
+Current continuation (2026-11-16)
+--------------------------------
+The original qualifier is preserved because the active source snapshot and failed
+world record pin its exact bytes. Its empty-stage completion parser and raw
+MAKEOBJDIRPREFIX preflight are incompatible with the maintained frontend/make
+behavior. Do not rerun that original build sequence to work around either error.
+
+Use successors/pf-stage-lineage-r4/README for the reviewed continuation: explicit
+recovered-world provenance, a separate nonwritable frontend copy, normal queued
+build-bsd kernel, corrected staging resolution, and final lineage verification.
+The original world failure remains historical evidence; the recovered-world record
+explicitly documents frontend self-rebuild rather than claiming unchanged inputs.
+This recovery is for the exact reviewed failed attempt, not a general exemption
+for failed builds. A new build needs its own versioned inputs and valid frontend
+provenance; never substitute the current attempt's recovery policy.
+
+Full ELF payload audits and guest runtime tests remain separate requirements.
+ELF audit candidate r7 is rejected; its capsule comparison missed executable
+segment bytes outside sections. The reviewed maintained successor is
+successors/staged-elf-r8/README (commit559a879fe6): use its producer, consumer,
+compiler-evidence helper and proof inputs together. Build-specific command reviews
+remain under /usr/obj, not the maintained tool directory. The current exact guest
+procedure is /usr/obj/5BSD-kubernetes-upstream/combined-guest-sequence-r6 with
+combined-guest-elf-integration-r1 and its parent-execution.json: compiler evidence
+already exists and must be reused, while actual stage binding/audits remain pending.
+Historical examples in the lineage README do not supersede these exact inputs.
+The sections below document the pinned original workflow and its runtime gates.
+
 This is preparation, not a record of a built or booted K1 kernel. The new
 qualify-pf-conditional-lab.py has explicit source snapshot, build-record,
 stage-record, prepare, and verify modes. It never connects to guests. Only
@@ -138,10 +166,11 @@ retain SSH stderr/exit externally. No cleanup fallback flush is authorized.
 
 Core and heavier upstream tiers
 ------------------------------
-Core requires all seven udp_state_cond_test cases: conditional, securelevel,
-outbound, multiple_rdr, pass_rdr, concurrent, no_rules; local_delivery_test
+Core requires all ten udp_state_cond_test cases: conditional, securelevel,
+outbound, multiple_rdr, pass_rdr, concurrent, no_rules, long_ambiguous,
+long_single, imported_ownership; local_delivery_test
 ipv4/ipv6; vnet_test isolation/limits/clones/teardown_live_states/nested.
-All 14 must pass; skip/expected failure/missing/duplicate/extra fail the oracle.
+All 17 must pass; skip/expected failure/missing/duplicate/extra fail the oracle.
 Bounded concurrent stress does not establish deterministic scheduler coverage.
 
 Run a separate prepare with --tier upstream-trans and a different work path,
@@ -247,3 +276,51 @@ Offline tests now cover polluted stage environment, wrong-kind/same-directory
 records, modified completion/step evidence, staged runtime drift, incorrect module
 load provenance, reboot and module identity changes. Frontend compatibility was
 also checked read-only against the actual source-built frontend receipt.
+
+The two long-list cases require exact typed retained-rule evidence for 256
+non-RDR matches. They qualify rejection/acceptance semantics, not timings.
+Core now requires 17 total cases; an older 14-case manifest is rejected, and
+any new case missing or skipped prevents PASS. Rebuild/stage the changed
+helper and test shell with the candidate kernel; do not reuse an older guest
+runner or infer readiness from disk hashes alone. Upstream-trans remains a
+separate optional tier. Source operation counts are not measured performance.
+
+The imported_ownership case requires both dryrun and destructive K1 calls to
+reject a same-ID/local-creator imported state lacking retained match ownership,
+while preserving exact keys/interface and unrelated live controls. Older
+16-case manifests are rejected too; this does not enable proxy deletion.
+
+Optional combined resource-domain metadata qualification (K0)
+------------------------------------------------------------
+Select --feature rdom on BOTH snapshot and prepare. The selection is bound into
+world/kernel/stage receipts through their identical source_snapshot. Preparation
+rejects either direction of selection mismatch. Legacy PF-only invocations retain
+their existing behavior and do not require /dev/rdom or claim rdom qualification.
+This permits the same maintained development world/kernel and staged image to
+serve PF K1, the separate jaildesc-affinity qualifier, and K0 metadata qualification.
+It does not introduce another build or change build-bsd/backend/staging contracts.
+
+Selected preparation requires staged sys/rdom.h and sys/jail.h matching source,
+the staged sys/kern/rdom_test and Kyuafile, and the existing kernel/image/boot
+identity chain. None may be overlaid. The guest checks all payload hashes before
+and after, exact running version/boot identity and two CPUs, and /dev/rdom as a
+character device with root:wheel 0600 and stable filesystem/inode/device identity.
+These are controlled-lab provenance checks, not cryptographic loaded-byte
+attestation or verified boot. Do not reuse a running kernel merely because its
+on-disk file was replaced: follow the existing matched-image boot workflow.
+
+A separate sys/kern Kyua run must execute exactly these eleven rdom_test cases:
+identity, association, rollback, authority, abi_errors, concurrent_create,
+retire_race, legacy, depth_limit, attach_retire, indexed_keys.
+All must pass; missing, duplicate, unexpected, skipped, failed and expected-failure
+results are rejected. Both Kyua and JUnit-report exit statuses must be zero.
+PF cleanup and rdom device identity checks run after both suites. Collect the
+entire evidence directory including rdom-results.xml, rdom-results.db,
+rdom-test.log, rdom-report.stderr and rdom-*-exit-status alongside PF evidence.
+
+The result keeps the PF case list and a separate rdom result with metadata_verified
+true only after those gates. cpu_enforcement_verified and
+memory_enforcement_verified remain false. This covers domain identity/lifetime/
+authority, not scheduler bandwidth, memory accounting/OOM, runtime transport,
+Kubernetes resource compliance, or complete conformance. Kernel ATF execution is
+still required; offline oracle fixtures do not qualify the kernel implementation.
