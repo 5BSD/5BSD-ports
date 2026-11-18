@@ -1,3 +1,132 @@
+Current status and decisions (2026-11-18)
+=========================================
+This section is the single current status for the Kubernetes effort. It
+supersedes "current", "latest" and "next" wording elsewhere in this README,
+in STATUS.kubernetes and in the README.* topic files, which are now dated
+history. Update this section in place; do not prepend new dated log entries.
+How the work proceeds: ~/5bsd-designs/k8s-method-2026-11-18.md. Background:
+~/5bsd-designs/status-k8s-bazel-2026-11-18.md.
+
+State: idle. Last lab evidence 2026-11-16; lab guests shut down 2026-11-17
+(/usr/obj/5BSD-kubernetes-upstream/retired-workers-shutdown-20261117.json).
+Branch work/kubernetes-workers is committed locally (110 commits ahead of
+origin/main on 2026-11-18) and is NOT pushed.
+
+Owner decisions
+---------------
+2026-11-13  Port Kubernetes. 5BSD workers run 5BSD and Linux containers; a
+            Linux cluster can enlist a 5BSD worker; a 5BSD control plane must
+            manage Linux and 5BSD workers. Prove it in small dual-core QEMU VMs.
+2026-11-14  "Full k8s support first. All tests and features passing." OpenES
+            jail policy, owned image registry and Podman networking come later.
+2026-11-14  4-6 two-core VMs with mixed Linux and 5BSD loads near the end, plus
+            the upstream Kubernetes test suites.
+2026-11-14  kubectl, minikube and k9s are required. OpenStack dropped.
+2026-11-15  Batch a few features, then test them, to save CPU (not one full
+            suite per revision).
+2026-11-18  CPU and memory limits use the existing RCTL/RACCT jail rules, NOT
+            the new rdom subsystem.
+2026-11-18  Hold: no Kubernetes work starts until the current branch reviews
+            and the bad-fix audit are finished.
+2026-11-18  Commit the work locally; do not push.
+
+Acceptance gates: provenance
+----------------------------
+The gate list below ("Acceptance gates") was written by the agent from the
+2026-11-13/14 requests. Gates 1-7, the control-plane acceptance and the
+multi-VM tier follow owner requests. These details were added by agents and
+are NOT requirements until the owner confirms them:
+- Gate 8 "repeat relevant workloads on hardware": the owner asked for QEMU
+  VMs. Needs owner decision (which machine, if any).
+- Gate 6 "strict" memory semantics (page-charge limits, OOM attribution like
+  cgroup v2): superseded by the RCTL/RACCT decision. The RCTL behaviour that
+  spike K-S1 measures is the bar, with differences documented.
+- Gate 4 IPv6 and NetworkPolicy approach; gate 5 CSI backends; the minikube
+  "usable backend" definition; the conformance level: owner decisions pending
+  (questions in the method file).
+- The provenance and recovery machinery (successors/, staged ELF audits of
+  whole worlds, recovered-world receipts, run-heavy-build.py markers and
+  tokens, lab_evidence.py chains, ~120 test-*.py tests of lab tooling) is not
+  a gate. Do not extend it. The normal build-bsd path carries the build
+  integrity checks AGENTS.md requires.
+
+Cut or held (2026-11-18)
+------------------------
+- rdom resource-domain kernel subsystem (rdom-* drafts, 58 directories under
+  /usr/obj/5BSD-kubernetes-upstream, K0 patch about 1,437 lines): no design,
+  no owner approval; superseded by the RCTL/RACCT decision. Do not build,
+  promote or extend it. Keep the drafts for reference.
+- Jail-descriptor CPU affinity (CPU_WHICH_JAILDESC, JAIL_GET_DESC;
+  jaildesc-affinity-* drafts): an unapproved kernel ABI draft. Commit
+  1eeafb6c9d makes sysutils/ocijail depend on it and fail closed on kernels
+  without it, so CPU updates fail on every approved kernel. Needs owner
+  decision: revert 1eeafb6c9d, or take the kernel change through a design.
+- candidates/cri-hard-resource-validation: by its own README it rejects
+  ordinary kubelet pod creation and its Go tests never ran. Superseded by the
+  RCTL/RACCT decision; do not promote.
+- PF UDP conditional state deletion (kernel side of the UDP stale-backend fix):
+  no design under ~/5bsd-designs. Needs a design and owner approval first.
+- The rdom K0, jaildesc and PF UDP kernel drafts are currently applied,
+  uncommitted, in the /usr/src dev checkout (17 modified and 11 untracked
+  files, dated 2026-11-16). Any build from /usr/src would include them. The
+  owner decides how to remove them; nothing was deleted on 2026-11-18.
+
+Evidence
+--------
+Evidence directories cited here and in STATUS.kubernetes live under
+/usr/obj/5BSD-kubernetes-upstream (about 1,788 directories, 119 GB). They are
+NOT version-controlled: protected but unpinned. Cleanups must skip them
+(memory cleanup-keep-ledger-evidence). Spot check 2026-11-18: the key cited
+runs exist (kubelet6-reboot-recovery-r1, crio14-full67-native-r1 and -linux-r1,
+candidate-nodeports-r1, native-controllers-runtime-r5,
+native-linux-workloads-r2, udp-native-continuous-clusterip-r2,
+pf-k1-qualification-r1, minikube-candidate21-r1). storage-recovery-r3 is a
+tool under successors/, not an evidence run. New evidence for a gate goes in
+/usr/obj/5BSD-kubernetes-upstream/evidence/<spike>-<date>/ with a short
+summary file, and this section cites it by path.
+
+What is verified (QEMU TCG guests only; no hardware)
+----------------------------------------------------
+- Stock Linux v1.36.1 control plane with a 5BSD worker: join, Ready, native
+  and Linux pods, kubelet restart and reboot recovery.
+- 25 distinct unchanged upstream e2e cases (not conformance).
+- CRI-O rev 14 passes the 67 functional critest cases compiled for FreeBSD,
+  native and Linux fixtures (50 of the 117 Linux cases are not compiled).
+- NodePort transitions 8/8; IPv4 cross-node HTTP and DNS.
+- Native control plane (etcd, API server, controller-manager, scheduler) with
+  a stock Linux worker running DNS, HTTP and volume workloads.
+- kubectl built and verified; minikube builds and packages, never started a
+  cluster; k9s untested.
+
+Open, with no root cause yet
+----------------------------
+- Linux control-plane instability before shutdown (API refused, etcd SIGTERM,
+  guest CPU ~95%). Cause unproven; TCG starvation is a hypothesis only.
+- Lab guests needed a QEMU quit at shutdown: SwitchBoard was killed and CRI-O
+  would not stop. Not recorded in ~/5bsd-issues yet.
+- /dev/termination-log does not work on devfs; tests use an override. This is
+  a workaround, not a fix.
+- Memory limits are periodic RSS SIGKILL only and can be bypassed; no CPU
+  limits. To be replaced by RCTL/RACCT (spike K-S1).
+- UDP ClusterIP keeps removed backends (udp-native-continuous-clusterip-r2).
+- Combined PF world+kernel qualification pf-k1-qualification-r1 is FAIL.
+- Source batches never compiled or run: CRI-O 15 Linux handler, proxy rev 8,
+  cri-tools rev 6, kubectl WebSocket fix.
+
+Critical path
+-------------
+0. Hold until the branch reviews and the bad-fix audit are done.
+1. Owner answers the open questions in the method file.
+2. K-S1 RCTL/RACCT limits in a jail; K-S2 bhyve lab feasibility; K-S3 Linux
+   control-plane stability root cause (can run in parallel once unblocked).
+3. Rebuild the lab image from current dev (with the UFS lazy-list fix
+   f9b1a994d6e merged) and compile the queued source batches once, as one
+   batch.
+4. Wire RCTL limits through CRI-O/ocijail (gate 6), then networking (UDP,
+   NetworkPolicy), storage, native control plane as services, operator tools.
+5. Full critest, e2e/conformance at the owner's chosen level; the 4-6 VM
+   mixed-load tier; hardware only if the owner keeps gate 8.
+
 2026-11-15 combined-candidate PF NodePort qualification PASS
 ---------------------------------------------------------
 candidate-nodeports-r1 passed 8/8 native/Linux Cluster/Local transitions,
