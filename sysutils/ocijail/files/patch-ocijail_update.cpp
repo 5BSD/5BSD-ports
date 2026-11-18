@@ -1,9 +1,16 @@
 --- /dev/null
 +++ ocijail/update.cpp
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,72 @@
 +#include "ocijail/update.h"
 +#include "ocijail/update_resources.h"
 +#include "ocijail/jail.h"
++#include <sys/jail.h>
++#include <unistd.h>
++#include <iterator>
++
++#if !defined(CPU_WHICH_JAILDESC) || !defined(JAIL_GET_DESC)
++#error "ocijail affinity updates require descriptor-affinity base headers"
++#endif
 +
 +namespace ocijail {
 +void update::init(main_app& app) { static update instance{app}; }
@@ -39,14 +46,28 @@
 +    auto name = id_;
 +    if (state.contains("parent_jail"))
 +        name = state["parent_jail"].get<std::string>() + "." + name;
-+    if (jail::find(name).jid() != jid)
++    // Acquire the exact object and its ID in one lookup. Keep the descriptor
++    // through the affinity syscall; never convert it back to a numeric target.
++    struct jail_descriptor {
++        int value = -1;
++        ~jail_descriptor() { if (value >= 0) ::close(value); }
++    } descriptor;
++    struct iovec query[] = {
++        {const_cast<char*>("name"), sizeof("name")},
++        {name.data(), name.size() + 1},
++        {const_cast<char*>("desc"), sizeof("desc")},
++        {&descriptor.value, sizeof(descriptor.value)},
++    };
++    const int found = ::jail_get(query, std::size(query), JAIL_GET_DESC);
++    if (found < 0)
++        throw std::system_error(errno, std::system_category(),
++                                "opening container jail descriptor");
++    if (found != jid)
 +        throw std::runtime_error("container jail identity changed");
 +    if (!mask) return;
-+    // A single kernel operation updates the jail and all descendant processes.
-+    // The kernel validates the parent mask and rolls back on failure; do not
-+    // emulate this by walking PIDs, which would race with fork and exec.
-+    if (::cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL, jid,
-+                            sizeof(*mask), &*mask) < 0)
++    // Unsupported kernels fail closed; never fall back to the numeric JID.
++    if (::cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAILDESC,
++                            descriptor.value, sizeof(*mask), &*mask) < 0)
 +        throw std::system_error(errno, std::system_category(), "updating jail CPU affinity");
 +    // Kernel state is authoritative. No fallible state-file write follows the
 +    // successful syscall; resources are not a persisted runtime-state field.
