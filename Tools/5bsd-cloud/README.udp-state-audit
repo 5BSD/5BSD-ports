@@ -1,0 +1,186 @@
+UDP retained-state audit and proposed design, 2026-11-15
+=====================================================
+
+Status: READ-ONLY SOURCE FINDINGS AND DESIGN. No selector, deletion helper,
+new kernel API, or live state cleanup has been implemented or qualified here.
+Qualify proxy candidate 6 and CRI-O resource candidate 14 before adding another
+untested kernel/API batch. The existing UDP reconciliation patch does not
+invalidate established PF states. No broad/address-wide state flush is proposed.
+
+Source identity
+---------------
+These are hashes of the files read from /usr/src, not identities of the running
+host or guest kernels. Line references below apply to these exact contents.
+
+/usr/src/contrib/openbsd-pf/sys/net/pfvar.h
+  SHA256 cdc25e6b240dfbee1775e1be0492a48b03dd9ad0e66bde61c55295c30b187466
+/usr/src/contrib/openbsd-pf/sys/net/pf.c
+  SHA256 f163ef3f375f32932da64a22f9ec47701911799f8c3cbd98649c20ced20f34c7
+/usr/src/contrib/openbsd-pf/sys/net/pf_ioctl.c
+  SHA256 223510a909ff52e371c5ed2f472a78a289663373231ff5278324b2457c3701b7
+/usr/src/contrib/openbsd-pf/sbin/pfctl/pfctl.c
+  SHA256 b3076e4ca4c9903fe70008f54fc8f6803de13add15a8ac38f612ff4ad70377e8
+/usr/src/contrib/openbsd-pf/sbin/pfctl/pfctl.8
+  SHA256 9b8172799fc2f02e6cc268b102f3de6244d8c2fbb1466c099c7f06fe9315b99a
+
+Observed interfaces
+-------------------
+/usr/src/contrib/openbsd-pf/sys/net/pfvar.h:858-899 defines the exported state
+keys and pfsync_state. Export includes both address/port pairs, address families,
+routing domains, protocol, direction, interface, ID and creator ID. It does not
+include match-rule labels, state tags or an immutable Service ownership token.
+The pfioc_state, pfioc_state_kill and pfioc_states layouts are at 1499-1528.
+
+/usr/src/contrib/openbsd-pf/sys/net/pf_ioctl.c:1944-2007 implements enumeration.
+It snapshots the ends of the state list, skips unlinked states and copies the
+records; this is not an atomic snapshot of a Kubernetes ruleset generation.
+The checked-export variant rejects resource/policy associations including
+match_rules and tags at 1984-1990. A future observation helper should use
+DIOCGETSTATES, not DIOCGETSTATESEXPORT intended for restorable exports.
+
+/usr/src/contrib/openbsd-pf/sys/net/pf_ioctl.c:3004-3027 retrieves one state by
+ID and creator using DIOCGETSTATE, retaining a reference while exporting it.
+At 2844-2857 the ID-based DIOCKILLSTATES path removes a matching ID/creator
+under NET/PF/state write locks. It ignores supplied tuple, protocol, interface
+and label predicates in this branch. Creator zero defaults to the local host
+ID. Supplying extra predicate fields does not provide compare-and-delete.
+
+/usr/src/contrib/openbsd-pf/sbin/pfctl/pfctl.c:714-743 exposes exact deletion as
+pfctl -k id -k <hex-ID>/<hex-creator>; it converts those values to wire order.
+The documented creator-qualified example is in
+/usr/src/contrib/openbsd-pf/sbin/pfctl/pfctl.8:301-313.
+These are source-described commands, not commands executed in this audit.
+
+/usr/src/contrib/openbsd-pf/sys/net/pf_ioctl.c:2957-2958 checks labels against
+st->rule.ptr, the pass rule. Our translation rules are match rules, accumulated
+separately at /usr/src/contrib/openbsd-pf/sys/net/pf.c:5021-5033 and retained on
+the state at 5681-5685. Adding labels to existing translation match rules does
+not make the current label-kill path select their states.
+
+/usr/src/contrib/openbsd-pf/sys/net/pf.c:1625-1696 exports state data. At
+1675-1684 rule and anchor numbers describe the state's pass-rule association;
+nat_rule is always -1. These numbers do not establish durable ownership by our
+Service translation anchor, particularly across rule reloads.
+
+Tuple normalization
+-------------------
+For same-family UDP only, derive the original and translated tuples from
+/usr/src/contrib/openbsd-pf/sys/net/pf.c:1241-1301 (pf_state_key_setup) and
+8563-8571 (pf_setup_pdesc). Decode addresses/ports/routing domains with the
+native target ABI and defined byte order; do not infer them from print output.
+
+Direction   Original key   Translated key   Source index   Destination index
+PF_IN       PF_SK_WIRE     PF_SK_STACK      0              1
+PF_OUT      PF_SK_STACK    PF_SK_WIRE       1              0
+
+The translated source may also change due to SNAT. A selector must compare the
+original destination to the frontend and translated destination to the backend,
+not assume that the source addresses remain equal. Exclude af-to/NAT64 until
+separately designed and tested. Routing domain is part of tuple identity.
+
+Proposed first implementation: observation only
+----------------------------------------------
+1. Use a typed helper compiled against the target PF headers. Read the states
+   through one descriptor and emit a bounded, versioned structured result.
+   Parsing human-readable pfctl -ss output is unsuitable as the production ABI.
+2. Track last successfully installed effective rules per Service UID, port,
+   family and source-policy class. Keep old frontend/endpoint data until the
+   corresponding new PF load succeeds. Preserve failed cleanup work separately
+   from consumed informer changes. A failed rule load must not trigger cleanup
+   against a configuration that was never installed.
+3. Scan once for a batch of changed Services, indexing their frontends. Select
+   only UDP records whose original destination exactly matches an owned
+   frontend IP/port/routing-domain, whose translated destination matches a
+   former effective endpoint IP/port, and whose endpoint is no longer eligible
+   for this source class. Validate state IDs, directions and complete tuples.
+4. Record the ID/creator, both keys, ownership evidence and selection reason.
+   Keep unrelated TCP/UDP, direct-Pod destinations, unchanged eligible endpoints,
+   other Services and ambiguous records untouched. Local/Cluster transitions
+   require source-class-aware eligibility, not just endpoint set subtraction.
+5. Before any future mutation, re-read the selected state; disappearance is a
+   no-op, while changed/ambiguous identity must be reported and skipped. This
+   reduces races but does NOT solve the atomicity limitation below.
+
+Unresolved conditions before automatic deletion
+------------------------------------------------
+Atomicity: GETSTATE followed by ID kill is not atomic. Normal local state IDs
+increment at /usr/src/contrib/openbsd-pf/sys/net/pf.c:1362-1365, but imports keep
+supplied ID/creator values at 1878-1879. A removed state may be replaced by an
+import carrying that identity before the kill. Current ID deletion cannot
+atomically require the inspected keys/protocol/owner. Ordinary local monotonic
+IDs do not justify a universal no-wrong-state guarantee.
+
+Ownership: matching frontend and backend tuples is strong classification, but
+cannot distinguish another administrator's identical translation. A strictly
+owned namespace and no conflicting NAT configuration would be an environmental
+assumption, not a kernel-enforced identity. Current numeric rule references
+and state exports do not prove which Service match rule performed translation.
+
+Multiple stages: an outbound SNAT state may expose only client/backend tuples
+without the original Service destination. Backend-address or guessed tuple
+correlation can select direct-Pod flows. Leave such records untouched until
+live observations and a safe ownership association establish what is needed.
+No state-to-state linkage for these translation stages has been demonstrated.
+
+Restart: former effective endpoint history is lost with the proxy process.
+Any future durable journal needs Service UID and effective rule-generation
+identity, frontend and endpoint history, and explicit boot/PF-lifetime handling.
+Do not replay persisted state IDs. Deletion/recreation under the same Service
+name or reused ClusterIP/NodePort must not inherit stale ownership assumptions.
+
+Concurrency: rule commit and state enumeration are not one transaction. This
+audit does not prove that an in-flight packet cannot create an old-rule state
+after commit. Bounded rescans may be needed but are not a demonstrated barrier.
+Pfsync/import behavior and shared PF administration also require explicit scope.
+
+Proposed stricter API, not implemented
+--------------------------------------
+A compare-and-delete ioctl could require ID/creator, protocol, both keys,
+routing-domain/interface and an immutable Service match-rule ownership identity
+under the same state lock, reporting deleted/absent/mismatch. A Service UID and
+rule-generation identity associated with retained match-rule references is a
+possible ownership mechanism. This needs independent ABI, locking, restart,
+import/pfsync and lifetime design plus tests. Do not change match rules into
+permissive pass rules merely to gain current label-kill behavior.
+
+Performance and qualification
+-----------------------------
+Aim for event-driven cleanup: one bounded state scan per changed batch,
+indexed frontend lookup, one helper invocation and targeted deletion only.
+Avoid a pfctl subprocess per state, per-Service full scans or per-packet work.
+No performance measurement or correctness test of this proposed design has run.
+
+Use README.udp-services' same-socket A -> empty -> B sequence, fresh-tuple
+controls, exact replies, PF rules/counters and same-port TCP checks. Extend it
+with direct-Pod controls, changed/unchanged endpoint pools, different source
+classes, source NAT stages, concurrent creation, proxy restart and injected
+state-selection/deletion failures before claiming retained-state correctness.
+
+Build frontend assessment
+-------------------------
+/usr/src/usr.sbin/bsd-build/build-bsd.c was reviewed for this documentation
+turn. No implementation, input, staging, signing, packaging, verification or
+publication contract changed; no frontend/backend edit is needed. A future
+kernel/helper implementation must reassess those requirements then. No host
+installation/reboot, VM changes, compilation, signing or verified-boot checks
+were performed by this audit.
+
+Subsequent preparation: README.udp-services now documents a read-only native
+inventory collector source (uncompiled/unrun) and a tested offline observation
+classifier. These do not implement deletion, atomic ownership checks or a new
+kernel API; the unresolved conditions in this audit remain open.
+
+Collector validation follow-up (2026-11-15)
+------------------------------------------
+pf-state-inventory.c now emits exported age_seconds, expires_in_seconds and
+timeout_class for each state, plus guest CLOCK_MONOTONIC collection bounds.
+PF export defines creation as elapsed age and expire as remaining seconds;
+these are observations, not guarantees of future state retention. A collection
+is not atomic with rules or the entire state table. Installed and source
+pfvar.h both hash to cdc25e6b240dfbee1775e1be0492a48b03dd9ad0e66bde61c55295c30b187466.
+test-pf-state-inventory.py PASS: collector and synthetic export fixture compile
+with -Wall -Wextra -Werror, checking native byte order, original/translated
+tuples, age/expiry, JSON escaping and rejection of arguments before opening PF.
+No PF device was opened; live ioctl/guest ABI qualification remains pending.
+This was a small native C validation, not a base build or package publication.
+Build-bsd inputs and publication contracts are unchanged.

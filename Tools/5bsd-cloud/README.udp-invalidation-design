@@ -1,0 +1,380 @@
+Scoped UDP state invalidation — source implementation and remaining design
+=========================================================================
+
+Current status (2026-11-16)
+--------------------------
+K1's additive DIOCUDPSTATECOND kernel ABI and regression sources are implemented.
+Syntax/source checks are separate evidence; the candidate kernel has NOT been
+linked or live-qualified. The authoritative current ABI, descriptor transaction
+fence and lock order are documented in:
+  /usr/src/tests/sys/netpfil/pf/openbsd/README.udp-state-cond
+with implementation in contrib/openbsd-pf/sys/net/{pfvar.h,pf_ioctl.c}.
+
+Proxy candidate 7 implements opt-in ownership labels, durable journal and
+conservative recovery in port patches. Its 17 new Go tests remain UNRUN; source
+formatting and package-evidence parser tests do not establish Go/runtime success.
+There is NO native deletion bridge or enabled state invalidation. Deployed proxy 6
+remains unchanged and the reproduced retained UDP mapping defect remains open.
+The candidate7 preparation and remaining integration plan appear later below.
+State absence alone is never reported as proof of invalidation.
+
+Historical pre-implementation design background
+-----------------------------------------------
+The following source observations and design discussion explain why legacy kill
+APIs were insufficient. Their line numbers refer to the reviewed pre-K1 source
+and may have shifted. They are not the current ABI specification or a report of
+completed qualification. Where they describe prospective work, consult the K1
+README above and the candidate7 status sections below for implementation status.
+
+Original production direction
+-----------------------------
+Use existing rule labels as immutable per-generation ownership evidence, plus a
+NEW additive exact compare-and-delete ioctl. Preserve all existing kill semantics.
+Do not deploy automatic `pfctl -k id`, label-only kills, frontend-wide or backend-
+wide flushes. The old API cannot implement the required conjunction safely.
+
+Existing APIs and concrete limitations
+-------------------------------------
+/usr/src/contrib/openbsd-pf/sys/net/pf_ioctl.c:2844-2857 handles nonzero ID by
+looking up ID/creator and removing the state; additional tuple/label fields are
+ignored. GETSTATE then ID-kill has a replacement/import race, not a conditional
+mutation. Creator zero also substitutes the local host identity; exact callers
+must never use that implicit behavior.
+
+The full-tuple optimized path at 2860-2919 also ignores psk_label. It selects
+original-key orientation and interface but cannot constrain translated backend,
+state owner or creator. Supplying label plus exact ports is NOT a safer alternative.
+The generic path at 2957-2958 checks only st->rule.ptr->label (the pass rule).
+Service translation currently uses match rules; their labels live in match_rules,
+not that pass-rule field. Current exports carry no durable match-owner token.
+
+Source evidence improves the in-flight creation analysis
+--------------------------------------------------------
+/usr/src/contrib/openbsd-pf/sys/net/pf.c:9175-9180 acquires PF_LOCK before new UDP
+rule evaluation via pf_test_rule; insertion at 5672-5685 and ownership association
+remain in this section, and the lock is released at 9197. pf_state_insert itself
+holds the state-tree write lock at 1340-1383. Matching rules are retained on the
+state through match_rules (5021-5033,5681-5685), so their old immutable labels can
+survive active-rule replacement.
+
+pf_ioctl.c:914-950 asserts PF_LOCK and swaps one anchor's active rule queue.
+DIOCXCOMMIT calls this under PF_LOCK at 3862. Therefore, for this local UDP creation
+path, an individual completed anchor commit orders old-rule state insertion
+before the commit, or evaluates new rules afterward. No arbitrary sleep/rescan
+count should substitute for this ordering argument.
+
+LIMITS: DIOCXCOMMIT drops locks between entries (3829 onward), so a multi-anchor/
+table transaction must not be called one atomic generation switch. Existing-state
+fast paths can hold references and finish packets after unlink; deletion cannot
+promise no previously admitted packet ever arrives later. Imports/pfsync and a
+second local-delivery/SNAT traversal are outside the single creation-path proof.
+Retained match_rules assignment follows insertion under PF_LOCK, so a new ioctl
+must take PF_LOCK as well as state lock before inspecting ownership. State-lock-
+only readers are insufficient to establish fully initialized match ownership.
+
+Current K1 fence supersedes the original active-version proposal
+---------------------------------------------------------------
+The initial proposal to supply an active-version number directly is superseded.
+DIOCGETRULES returns a descriptor-owned transaction ticket, NOT an active-rule
+version. K1 resolves that live GETRULES transaction on the SAME PF descriptor,
+checks its retained anchor identity and captured active version, and checks
+retired owner/current generation labels. Tokens and stored cross-invocation
+tickets are not substitutes for this fence. NO_RULES is the separate explicit
+empty/missing-anchor case, with zero ticket and empty active generation.
+
+The current implementation resolves descriptor transactions and truncated-ticket
+aliases under the outer pfioctl_rw before NET/PF locks. Under NET/PF it checks
+anchor/version/rule fencing, then acquires the state-write lock for exact state
+identity, both keys and retained RDR ownership comparisons/removal. Thus fence
+failure precedes state absence handling; an old design's state-lookup-first
+ordering is not the implemented contract. Release each GETRULES transaction with
+DIOCXEND or close its descriptor on all paths. See the maintained K1 README for
+full fixed ABI, endian/layout constraints, outcomes and unsupported cases.
+
+The remaining label/journal discussion below originated before implementation;
+candidate7 implements ownership preparation only, with later refinements and
+explicit limitations documented in its own section.
+
+Labels must encode a collision-resistant generation token within PF_RULE_LABEL_SIZE,
+associated in the proxy journal with Service UID, port/protocol, frontend identity
+and source-policy class. Use new tokens for changed effective rules and never
+reuse tokens for a deleted/recreated Service. Label only owned translation rules;
+record exactly which rules carry each token. The ownership promise is relative to
+exclusive administration of this subtree, not protection against compromised root
+forging identical labels. Read-only candidate enumeration remains tuple-based;
+the kernel's atomic match-rule predicate is the final ownership check. No new
+pfsync export format is required for the restricted first version: imported states
+without retained ownership must be skipped, never assigned guessed ownership.
+
+Proxy integration: one coherent batch, not speculative state flushes
+------------------------------------------------------------------
+Maintain last successfully installed effective configuration and retired-generation
+cleanup records separately from informer deltas. Recompute source-class eligibility
+from effective rules (ready/terminating/local policy and heterogeneous target ports),
+not raw EndpointSlice subtraction. Node addresses and frontend port changes matter.
+
+Serialize each anchor's install and pending cleanup. Commit replacement/drop rules
+first; failed loads do not advance installed history or authorize state deletion.
+An already committed new generation must not be rolled back merely because cleanup
+fails. Record pending cleanup durably before losing the former owner association;
+crash recovery must reconcile actual rules before retrying. Retry transient failures
+without consuming pending work; cancel/recompute obsolete cleanup when endpoints
+become eligible again. Batch state enumeration once per changed-Service set and
+index exact frontends, avoiding Service-count times state-count scans.
+
+For each candidate: verify original Service frontend, translated former backend,
+source class and no-longer-eligible endpoint against installed generations. Submit
+only the bounded atomic conditional request. Never persist/replay raw state IDs
+across restart. Record DELETED/ABSENT/MISMATCH/error separately; bounded rescans
+may discover remaining candidates but zero matches is not invalidation proof.
+Legacy unlabelled states predating deployment cannot be safely claimed owned;
+report migration limitation instead of flushing. Keep unrelated eligible mappings.
+
+Minimal first scope: locally created, single identifiable Service RDR state,
+IPv4 UDP ClusterIP/Cluster policy, one source class, exclusive managed anchor.
+Extend NodePort/Local/IPv6 only with their effective source policies and fixtures.
+A second SNAT state with only client/backend tuples cannot be selected by guessing
+its relationship to a Service; that would endanger direct Pod traffic. Either live
+qualification proves retained SNAT mappings harmless for this scope, or propagation
+of owner/generation across packet tags/state linkage becomes a separate necessary
+kernel feature. Do not call the restricted RDR selector full UDP Service support.
+
+Restart and concurrency cases that block stronger claims
+-------------------------------------------------------
+A crashed proxy needs a durable journal containing Service UID, generation tokens,
+installed frontend/endpoint/source-class policy and PF/boot identity. Fresh informer
+state alone cannot reconstruct former ownership. Recovery must verify active labels,
+not numeric rule indexes. If the journal or labels are missing/ambiguous, preserve
+states and report unqualified cleanup. Local monotonic state IDs do not eliminate
+import/creator reuse races; that is why exact atomic predicates are required.
+
+Pfsync can introduce mappings after the local commit. Imported states have no proven
+match ownership in the current export contract. Initial support must explicitly
+exclude synchronization/import of these Service states, or design authenticated
+owner metadata propagation first. Never treat a local scan as a global barrier.
+
+Required tests before enablement (not run for this design)
+--------------------------------------------------------
+Kernel regression tests belong in maintained tests/sys/netpfil/pf/openbsd, with
+helper build/install wiring. Verify old ioctl behavior is unchanged. New request
+validation: malformed version/length/reserved fields, zero IDs/creator, wildcard
+keys, unsupported family/protocol, unterminated labels, missing owner and wrong
+interface. Per-selector mutation matrix must preserve TCP same frontend/port,
+other UDP Service, direct backend flow, other source tuple, other routing domain,
+still-eligible endpoint, foreign identical translation and pass-label-only states.
+
+Race tests need controlled scheduling, not sleeps: snapshot then remove/reimport
+same ID+creator with changed keys or missing owner; mutate current anchor version
+before compare-delete; have an old-rule UDP insertion blocked on PF_LOCK during
+anchor commit; delete while another reader holds a state reference; repeated kill
+returns ABSENT without changing another state. Exercise reversed PF_OUT key order
+and duplicate/ambiguous owner labels. Verify lock-order/WITNESS and teardown paths.
+These must run against the actual kernel ioctl, not only a Python model of it.
+
+Proxy unit tests: failed load means no kill; failed cleanup remains pending; partial
+multi-anchor commit advances only successful owners; crash/restart journal replay
+re-enumerates rather than replaying IDs; Service UID/frontend reuse; endpoint
+reappearance; unready/terminating/Local changes; no EndpointSlice versus zero eligible
+endpoints; batch complexity/count bounds and bounded retry/backoff.
+
+Later lab proof: continuous unique-token fixed-source UDP A -> empty -> B plus typed
+PF identity/expiry snapshots, fresh-source and backend-health controls, same-port
+TCP, unrelated Service and direct Pod UDP controls; prove specific DELETED results
+and subsequent traffic, not merely state absence. Keep failure evidence and allow
+already-admitted old packets as a separately bounded observation, not hidden loss.
+
+Build frontend and publication assessment
+----------------------------------------
+This design itself changes no build contract. An eventual additive kernel ioctl
+requires coordinated pfvar.h kernel/userland header delivery, maintained helper and
+regression test build wiring, and guest kernel/header/binary identity checks. Reuse
+/usr/src buildworld/buildkernel and standard /usr/obj base/hardware packaging and
+combined publication; do not create an alternate kernel installer or home repository.
+Review build-bsd.c and backend validation/manual/tests in that implementation batch:
+new compatibility/preflight requirements must be represented in the maintained
+workflow if they affect its inputs or verification. Building/publishing does not
+authorize installation/reboot; no verified-boot/root-compromise claims follow from
+an ABI-compatible build or package signing.
+
+Inspected source SHA256 (not installed-kernel identity)
+------------------------------------------------------
+223510a909ff52e371c5ed2f472a78a289663373231ff5278324b2457c3701b7  /usr/src/contrib/openbsd-pf/sys/net/pf_ioctl.c
+f163ef3f375f32932da64a22f9ec47701911799f8c3cbd98649c20ced20f34c7  /usr/src/contrib/openbsd-pf/sys/net/pf.c
+cdc25e6b240dfbee1775e1be0492a48b03dd9ad0e66bde61c55295c30b187466  /usr/src/contrib/openbsd-pf/sys/net/pfvar.h
+4c407318980ccd3bb7478bd971a4d0cc7e1abeffadcaa07af692d5d18e608a23  /usr/src/usr.sbin/bsd-build/build-bsd.c
+a67a85bfd3935f2c3d505df09f264565d90148cb4a070e146e87ed074cb2ee72  /usr/obj/5BSD-ports-kubernetes/sysutils/kube-proxy/files/patch-pkg_proxy_pf_proxier.go
+
+Concrete observed defect and reviewable next batch
+-------------------------------------------------
+Read-only inspection of
+/usr/obj/5BSD-kubernetes-upstream/udp-native-continuous-clusterip-r2/result.json
+while that run was still RUNNING found A phase PASS and retained_state_result FAIL.
+A-established, before-empty and empty-converged all contain state
+6af9f6ab000046c1 / creator6efcad71; the empty-converged snapshot still has 60 seconds
+remaining and compatible creation evidence. Parent additionally observed current-
+token tag A after empty convergence (guest elapsed .00328328s, conservative gap
+1.36276s). This is a real stale mapping/traffic defect, not a load timeout. Cleanup
+and final run verdict were not complete at this audit's observation time.
+
+Recommend review/implementation batch K1: additive single-state conditional ioctl
+and its real kernel tests, before proxy activation. Implement non-wildcard ID,
+creator, UDP protocol, direction, full key fields, retained translation-match label
+and explicit current anchor version/expected absence checks under existing locks.
+Compare individual typed key fields, never padding with whole-struct memcmp.
+Verify old-generation match ownership remains accessible after replacement. Exercise
+identity/import replacement, foreign/pass-only labels, mismatched tuples, active
+anchor change, old-rule insertion fence and held-state-reference teardown. Provide
+one maintained typed helper with an explicit dry-run/read-only mode, ABI/version
+preflight and structured outcomes; no default mutation on old kernels (ENOTTY is
+unsupported, never fallback to an unsafe old kill).
+
+Only after K1 review/tests: batch P1 wires per-generation match labels, installed
+configuration history, bounded pending cleanup and that helper into the existing
+proxy sync path, with mocked-helper reconciliation tests and persistent-journal
+failure cases. Do not bump or deploy active proxy candidate6 during this design
+review. Start with the exact reproduced IPv4 ClusterIP flow; document old unlabelled
+state migration and second-stage/import restrictions until separately qualified.
+The full requested Kubernetes outcome needs those remaining cases, not merely K1.
+
+P1 ownership preparation candidate (not state invalidation)
+-----------------------------------------------------------
+The current source batch adds Service UID and canonical rendered effective rules
+to a durable ownership history. It contains NO state-deletion ioctl, helper, or
+fallback. K1 kernel qualification and a native same-fd bridge remain required.
+No package build or live qualification is implied by these source changes.
+
+Opt in only on a separately reviewed disposable worker using the existing rc.subr
+service environment facility, for example:
+  kube_proxy_env="FIVEBSD_PF_JOURNAL_DIR=/var/db/kube-proxy/pf"
+For a manually supervised proxy, explicitly supply the same environment variable.
+Provision the directory yourself, owned by the proxy euid, mode 0700, beneath
+ancestors owned by root/the same euid and not group/world writable. Symlink
+paths, nonregular/symlink journal and lock files, nonprivate files, or another
+writer are refused. Journal reads open nonblocking before the regular-file check,
+so a misplaced FIFO cannot hang startup waiting for a writer. The FIFO regression
+case is prepared but has not yet run with the candidate Go tests.
+For a root proxy this means root-owned ancestors throughout;
+/usr/obj owned by a non-root build user is not a runtime journal location.
+This uses existing maintained service configuration without changing upstream
+Kubernetes config schemas. Default forwarding is unchanged when the option is
+absent. No state-invalidation feature is enabled by this option.
+
+Only empty unjournaled Service anchors may acquire initial ownership. Existing
+unlabelled active anchors are refused, not adopted or flushed. The operator must
+arrange a fresh disposable namespace/worker; do not erase a production journal
+or flush unrelated PF state to force activation. Observe the explicit startup
+log saying state invalidation remains disabled.
+
+Each family has its own version 1 JSON journal and lifetime nonblocking exclusive
+flock. The descriptor is closed on initialization errors/process exit; there is
+no explicit LOCK_UN and the lock file is never unlinked. Records contain boot
+identity (hostuuid+boottime), Service UID, exact effective rule text, cryptographic
+random generation token, last observed pfctl -sr fingerprint, committed index,
+and pending write-ahead index. Ordered PF programs are not sorted; endpoint pools
+and node address lists are normalized before comparison. RDR/drop/NAT filter
+rules carry the generation label; table declarations remain unlabeled.
+
+Before changing rules, persist complete intent with temp-file fsync, rename and
+parent-directory fsync. Unchanged UID/effective rules do not rotate or reload.
+Read the active filter program before any load; OBSERVED changed/unowned rules
+refuse reconciliation. This read -> journal fsync -> unconditional pfctl load
+sequence is not atomic against external administrative changes. Exclusive
+administration of the managed anchor subtree is REQUIRED throughout operation;
+an administrator can race the observation and be overwritten. These checks are
+observational detection, not a conditional-install guarantee. A future atomic
+conditional rule-install API is needed if concurrent writers must be supported. After loading, require the observed filter rules to carry the
+intended token, then durably record the committed fingerprint. Rules are not
+rolled back when journal finalization fails. Any persistence/readback ambiguity
+blocks further mutation by that process. All retired generations, including
+still-eligible endpoints and deleted/recreated Services, remain in the journal.
+
+Recovery accepts only the same boot and validated journal. A failed intent may retry only if its UID/effective rules still match CURRENT
+desired state and the filter fingerprint still equals the previously known
+installed program. Supersede an obsolete intent durably with the current desired
+generation before any load, retaining its old history; if desired state already
+matches installed state, durably cancel pending intent without a load. A bound
+hit refuses all loads, including replay of the obsolete generation. A crash after PF commit before durable completion leaves an
+unknown fingerprint: refuse automatic replay, preserving both journal and PF
+rules for operator review. Never replay over administrative/unowned rules. This
+fingerprint is conservative read-only evidence; it is NOT the native K1 anchor
+incarnation/version fence and does not prove table contents or state ownership.
+Those stronger native guards must precede any future deletion capability.
+
+Bounds are 4 MiB serialized journal, 1024 anchors and 128 retained generations per
+anchor. Reaching a bound refuses the next owned rule update and preserves the
+last installed rules/history. There is no automatic eviction or age-based drop;
+with deletion/GC not yet implemented this opt-in preparation cannot be operated
+indefinitely. Deleted anchors remain tracked and cleanup is retried; retained
+journal size contributes to subsequent sync work. No throughput claim is made.
+On bound, corrupt file, boot mismatch, or ambiguous commit: preserve evidence,
+stop the experimental proxy through its known supervisor, inspect journal/PF
+state, and use a separately reviewed recovery/migration procedure. Do not delete
+files or restart without the option as a claimed cleanup fix: that discards
+ownership tracking while retained mappings may still exist.
+
+Tests prepared in udp_journal_test.go and udp_ownership_reconcile_test.go cover
+stable generations, UID reuse, endpoint reappearance, failure before load,
+failed loads/restarts, post-commit persistence ambiguity, superseded old intent with a
+new informer desire, deletion/recreation, generation/anchor/byte bounds, private
+file/path/ancestor requirements, exclusive writer lock and full proxier calls.
+The existing UDP fake learns read-only -sr inspection. Go compilation/execution
+is pending the coordinated package test batch; gofmt checks alone are not a pass
+for these behaviors.
+
+Remaining P1 work is mandatory before completion:
+* Native bridge: exact fixed K1 ABI/header identity, supported-kernel detection,
+  typed active rule/table inspection, bounded DIOCGETSTATES, direction-aware
+  original tuple normalization, same-descriptor GETRULES/conditional/DIOCXEND,
+  separate DELETED/ABSENT/MISMATCH/STALE/error results; never persist state IDs.
+* Reconciliation: per-current-source-class eligibility, one indexed enumeration
+  per changed-Service batch, bounded work/retries/backoff, persistent pending
+  unsupported/error paths, safe generation garbage collection only with complete
+  evidence, metrics/operator status, no broad-kill fallback.
+* First live proof: fresh local IPv4 ClusterIP/Cluster fixtures, continuously
+  active same-tuple A->empty->B and typed state evidence, direct/TCP/fresh-source
+  controls; existing successful fresh-flow probes are insufficient.
+* NodePort/Local: real external source qualification, disjoint source classes,
+  node-origin overlapping RDR behavior and separate SNAT states. Do not infer
+  SNAT ownership from backend addresses. Prove harmlessness or add explicit
+  reviewed ownership linkage before claiming complete multistage invalidation.
+* IPv6 needs a versioned exact-key ABI extension and kernel/live matrices.
+  Imported/pfsync/remote ownership needs authenticated propagation or remains
+  explicitly unsupported. Old unlabeled states have no safe automatic adoption.
+* Promote final integrated support through maintained configuration/build/test
+  paths after qualification; this opt-in ownership preparation is not the goal.
+
+Build-bsd assessment: this batch changes only kube-proxy port patches and its
+qualification documentation. Existing /usr/src build-bsd/backend/staging and
+publication policies do not change. Future native bridge builds must pin the K1
+header/API identity and actual target kernel separately; host headers do not
+prove a guest supports the ioctl.
+
+Candidate7 package gate (prepared; no build executed here)
+---------------------------------------------------------
+PORTREVISION7 is the ownership-preparation candidate, not a deployed default or
+completed invalidation release. The maintained builder now requires explicit
+--expected-portrevision 7 and rejects mismatched/older candidate revisions.
+Run only in a fresh /usr/obj work directory under the coordinated heavy lock:
+  lockf -k -t 3600 /usr/obj/5BSD-heavy-build.lock nice -n 20 python3.12 \
+    Tools/5bsd-cloud/build-kube-proxy-package.py \
+    --ports /usr/obj/5BSD-ports-kubernetes \
+    --work /usr/obj/5BSD-kubernetes-upstream/proxy-ownership-package-r1 \
+    --expected-portrevision 7
+
+The command runs the COMPLETE PF Go package without a -run filter, JSON output,
+-count=1, all available CPUs, and requires the exact17 new P1 test names including
+review-added supersede/cancel and serialized-boundary regressions. Every started
+test must PASS, every required test must start and PASS, and exactly one final
+package PASS is required. Any skip/fail, missing/duplicate/out-of-order completion,
+or malformed Go JSON evidence fails qualification. Raw per-step logs, exit status,
+commands, required/passed names, test-log SHA, builder/port/framework hashes and
+package/payload hashes are retained. Parser-only offline tests do not establish
+that the Go tests passed.
+
+Existing deployer fields (test_packages, port_inputs, builder_sha256, package and
+binary identities, package_payload) remain compatible; revision/test evidence is
+additive. No deployer default or installed worker was changed. Its existing strict
+builder provenance means an older receipt cannot be silently revalidated against
+this changed builder; preserve original candidate6 receipts and verifier identity.
+Use fresh candidate7 evidence for later reviewed deployment. No base frontend,
+staging or publication contract changed.

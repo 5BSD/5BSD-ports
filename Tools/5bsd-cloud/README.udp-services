@@ -1,0 +1,524 @@
+PF UDP Service reconciliation batch (2026-11-15)
+================================================
+
+Current status: revision6 built and packaged successfully in
+proxy-udp-package-r1, including the complete pkg/proxy/pf Go test package,
+fresh patch application, stage/plist checks and package payload verification.
+proxy-udp-deploy-r3 installed the verified payload on the disposable joined
+worker and passed process, API authentication and preservation checks.
+Live forwarding and retained-state behavior are not yet qualified; native
+fixture provisioning is active in udp-fixtures-native-r1. Probe images were
+built, tested and published by digest in udp-probe-images-r1 and
+udp-probe-publication-r1. No own heavy compilation overlaps the current CRI
+regression. Earlier preparation notes below retain their historical scope;
+the build/deployment pending statements there have been superseded.
+
+Live-test scope correction (2026-11-15): udp-native-clusterip-r1 has passed
+direct A/B UDP, same-port TCP controls, and initial persistent/fresh ClusterIP
+UDP replies from A. Final verdict is pending. The harness performs serial SSH
+controls between phases; the persistent socket does not itself preserve a PF
+state while idle. Therefore even an A->empty->B PASS in this run cannot prove
+active retained-state invalidation. A follow-up must maintain bounded traffic
+during transitions and record state lifetime/identity evidence, with no broad
+state flush or timeout manipulation. Preserve r1 as traffic/control evidence.
+
+Changes
+-------
+An existing Service now keeps protocol-scoped blocking rules when its eligible
+endpoint set is empty. Previously syncProxyRules skipped writePolicyRules in
+that case, making its empty-pool drops unreachable and removing the Service's
+anchor. A new flow to an empty NodePort could consequently reach an unrelated
+node listener. Service deletion still removes its rules. These changes apply
+to TCP and UDP; they do not terminate an already established PF state.
+
+Failed stale-anchor deletions now remain pending after svcPortMap consumes the
+API deletion. Each subsequent reconciliation retries them until successful;
+a Service recreated under that anchor cancels the pending deletion. The list
+is in memory: orphan-anchor discovery after a kube-proxy process restart is
+still separate work and is not claimed by this change.
+
+Failed rule loads, policy-table cleanup and anchor deletion now return an
+error to the existing bounded-frequency runner, allowing its configured retry
+interval to apply. Interface-address discovery failure preserves installed
+rules and pending deletion work rather than rewriting NodePort policy using
+an incomplete address list. Independent anchors still reconcile when one PF
+operation fails; the returned error aggregates the failures.
+
+Implementation/performance boundaries
+-------------------------------------
+There is no new per-packet program, global state flush, polling loop, or normal
+reconciliation subprocess beyond the existing PF commands. Pending deletions
+cost memory proportional to failed deletions and are released after success;
+retries use the existing bounded runner. Existing empty Services now retain
+small drop rules instead of disappearing. Reconciliation duration, rule counts
+and packet latency have NOT been measured for this candidate.
+
+PF matches existing states before evaluating replacement filter rules. UDP
+clients that reuse a source tuple may therefore retain an old endpoint mapping
+after endpoint replacement/removal. This batch deliberately does not claim to
+solve stale UDP states. A future solution must identify exact owned flows and
+preserve unrelated TCP/UDP and direct Pod traffic; flushing all states or all
+traffic to a backend address is unsuitable. TCP/UDP rules and anchors remain
+separate, including Services sharing a numerical port.
+
+Checks and pending qualification
+--------------------------------
+All four PF patches applied cleanly to the pinned proxy source
+852d2e3b7a01325a123199ac93e328079e00c920 in a temporary review tree. gofmt parsed
+all resulting Go files and reported no formatting changes. This is syntax and
+patch validation only, not Go type checking or unit-test execution.
+
+The new udp_reconcile_test.go exercises the complete syncProxyRules path with
+only pfctl and interface discovery replaced:
+- Empty UDP Service -> endpoint add -> removal -> restoration.
+- Unready and non-serving terminating endpoints, serving-terminating fallback,
+  and remote-only Local policy while retaining the Pod/node NodePort shortcut.
+- Table-flush and rule-flush failure, deletion retry, and cessation after success.
+- Service recreation cancelling an outstanding deletion, and idempotent
+  cleanup when an anchor is already absent.
+- Rule-load failure and retry.
+- Interface discovery failure preserving deletion work and installed rules.
+- UDP deletion leaving same-numbered TCP Service policy unchanged.
+- Policy-table cleanup error reporting and retry.
+
+Run these with the existing PF policy tests as one batch in a fresh patched
+proxy build tree once the parent coordinates compilation:
+  go test ./pkg/proxy/pf -count=1
+The parent prepared port revision6 and build-kube-proxy-package.py. After
+active timed guest tests finish, run once under the external heavy-build lock:
+  lockf -k -t 0 /usr/obj/5BSD-heavy-build.lock python3.12 \
+    Tools/5bsd-cloud/build-kube-proxy-package.py \
+    --ports /usr/obj/5BSD-ports-kubernetes \
+    --work /usr/obj/5BSD-kubernetes-upstream/proxy-udp-package-r1
+The runner uses all logical CPUs and nice20, creates a fresh work directory,
+runs the entire PF Go package with caching disabled, then stages/checks/packages
+and compares the package payload to the staged binary. It records input hashes
+and refuses changed inputs. It uses installed dependencies without installing
+anything on the host. It does not claim testing other Kubernetes packages.
+The runner passed syntax validation only; no build has started. Local source
+and eight injected-socket test evidence is pf-udp-source-review-r1.
+
+Live qualification must then cover native and Linux UDP backends, ClusterIP
+and NodePort, empty-pool drops with a controlled node listener, endpoint
+replacement, Local/Cluster policy, UDP/TCP same-port isolation, and cleanup.
+Separate fresh-source-tuple results from persistent-socket behavior, and retain
+both PF rules/counters and exact request/reply evidence. Verify no global PF
+state purge occurs. Do not report full UDP Service support until stale-state
+semantics and these live cases are addressed.
+
+Frontend assessment
+-------------------
+/usr/src/usr.sbin/bsd-build/build-bsd.c was reviewed. These application-runtime
+and unit-test changes do not change base build inputs, signing, staging,
+verification, packaging interfaces or publication requirements; no frontend or
+backend change is required. No host installation/reboot, VM mutation, kernel
+change, signing or verified-boot check was performed.
+
+Concrete live sequence (prepared, NOT executed)
+-----------------------------------------------
+Use disposable API objects with a unique run label, retain their UIDs and record
+cluster/worker identity plus binary hashes before mutation. Backend A and B
+must be independently identified endpoints; keep A running throughout removal
+so a retained PF mapping cannot masquerade as a successful drop. Repeat with
+native and Linux backends and with ClusterIP and worker NodePort destinations.
+
+1. Start udp-service-probe.py serve --address <backend-IP> --port 5353 --tag A
+   on backend A and the same command with --tag B on B. Use supervised test
+   processes, retain their IDs, and stop only those processes during cleanup.
+   Start a TCP echo control on the same numerical backend port. Create a
+   selectorless test Service with named UDP and TCP ports on the same Service
+   port and an owned EndpointSlice per protocol, both initially pointing to A.
+   Let the API allocate NodePorts, record them and confirm PF rules converge.
+2. Keep one client process open with its stdin/stdout controlled by the test:
+     udp-service-probe.py client --destination <service-or-node-IP> \
+       --port <port> --source-address <client-IP> --source-port 41001
+   Send one JSON line and wait for its JSON result before the next API change:
+     {"phase":"initial-A","expect":"reply","tag":"A"}
+   The process keeps exactly one socket; do not restart it between phases.
+   Also prove TCP reaches A using the same numerical Service port (or its
+   recorded TCP NodePort). Capture PF state/rule/counter evidence read-only.
+3. Remove UDP endpoint eligibility only, retaining the TCP endpoint and both
+   running servers. Wait for the UDP drop rules, then send on the SAME client:
+     {"phase":"same-tuple-empty","expect":"timeout"}
+   Run a second client bound to source port 41002 with the same expectation.
+   A reply from A on 41001 while 41002 times out is evidence of retained UDP
+   state, not a passing empty-pool test. Confirm TCP still reaches A. Correlate
+   timeout with the exact drop-rule counter increase and a direct backend
+   health check; timeout alone is not proof that PF applied the intended rule.
+4. Point only the UDP EndpointSlice at B and wait for its redirect rule. Send:
+     {"phase":"same-tuple-B","expect":"reply","tag":"B"}
+   Probe from a new client source port 41003 as well. If 41001 still reaches A
+   while 41003 reaches B, record the retained mapping as FAIL with both tuple
+   and tagged reply evidence. Leave TCP pointing at A and recheck it.
+5. Remove the UDP port from the Service, retaining its TCP port, and wait for
+   the UDP anchor to disappear. Confirm TCP rules and replies remain present.
+   Record existing UDP state behavior separately; anchor removal is not proof
+   of state removal. Delete only objects whose run label and UID still match,
+   then stop owned test processes and verify their absence. Never flush the
+   global PF state table or kill by backend address to make this test pass.
+
+The client writes each request token, source tuple, expected/observed backend,
+elapsed time and result as JSON lines. Delayed responses from an earlier token
+are recorded and cannot satisfy a later request. A socket error cannot count
+as a proven timeout/drop; an empty input stream cannot report PASS. The eight
+offline test-udp-service-probe.py cases pass using injected sockets only; no
+actual network, VM or PF behavior has been tested by those cases. Choose and
+record a suitable fixed per-probe deadline before the run under host load;
+do not silently extend it or relabel a failed run.
+
+Probe evidence correction: a tagged reply containing the current request token
+from the wrong peer is an unexpected_reply failure, even when a timeout was
+expected. The peer and complete payload are retained. Old-token traffic remains
+ignored and recorded. Reaching the unexpected-datagram limit produces a
+structured failing phase and summary; later input phases can still execute.
+These paths are covered by injected-socket tests, not live PF evidence.
+
+Retained-state design audit: see README.udp-state-audit for exact source
+identities, tuple normalization and unresolved atomicity, match-rule ownership,
+restart and multistage-translation limits. It is source analysis/design only;
+no selector, deletion helper or new kernel API is implemented or live-qualified.
+
+Read-only retained-state observation preparation (2026-11-15)
+-----------------------------------------------------------
+The following lab assets now exist independently of proxy candidate 6:
+- pf-state-inventory.c: native typed read-only inventory collector SOURCE ONLY.
+  It is NOT COMPILED or run against a host/guest kernel. It opens fixed /dev/pf
+  O_RDONLY, checks for a character device and calls only DIOCGETSTATES. No
+  state deletion/import/configuration command or ioctl exists in this helper.
+- pf-udp-state-observe.py: offline classifier of saved inventory JSON against
+  explicit operator-supplied frontend, endpoint and source-policy assertions.
+  It never opens /dev/pf, starts a subprocess, accesses a guest or changes PF.
+- test-pf-udp-state-observe.py: 25 passing offline classification tests using
+  synthetic state records; no native ABI, ioctl or live PF behavior is proven.
+
+Build and collect only after the parent coordinates a target-header check.
+The native command, once built and independently qualified, takes no arguments:
+  <path-to-qualified-pf-state-inventory> > inventory.json
+Run in the intended disposable guest VNET with the required /dev/pf read
+permission; do not collect on the host merely to exercise it. Record kernel,
+header and helper identities with the lab evidence. Compile with the target
+5BSD headers, not an arbitrary host's differing PF ABI. Native compilation is
+currently deferred. No maintained base build or package interface is changed.
+
+Inventory output schema (version 1):
+  {"schema_version":1,"collector":"5bsd-pf-state-inventory-v1",
+   "complete":true,"atomic_with_rules":false,"record_size":<native-size>,
+   "states":[{"id":"<16 lowercase hex digits>",
+              "creator_id":"<8 lowercase hex digits>","protocol":17,
+              "direction":"in","interface":"<state interface>",
+              "wire":{"family":4,"raw_family":<native-AF>,"rdomain":0,
+                      "addresses":["10.244.1.5","10.96.0.20"],
+                      "ports":[41001,53]},
+              "stack":{"family":4,"raw_family":<native-AF>,"rdomain":0,
+                       "addresses":["10.244.1.5","10.244.1.9"],
+                       "ports":[41001,5353]}}]}
+The native collector converts ports/routing domains and ID/creator byte order,
+formats numeric addresses and escapes interface strings. It retries full buffers
+from 1,024 up to 65,536 records (seven attempts maximum), then refuses potentially
+truncated output. It emits JSON only after obtaining a non-full enumeration.
+"complete" means no buffer truncation detected, NOT atomic capture or verified
+service ownership. Unsupported address families are represented for the offline
+classifier to mark ambiguous. Output write failures return nonzero.
+
+Ownership input example (valid JSON, placeholders must be replaced with recorded
+API/ruleset identities and actual effective pools, not presumed desired pools):
+  {"schema_version":1,"frontends":[{
+    "service_uid":"recorded-api-service-uid",
+    "effective_generation":"recorded-installed-rule-generation",
+    "source_class":"all","protocol":"udp","kind":"ClusterIP",
+    "family":4,"address":"10.96.0.20","port":53,"rdomain":0,
+    "source_cidrs":["0.0.0.0/0"],"exclude_source_cidrs":[],
+    "former_endpoints":[{"address":"10.244.1.9","port":5353}],
+    "current_endpoints":[{"address":"10.244.1.10","port":5353}]
+  }]}
+Use separate disjoint source classes for Local/Cluster behavior; exclusions can
+separate Pod/node shortcuts from external clients. Repeat records per frontend
+and policy class, retaining the same Service UID and effective generation.
+NodePort records use kind "NodePort" and an exact node address and allocated
+port. A name is insufficient: record the API UID. Current/former endpoint pools
+must reflect actually installed policy; this helper does not query Kubernetes.
+
+Offline invocation:
+  python3.12 pf-udp-state-observe.py --inventory inventory.json \
+    --ownership ownership.json > observation.json
+  python3.12 test-pf-udp-state-observe.py
+
+Result schema includes result "OBSERVATION_ONLY", authorizes_deletion false,
+input SHA256 hashes, states_observed, classification counts and observations.
+Each observation retains ID/creator, classification/reason and, when decoded,
+normalized original source/frontend and translated backend. Possible classes:
+- retained_mapping_candidate: asserted former endpoint no longer eligible.
+- excluded: non-UDP, still eligible endpoint or outside explicit frontend scope.
+- unattributable: backend flow lacking a Service frontend (including possible
+  direct-Pod/auxiliary SNAT flows), or unknown asserted endpoint history.
+- ambiguous: conflicting ownership/generations, overlapping/missing source
+  classes, unsupported keys/directions, cross-family/routing-domain translation,
+  unresolved IPv6 link-local interface scope or absent destination translation.
+All records explicitly deny verified ownership and deletion authorization.
+Candidate is a diagnostic observation, not safe-to-delete evidence or a request
+for deletion. Exit zero means classification completed, not Kubernetes/PF PASS.
+An empty inventory remains OBSERVATION_ONLY; it cannot prove retained-state
+correctness. Incomplete/invalid input, duplicate state identities/JSON keys or
+invalid ownership return structured INVALID_INPUT and exit 2. CLI input is
+bounded to 64 MiB per file, 65,536 states and 4,096 frontend policy records.
+
+Frontend lookup is indexed by family/address/port/routing-domain; no full
+Service scan or subprocess is performed per state. Source-class CIDR checks
+remain proportional to classes and CIDRs sharing that frontend. No throughput,
+latency or large-table performance measurements have been performed. The native
+collector and running-header compatibility still need qualification. Atomicity,
+immutable match-rule ownership, restart history and multistage attribution
+remain unresolved as described in README.udp-state-audit.
+
+build-bsd.c was reviewed again for these lab-only files. They do not change
+system build inputs, staging, signing, publication or verification contracts;
+no build frontend/backend change is needed. No signing or verified-boot check
+was performed, and no native compilation, host PF collection or VM work ran.
+
+Maintained live runner preparation (2026-11-15; NOT LIVE RUN)
+----------------------------------------------------------
+check-udp-service-lab.py implements the IPv4 ClusterIP A -> empty -> B sequence
+using one persistent client process/socket and a distinct fresh source port at
+each phase. It creates only a uniquely named Service and UDP/TCP EndpointSlices.
+The Service's TCP and UDP ports have the same number; TCP continues to backend
+A throughout, while the UDP EndpointSlice changes A -> empty -> B.
+
+Prerequisites are explicit, NOT supplied or provisioned by this runner:
+- Three existing Ready, non-hostNetwork fixture Pods with recorded API UIDs.
+  The client must run on the specified Ready 5BSD worker and contain the
+  static /udp-probe executable; Python is not required inside any Pod.
+- Backend A and B must already run /udp-probe serve --address 0.0.0.0
+  --port 5353 --tag A (or B). Each serves tagged UDP and TCP on the same port.
+  The TCP client validates A's tag as well as the exact echoed token, so a
+  mistaken move to B cannot pass the TCP isolation control.
+- The runner does not provision images/Pods or start/stop backend servers.
+  Native and Linux image execution remains unqualified; repeat with each.
+- A pre-existing kubeconfig on the control-plane VM with permissions for the
+  namespace's Services, EndpointSlices, Pod reads/exec and Node reads. The
+  runner invokes kubectl there via strict SSH and never exports credentials.
+  It does not mint credentials or modify RBAC. The specified worker must have
+  the expected proxy SHA256, enabled PF and net.pf.filter_local=1.
+
+Fixture file example (replace all identities with observed values):
+  {"namespace":"cloud-test","port":5353,"source_port":41000,
+   "client":{"name":"udp-client","uid":"observed-client-uid",
+             "executable":"/udp-probe",
+             "binary_sha256":"<images.json target udp_binary_sha256>"},
+   "backend_a":{"name":"udp-a","uid":"observed-a-uid"},
+   "backend_b":{"name":"udp-b","uid":"observed-b-uid"},
+   "worker":{"name":"5bsd-worker","uid":"observed-node-uid",
+             "proxy_sha256":"<64 lowercase hex digits>"}}
+The source port and the next 33 ports must be available in the client Pod.
+Use a fresh fixture/work description for each intended run.
+
+Invocation after fixtures and proxy are qualified and parent coordinates timing:
+  python3.12 check-udp-service-lab.py --work /usr/obj/<new-evidence-dir> \
+    --control-plane /usr/obj/<cp-lab-dir> --cp-port <cp-ssh-port> \
+    --worker /usr/obj/<worker-lab-dir> --worker-port <worker-ssh-port> \
+    --worker-key /usr/obj/<lab-key> --fixture /usr/obj/<fixture.json> \
+    --kubeconfig /etc/kubernetes/<existing-lab-kubeconfig>
+Defaults are fixed per-probe timeout 10s and command/convergence budgets 180s;
+record adjusted values before a load-sensitive run. Deadlines are failures, not
+permission to silently extend or rerun an incomplete case. All inputs and a new
+mode-0700 evidence directory must be under /usr/obj. No invocation above has
+been executed by the implementation agent.
+
+Before and after each phase, the runner revalidates Pod UID/IP/readiness and
+owned object UIDs/labels, probes BOTH backends directly over UDP, and checks
+backend A identity and exact TCP echo bytes both directly and through the same-numbered Service port.
+The empty phase additionally requires both exact incoming/outgoing frontend
+UDP drop rules and their packet counters to increase separately for persistent
+and fresh probes. Timeout alone cannot pass. Missing/malformed PF counters or
+failed network controls prevent qualification. Retained-state probe failure is
+recorded and the runner continues to B; control/transport failures abort into
+cleanup. Original per-probe output is retained, including unexpected replies.
+
+UIDs and creation intents are saved before moving to the next action. API
+cleanup is restricted to this run's unique names and random run label, then
+uses DeleteOptions with an atomic UID precondition. A replaced UID or foreign
+label is never deleted. An uncertain create can be recovered only by its
+pre-recorded unique name and run label, with the discovered UID journaled
+before deletion. Deletion is observed through subsequent GETs; a race never
+falls back to name-only deletion. Existing fixture Pods, images, servers,
+credentials and PF states are not cleaned or changed. The runner performs no
+direct PF rule writes; kube-proxy reconciles rules as the owned API objects
+change. Cleanup confirmation currently covers API objects and client process
+termination, not proof that every asynchronous proxy rule has disappeared.
+
+Each client runs the configured static executable through kubectl exec. Its
+self-reported binary SHA256 must match the explicit fixture hash before any
+resources are created. EOF closes the socket; normal client summary/exit is
+checked. An independent process timer limits a detached remote
+client to 1,800 seconds. If termination cannot be confirmed, cleanup is FAIL,
+partial output is retained, and remote closure is NOT claimed. Only its local
+SSH child is killed. SIGINT/SIGTERM enter cleanup; subsequent signals are
+ignored so bounded ownership-safe cleanup can finish.
+
+Evidence contains exact object manifests/UIDs, Node/Pod observations, probe
+source and client binary hashes, per-phase replies and controls, PF rule/counter text, original
+transport/client output, and cleanup outcomes. Exit zero requires all three
+phases plus confirmed cleanup. The classifier/collector from the preceding
+section is not yet integrated; this runner does not claim exact PF state
+ownership or remove retained states. It also does not yet qualify NodePort,
+IPv6, source-IP preservation or a native/Linux fixture image matrix.
+
+19 lightweight test-udp-service-lab.py cases pass using injected adapters only:
+phase sequencing and persistent/fresh port separation, retained-state failure
+continuation, timeout-without-counter rejection, failed-control cleanup,
+UID-precondition deletion and replacement-race refusal, uncertain-create
+recovery, foreign-label rejection, absent-object cleanup, exact PF parsing,
+fixture/SSH constraints and inconsistent client-verdict rejection. No guest,
+PF device, network socket, build or live workload was used. Run:
+  python3.12 test-udp-service-lab.py
+build-bsd.c reviewed: these lab-only orchestration/test assets change no base
+build inputs, staging, signing, packaging or publication contract.
+
+Static UDP fixture build path (source prepared; compilation deferred)
+------------------------------------------------------------------
+build-probe-images.py --with-udp adds /udp-probe to both native and Linux OCI
+fixtures while preserving /probe, its default HTTP entrypoint, and --with-nnp.
+The client Pod can keep the default /probe serve entrypoint; backend Pods use
+/udp-probe serve explicitly. No shell, Python or external hash tool is needed.
+The builder first runs the 12 prepared offline Go tests, then builds with
+CGO_ENABLED=0 for freebsd/amd64 and linux/amd64. It records source/test hashes,
+test status and per-platform udp_binary_sha256 in images.json. Only a completed
+real build establishes those results. The coordinated udp-probe-images-r1 build passed these Go tests and both
+platform builds on 2026-11-15; live fixture operation is still unqualified.
+
+After timing coordination, invoke the maintained builder under the shared lock:
+  lockf -k -t 0 /usr/obj/5BSD-heavy-build.lock python3.12 build-probe-images.py \
+    --work /usr/obj/<new-probe-image-directory> --with-udp
+Compilation uses all logical CPUs at nice 20. This creates OCI directories;
+it does not publish images or install anything. Both binaries were independently identified as static ELF executables. Live
+operation still requires registry publication and guest qualification.
+
+The Go client retains one UDP socket across JSON-lines requests. Fresh controls
+use separate processes/source ports. Current-token replies from a wrong peer
+fail even when timeout was expected; old tokens are ignored up to a bounded
+limit. Socket errors and excessive unrelated traffic produce failing evidence.
+The server bounds concurrent TCP connections, bytes and deadlines. Client
+lifetimes are bounded even if the invoking transport disappears.
+
+Seven test-udp-probe-images.py cases pass with mocked compiler commands and
+actual temporary OCI assembly: opt-in/default preservation, static build flags
+and hashes, NNP coexistence, and test failure stopping image generation. These
+are orchestration tests, not compiled fixture or image execution evidence.
+  python3.12 test-udp-probe-images.py
+The build-bsd.c integration assessment remains unchanged: the maintained lab
+fixture builder is extended; base build, staging, signing and publication
+inputs/contracts are unaffected. No verified-boot or root-protection claim.
+
+Maintained fixture provisioning (source/offline qualification only)
+-----------------------------------------------------------------
+provision-udp-fixtures.py supplies the previously manual client/A/B Pod step.
+It requires a completed build-probe-images.py --with-udp result, its build.json
+and command logs, unchanged selected source files, local binaries and OCI blobs.
+It verifies input hashes, passing commands/Go tests, the selected OCI manifest,
+config/layer digests and the embedded /udp-probe hash. This is local provenance
+verification, not a signed build attestation or protection against compromised
+root. The image must already be published at the exact single-platform digest
+reference supplied by the caller. No registry access/publication is implemented.
+
+Configuration example (replace identities, paths, ports and digests):
+  {"namespace":"cloud-test","port":5353,"source_port":41000,
+   "target":"freebsd","images":"/usr/obj/<build>/images.json",
+   "image":"registry.example/5bsd/probe@sha256:<selected manifest hex>",
+   "node":{"name":"5bsd-worker","uid":"<observed UID>",
+           "proxy_sha256":"<64 lowercase hex digits>"},
+   "kubeconfig":"/etc/kubernetes/<existing-scoped-kubeconfig>",
+   "cp":{"directory":"/usr/obj/<cp-lab>","port":22240},
+   "worker":{"directory":"/usr/obj/<worker-lab>","port":22247,
+             "key":"/usr/obj/<worker-key>"}}
+Choose target linux with its corresponding manifest to exercise Linux fixtures
+on the same actual 5BSD worker. Optional runtime_class names an already configured
+RuntimeClass; omission uses the existing default runtime. The helper never
+creates or changes RuntimeClasses, node labels, namespaces, credentials or RBAC.
+It uses actual kubernetes.io/os=freebsd and observed hostname selectors plus the
+existing 5bsd.io/os=freebsd toleration. It does NOT set spec.os.name=freebsd,
+pretend the worker is Linux, or bypass scheduling with nodeName. Upstream API
+admission and this runtime's native/Linux image support still require live proof.
+
+The existing namespace and remote scoped kubeconfig need Pod create/get/delete/
+exec plus Node/Namespace reads (RuntimeClass read when selected). SSH uses strict
+known_hosts and explicit identities; kubeconfig contents stay on the control
+plane. Both VM disposable markers and the expected worker/proxy identities are
+checked. No permission or security policy is silently modified.
+
+After the coordinated build, publication and worker preflight, invoke:
+  python3.12 provision-udp-fixtures.py --work /usr/obj/<new-fixture-run> \
+    --config /usr/obj/<fixture-provision-config.json> --timeout 180
+Three unique run-labeled nonroot Pods are created without mounted service-account
+tokens. The client serves the existing HTTP probe; A/B serve tagged UDP and TCP.
+All Pods must be Ready on the exact worker with distinct IPv4 addresses, pinned
+images and matching /udp-probe identity. TCP readiness alone is not UDP proof:
+the UDP runner's direct-backend health and same-port TCP controls remain required.
+Only successful provisioning emits fixture.json for check-udp-service-lab.py.
+provision.json retains create intents, UIDs, observed Pods, command output and
+failure/cleanup outcomes. Deadlines fail; they are not interpreted as readiness.
+
+After the UDP runner has cleaned its Service/EndpointSlices and closed clients:
+  python3.12 provision-udp-fixtures.py --work /usr/obj/<fixture-run> --cleanup
+Cleanup uses recorded names, run labels and atomic UID preconditions; replaced
+or foreign Pods are refused. Uncertain creates are recovered only by exact
+intent name/run label, with UID persisted before deletion. Failures automatically
+attempt cleanup and preserve evidence. After process termination/power loss,
+rerun explicit cleanup from the journal. Cleanup removes fixture.json to prevent
+reuse, never deletes the namespace, and confirms Pod API absence; it does not
+claim all kernel/runtime resources have disappeared. Existing Pods are untouched.
+
+14 offline test-provision-udp-fixtures.py tests pass with mocked API/SSH/compiler
+adapters: digest/build checks, valid OS selection, exact placement/UID/hash,
+uncertain-create recovery, replacement/foreign refusal and delete-race safety.
+No live provisioning, image pull, UDP connectivity or runtime matrix was tested.
+  python3.12 test-provision-udp-fixtures.py
+build-bsd.c reviewed again: this lab provisioner changes no base build inputs,
+staging, signing, packaging or publication contract; no frontend change required.
+
+Explicit NodePort mode (local Pod source only; source/offline tested)
+------------------------------------------------------------------
+check-udp-service-lab.py now accepts --service-type NodePort --node-ip <IPv4>.
+ClusterIP remains the default. NodePort requires the explicit address to appear
+in the identified Ready worker's Node InternalIP/ExternalIP list AND its actual
+ifconfig IPv4 addresses. Loopback, unspecified and multicast addresses, Pod-IP
+overlap and ClusterIP overlap are refused. No guest/interface changes are made.
+
+The created Service explicitly uses externalTrafficPolicy=Cluster and leaves
+both nodePort fields unset for API allocation. The returned UDP nodePort is used
+for persistent and fresh A -> empty -> B probes; the returned TCP nodePort is
+used for TCP controls. Direct backend probes retain the original target port.
+Service UID/run ownership and frontend/policy stability are checked before and
+after each phase. Cleanup remains restricted to owned Service/EndpointSlice UIDs.
+
+PF policy.go emits Cluster-policy NodePort rules from any to the exact node IP
+and protocol-specific nodePort. The runner requires exact incoming/outgoing UDP
+drop rules for that tuple and counter increases separately around persistent
+and fresh empty-phase probes. ClusterIP, TCP, other-port, <local_sources> and
+! <local_sources> counters cannot satisfy this check. Endpoint convergence also
+requires an incoming from-any redirect to the expected backend and target port.
+Counters are aggregate rule evidence, not per-token packet capture; the unique
+API allocation and quiet disposable lab remain necessary to avoid unrelated
+traffic contaminating observations. Timeout without these counters plus passing
+backend/TCP controls cannot pass.
+
+This mode's source is explicitly a non-hostNetwork Pod on the selected worker.
+Reports record local-worker-pod origin, source IP, allocated frontend ports and
+external_reachability_tested=false. It does NOT establish external-client access,
+forwarded return-path SNAT, source-IP preservation or externalTrafficPolicy=Local.
+Local policy has separate <local_sources>/!<local_sources> rules and endpoint
+pools; it needs independent source-membership/external-client qualification and
+is rejected here rather than accepting unrelated external-class counters.
+
+TCP and UDP allocated nodePorts can differ. In addition to TCP on its allocated
+nodePort, the runner retains TCP through the same-numbered ClusterIP port while
+UDP endpoints change. The report records nodeport_ports_same_number. Different
+allocations do not prove TCP/UDP isolation at the same numeric nodePort; that
+specific collision case remains a separate qualification requirement.
+
+Example, after fixture provisioning and timing coordination:
+  python3.12 check-udp-service-lab.py <existing lab/fixture arguments> \
+    --service-type NodePort --node-ip <registered-worker-IPv4>
+26 offline runner tests pass, including allocation, tuple/port routing, source-
+class counter rejection, worker-address checks, policy drift and existing
+ownership-safe cleanup. No NodePort live networking or API calls were performed.
+build-bsd.c reviewed: this lab runner extension changes no base build, staging,
+signing or publication requirements; frontend/backend changes are unnecessary.
