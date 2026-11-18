@@ -1,0 +1,57 @@
+#!/usr/bin/env python3.12
+"""Offline checks for false-green Go test evidence and explicit revision guard."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location('builder', Path(__file__).with_name('build-kubelet-package.py'))
+builder = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(builder)
+PACKAGE = 'k8s.io/kubernetes/pkg/kubelet/cadvisor'
+
+
+def event(action, test=None, package=PACKAGE):
+    data = {'Action': action, 'Package': package}
+    if test:
+        data['Test'] = test
+    return json.dumps(data)
+
+
+class Evidence(unittest.TestCase):
+    def test_real_named_completion(self):
+        log = '\n'.join(['make preamble', event('run', 'TestA'), event('pass', 'TestA'), event('pass')])
+        self.assertEqual(builder.verify_go_tests(log, PACKAGE, {'TestA'}), ['TestA'])
+
+    def test_false_green_variants(self):
+        for name, events in {
+            'empty': [],
+            'no tests': [event('pass')],
+            'pass without run': [event('pass', 'TestA'), event('pass')],
+            'missing package': [event('run', 'TestA'), event('pass', 'TestA')],
+            'skipped': [event('run', 'TestA'), event('skip', 'TestA'), event('pass')],
+            'failed': [event('run', 'TestA'), event('fail', 'TestA'), event('pass')],
+            'wrong package': [event('run', 'TestA', 'elsewhere'), event('pass', 'TestA', 'elsewhere'), event('pass', package='elsewhere')],
+            'unfinished subtest': [event('run', 'TestA'), event('run', 'TestA/child'), event('pass', 'TestA'), event('pass')],
+            'duplicate package': [event('run', 'TestA'), event('pass', 'TestA'), event('pass'), event('pass')],
+        }.items():
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                builder.verify_go_tests('\n'.join(events), PACKAGE, {'TestA'})
+
+    def test_revision_must_be_literal_and_unique(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            port = Path(tmp)
+            for value, expected in [('PORTREVISION=\t6\n', 6), ('PORTREVISION=7\n', 7),
+                                    ('PORTREVISION=${OTHER}\n', None),
+                                    ('PORTREVISION=6\nPORTREVISION=7\n', None)]:
+                (port/'Makefile').write_text(value)
+                if expected is None:
+                    with self.assertRaises(ValueError):
+                        builder.port_revision(port)
+                else:
+                    self.assertEqual(builder.port_revision(port), expected)
+
+
+if __name__ == '__main__':
+    unittest.main()

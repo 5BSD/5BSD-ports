@@ -1,0 +1,13 @@
+#!/usr/bin/env python3.12
+"""Prepare private standard kubeadm bootstrap/join configs for the native lab."""
+import argparse,hashlib,json,os,secrets,subprocess,yaml
+from pathlib import Path
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('--work',type=Path,required=True);p.add_argument('--configuration',type=Path,required=True);a=p.parse_args();w=a.work.resolve();src=a.configuration.resolve()
+if w.exists() or not w.is_relative_to('/usr/obj') or not src.is_relative_to('/usr/obj'):p.error('new /usr/obj work and prepared configuration required')
+sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest();r=json.loads((src/'result.json').read_text());assert r['result']=='PREPARED';root=src/'root';config=root/'usr/local/etc/kubernetes/kubeadm.yaml';ca=root/'usr/local/etc/kubernetes/pki/ca.crt'
+for f in [config,ca]:assert sha(f)==r['file_sha256'][str(f.relative_to(root))]
+docs=list(yaml.safe_load_all(config.read_text()));init,cluster=docs;assert cluster['controlPlaneEndpoint']=='172.30.56.1:6443'
+token=secrets.token_hex(3)+'.'+secrets.token_hex(8);init['bootstrapTokens']=[{'token':token,'ttl':'1h0m0s','description':'Disposable native control-plane Linux worker qualification'}]
+pub=subprocess.check_output(['openssl','x509','-in',str(ca),'-pubkey','-noout']);der=subprocess.run(['openssl','pkey','-pubin','-outform','DER'],input=pub,capture_output=True,check=True).stdout;pin='sha256:'+hashlib.sha256(der).hexdigest()
+join={'apiVersion':'kubeadm.k8s.io/v1beta4','kind':'JoinConfiguration','patches':{'directory':'/etc/kubernetes/5bsd-lab-linux-patches'},'discovery':{'bootstrapToken':{'apiServerEndpoint':cluster['controlPlaneEndpoint'],'token':token,'caCertHashes':[pin]}},'nodeRegistration':{'name':'linux-native-worker','criSocket':'unix:///run/containerd/containerd.sock'}}
+os.umask(0o077);w.mkdir();(w/'bootstrap.yaml').write_text(yaml.safe_dump_all(docs,sort_keys=False));(w/'join.yaml').write_text(yaml.safe_dump(join,sort_keys=False));patch={'authentication':{'x509':{'clientCAFile':'/etc/kubernetes/pki/ca.crt'}},'staticPodPath':'/etc/kubernetes/manifests'};(w/'kubeletconfiguration0+merge.yaml').write_text(yaml.safe_dump(patch,sort_keys=False));out={'result':'PREPARED','scope':'Standard short-lived bootstrap token and CA-pinned Linux JoinConfiguration; credentials are private, no cluster mutation','configuration_report_sha256':sha(src/'result.json'),'bootstrap_sha256':sha(w/'bootstrap.yaml'),'join_sha256':sha(w/'join.yaml'),'linux_kubelet_patch_sha256':sha(w/'kubeletconfiguration0+merge.yaml'),'ca_public_key_hash':pin};(w/'result.json').write_text(json.dumps(out,indent=2)+'\n');print(json.dumps(out,indent=2))
