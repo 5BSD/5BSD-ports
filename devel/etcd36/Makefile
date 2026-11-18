@@ -1,7 +1,7 @@
 PORTNAME=	etcd
 DISTVERSIONPREFIX=	v
-DISTVERSION=	3.6.15
-PORTREVISION=	2
+DISTVERSION=	3.6.16
+PORTREVISION=	1
 CATEGORIES=	devel
 MASTER_SITES=	https://raw.githubusercontent.com/etcd-io/${PORTNAME}/${DISTVERSIONFULL}/:gomod
 PKGNAMEPREFIX=	coreos-
@@ -23,11 +23,13 @@ WWW=		https://etcd.io/
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
-USES=		cpe go:modules
+USES=		cpe go:1.26,modules
 USE_GITHUB=	yes
 GH_ACCOUNT=	etcd-io
 GO_MODULE=	go.etcd.io/etcd/v3
 GO_MOD_DIST=	github
+GO_ENV+=	GOTOOLCHAIN=local
+USE_RC_SUBR=	etcd36
 GO_TARGET=	./etcdctl ./etcdutl ./server
 
 CONFLICTS_INSTALL=	coreos-etcd[0-9][0-9]

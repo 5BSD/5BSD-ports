@@ -1,0 +1,20 @@
+#!/bin/sh
+# PROVIDE: etcd36
+# REQUIRE: DAEMON
+# KEYWORD: shutdown
+. /etc/rc.subr
+name="etcd36"
+rcvar="etcd36_enable"
+load_rc_config "$name"
+: ${etcd36_enable:="NO"}
+: ${etcd36_config:="%%PREFIX%%/etc/etcd/etcd.yaml"}
+: ${etcd36_log:="/var/log/etcd36.log"}
+required_files="${etcd36_config}"
+command="/usr/sbin/daemon"
+procname="/usr/sbin/daemon"
+pidfile="/var/run/${name}.supervisor.pid"
+etcd36_args="${etcd36_flags}"
+etcd36_flags=""
+# Signal the supervisor on stop, avoiding an unwanted automatic restart.
+command_args="-f -H -o ${etcd36_log} -R 5 -P ${pidfile} -p /var/run/${name}.pid %%PREFIX%%/bin/etcd --config-file=${etcd36_config} ${etcd36_args}"
+run_rc_command "$1"
