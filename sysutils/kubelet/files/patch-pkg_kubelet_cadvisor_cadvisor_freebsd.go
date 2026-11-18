@@ -15,30 +15,44 @@
  }
  
  func (cc *cadvisorClient) SubcontainerInfo(name string, req *cadvisorapi.ContainerInfoRequest) (map[string]*cadvisorapi.ContainerInfo, error) {
-@@ -100,6 +106,14 @@
- 	hostname, err := os.Hostname()
- 	if err != nil {
+@@ -102,6 +108,14 @@
  		return nil, err
-+	}
-+
+ 	}
+ 
 +	bootID, err := freeBSDBootID(func(name string) ([]byte, error) {
 +		return unix.SysctlRaw(name)
 +	})
 +	if err != nil {
 +		// Identity metadata failure must not zero otherwise valid capacity.
 +		klog.ErrorS(err, "Unable to read node boot ID")
++	}
++
+ 	memTotal, _, err := getMemInfo()
+ 	if err != nil {
+ 		return nil, err
+@@ -117,13 +131,18 @@
+ 		return nil, err
  	}
  
- 	memTotal, _, err := getMemInfo()
-@@ -123,6 +137,7 @@
- 		NumSockets:       1,
+-	return &cadvisorapi.MachineInfo{
++	info := &cadvisorapi.MachineInfo{
+ 		NumCores:         int(cores),
+ 		NumPhysicalCores: int(physCores),
+-		NumSockets:       1,
  		MemoryCapacity:   uint64(memTotal),
  		MachineID:        hostname,
+-	}, nil
 +		BootID:           bootID,
- 	}, nil
++	}
++	if err := applyFreeBSDTopology(info, readFreeBSDTopologySnapshot); err != nil {
++		// Optional physical topology must not disable default-policy workloads.
++		klog.V(2).InfoS("Physical CPU topology unavailable; retaining capacity without topology", "reason", err)
++	}
++	return info, nil
  }
  
-@@ -153,15 +168,25 @@
+ func (cc *cadvisorClient) ImagesFsInfo(context.Context) (cadvisorapiv2.FsInfo, error) {
+@@ -153,15 +172,25 @@
  		return cadvisorapiv2.FsInfo{}, err
  	}
  
@@ -67,7 +81,7 @@
  }
  
  func (cu *cadvisorClient) GetRequestedContainersInfo(containerName string, options cadvisorapiv2.RequestOptions) (map[string]*cadvisorapi.ContainerInfo, error) {
-@@ -191,6 +216,9 @@
+@@ -191,6 +220,9 @@
  		return nil, err
  	}
  	cpu, err := getCPUTime()
@@ -77,7 +91,7 @@
  
  	physmem, err := unix.SysctlUint64("hw.physmem")
  	if err != nil {
-@@ -210,7 +238,7 @@
+@@ -210,7 +242,7 @@
  	if val, ok := entries["pcpu"]; ok {
  		stats.CpuInst = &cadvisorapiv2.CpuInstStats{
  			Usage: cadvisorapiv2.CpuInstUsage{
@@ -86,7 +100,7 @@
  			},
  		}
  	}
-@@ -256,40 +284,16 @@
+@@ -256,40 +288,16 @@
  }
  
  func getCPUTime() (*cputime, error) {
@@ -129,7 +143,7 @@
  }
  
  func getRacct(filter string) (map[string]uint64, error) {
-@@ -304,7 +308,7 @@
+@@ -304,7 +312,7 @@
  		uintptr(unsafe.Pointer(&buf[0])),
  		uintptr(len(buf)), 0, 0)
  	if errno != 0 {
