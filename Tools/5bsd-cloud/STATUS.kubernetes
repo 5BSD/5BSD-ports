@@ -1,3 +1,594 @@
+Current qualification update — 2026-11-16
+==========================================
+
+This update supersedes current-state wording in the historical report below.
+Scope remains Kubernetes only; OpenStack was removed by the user.
+
+Current follow-up — 2026-11-16 07:55 UTC:
+Kernel BUILD_PASS_NOT_BOOTED and corrected world/kernel STAGE_WRAPPER_PASS.
+Maintained config-origin successor committeda9410eccda;59 supplied tests and5
+independent rejection cases PASS. Original pinned config paths now selected
+with provenance and byte checks; install rebuild guard and timestamps unchanged.
+Original failed stage-r1 preserved; new stage-config-origin-r1 succeeded.
+
+Complete world ELF audit passed3051 runtime/debug pairs and204 source-backed
+unsplit files; complete kernel audit passed733 pairs, both zero errors. Independent
+policy review in world-elf-policy-independent-r1. Combined consumer
+pf-k1-qualification-r1/elf-config-origin-r1 PASS/full_coverage_verified=true,
+46181unique files. Matchingcandidate-config-origin-r2 CANDIDATE_INPUTS_VERIFIED;
+prior candidate-config-origin-r1 missing-world-audit failure preserved.
+
+Base-config-origin-r1 PREPARED_NOT_BOOTED:32683copied files,13497hardlink aliases,
+1165symlinks,3288directories. Fresh12GiB image construction is now executing
+through sharedqueue in combined-image-config-origin-queue-r1. Guest plan uses
+private VDE switch,2CPUs/2GiB,unused loopbackSSH22251 and dedicatedcredentials;
+no guest boot or runtime acceptance yet. No root growth or host installation.
+MatchedSDK ocijail5/parser51/fault compile work queued for afterimage lock release.
+
+Minikube candidate21 now PASS build,29 Go tests(7 QEMU/22 driver), stage,
+check-plist and package in minikube-candidate21-r1. Package SHA256
+ a86f7b3cc9d7178b6fbeca4d4146ce42ba658858a411a6fa25b902f55d50a4a5.
+No live minikube cluster/start qualification. Fresh2CPU live plan being prepared.
+
+Control-plane-postrecovery-observation-r1/result.json PASS: three readiness
+samples completed in31.621s on the same boot, API ready and both controller and
+scheduler leases advancing, stable Pod UIDs and no additional restarts within
+this observation. Recovery occurred without a service restart by this work.
+This is bounded API/controller readiness evidence, not full cluster qualification,
+etcd-specific health or proof of the earlier stall's cause.
+
+Storage recovery successor committed9074aca2d4 at successors/storage-recovery-r3:
+23 tests pass normal and optimized Python. Scope ConfigMap/disk emptyDir only;
+no guest/PV/CSI acceptance. Disabled native resource import reviewed; actual
+AMD64 diagnostic IRQ/switch provider isolated and undergoing independent review.
+Hard resource enforcement remains absent; no live source changes in these batches.
+Build-bsd integration: lab staging consumer now uses verified original build
+configs. Normal staging targets, rebuild guard, base packaging/signing/publication
+contracts unchanged. No host installation/reboot or verified-boot claim.
+
+07:10 UTC evidence update:
+Preserved control-plane-service-diagnosis-r1: SSH executed successfully within
+original150s deadline. Kubelet/containerd active, but container lifecycle calls
+report DeadlineExceeded; no API/etcd listeners observed. Latest retained etcd
+log records SIGTERM and completed shutdown; retained apiserver log records
+initialization failure. Sender and restart-stall cause remain unproven. Severe
+CPU pressure is observed, not established as sole cause. No repair performed.
+Native admission independently reviewed: rdom-native-admission-r1 plus
+rdom-admission-independent-r1; no kernel enforcement claim. Native observer
+batch rdom-native-observer-r1 passes51 groups in each normal/release/
+UBSan profile; final independent3 adversarial groups pass each profile, archived
+in rdom-observer-independent-r1. Both archives verified against frozen manifests. Kernel integration planning
+is separate from these isolated prototypes; resource capabilities stay disabled.
+Kernel queue PID42247 and world lock holder132/make133 confirmed live at07:08;
+kernel not started. Four current vmstat intervals show0%idle; approximately
+502GB disk space free. Additional work is limited to lightweight review and
+offline diagnosis while the all16CPU build holds the shared heavy-build lock.
+No base build inputs or packaging/publication contracts changed by this update;
+build-bsd/backend/manual changes are not required for evidence preservation.
+
+06:46 UTC validation and preparation update (supersedes ELF review notes below):
+Maintained full ELF successor committed559a879fe6 at successors/staged-elf-r8.
+All74 supplied offline tests rerunPASS; final independent8testsPASS, evidence
+staged-elf-r8-final-independent-r1. Actual compiler evidence prepared at
+pf-k1-qualification-r1/gtest-build-evidence-r1.json, SHA256
+71aa39e047101714fab3d84fd596befe29e2d050dbeab2e4815ffe596156be03.
+It covers40programs/44compiles/40links and6 explicitly reviewed reconstructed
+commands; it is NOT a staged-payload audit. Actual stage-bound proof remains absent.
+Fresh-guest procedure combined-guest-sequence-r6 plus
+combined-guest-elf-integration-r1/parent-execution.json corrects observed UUID,
+boot-only enforcement readback, offline package prerequisites and maintained
+ELF-tool paths. Parent23cached hashesMATCH. Native joint accounting adapter
+rdom-native-joint-r1 independently reviewed under caller contract; no scheduler
+integration or quota enforcement claim. Ordinary activation admission next.
+Kernelqueue PID42247 still live/waiting behind live lockf132/make133; no kernel
+receipt/stage/newguest results. Current API health remains last-observed refused.
+Build-bsd integration reviewed: these are lab qualification consumers; existing
+base build/stage targets, package/signing/publication contracts unchanged.
+
+06:22 UTC recovery/queue update (supersedes pending-recovery notes below):
+Maintained successor committed11ce0f5095, Tools/5bsd-cloud/successors/
+pf-stage-lineage-r4. Parent actual70input validationPASS; parent11recovery+
+38lineage+47qualifier testsPASS; independent3regressionsPASS. Completedworld
+accepted as explicit RECOVERED_WORLD_COMPLETION_NOT_BOOTED in
+pf-k1-qualification-r1/world-recovered-r1, binding originalfailure and reviewed
+frontend self-rebuild exception; originalinputs-unchanged claim is NOT made.
+Originalsnapshot/tool/failure remain untouched. Preservedfrontend receipt created.
+Kernelqueue pf-k1-kernel-queue-r1 livePID42247, waiting for shared heavybuildlock
+held by live lockf132/make133(other worldbuild). No kernelstart/stage/guest yet.
+Normal maintained build-bsd kernel command uses all16CPUs; no install/reboot.
+No basefrontend/backend change required: its completionoutput was correct;
+maintained consumer now interprets it and handles provenance explicitly.
+
+Full ELF r7 supports historical354 layouts synthetically and59testsPASS, but
+independent test found copiedcapsule loader bytes outside ELFsections could
+change undetected. r7 NOT accepted/promoted; r8 fix underway. Evidence
+staged-elf-r7-independent-r1; actualfullstageaudit remains unrun.
+
+06:13 UTC follow-up: corrected completion parser independently passes12 focused
+and44 unchanged qualifier tests; actual world log resolves expected run/step.
+World-built frontend preserved read-only at pf-k1-world-frontend-preserved-r1;
+maintained kernel plan validated(all16CPUs,standard/usr/src+/usr/obj,development).
+This is preparation, not recovered build acceptance or kernel execution.
+Postworld control-plane probe still FAIL(connection refused),not timeout:
+SSHauth24.5s,guestexec101.672s,APIexit146.083s,total146.254s<150sdeadline;
+guestCPUpressure95.06%,memorypressure0. Cause not established. Evidence
+control-plane-postworld-health-r1; no current cluster acceptance claim.
+
+06:10 UTC update (supersedes build-running wording below): world frontend
+completed at06:03:04 with exit0 after5077seconds/all16CPUs. Qualification
+pipeline is terminal FAIL before kernel: completion parser incorrectly requires
+nonempty stage=, while maintained world frontend emits empty stage. Original
+failure receipts preserved. Postworld source snapshot and all other recorded
+inputs match; frontend executable alone changed as world rebuilt its object-path
+output. Evidence kubernetes-base-batch-r4/postworld-input-check-r1.json records
+both hashes. Explicit recovery validator/provenance review in progress; no
+world acceptance receipt, kernel build, staging, image, or guest acceptance yet.
+Build-bsd output is consistent with its maintained contract; consumer correction
+and explicit frontend self-rebuild handling are required, not invented staging.
+
+Native event r1 freshly rebuilt independently: normal/UBSan/release fixtures
+PASS, normal+UBSan each2400 snapshots match frozen S2r3. Independent review adds
+nine adversarial groups in all three profiles. Archived rdom-native-event-r1,
+rdom-native-event-parent-r1, rdom-native-event-independent-r1. No kernel hooks
+or hard CPU enforcement claim. Joint native known-prefix/unknown-suffix atomic
+publication remains an integration requirement.
+
+ELF audit r5 and successor lineage r2 remain isolated candidates. Historical
+354 missing conventional debug paths classified:149 paired hardlink aliases,
+140 rescue,1 static loader,1 copied capsule,11 installed ET_REL inputs,2 static
+errno tests,40 no-debug googletest,10 fixture modules. This does not authorize
+blanket exemptions or prove new-stage coverage. Source-bound alias handling r6
+is under test. Original pinned qualifier/build evidence remains untouched.
+
+Staging preparation update: pf-stage-preflight-fix-r1 parent47tests and fresh
+real make probe PASS; unified build intentionally consumes MAKEOBJDIRPREFIX.
+Successor provenance adapter remains in development; original pinned qualifier
+and receipts untouched. staged-elf-audit-producer-r2 parent24executions/14distinct
+cases PASS, explicit source/hash-bound CSU exceptions; full-inventory consumer
+update pending. No actual stage ELF audit or promotion yet.
+Native IRQ core rdom-irq-union-c-r1 parent normal/UBSan/release units and each
+25000 model operations+6000 tick-oracle events PASS. Joint adapter r2 archived:
+parent15tests+independent siblingCPU stale-plan/retry ledger14/refund6 PASS;
+ordinary unknown-phase admission now refuses atomically. Native bounded account
+implementation underway; Python adapter is not scheduler integration.
+
+Latest preparation findings: actual read-only staging preflight fails current
+qualifier equality guard because make -V MAKEOBJDIRPREFIX emits empty while
+its environment supplies/usr/obj; other five configuration values match.
+Evidence stage-config-preflight-review-r1; no staging attempted. Isolated fix
+and provenance-preserving adoption under investigation; pinned tool unchanged.
+Full staged ELF audit producer also needs maintained coverage implementation;
+historical script enumerates debug metadata only and misses unpaired runtime ELF.
+No full stage acceptance until these prerequisites are resolved.
+S2 event model r3 archived rdom-service-event-model-r3: parent33focused tests,
+depth32/fourCPU160observations/40failure/160retry regression, and independently
+reproduced explicit/implicit unknown-phase retries PASS. r1/r2 retained as
+superseded defect evidence. No native account/receipt integration claim.
+Native IRQ/S1 coupling test archived rdom-irq-service-parent-r1: normal/UBSan/
+release PASS; synthetic elapsed70 partitions A7+B55+IRQ8, including nested IRQ
+preemption and repeated partial snapshots. No real scheduler hooks or enforcement.
+
+Capacity check05:35 UTC: three fresh vmstat intervals show0%idle, runnable28
+on16logical CPUs; freeRAM declined to~2GB, filesystem506GBavailable. Maintained
+world build PIDs98023/98111/98112 live and LLVM compilation advancing. Additional
+lightweight isolated model/integration work dispatched; no extra heavy build/VM.
+S1 independent review archived rdom-service-independent-r1: parent verified all
+manifest/input hashes and reran five targeted groups in normal/UBSan/release,
+all PASS. Shadow retry, residual rollback, delayed deductions, migration and
+rebaseline identity covered; no kernel enforcement or exact ownership claim.
+S2 event model r1 has a confirmed clock-provider failure regression: missing
+controller phase rejects authorized rescue and retains returning activation.
+Reproduction /tmp/rdom-service-event-r1-phase-review/result.json preserved;
+r2 correction and targeted tests underway. Do not accept r1 for integration.
+These isolated prototypes/tests do not change build-bsd inputs or contracts;
+real kernel integration still requires maintained build/stage/test alignment.
+
+Latest live control-plane observation05:25 UTC2026-11-16: authenticated SSH
+completed, API172.30.57.1:6443 connection refused again; bounded probe exit1
+in76.609s. Guest CPU PSI some~95%, host interval CPU idle0%. Separate read-only
+QEMU samples confirm running state, CPU-time and disk-write advancement. These
+are not API readiness or proof of sole cause. Evidence control-plane-build-load-
+health-r2 and control-plane-build-load-activity-r2 retained; no restart/timeout
+relaxation. Live workload acceptance remains deferred.
+
+Post-base guest prerequisites: combined-guest-python-packages-r1 now contains the
+maintained preparer's offline7-package Python3.12.15 dependency set; parent verified
+all archive member identities/digests and payload SHA256
+eb85cc7c9d51e7a707dbf7b5c82de1344fa35f91636bb38d83ed8bdaac69b6f9.
+No installation or guest ABI/import qualification. Inventory archived as
+post-base-prerequisites-review-r1 also identifies legacy ocijail4 and static probes;
+matched ocijail5/parser51/fault receipts and staged base Kyua remain outstanding.
+
+Native receipt r3 archived rdom-receipts-c-source-r3: parent fresh native
+normal/UBSan unit, batch and edit tests PASS; normal/UBSan-trap/release oracles
+each pass60000 lifecycle operations,10000 reuse cycles,100 batch traces and900
+immediate terminal traces. Prepared BEGIN/ACK and immediate terminal leave live
+history unchanged until publication; edit plan1208bytes/max4 touched slots.
+Independent review PASS within caller contract;153 added ACK-order/reuse cases
+pass normal and NDEBUG+UBSan, archived rdom-receipts-independent-r3.
+Accounting/scheduler integration still unimplemented.
+Base midbuild source/tool check05:30 UTC matches recorded snapshot; build still
+live, not a completed world/kernel result.
+
+S1 native local service accumulator archived rdom-service-s1-source-r1:
+parent fresh normal/UBSan/NDEBUG units PASS;12004 independent unit-time oracle
+observations per variant PASS. Seen/consumed counters retain IRQ/steal residuals
+and reject provider rollback; baseline/epoch checks preserve local identity.
+This is allocation-free arithmetic/cursor handling only, not actual providers,
+IRQ hooks, S2 period accounting or quota enforcement. S2 must stage cursor take
+with ancestor/receipt publication to avoid losing debit after preparation errors.
+No maintained build-bsd inputs changed by isolated prototype.
+
+Native receipt r2 archived rdom-receipts-c-source-r2; parent fresh all16CPU
+nice20 build and normal/UBSan units+batch tests PASS. Normal/UBSan-trap/NDEBUG
+libraries each pass60000 differential operations,10000 receipt reuse cycles,
+and100 shuffled32-domain oracle batches. Fixed plan12880bytes, static bound24576;
+max65536-slot capacity exercised without whole-store copy. Nonmutating preparation
+plus no-fail commit relies on continuous caller serialization/disjoint owned storage.
+Independent review PASS under caller contract:48 FIFO/exhaustion permutations per
+binary, normal+UBSan; archive rdom-receipts-batch-independent-review-r1.
+No kernel/accounting/scheduler integration; current
+build-bsd inputs unchanged. Manifest c90eb39107cb0aec82fadf67566b9cec7ec62eeddb7e542d415b6c6afa493a47.
+
+Scheduler adoption remains gated on service attribution: current reference model
+integrates active-count times elapsed interval. Uptime alone can include interrupt
+or unavailable vCPU intervals; scalar arithmetic/model tests do not qualify CPU
+limits. Primary Linux v6.12 comparison retained in rdom-linux-accounting-reference-r1
+shows conditional IRQ/steal deductions from task clock before bandwidth charging,
+with documented approximation. Separate period/deadline clock and charged-service
+contract needed; exact supported 5BSD hooks/platform scope remain under review.
+Receipt lifecycle batch can proceed independently; no enforcement claim.
+
+Resource-model r2 corrects the r1 emergency-admission clock residual below.
+Archived rdom-combined-model-source-r2, manifest74298292381f42bb50a28ace8edafb2fb5b0404f0fae087f463c11cb99819dc3.
+Parent21 original +4 independent tests PASS: unknown start retains explicit state,
+requires independent owner authority, faults ancestry, releases exactly once and
+never represents stale service counters as exact. Depth32, concurrent unknown
+starts/unrelated-tree exactness, forged start-state and missing path checked.
+This is Python model evidence only. Native receipt transaction implementation
+is underway against rdom-native-prepare-contract-r1; no scheduler enforcement.
+
+Resource-model follow-up residual: r1 emergency admission rejects an independently
+authorized owner when the clock is invalid/backward, because _time runs before
+rescue admission. Parent and reviewer reproduced it; rdom-emergency-clock-parent-r1
+retains parent evidence. Earlier passing tests cover settlement clock faults, not
+admission. This violates the required rescue-through-accounting-fault contract;
+hold native model adoption until corrected and reviewed. Frozen r1 remains intact.
+
+Resource accounting source update2026-11-16: native deadline helper archived as
+rdom-time-arithmetic-source-r1. Normal/UBSan units and24,224 bigint comparisons
+PASS; independent review adds1,176 cases per binary. amd64 and freestanding arm64
+objects have no undefined symbols. arm64 is compile-only; neither is kernel-link
+or guest acceptance. Wide deadline policy avoids silently resetting carried debt.
+Combined accounting/receipt reference model archived as rdom-combined-model-source-r1:
+parent relocated17 Python tests PASS, including1,800-event prior-semantics comparison
+and mixed ancestor outcomes/failure snapshots. Independent review adds8 tests PASS,
+repeated by parent; archived rdom-combined-independent-review-r1. Whole-model
+copy is an oracle only; bounded native prepare/commit and scheduler ownership/lifetime
+remain unimplemented. No hard CPU quota enforcement is claimed. Isolated artifacts
+change no build-bsd inputs/contracts; kernel integration must include maintained
+headers, native tests and normal world/kernel staging checks.
+
+Upstream refresh2026-11-16 05:06 UTC: all10 branch and9 release queries completed
+without query errors. Tracked prototype kubelet/kubeadm/proxy/CRI-O/ocijail/demo/CNI
+branch heads unchanged; cri-tools/conmon/etcd36 heads differ from package baselines.
+Within tracked minor series, newer tags observed: Kubernetes1.36.6, CRI-O1.37.3,
+kubectl1.37.2, Podman5.8.10. Source pins unchanged; updates are NOT qualified.
+Report upstream-observation-20261116-r1 retains timestamps and tool/manifest hashes.
+Podman discovery added in commitafb9fcaa5b;14 existing tracker tests PASS. Podman
+and official CRI-O release baselines remain explicitly UNPINNED_DISCOVERY_ONLY;
+remote tag observation alone does not establish distfile/fork equivalence. No
+source fetch, merge, dependency installation or running-build mutation occurred.
+
+API failure clarified by control-plane-api-exit-diagnosis-r1: attempt76 log ends
+with API-group initialization context deadline exceeded at04:45:18, following
+local etcd/self-API TLS/dial timeouts. Previous attempt75 termination remains
+unproven. No newer uncompressed matching attempt log found. Runtime cleanup
+backoff and extreme CPU pressure are observed; sole root cause is not established.
+No restart or deadline relaxation. Cluster workload acceptance remains deferred.
+
+Combined affinity source gate correction archived
+jaildesc-affinity-qualification-source-r3: parent42 offline tests PASS and exact
+live Makefile/test fixtures verified. Only reviewed original/combined Makefile
+hashes admitted; seven affinity case identities unchanged. Hold promotion until
+base build terminal; guest/kernel behavior still unqualified.
+
+Latest control-plane health observation04:47 UTC failed: authenticated SSH worked,
+but API172.30.57.1:6443 refused the connection. Guest CPU PSI~97%; simultaneous
+host interval samples idle0%, runqueue30-33. Cause of missing API listener remains
+unproven. Collector completed normally with APIexit1; no timeout extension or
+service restart. Evidence control-plane-build-load-health-r1 includes host activity,
+stage timings and raw logs. Earlier point-in-time Ready does not establish current
+health; defer workload acceptance until readiness is restored and diagnosed.
+
+Base build recovery/current execution (supersedes WAITING r3 below):
+Queue r3 acquired lock at attempt160 then failed applying overlapping
+jaildesc/rdom tests/sys/kern/Makefile hunks. Git applied the earlier jaildesc and
+PF patches before rejecting K0; execution steps alone did not capture that partial
+state. Parent reverse-applied those exact patches in an isolated copy and verified
+original hashes, preserving live changes and failed-run evidence. Only remaining
+K0 Makefile context was reconciled to include jaildesc_affinity_test.
+Recovery plan kubernetes-base-batch-r4 and queue kubernetes-base-batch-queue-r4
+applied remaining base/ports changes;44 qualifier tests PASS. Current world build
+is live through maintained build-bsd, development profile, all16 CPUs, root
+/usr/obj. PIDs98023(queue),98111(frontend),98112(make) verified active; session47523.
+World/kernel qualification is NOT complete; no staging/install/publication/reboot.
+The older pf-k1-frontend-build-r1/result.json only proves frontend compilation,
+not this world/kernel build. Actual pipeline evidence: pf-k1-qualification-r1.
+Do not alter source/build inputs while the current build is live.
+
+Bounded emergency accounting model: parent3 new tests plus26 legacy tests PASS.
+It replaces accumulating late spans with constant per-domain service projection
+while preserving ordinary admission until drain. C emergency-r3 archived at
+rdom-cpu-emergency-source-r3 after parent fresh native all16-CPU compilation,
+normal/UBSan units and13 differential groups each PASS; independent six groups
+PASS against both binaries. It rejects request-time impossible pending policy
+transitions atomically, preserving valid same-period resize and pending retries.
+The earlier r2 defect/reproducer is retained separately. Delayed-drain numeric
+horizon exhaustion still exists; numeric policy, receipt reclamation, scheduler
+ownership and actual enforcement remain unresolved. No kernel quotas enabled.
+
+Build sequencing audit archived refreshed-build-sequence-review-r1: current
+cancelled queue file pins match; /usr/src snapshots require refresh after base
+terminal. Finish observer7 qualification before coherent kubelet8/CRI16 promotion.
+CRI16 retains required15 tiers plus capability coverage; no redundant15 build
+required by reviewed record-driven consumers. Prepared arguments are NOT queued;
+revalidate framework/toolchain/source/dependency bytes at actual submission.
+
+C accounting prototype archived rdom-cpu-core-source-r1: parent fresh all16-CPU
+native userland build, normal/UBSan units and differential suites PASS (6000
+random operations per variant plus transition/depth/overflow cases). This remains
+serialized accounting only; scheduler/timers/PI enforcement and ticket/domain
+reclamation are unimplemented. Parent five paired ordinary-path benchmark runs
+show no material latency improvement from the metadata-copy reduction. No kernel
+or guest performance claim. Exact source/build/test/benchmark evidence retained.
+Upstream-cache fix committed c4c79abd40: release observations retained by exact
+commit across moved tags, atomic fetch, bare-only cache, explicit query intervals.
+Parent22 unit tests plus local-Git history regression PASS; source pins unchanged.
+Mixed-handler qualification r4 committed05ff6d6874. Receipt mutation is fixed;
+parent24 offline tests and independent24 plus3 regressions PASS. Tests now build
+portable real OCI graphs and exercise concurrent shell launch/child status. Source,
+parent logs and independent review archived in mixed-handler-qualification-source-r4.
+Optional same-index native/Linux selection verifies config IDs and actual runtime
+GOOS when executed; concurrent results do not prove backend pull coalescing.
+No registry upload, native probe build or live mixed-index execution occurred.
+
+Latest correction receipts: rdom-cpu-accounting-source-r3 archived with all input
+hashes verified and parent33 tests PASS (26 model plus7 independent reviewer).
+The idle-root/sibling invariant defect is corrected without forcing a global
+rollover scan. This is a Python accounting model, not kernel quota enforcement.
+linux-handler-build-integration-source-r3 archived; manifest
+ a8a5948f1530f0e4ede54d420de673e14c0072dd3de480c5e662d1825e6779e0.
+Parent38 offline tests PASS; all manifest bytes verified. Existing cadvisor/cm
+raw-log receipts now receive the same hash/inventory/pass validation as the new
+tiers. Promotion still awaits observer7/build sequencing; native Go and guest
+qualification remain UNRUN. These corrections supersede the open r2 defects below.
+
+Parallel-review update (supersedes integration/accounting descriptions below):
+Linux-handler integration r2 received 35 independent offline PASS checks and
+manifest verification. Promotion remains HELD: independent reviewer reproduced
+missing raw-log receipt comparison for existing cadvisor/cm tiers; r3 correction
+requested. Kubernetes workspace is explicitly retained; observer7 must finish
+before kubelet8 promotion. No new native build or guest deployment has run.
+CPU accounting r2 passed its 22 model tests, but independent review found a
+multi-domain defect: an idle root/sibling crossing its refill boundary causes
+unrelated active-domain operations to fail a global invariant. r3 correction
+and cross-domain regressions requested; no kernel enforcement exists.
+Archived rdom-pi-prerequisite-r1 (parent seven specification tests PASS, all
+manifest/source hashes verified) and rdom-timer-prerequisite-r1 (source audit).
+Contended-lock ownership is needed beyond priority boosts; shared-reader and
+sleepable-owner progress remains unresolved. Timer audit rejects stale mutable
+argument generation checks and priority-based preemption as a quota guarantee.
+These are implementation prerequisites, not native correctness qualification.
+
+Mixed-index tooling committed d32d0c0fe8 after exact corrected destination baseline
+review. Attempted private lab registry upload was REJECTED by automatic approval
+review before execution: explicit payload/destination authorization required.
+User approval requested for mixed-probe index digest20b3bc6d... tag
+5bsd/mixed-probe:handler-index-r1 via SSH127.0.0.1:22240. No upload occurred;
+do not retry until approval or permitted authorization evidence is established.
+Build integration archived linux-handler-build-integration-source-r1: parent27
+offline checks PASS,180 manifest files and current port baselines verified;
+source reconstruction review continues. No promotion or Go execution yet.
+
+Mixed image fixture: mixed-probe-index-r1 assembled from existing probe-images-r3
+FreeBSD/Linux amd64 layouts. Parent nine offline checks and actual native layout
+verification PASS; all seven composed graph blobs/diff_ids verified. Root digest
+sha256:20b3bc6dc28985dc4a94eb54e9490244d80cabf44f5cbfe9c7b5fc5947645a3b.
+NOT_PUBLISHED; registry readback and runtime same-index platform selection remain
+UNRUN. Candidate tooling archive oci-mixed-lab-source-r1 not promoted: erroneous
+README target baseline identified and correction requested.
+
+Queue update (supersedes earlier queue descriptions below): unrelated source
+merge675d4c61ff3 advanced /usr/src from pinned fb399ce698b. Parent stopped
+observer queue r3 PID7833 and CRI-O15 queue r1 PID22162 only after verifying
+zero entry markers/no command-started records. Both PIDs confirmed absent;
+parent-cancellation.json retained in each directory. These were stale-source
+cancellations, not wait timeouts, and neither build ran.
+Combined base batch r3 independently preflighted PASS against current source.
+New kubernetes-base-batch-queue-r3 PID87597/session5395 is live WAITING with
+zero entries: reviewed PF+jaildesc+rdom source batch, qualifier tests, maintained
+build-bsd development world/kernel using all CPUs; no staging/install/reboot.
+Refresh CRI-O/observer requests after base batch terminal to avoid invalidating
+them when the base patches apply. Do not mutate new queue inputs.
+
+Committed e92b08aeca: maintained owned Linux-handler guest qualification harness,
+native CRI probe source/builder and docs. Parent nine offline tests PASS;
+compiler/architecture provenance and metadata-change guards included. Probe
+compilation and all guest scenarios remain UNRUN; mixed-index and concurrent
+pull qualification remain pending. Archive crio-linux-handler-lab-source-r1.
+CPU enforcement design archived rdom-cpu-controller-design-r1 with13 input hashes
+verified; next work is deterministic accounting model/core, not enabled quotas.
+
+Latest live observations (03:55-03:57 UTC): authenticated node query returned
+Linux CP and 5BSD worker Ready; authenticated readyz passed all hooks in2.32s.
+Read-only evidence control-plane-current-readonly-r1,r2,r3/diagnosis.txt.
+This follows the03:53 TLS handshake failure, not sustained stability proof.
+API attempt74 exited137 and attempt75 reconciled; exact kill trigger remains
+unproven. Guest CPU saturation (~99.5percent busy) and runqueue delay measured;
+no observed cgroup quota throttling, memory pressure or disk exhaustion.
+No service restart/configuration change by the diagnostic collector. Host load
+as original cause remains unproven; physical watts were not measured.
+Historical workload PASS remains limited to its recorded observation window.
+
+Linux admission candidate r2 rejected in parent source review: handler-binding
+guard was inserted in recordContainerEvent (undefined variables/invalid return)
+instead of before startContainer image pull. Agent preparing isolated correction
+and regression coverage. Evidence /tmp/kubelet-linux-admission-parent-review-r2.json.
+No compilation/deployment of this candidate; queued CRI-O15 source unchanged.
+Corrected r3 archived at kubelet-linux-admission-source-r3: parent verified all
+15 manifest files, five baselines, exact patch reconstruction, unchanged event
+function and pre-pull binding placement. Added real-call-site drift regression
+is source only: eleven runtime and one lifecycle tests await Go execution.
+Producer capability r2 archived crio-linux-capability-source-r2, also uncompiled.
+Parent independently verified its11 manifest files, three baselines and exact
+patch reconstruction; reviewed reuse of enforcement policy and persisted receipt
+validation. No native test or guest capability success claimed.
+Maintained builder integration is being prepared separately; queued inputs stay
+unchanged. These port changes require no new build-bsd staging/publication policy.
+
+Recent reviewed source batches (2026-11-16)
+------------------------------------------
+* CRI-O15 committed086fc1224a: explicit Linux-image handler, persisted policy
+  receipt without caller-annotation leakage, standard sandbox handler fields,
+  full vendored test gates and unchanged native/default behavior by design.
+  Source review and offline tests pass; no new Go/native/guest PASS claimed.
+  Pinned archive crio-linux-handler-source-r7; record SHA256
+  a94ac9f04ea52e5bd30a83972cd0af8e581e09fa0c3658bd15b5af60f7c49c75.
+  Queue crio-linux-handler-queue-r1 is live (PID22162/session70060), still
+  WAITING at this update. Private dependency DB hash matches the prior verified
+  CRI-O14 build. Never restart just because a polling interval expires.
+* Deployment qualification committed2b771129d6 requires external review pin,
+  exact tier receipts, retained helper hashes and raw Go/Ginkgo/stderr evidence
+  for handler-bearing packages. Parent6new+6legacy offline tests pass.
+  No deployment; explicit Linux Pod OS admission remains a separate unfinished
+  kubelet/runtime capability feature, preserving an unmodified Linux API server.
+* PF imported ownership regression committed8cc17699e3; exact99native/96nocgo
+  source inventories in pf-udp-import-port-r2 replace98/95 for the next build.
+  No Go execution. Production deletion gate remains disabled.
+* Resource-domain indexed source rdom-k0-source-r2 is reviewed and archived,
+  not applied/built. Per-parent balanced key/ID indexes replace global scans.
+  Combined PF+jaildesc+rdom patch applicability, hashes and manual checks pass.
+  Eleven ATF cases await compilation/execution; explicit qualifier integration
+  is being prepared before a combined world/kernel build. Metadata stays
+  boot-retained and bounded; actual CPU/memory enforcement remains absent.
+* Existing observer queue r3 (PID7833) and CRI-O15 queue (PID22162) remain
+  live and WAITING. Current accessible lock holder is unrelated VM test job
+  lockf PID81850, confirmed by fstat and ps; prior arm64 holder96483 exited.
+  No causal claim about workload timeouts follows from process observations.
+No host upgrade, installation or reboot. Existing build-bsd paths apply.
+
+
+* CRI-O revision 14 standalone native-default and Linux-default functional
+  runs both PASS. Each covers 67 functional cases, excludes five benchmarks,
+  uses SPDY streaming and preserves some fixed upstream Linux fixtures.
+  Evidence: crio14-full67-native-r1/result.json and
+  crio14-full67-linux-r1/result.json. This is not Kubernetes conformance.
+
+* cri-tools revision 6 source is committed (ef30edfe19): the unchanged upstream
+  Merge/Strict supplemental-group cases now share Linux/FreeBSD registration.
+  Package builder and exact-suite/fixture guards are maintained (67653e88c8,
+  5d55cd6ae6). Thirteen offline builder tests PASS; archived source/input
+  preflight PASS. Expected native69/Linux117 registration is NOT yet compiled
+  evidence. Fixture blobs and image identity are verified but not installed or
+  executed in the guest. Build inputs: cri-tools-revision6-build-inputs-r1.json,
+  PREPARED_NOT_QUEUED. Historical67-case passes do not cover the added cases.
+  Timeout diagnostic preservation is committed separately (4de273b933), with
+  twelve evidence-reader tests PASS; missing evidence still fails acceptance.
+
+* Kubelet revision 7 package qualification PASS includes the complete cadvisor
+  package and selected FreeBSD policy tests. Live topology/exclusive-resource
+  claims remain unproved. Evidence: kubelet-topology-package-r1/result.json.
+  Observer queue r2 ended WAIT_TIMEOUT with zero entries; r3 requeues the same
+  build with a longer wait. The joined worker still uses kubelet revision 6.
+
+* Latest recovery observation: three authenticated readyz requests PASS
+  over22.75seconds, both nodes report Ready, and node leases are fresh
+  (5BSD6.97seconds; Linux5.43seconds, each40second duration). All ten
+  observed pods report Running/ready, including native/Linux worker probes.
+  Cumulative control-plane restart counts remain high; this is bounded
+  recovery, not sustained uptime or a diagnosed outage cause. No services
+  changed during these observations. Evidence:control-plane-recovery-stability-r1
+  (acceptance.json) and control-plane-node-leases-r1.
+
+* Existing workload recovery checks PASS: exec inside native and Linux pods
+  on the 5BSD worker and the Linux CP probe; cross-node IPv4 HTTP and matching
+  logs for both worker probes. The remote script verifies stable identities,
+  restart counts and readiness across this bounded observation. Evidence:
+  cluster-recovery-workloads-r2/acceptance.json. The repeat run preserves raw
+  before/after pod state, independently verified for all three probes. No new
+  restarts occurred within that observation. Not sustained uptime or conformance.
+
+* Earlier, the Linux control-plane API became unavailable. Its containerd startup
+  exceeded the service deadline. A temporary 15-minute startup allowance let
+  that attempt reach active. The temporary file was subsequently removed and
+  the original five-minute setting restored, without another restart. Etcd
+  health returned HTTP200, but apiserver startup and runtime task operations
+  still timed out; API recovery was unconfirmed in that earlier observation. No workload acceptance
+  timeout was relaxed. Evidence: control-plane-allowance-effective-r1 and
+  control-plane-next-cause-readonly-r1, with temporary-setting cleanup recorded
+  separately. Host contention is not established as the outage cause.
+  Historical Ready is not current readiness.
+  A later authenticated readiness observation timed out without stdout/stderr:
+  control-plane-kernel-window-readiness-r1. It did not establish an API error
+  response or prove the remote command stopped. During the preceding five-second
+  activity sample, QEMU used about1.98 CPU cores and wrote626688 bytes while
+  host CPU busy measured62.85%; these are activity observations, not readiness
+  or proof that contention caused the outage. Evidence:
+  control-plane-kernel-build-activity-r1. No service change accompanied this probe.
+
+* Proxy revision8 and matched-source package qualification are committed
+  as f5a7018ebec9. All53 promoted paths match that commit. Offline tooling
+  checks pass:7 integration,16 source-gate,12 native-provenance. Required
+  future Go executions are98 PF-cgo,95 PF-nocgo and14 app tests; none has
+  run. Deletion remains disabled. Evidence:proxy8-maintained-promotion-r1.
+  Earlier CP readiness observation control-plane-readiness-observation-r2
+  timed out without output; remote completion remains unknown.
+
+* Existing UDP ClusterIP mappings retaining removed backends remain a proven
+  failure (udp-native-continuous-clusterip-r2). The additive kernel operation,
+  journal and native bridge are source candidates, not a live-qualified fix.
+  Source/provenance checks and Python fixtures do not prove compiled Go or
+  kernel behavior. New eligibility selection work is isolated and unenabled.
+
+* UDP lifecycle and persistent TCP checks are committed as96f46eb98e. Reviewed
+  Python checks PASS:13 lifecycle,5 TCP identity,49 existing runner and10 image
+  builder checks. The builder requires exact16-test Go JSON execution before
+  producing images; these offline checks mock Go. Actual Go compilation/tests,
+  new fixture images and live execution remain NOT_RUN. Exact persistent TCP
+  state preservation is required; traffic PASS alone never certifies deletion.
+  Evidence:udp-lifecycle-maintained-promotion-r1 and udp-probe-test-gate-source-r1.
+
+* Reviewed PF source ordering excludes ordinary local UDP retired-rule insertion
+  after anchor commit: rule selection/insertion/retained ownership and commit
+  use the same exclusive PF lock. Imports lack retained ownership and remain
+  unsupported cleanup work even with local creator IDs. Already translated
+  packet delivery is separate. Revalidate against the actual built snapshot;
+  this does not enable deletion or prove live cleanup. Evidence:
+  pf-udp-inflight-lock-audit-r1/parent-review.json.
+
+* Dedicated Linux image-handler enforcement is an isolated CRI-O candidate,
+  not deployed. Parent r3 packaging/source checks2PASS; review requested default
+  architecture/variant preservation and actual persisted StartContainer tests.
+  r4 is in preparation. Explicit Linux Pod OS admission remains unsupported.
+  Source-backed resource-domain ownership review is archived and an isolated
+  lifetime/association patch is underway; CPU quota remains unimplemented.
+
+* The WebSocket idle-half-close regression and client fix have reviewed,
+  hash-pinned qualification inputs; 12 offline evidence-parser tests PASS.
+  Go negative/positive/race runs have NOT run. Evidence:
+  kubectl-websocket-close-qualification-inputs-r1/manifest.json.
+
+Hard resource enforcement, complete NetworkPolicy/storage acceptance, native
+control-plane qualification with Linux workers, mixed-VM endurance and broader
+upstream acceptance remain incomplete. The UFS growth panic remains unresolved.
+No host upgrade or reboot was performed. These port/test/documentation changes
+do not alter base build, signing, staging or publication contracts; build-bsd
+frontend/backend changes are not required for this update.
+
+Historical qualification report
+===============================
+
 Kubernetes qualification status — 2026-11-15 18:13 UTC
 ====================================================
 
@@ -157,3 +748,842 @@ Podman networking integration remain deferred until core Kubernetes support.
 - This is uninstalled-candidate OCI qualification, not yet CRI/Kubernetes
   resource-resize qualification. Hard memory limits, CPU quota/shares,
   create-time resource enforcement and OOM attribution remain open.
+
+2026-11-15 19:28 UTC resource batch / current lab state:
+* ocijail4: fresh package, 51 parser cases and 12 upstream create-validation
+  tests pass. CRI-O11: fresh package/dependency checks and 15 focused resource
+  validation cases pass. Combined live native/Linux CRI tests remain pending;
+  these builds do not establish Kubernetes resource-resize support.
+* Matched pair deployment to standalone guest22250 is underway. Unused,
+  verified-empty guest22248 is QEMU-paused to save CPU; resume before use.
+* Linux control-plane API currently unhealthy: connection refused, API-server
+  exits after etcd initialization deadlines, containerd task-state timeouts.
+  VM/SSH remain live, disk/memory headroom present, high two-vCPU guest load.
+  Root cause and recovery remain open; proxy refresh was withheld by its
+  readiness guard. Earlier successful cluster proofs remain historical.
+
+2026-11-15 19:37 UTC resource batch result:
+* CRI-O11/ocijail4 are installed on standalone guest22250. Native initial
+  CPU placement, updates and expected rejection/rollback checks passed.
+* Confirmed bug: after CRI-O restart the live jail stays on updated CPU1,
+  while CRI status reports original CPU0. Batch remains FAIL/unqualified;
+  cleanup and config/image restoration passed. Linux-only cases are running
+  against the same binaries before the recovery fix and next CRI-O rebuild.
+
+2026-11-15 19:52 UTC resource batch follow-up:
+* CRI-O12 reads live jail CPU affinity with process identity checks. Fresh
+  package, conversion/identity tests and the combined native/Linux guest
+  round passed, including the previously failing daemon-restart assertion.
+* Cleanup/config/image restoration passed. ocijail4 initial placement is
+  committed as fba9a398d9. CRI-O12 awaits broader upstream lifecycle/status
+  regressions; stopped-container resource history needs explicit coverage.
+* This remains standalone CRI evidence, not Kubernetes resource-resize or
+  conformance acceptance. Linux control-plane recovery remains open.
+
+2026-11-15 20:03 UTC resource regression / cluster observation:
+* Linux control-plane /readyz returned ok. Node 5bsd-pf-worker retained UID
+  448e7333-48e6-4195-8ac4-3094cbbcd1d0 and reported Ready=True. This is a
+  current API observation, not a sustained control-plane recovery test.
+* proxy-refresh-resource-batch-r3 PASS: one-hour scoped kube-proxy credential
+  refreshed in the marked worker. No administrator credential export;
+  automatic production credential renewal remains unqualified.
+* crio12-full67-linux-r1 is active (standalone guest22250), preflight passed.
+  Do not claim suite acceptance before terminal report and cleanup checks.
+* Optional --check-stopped-history regression is prepared for the same CRI12
+  binaries. Source review finds UpdateContainerLinuxResources changes memory
+  state only; a stopped-container persistence result is still outstanding.
+
+2026-11-15 20:06 UTC idle VM cleanup:
+* Standalone guest22248 was resumed only to recheck its identity, disposable
+  marker and empty workloads, then requested guest shutdown -p now. QEMU
+  PID86131 is now absent and its SSH forward closed. Disk and launch config
+  remain intact; memory is released. Evidence:
+  crio9-idle-shutdown-resource-batch.json (POWERED_OFF).
+* Its base-image serial.log is historical (07:38); do not interpret its old
+  UFS panic as a new shutdown failure. Active suite guest22250 is unaffected.
+
+2026-11-15 20:58 UTC CRI-O12 Linux fixture regression:
+* crio12-full67-linux-r1 PASS 67/67 functional CRI cases, five benchmarks
+  excluded; 3478.23s within the unchanged 3600s suite budget. All recorded
+  cleanup/inventory/PF checks passed. This is not Kubernetes conformance.
+* cri-stopped-history-r1 is now running sequentially with --history-only
+  against the same CRI12/ocijail4 binaries. Native full67 remains pending.
+
+2026-11-15 21:00 UTC focused resource-history bug:
+* cri-stopped-history-r1 FAIL on native fixture: last applied CPU1 is reported
+  as original CPU0 after stop and stopped restart. Running readback still
+  passes. Cleanup/config/image restoration passed; Linux case not reached.
+* Linux-only reproduction is running sequentially. Persistent OCI resource
+  state needs repair before the next build/native full67 qualification.
+
+2026-11-15 persistence fix build:
+* Linux-only focused regression reproduced the native stopped-history defect;
+  cleanup passed. Revision13 now persists successful CPU updates in stored
+  OCI config under the operation lock, with focused file-preservation tests.
+* crio-resource-persistence-package-r1 is building once under the shared lock;
+  no guest test is running. Candidate is not deployed or qualified yet.
+* Post-update storage failure is explicitly reported and may leave the runtime
+  changed; no kernel/storage transaction or power-loss qualification is claimed.
+
+2026-11-15 revision13 deployment:
+* crio-resource-persistence-package-r2 PASS with focused tests before build.
+  Revision13 installed/readiness verified on standalone guest22250; previous
+  binary backed up. ocijail4/kernel46 unchanged; joined worker untouched.
+* cri-stopped-history-crio13-r1 is running for native and Linux fixtures.
+  Native full67 remains gated on its result and cleanup; no rebuild planned.
+
+2026-11-15 revision13 focused persistence result and test cadence:
+* cri-stopped-history-crio13-r1 PASS for native and Linux containers: CPU1
+  survives stop and stopped-daemon restart. Cleanup/config/images pass.
+* This history-only check does not rerun rejection groups; revision13 full67
+  and Kubernetes resize acceptance remain pending.
+* Per user direction, batch a few related features, prioritize focused tests,
+  compile once per stable batch, then run broader regressions. Keep timed
+  VM tests separate from compilation and avoid redundant full-suite runs.
+
+2026-11-15 revision13 broader native regression started:
+* crio13-full67-native-r1 launched with the already built binary, after both
+  focused ABI cases and cleanup passed. Session32320; no compilation runs.
+  Selected 67 functional cases, excluding the five benchmarks; native primary
+  fixtures plus the suite's fixed Linux HTTPD/NoNewPrivs fixtures.
+* Source review identified a remaining concurrent-CRI update ordering concern
+  between runtime application/persistence and later memory-store updates.
+  Recorded the focused follow-up in README.resource-updates; not reproduced
+  and no concurrent-update guarantee claimed. No build-bsd contract changes.
+
+2026-11-15 overlapping resource test preparation:
+* Maintained --concurrent-only mode added: four overlapping clients followed
+  by stop before CRI-O recovery, compared with the last live jail CPU mask.
+* Four local harness failure/evidence tests PASS; live mode is pending.
+* Native broader regression verified live as guest critest PID25111 under
+  timeout PID25110, session32320. Preserve that run; no concurrent guest tests.
+* User reaffirmed complete feature batches followed by tests for all remaining
+  work. Hard CPU-time/memory limits, networking/storage completeness, native
+  cluster and mixed-load qualification remain incomplete.
+
+2026-11-15 resource ordering candidate prepared:
+* CRI-O port revision14 serializes runtime application/persistence and memory
+  publication for both CRI and NRI; FreeBSD resource-status reads share the
+  guard. NRI plugin callbacks remain outside it. Other platforms retain prior
+  synchronization. No deployed binary or kernel change.
+* Ten patches apply cleanly; gofmt and builder syntax PASS, recorded in
+  crio-resource-ordering-review-r1. Focused Go tests added to test-first builder
+  but NOT run; compilation/live qualification pending the active suite.
+
+2026-11-15 native regression storage delay observation:
+* Ginkgo progress report: read-only-rootfs case waiting in RunPodSandbox.
+  Guest25111 remains live; no deadline/fixture change or restart.
+* Guest25806 is an active storage-untar child (05:28 elapsed, 03:18 CPU);
+  filesystem52% full. Earlier sandbox spent ~275s before CNI, then ~5s through
+  CNI/Ready. Host load is also high; do not attribute all delay to one cause.
+* This fresh guest still selects the legacy quay.io pause image. The maintained
+  minimal native pause image (compressed layer287744bytes) previously passed
+  three sandbox lifecycle/network/cleanup cases on other guests.
+* crio13-native67-storage-observation-r1 records a prepared, NOT executed
+  check-minimal-pause.py command for guest22250. After current suite terminal
+  evidence/cleanup, qualify this fixture before subsequent resource runs.
+  Never alter the pause image midway through the active upstream suite.
+
+2026-11-15 21:48 UTC: pause qualification runner and active regression
+------------------------------------------------------------------
+The native revision13 full67 run is still active; read-only guest observation
+at 21:47:31 found critest PID25111 alive at 30:23 elapsed and a new active
+storage-untar worker PID25970 (2:02.71 CPU time). Root remains 52% full.
+This is activity evidence, not a passing suite or proof of a unique delay cause.
+No runtime/configuration changes or competing builds were started.
+
+check-minimal-pause.py now journals requested sandbox identities before runp,
+retains partial SSH timeout output, discovers only exact owned UID/name/namespace
+matches for failure cleanup, and refuses to claim cleanup when an uncertain
+creation remains unresolved. Final inventory checks cover CRI objects, jails
+and observed storage workers; successful individual cases also check mounts,
+leases and OCI state. Failure inventory alone is not proof of mount reclamation.
+Rollback now observes the previous configured image before claiming restoration.
+Six local ownership/timeout/idle-inventory tests and syntax checks pass; evidence
+is minimal-pause-cleanup-tests-r1. These are injected local checks, not live
+qualification or a measured pause-image speedup. The current guest still runs
+the legacy pause image until its suite finishes and cleanup is verified.
+
+A user-requested background agent is preparing a separate PF UDP Service batch.
+Its proposed fixes cover missing no-endpoint policy rules and retrying failed
+stale-anchor deletion. No proxy feature is qualified by this work-in-progress.
+Base build-bsd was reviewed: these lab/runtime/proxy changes do not change its
+base build, signing, staging or publication contract.
+
+2026-11-15: additional revision14 resource-publication source fix
+--------------------------------------------------------------
+The unbuilt candidate also isolates the spec branches modified during resource
+publication; upstream Spec is a shallow copy and previously allowed changes to
+leak into existing readers' snapshots. CPU/memory structs and the unified map
+are copied on FreeBSD only. Two focused tests are queued in the maintained
+builder. crio-resource-copy-review-r1 proves patch application/format/syntax,
+not compilation, race freedom or live correctness. No deployed binary changed.
+
+2026-11-15: background PF batch handed off, candidate revision6
+-------------------------------------------------------------
+Prepared empty-endpoint drops, failed anchor-deletion retention/retry and error
+propagation to the existing bounded runner. Address discovery failures retain
+installed rules. Ten Go tests cover reconciliation, endpoint eligibility and
+protocol isolation; these have NOT run. Four PF patches apply cleanly and are
+gofmt-clean. A persistent-source-tuple UDP probe now rejects current-token
+replies from the wrong source instead of falsely passing an expected timeout.
+Eight injected-socket tests pass, with no network/VM/PF execution. Evidence:
+pf-udp-source-review-r1. Existing UDP state invalidation remains unresolved.
+
+The maintained build-kube-proxy-package.py prepares a fresh port build, runs
+the complete PF Go package without test caching, checks plist and package
+payload hashes, uses all logical CPUs/nice20 and records source provenance.
+Port revision6 is prepared but UNBUILT and NOT DEPLOYED. Run only under the
+external heavy-build lock after timed guest testing. It changes no base build,
+signing or publication contract; build-bsd was reviewed without edits.
+
+2026-11-15 22:00 UTC: incomplete evidence handling
+------------------------------------------------
+The native full67 process remained alive at guest observation 21:58:03 (40:57
+elapsed); additional completion markers appeared. No suite verdict yet.
+The maintained runner now preserves validated members of an incomplete evidence
+archive (for example run.log when a hard timeout prevents report.json), records
+missing files/transfer status, and still fails the run. Unexpected names,
+duplicates, nonregular members and truncated payloads remain rejected before
+any member is written. Twelve local archive/storage-inventory tests pass;
+cri-partial-evidence-tests-r1 records hashes and output. This changes future
+runs only: the active process has already loaded its earlier code. No guest
+configuration, test budget or binary changed. No base build-bsd changes needed.
+
+2026-11-15 22:24 UTC: native full67 terminal failure
+-------------------------------------------------
+crio13-full67-native-r1 is FAIL: 12 passed, two failed/timed out, 53 functional
+cases not run, plus five deliberately excluded benchmarks. The first failed
+RunPodSandbox exceeded its 600-second RPC deadline; the second reached the
+unchanged one-hour suite deadline. Evidence archive SHA256:
+5200a2af233cc95974704b89d16c81d94fac3c01474f43db5b4a14a8729bf8c3.
+No build launched by this task or mid-run timeout/configuration change. An
+external world build was later confirmed to overlap (see correction below).
+Post-run object,
+mount and jail inventories were unchanged, but storage-untar PID26274 was
+still active and ListImages timed out; cleanup/image restoration is NOT proven.
+At guest time 22:24:34 PID26274 was absent and CRI-O24986 remained alive.
+This observation alone does not establish API recovery or permission to claim
+a clean guest. Inspect runtime inventory before another qualification run.
+Host load is an observation, not an established cause of this failure.
+
+The background UDP agent is implementing read-only retained-state observation
+and offline classification tests. State deletion and live PF mutation are not
+part of that batch. Existing prepared revision6 remains unbuilt/undeployed.
+
+2026-11-15: runtime recovery and UDP observation batch
+----------------------------------------------------
+At guest 22:25 UTC CRI-O24986 responded to pods, containers and image listing;
+pods/containers/jails were empty and no storage archive worker remained.
+No daemon restart was used. Image inventory equivalence was not established.
+crio-softupdates-minimal-pause-r1 is now RUNNING (host session23116/PID54970):
+legacy configuration backed up, minimal image pulled and selected, first owned
+sandbox requested. Do not restart or assume cleanup until this handle and its
+result are terminal. provenance.json records source hashes and timing limits.
+minimal-pause-activity-r1 observes host CPU100% busy/load31.4 and QEMU progress;
+it does not prove host load caused the earlier full67 failure.
+
+Background PF observation helper handed off: pf-state-inventory.c is still
+UNCOMPILED/UNRUN; pf-udp-state-observe.py has 25 independently passing offline
+tests in pf-udp-observation-review-r1, with source hashes. Observation only:
+no PF mutation, verified ownership, atomic deletion, restart reconciliation or
+live compatibility claim. Candidate proxy6 remains unbuilt and undeployed.
+The base build-bsd inputs/signing/publication contract is unaffected.
+
+2026-11-15 22:37 UTC: minimal pause qualified on softupdates guest
+----------------------------------------------------------------
+crio-softupdates-minimal-pause-r1 PASS: all three sandbox lifecycles verified
+Ready, selected image, CNI lease owner, interface/default route, native binary,
+and mount/jail/lease/OCI-state reclamation. Final pods/containers/jails/storage
+workers empty; kubelet still absent. Minimal image retained. Host session23116
+terminated exit0. Result SHA256 491348878003ed3ea9eebac5c068b2cddae4e974082a542e0de3882d875912e7.
+Creation wall times including SSH: 91.865, 32.760, 4.393 seconds. This is not
+a stable runtime-latency benchmark or proof that image size caused previous
+timeouts. Earlier full67 native FAIL remains a failure requiring rerun/fix.
+
+Started cri-concurrent-crio13-r1, host session2470: native+Linux overlapping
+CPU-update baseline with stopped/restarted history checks. Runtime binaries
+remain CRI13/ocijail4; candidate14 remains unbuilt. No heavy build overlaps.
+Background agent is implementing the live UDP ClusterIP runner and its offline
+tests; no live cluster/PF activity has been launched by that agent.
+
+2026-11-15: UDP live runner source prepared
+-----------------------------------------
+check-udp-service-lab.py covers IPv4 ClusterIP persistent A-to-empty-to-B,
+fresh source tuples, before/after direct backend health and same-port TCP
+controls. Empty-phase success requires increasing exact frontend PF drop
+counters as well as probe timeout. API cleanup carries UID preconditions;
+uncertain creates retain evidence and recover only recorded run-owned names.
+Sixteen offline tests independently PASS in pf-udp-live-runner-review-r1.
+No live test, fixture provisioning or proxy deployment has occurred. NodePort,
+IPv6, asynchronous PF cleanup and retained-state invalidation remain open.
+The background agent is preparing a static native/Linux probe to remove the
+current runner's Python-in-Pod fixture dependency; Go builds/tests deferred.
+Reviewed build-bsd; lab-only changes require no system-build frontend change.
+
+Resource baseline cri-concurrent-crio13-r1 remains active on host session2470.
+Guest progress snapshot showed setup service restart and live guest.py27003;
+no verdict yet. Do not duplicate the test on an observation timeout.
+
+2026-11-15 22:50 UTC: concurrency baseline PASS; build queued
+----------------------------------------------------------
+cri-concurrent-crio13-r1 PASS for FreeBSD and Linux. Four overlapping clients
+per ABI all succeeded; final kernel mask/native stopped/recovered status agreed
+(FreeBSD CPU0, Linux CPU1). This does not force server interleaving or disprove
+the source-level ordering race. Config restored, image inventory unchanged,
+cleanup_errors empty, no remaining pods/containers/jails; host session2470 exit0.
+Evidence archive: 22d5fa1ea832bc689a297ae17b44c5a15f719aeebc69fc35538cdcae1e9127ec.
+
+Correction to earlier build/load language: no build was launched by THIS task
+during guest timing. At 22:50 fstat identified lockf14507 holding the shared
+lock and make14509 running buildworld for roughly 1h22m, overlapping the native
+suite and resource baseline. Other workloads must not be interrupted. The
+failed suite remains FAIL; CPU contention is observed, not exclusive causation.
+cri-concurrent13-activity-r1 records host100% busy/load31.6 and QEMU0.567cores.
+
+Candidate14 immediate lock attempt exited75 (lock held), with no build work
+started. Queued the same maintained build under lockf -k, host session99388,
+work crio-resource-ordering-package-r1. Do not launch timed guest suites while
+this queued build may start. Check the live process and result before retrying.
+No candidate binary deployed, host installation or reboot performed.
+
+2026-11-15 22:55 UTC: CRI14 built and deployed; full batch active
+-------------------------------------------------------------
+crio-resource-ordering-package-r1 PASS; host build session99388 exit0. All
+five focused validation groups passed (conversion, identity, persistence,
+ordering, snapshot), followed by stage/plist/package/payload/dependency checks.
+Binary: 0699a22eab988a87af21cfed58e67d30e924280be261b7d0cd22e02b3f79ba6c
+Package: 7f6429e9419a9376b252cc1d2dc7f4ee7e35f73828978a9ccd243ee211364a0e
+crio-resource-ordering-deploy-r1 FRESH_CRIO_PACKAGE_INSTALLED, session92984
+exit0. Guest22250 only; ocijail4 unchanged, MAC enforcement1, installed hash
+verified, CRI runtime/network readiness true. Previous binary saved at
+/tmp/crio-resource-ordering-deploy-r1/crio.before. No host upgrade/reboot.
+Started cri-resource-full-crio14-r1, session66383, both ABIs and
+--check-stopped-history. Full create/update/rejection/status/recovery checks
+are RUNNING, not yet accepted. Candidate14 overlapping-client test and broader
+upstream suites still required. No own queued build remains while this runs.
+
+udp-static-source-review-r1 independently passes 19 runner and seven mocked
+image-builder tests. Static Go UDP/TCP probe and 12 Go tests are prepared but
+UNCOMPILED/UNRUN. The opt-in image builder snapshots selected source/builder
+hashes, logs exact commands/stdout/stderr/exit and rejects changed inputs before
+success publication. Persistent changes are detected; sources are not locked
+against transient modifications. No UDP images or live PF results yet.
+Reviewed build-bsd; these application/lab changes do not alter base-build,
+signing or publication contracts.
+
+2026-11-15 23:03 UTC: UDP fixture source review; CRI14 live batch continues
+------------------------------------------------------------------------
+udp-fixture-source-review-r1 independently passes 14 offline tests for the
+new provision-udp-fixtures.py. It verifies digest-pinned local build evidence,
+creates run-owned client/A/B Pods, checks UID/placement/executable identity,
+and cleans up with UID preconditions. External API/SSH calls are mocked in
+these tests; compiled probe images, publication and live qualification remain
+required. Background work now extends the service runner to explicit NodePort
+coverage with source-class limits; no live NodePort acceptance claimed.
+
+CRI14 full-resource batch is still running on host session66383. Native live
+CPU updates and rejection checks have produced evidence; no final verdict yet.
+cri-resource14-activity-r2 observed QEMU88249 running, advancing 14.96 CPU
+seconds over 10.03 wall seconds (~1.492 cores) with disk writes advancing.
+Host busy was 57.87% in that sample, load17.5; this is activity evidence, not
+an isolated performance comparison or physical power measurement.
+Reviewed build-bsd.c: these application/lab changes do not alter base inputs,
+security policy, staging, signing or publication requirements.
+
+2026-11-15 23:04 UTC: CRI14 full resource batch PASS
+--------------------------------------------------
+cri-resource-full-crio14-r1 completed with host session66383 exit0; both
+FreeBSD and Linux cases PASS, including stopped history after daemon restart.
+Cleanup_errors empty, config restored, images unchanged, no remaining
+containers/pods/jails and no observation/restore errors.
+Evidence archive: 169ba1d7cef8786c089d79229e5a781242e020877d0c27b44f7c7511f5c0d9b1.
+Started separate cri-concurrent-crio14-r1 on host session39587, both ABIs;
+overlapping-client consistency and stopped recovery remain RUNNING.
+No own heavy build is queued during this guest test.
+
+2026-11-15 23:07 UTC: CRI14 overlapping updates PASS; proxy build queued
+---------------------------------------------------------------------
+cri-concurrent-crio14-r1 completed with host session39587 exit0. Both ABIs
+passed four overlapping updates; final kernel mask CPU0 matched reported
+resources and stopped/recovered history. Config restored, images unchanged,
+no remaining pods/containers/jails or cleanup/observation/restore errors.
+Evidence: adb664705c539bcefa8dde99c8863a06da88897fa279959d699c3c25717eae55.
+The live clients do not force a particular server interleaving; focused
+ordering tests from the CRI14 package build provide complementary coverage.
+
+proxy-udp-package-r1 immediate shared-lock acquisition exited75 without
+starting work. Queued the maintained builder with lockf -k, host session68916.
+At observation another task held the lock for staged installworld under
+/usr/obj/5BSD-merge-userland-vm; do not interrupt it or start timed guest tests
+while our queued build can begin. Proxy package/PF Go test verdict pending.
+Broader final-runtime native/Linux CRI suites remain outstanding; prior
+revision13 native failure is preserved. No host installation or reboot.
+
+2026-11-15 23:09 UTC: NodePort runner source review PASS
+------------------------------------------------------
+udp-nodeport-source-review-r1 records independent review and 26 passing
+offline runner tests. NodePort mode verifies registered worker IPv4 against
+interfaces, uses API-allocated UDP/TCP ports, checks frontend stability and
+retains direct/ClusterIP controls and UID-safe cleanup. Live tests remain
+unrun. Traffic is from a local Pod: no external reachability, Local policy,
+source-IP preservation or same-number NodePort protocol-isolation claim.
+crio14-broader-suite-plan-r1 verified the pinned test binary and 34 local
+image metadata artifacts and saved the next native full67 invocation.
+This is preparation only; shared-lock proxy build session68916 remains live
+and timed guest tests must wait until own queued/running builds terminate.
+
+2026-11-15 23:11 UTC: proxy6 and static UDP images built; native suite active
+-------------------------------------------------------------------------
+proxy-udp-package-r1 PASS, session68916 exit0: fresh checksum/patch, complete
+pkg/proxy/pf Go tests, stage/plist/package/payload verification. Uses installed
+build dependencies, not a clean dependency graph. Binary SHA:
+e45375906aaef92d1d2c7da86a83e70a09fbbaaec94aa4f0c4d2d3fda7a18a5e
+Package SHA: 5e795076f2bc37486568075dc96a22be32400b300ee4cdeae72b85e5122fe8d4.
+No deployment or live PF verdict yet.
+
+udp-probe-images-r1 PASS, session52806 exit0: real Go probe tests and both
+static FreeBSD/Linux builds; source hashes stayed unchanged. file(1) identifies
+both UDP executables as statically linked. OCI manifests:
+freebsd sha256:639e83ad8832e62bd6d07aa050c8a323c777eb8a50fcbafe4267a5b0957d2052
+linux sha256:022a12557e94453239dc4e55a7bc9302bc0bebea354c6367309c75de1b4d98f9
+Images are local artifacts; no registry publication or live workload claim.
+Both own builds finished before starting crio14-full67-native-r1, host
+session95567, via the verified broader-suite plan. Qualification is RUNNING;
+earlier failed native suite remains preserved. No own heavy build queued.
+Reviewed build-bsd; application/lab changes do not alter base workflow contracts.
+
+2026-11-15 23:13 UTC: UDP images published to private lab registry
+----------------------------------------------------------------
+udp-probe-publication-r1 PASS, host session22516 exit0. Verified completed
+build/provenance/embedded binary identities, required new qualification-r1 tags,
+and used skopeo --preserve-digests through the existing loopback registry
+forward25013. Registry manifest bytes rehashed to each expected OCI digest.
+Worker-visible references:
+127.0.0.1:5000/5bsd/udp-probe-freebsd@sha256:639e83ad8832e62bd6d07aa050c8a323c777eb8a50fcbafe4267a5b0957d2052
+127.0.0.1:5000/5bsd/udp-probe-linux@sha256:022a12557e94453239dc4e55a7bc9302bc0bebea354c6367309c75de1b4d98f9
+This proves private registry publication/integrity, not worker pull/execution,
+production registry trust, or Kubernetes networking. Background agent is
+preparing maintained proxy deployment and rollback tests; no proxy6 installed
+in the joined worker yet. Native CRI suite session95567 remains live.
+
+2026-11-15 23:16 UTC: joined worker health and deployment prerequisites
+------------------------------------------------------------------------
+Linux CP22245 and 5BSD worker22247 both report Ready. Worker node UID remains
+448e7333-48e6-4195-8ac4-3094cbbcd1d0; hostname5bsd-pf-worker,
+hostuuid8b50d944-c7e6-4b2c-bbce-67ed4ea5bc7c. Existing proxy binary SHA
+82b05353245875637ea686648d3c19a31fd13563df947ec9b75adbaebdbcabda;
+PF filter_local1, rc script present, but package manager absent. Do not
+bootstrap pkg implicitly: deployment helper will use verified package-payload
+replacement for the existing staged binary with explicit rollback evidence.
+proxy-refresh-udp-r1 PASS at23:14:40UTC, no token-file migration; one-hour
+credential only. No automatic-renewal or production credential-lifecycle claim.
+
+udp-fixture-preflight-r1 FAIL: documentation example namespace cloud-test
+was absent. Node read succeeded/Ready, but no Pods or namespace were created.
+Existing lab namespaces are being inspected before preparing corrected inputs.
+Native full67 session95567 remains live; guest critest29399 observed advancing
+through initial cases. No final suite verdict and no proxy6 deployment yet.
+Reviewed build-bsd; lab-only workflow does not change base build/publication.
+
+2026-11-15 23:17 UTC: fixture inputs corrected to existing lab namespace
+----------------------------------------------------------------------
+Read-only namespace enumeration found Active pf-worker-test, UID
+115f3641-1dc0-44f7-87f2-17c576888561. udp-fixture-preflight-r2 now contains
+validated native/Linux configuration files, pinned image digests and expected
+proxy6 binary hash. Local provisioner validation and image provenance checks
+passed. No Pods created; deploy proxy6 and revalidate live state in maintained
+provisioner before using these files. Failed r1 remains preserved unchanged.
+
+2026-11-15 23:19 UTC: deployment prepared; rollback behavioral tests pending
+----------------------------------------------------------------------------
+proxy-udp-deploy-plan-r1 PREPARED, session54246 exit0. Maintained helper
+verified the real proxy6 report, source hashes, package manifest/allowlist and
+payload; generated a worker-identity-pinned script without any SSH execution.
+Config: proxy-udp-deploy-inputs-r1/config.json, payload/daemon mode. Additional
+executable isolated-shell rollback tests requested after review found initial
+checks only parsed/asserted shell structure. No deployment acceptance yet.
+
+crio14-native67-activity-r1 observed QEMU88249 running, +4.42CPU seconds over
+10.22wall seconds (~0.432cores), +626688 disk write bytes/30operations. Host
+busy100%, load28.7 at23:19; physical power not measured. These counters show
+activity under contention, not guest health or a causal explanation for any
+future timeout. No own heavy build running or queued. Native suite95567 live.
+Reviewed build-bsd; application deployment/lab tests do not change base
+staging, signing, security or publication contracts.
+
+2026-11-15 23:21 UTC: behavioral deployment tests PASS; live replacement active
+-----------------------------------------------------------------------------
+proxy-deployment-review-r1 independently passes13 offline tests. Actual generated
+payload shell exercised success, failed stop/install/first-start, partial
+replacement and root-PF preservation mismatch under isolated temp paths and
+fake process/API/PF commands. Recoverable cases restore old binary/process;
+preservation mismatch remains a failing inspection result. Not live rollback
+qualification. Deployer SHA:
+c5d23f8ddcda5dbd9aa2e4dae9a01c3b0442c73da0955f97bc9d1855d84c48b9.
+Started maintained --execute with explicit payload/daemon mode on identified
+worker22247, work proxy-udp-deploy-r1, hostsession30690. No package bootstrap,
+no host upgrade, no kubelet/root-PF mutation intended; preservation assertions
+must pass. No deployment verdict yet; native CRI suite95567 remains live.
+
+2026-11-15 23:22 UTC: proxy deployment rejected unsupported PF snapshot
+------------------------------------------------------------------------
+proxy-udp-deploy-r1 FAIL_INSPECT_BEFORE_RETRY, session30690 exit1. Initial
+pfctl -sn failed because this OpenBSD-derived PF exposes translation rules
+through the unified ruleset. This is a helper compatibility defect, not a
+successful deployment. Inspection session50069 exit0 confirms DEPLOY_FAILED,
+old proxy SHA82b053... intact, original PID1245/start18:15:13 unchanged,
+backup not reached, deployment lock absent, filter_local1. inspection.json
+retains those observations. Agent correcting unified-rule snapshots and
+adding a pre-stop snapshot-failure regression. Retry only in fresh work after
+source/tests pass; r1 remains unchanged. Native suite95567 still live.
+
+2026-11-15 23:24 UTC: corrected PF deployment checks PASS; fresh retry active
+----------------------------------------------------------------------------
+proxy-deployment-review-r2 independently passes15 tests. Maintained PF source
+confirms unified rule output includes translation rules and no separate nat
+show mode. Helper compares full root pfctl -sr output; regression detects
+translation-only mutations. Injected unsupported initial snapshot leaves old
+binary/process unchanged and releases deployment lock. Source SHA:
+11a128b99b40044b99777d93bb957d4c73c3f38f82c50f557b62cbcc153dd95e.
+Started fresh proxy-udp-deploy-r2, hostsession5153, after verified unchanged
+worker from r1. No deployment result yet. Native suite95567 remains live.
+
+2026-11-15 23:25 UTC: second preflight found missing worker client tool
+-----------------------------------------------------------------------
+proxy-udp-deploy-r2 FAIL_INSPECT_BEFORE_RETRY, session5153 exit1: kubectl not
+found during API preflight, before proxy stop. Inspection60616 exit0 confirms
+old binary/PID1245/start unchanged, lock absent and backup old hash verified.
+No proxy6 deployment yet. Preserve r2/inspection.json; no blind retry.
+Existing operator-kubectl-build-r1 PASS artifact was independently verified:
+package hash, staged binary and extracted package payload agree; binary SHA
+8c391cf17bbbdd0e82b35ff2d978e4b4ca9ac597b36e2325d802c4a8194c2dd0.
+Agent adding explicit hash-verified private staging of this tool for API
+preflight, without global installation/download or credential export. Native
+CRI suite95567 still active. Neither preflight failure implies proxy regression.
+
+2026-11-15 23:27 UTC: private client staging tested; proxy deployment r3 active
+----------------------------------------------------------------------------
+proxy-deployment-review-r3 independently passes20 tests, including actual
+private-tool shell execution without global kubectl and tampered-tool rejection
+before proxy stop. Helper SHA:
+2c9734c3b8d61c69ad4347ca053cb3e447e3d80dab439dafbff5a96c33293b9a.
+New config proxy-udp-deploy-inputs-r2 pins existing verified kubectl artifact;
+no package bootstrap/download/global client installation. Fresh deployment
+proxy-udp-deploy-r3 hostsession40327 running. Native CRI95567 continues with
+further completed cases; final report still pending. No own heavy builds.
+
+2026-11-15: final native CRI regression PASS; proxy6 deployed
+-----------------------------------------------------------
+crio14-full67-native-r1 passes all 67 functional cases; five benchmarks
+excluded. Cleanup, image inventory, PF redirect restoration and removal of
+the staged test binary passed. This is CRI functional coverage, not full
+Kubernetes conformance. Evidence archive SHA256:
+fd371d2fb354283c50545a7319b798b0508227a9da46d503e735cbca4b867153.
+crio14-full67-linux-r1 is active (session79911); no final result yet.
+proxy-udp-deploy-r3 exits0: INSTALLED_AUTHENTICATED_PROCESS_STARTED.
+Payload/process/API authentication and preservation checks pass; synchronization
+and traffic remain unqualified. New proxy binary SHA256:
+e45375906aaef92d1d2c7da86a83e70a09fbbaaec94aa4f0c4d2d3fda7a18a5e.
+Native UDP fixture provisioning started in udp-fixtures-native-r1.
+Reviewed build-bsd frontend: these runtime/lab/documentation changes do not
+change base build inputs, staging, signing or publication contracts.
+
+2026-11-15: native UDP fixtures READY; upstream tracking committed
+----------------------------------------------------------------
+udp-fixtures-native-r1 completed with exit0/READY. Three distinct native
+Pod fixtures were scheduled through the unmodified Linux control plane onto
+the actual FreeBSD-labeled worker; readiness, Pod UID, image and executable
+hash checks passed. Live ClusterIP run udp-native-clusterip-r1 is active
+(session39511). This does not yet establish UDP forwarding or endpoint-change
+semantics. Linux full67 session79911 remains active.
+Commit fca406a60b retains exact pin/observed/reviewed upstream commits and
+adds the support-port consistency/patch inventory audit. Independent rerun
+of all eight support-port tests and the local-Git cache history regression
+passed, including force-push/GC retention and annotated-tag rejection.
+support-port-tracking-r1 reports cri-tools/conmon/etcd36 pins CONSISTENT.
+No pins changed, remote updates observed or upstream compatibility qualified.
+Build-bsd assessment: no base/staging/signing/publication contract changes.
+
+2026-11-15: live proxy reconciliation observed; traffic verdict pending
+---------------------------------------------------------------------
+udp-native-clusterip-r1/converge-backend_a.txt records UDP and TCP PF
+translation rules for allocated ClusterIP 10.103.165.248:5353 to native
+backend A 10.246.1.5:5353, including incoming and outgoing paths. This
+establishes reconciliation for this Service, not packet forwarding or
+retained-state correctness. Run session39511 remains active.
+Linux CRI session79911 remains active; a separate read-only guest observation
+confirmed critest/runtime processes and 23 completed spec markers in run.log.
+No final Linux suite result or cleanup verdict yet; no test was restarted.
+
+2026-11-15: native ClusterIP initial phase PASS; collector decoder validated
+---------------------------------------------------------------------------
+udp-native-clusterip-r1 reports initial A phase PASS with fresh/persistent
+UDP replies, direct A/B controls and same-port TCP controls before/after.
+Empty-pool phase remains active. Natural state expiry between serial SSH
+controls prevents this baseline from proving active-state invalidation.
+Read-only collector now exports expiry/age and monotonic collection bounds;
+strict native compilation and synthetic ABI decoding tests PASS. No host PF
+device access, live collector deployment or state deletion was performed.
+Background continuous-flow harness implementation is active. Separate draft
+CRI create-limit validation will remain undeployed: rejecting unsupported CPU
+shares also rejects ordinary kubelet workloads, so real enforcement is still
+required before that candidate can replace the joined worker runtime.
+
+2026-11-15: typed PF collector live PASS; continuous harness tests PASS
+------------------------------------------------------------------------
+pf-state-collector-build-r1 strict native compilation PASS; binary SHA256
+a1f801a3d41152d770bac5500630d446651909e713c84ca883d92a8aa745657d.
+pf-state-collector-live-r1 PASS after disposable UUID and installed PF header
+hash checks; staged binary hash verified, read-only DIOCGETSTATES returned
+122 records of 264 bytes with age/expiry and guest-monotonic collection bounds.
+Private path retained in its result.json for subsequent read-only observations.
+Snapshot contained no UDP state with the baseline test ClusterIP in either key;
+this is not proof of invalidation. No PF rules/states changed by the collector.
+Independent continuous-flow harness rerun passes32 offline tests in1.404s.
+Typed state integration is in progress; no continuous-flow live run yet.
+Baseline UDP session39511 and final Linux CRI session79911 remain active.
+No heavy build, host installation, reboot or base/publication contract change.
+
+2026-11-15: native empty-pool phase PASS; collector committed
+------------------------------------------------------------
+Baseline udp-native-clusterip-r1 empty phase PASS: persistent/fresh timeouts,
+exact frontend drop counts0->1->2, direct native A/B and same-port TCP health
+controls before/after all pass. B persistent/fresh replies now pass; final
+controls and cleanup remain pending. This idle-between-phases run remains
+insufficient to establish active UDP state invalidation.
+Read-only typed collector and native ABI decoder test committed e17abe99e3.
+Independent restored-active SHA checks match all three CRI files recorded in
+candidates/cri-hard-resource-validation/restored-active-sha256.json. The
+incompatible create-limit candidate is outside active port patches.
+CPU topology discovery/reporting plus explicit unsupported-policy validation
+is the next background implementation batch, preserving working default none.
+
+2026-11-15: final CRI14 Linux full67 PASS
+---------------------------------------
+crio14-full67-linux-r1 exits0/PASS: all67 functional cases passed, five
+benchmarks excluded. Staged binary removed, PF redirects restored, no added
+or removed sandbox/container/jail/mount/image IDs, no storage workers remain.
+Archive hash independently verified:
+2d71867cd43ede76eb62659d152dea594531a06277d11577243bb96072b47bb3.
+Final native and Linux suites both pass on CRI14/ocijail4. This is standalone
+CRI functional qualification, not Kubernetes conformance or hard-limit proof.
+All88 current CRI-O port input hashes and builder hash match the qualified
+crio-resource-ordering-package-r1 receipt after candidate isolation.
+
+2026-11-15: qualified runtime committed; UDP baseline close failure
+------------------------------------------------------------------
+Commit c7bda658d3 contains the exact qualified CRI14 resource-update port
+inputs, builder and resource documentation. Both native/Linux67 pass.
+udp-native-clusterip-r1 A/empty/B phases all PASS, but overall result FAIL
+during persistent-client close: kubectl WebSocket ping/stream I/O timeouts
+appeared in merged stdout/stderr and no valid termination summary was found.
+API object cleanup is still running on session39511; do not start another
+run against these fixtures yet. Preserve transport failure, not just the JSON
+parse symptom. Agent separating diagnostic evidence from protocol output;
+missing termination summary/nonzero transport exit must still fail.
+Continuous-flow plus typed snapshot harness independently passes42 offline
+tests in1.113s before this newly requested diagnostic-stream correction.
+
+2026-11-15: baseline fixtures cleaned; continuous harness47 PASS
+----------------------------------------------------------------
+udp-native-clusterip-r1 terminal exit1/FAIL: all3 traffic phases pass,
+client close lacks summary after WebSocket timeouts. All3 API objects deleted
+with matching UID preconditions. udp-fixtures-native-r1 cleanup exits0/CLEANED
+and reports all3 fixture Pods absent. Fresh native-r2 provisioning is active
+(session74744). proxy-refresh-udp-r2 exits0/PASS, no tokenFile migration or
+proxy restart; one-hour lab token only, not automatic renewal qualification.
+Independent harness47 offline tests PASS1.246s after diagnostic isolation:
+bounded drained stderr, strict stdout summary, abnormal transport-exit failure.
+Typed collector integration records identity/expiry; absence never proves
+state invalidation. No new continuous-flow live result yet.
+
+2026-11-15: native continuous-flow run started
+---------------------------------------------
+udp-fixtures-native-r2 exits0/READY with all3 new native fixture identities
+verified. udp-native-continuous-clusterip-r1 active session41485 with current
+47-test harness and explicit hash-pinned read-only collector. No verdict yet.
+Topology implementation source is drafted; independent review and maintained
+builder integration underway. No kubelet build/deployment or static-manager
+support claim. Current live networking retains priority over heavy builds.
+
+2026-11-15: continuous r1 startup gap failure; cleanup in progress
+----------------------------------------------------------------
+udp-native-continuous-clusterip-r1 records valid initial A reply (.011s
+fixture elapsed), but first SSH/exec observation5.578s exceeded5s continuity
+budget before any previous probe existed. Overall FAIL retained. Agent adding
+explicit unqualified connection warm-up; actual continuity budget unchanged.
+Direct controls pass; client close now reports closed=true with strict summary
+validation and separate stderr. API cleanup still active session41485.
+Independent topology review found reserved-cpus could become accepted without
+actual reservation after topology reporting; implementation adds explicit
+rejection pending real CPU-manager enforcement. No kubelet binary built yet.
+
+2026-11-16: continuous r2 running; topology build deferred
+---------------------------------------------------------
+Continuous r1 terminal FAIL is preserved; all three API test objects cleaned
+and persistent client closed. Native-r2 fixture Pods retained for fresh preflight.
+Warm-up correction independently passes49 offline tests; actual five-second
+continuity budget unchanged. udp-native-continuous-clusterip-r2 is running
+(session67347), with read-only VM/load evidence udp-continuous-r2-activity.
+No live verdict yet. Kubelet candidate revision is7; installed worker remains6.
+Build attempt exited75 at nonblocking external heavy lock BEFORE builder start.
+No kubelet compilation/test/package result. External lock users left untouched.
+Background topology work now targets avoiding physical scans for invalid masks;
+separate UDP design work reviews ownership-safe stale-state invalidation.
+Current lab/userspace changes do not alter base build/signing/publication inputs
+or require a build-bsd frontend change.
+
+2026-11-16: active UDP regression exposes stale PF mapping
+---------------------------------------------------------
+udp-native-continuous-clusterip-r2 remains running, but retained_state_result
+is FAIL. A phase passed. After empty rule convergence persistent flow98 still
+received backend A (guest elapsed .00328328s; conservative gap1.36276s).
+Typed A/before-empty/empty-converged snapshots retain state6af9f6ab000046c1,
+creator6efcad71, identical original/translated tuples and compatible creation
+intervals; remaining expiry60s after convergence. This is a concrete stale
+translation defect, not an excessive observation gap. Preserve all evidence.
+Background agent designing ownership-scoped correction; no kernel fix deployed.
+Topology early invalid-mask read gate implemented; seven new Go cases drafted,
+builder requires gate test. Three Python builder tests independently pass.
+Go compilation and guest qualification still pending external build lock.
+
+2026-11-16: continuous UDP defect reproduced; run fully cleaned
+---------------------------------------------------------------
+udp-native-continuous-clusterip-r2 terminal exit1/FAIL. A phase PASS; empty
+and B phases FAIL despite all required direct/TCP controls passing. Fresh
+clients PASS for A, empty timeout and B; persistent flow remains on A.
+All continuity gaps stayed below budget: maximum2.306791249s versus5s.
+Client summary records287 probes/177 failures; close verified. Both owned
+EndpointSlices and Service deleted with UID preconditions. Native-r2 fixture
+Pods remain intentionally retained; no live UDP test remains.
+Commit aaaadd31d8 records harness/49 offline tests and matching fixture sources;
+Go fixture inputs independently match prior successful image-build receipt.
+Kubelet build retry again exited75 at nonblocking heavy lock before starting.
+Background K1 kernel conditional-deletion implementation/tests now authorized;
+separate kubelet deployment/rollback tooling being prepared, neither deployed.
+
+2026-11-16: coordinated next implementation batches
+---------------------------------------------------
+Kubelet candidate7 build queued under lockf -k -t300 (session29376, PID56480);
+process confirmed waiting at00:09UTC. Builder has not started or created receipt.
+Do not launch timed guest tests while this queue/build is live. No topology or
+builder edits permitted during this attempt; deployment helper work is separate.
+Background PF implementation owns additive conditional ioctl plus maintained
+kernel tests; deployment helper reuses existing kubelet transaction/rollback
+foundation. Separate read-only hard-resource review will map real aggregate
+CPU/memory enforcement to existing kernel primitives, not relabel RCTL limits.
+No host installation/reboot. Current build-bsd review: additive PF ABI delivery
+uses normal kernel/header/test build; implementation review still pending.
+
+2026-11-16: bounded build queue expired before compilation
+---------------------------------------------------------
+Session29376 terminal exit75: heavy build lock remained occupied for300s.
+No kubelet builder started; no receipt/workdir created. No own queued build
+or timed guest test now. pf-conditional-build-plan-r1 records the installed
+normal build-bsd frontend plan (standard roots, all16CPUs), PLAN_ONLY. It is
+not a build, source-stable ABI audit or deployment. Hard-resource architecture
+review produced README.hard-resource-plan; runtime parenting/attachment source
+review is refining the first domain-lifetime batch. Implementation agents remain
+active on PF K1 and kubelet deployment tooling.
+
+2026-11-16: PF source candidate and reviewed kubelet deployment helper
+--------------------------------------------------------------------
+PF K1 source is now in /usr/src: versioned exact conditional UDP state
+deletion, retained match-rule ownership and current-generation fence, with
+maintained header/manual/test wiring. Parent independently passes5 source checks
+and helper cc -fsyntax-only -Wall -Wextra -Werror with the source header.
+This is not kernel compilation or behavioral qualification. Additional PF_OUT,
+ambiguous-RDR and concurrency regression cases are being added before build.
+9d6a0c1b57 commits kubelet deployment helper, tests and README. Parent independently
+passes9 offline tests. Same-UID Ready observed plus new Lease is distinguished
+from a fresh Ready-condition heartbeat; topology mapping and policy-negative
+guest tests remain separate. No deployment or candidate7 build performed.
+Native-r2 fixture cleanup started via UID-safe provisioner session78673;
+continuous UDP r2 failure evidence remains intact. No heavy build queued.
+
+2026-11-16: PF transaction fence correction and background qualification
+----------------------------------------------------------------------
+Native-r2 fixture cleanup completed PASS; provision.json records CLEANED.
+The continuous UDP failure evidence is retained; no live UDP test remains.
+Parent kernel translation-unit syntax check with generated GENERIC PF flags
+and -Werror PASS, receipt /tmp/pf-k1-kernel-syntax-t8ay20ic. This checks the
+pre-correction draft only, not a kernel build or live behavior. Review found
+GETRULES returns a descriptor-owned transaction ticket, not active.version;
+agent is correcting conditional deletion to resolve that transaction and
+compare anchor identity plus captured version under locks. No corrected
+implementation or live qualification claimed yet.
+Separate background tasks: exact topology evidence verifier/guest test plan,
+and stable Pod UID resource-domain parenting across sandbox replacement.
+Hard CPU/memory controllers remain unimplemented. Kubelet candidate7 remains
+unbuilt; external heavy build lock previously exhausted bounded wait.
+Build-bsd assessment unchanged: normal kernel/header/test delivery paths cover
+the additive PF ABI; no new build or publication policy requires a frontend
+option. No host upgrade, installation or reboot performed.
+
+2026-11-16: corrected PF candidate independently checked
+-------------------------------------------------------
+Corrected K1 installed in /usr/src, not committed/deployed: same-descriptor
+GETRULES transaction resolves anchor identity and captured active version;
+state-write lock follows successful rule fencing. Helper does not persist live
+tickets and releases acquired transactions. Parent independently PASS7 source
+checks, PASS4 offline fixture tests, shell syntax and diff whitespace checks.
+Final kernel TU syntax and linked helper both compile without diagnostics
+with -Werror; /tmp/pf-k1-final-compile-9krvoq6i/result.json records exact source,
+header and helper hashes. No PF operations or linked kernel build performed.
+Six live ATF cases prepared, including outbound, ambiguous translations,
+transaction lifetime/reload/cross-fd and bounded concurrent activity. These are
+not live PASS results; deterministic in-flight race/performance gaps remain.
+Kubelet candidate7 nonblocking build attempt again exited75 before starting
+because shared build lock was occupied. No own heavy build queued.
+8c1a47c040 commits hard-resource architecture review: stable Pod UID aggregate
+contains sandbox/container incarnations; controllers still unimplemented.
+077bf52d67 commits exact topology/policy offline checker; parent PASS8 tests.
+Native observer builder implementation underway separately; no actual native
+topology observation or candidate7 compilation/deployment has occurred.
+Normal build-bsd kernel/header/test paths remain applicable with no new frontend
+policy required. No host installation/reboot and no conformance claim.
+
+2026-11-16: native observer builder and seventh PF case
+------------------------------------------------------
+8a16ec7eb1 commits maintained topology observer builder using production
+cadvisor New().MachineInfo(), isolated patched sources and complete source
+manifests. Parent independently PASS6 offline builder tests; no observer
+compilation/execution because qualified candidate7 build is still absent.
+Kubelet bounded queue session89560/PID66780 terminal exit75 after300s, before
+builder start; shared heavy lock stayed occupied. No own heavy build queued.
+Parent added seventh K1 ATF case no_rules: nonempty rejection in both modes,
+selected sender stop acknowledgement, empty-anchor MATCH/DELETED/ABSENT and
+unrelated control identities/traffic. Helper syntax, shell syntax and seven
+source checks PASS. Prior final-compile helper hash predates this extension.
+Read-only architecture review found no new lifetime race but identified global
+transaction scans unnecessarily inside NET/PF locks. Narrow correction now
+underway under existing outer pfioctl_rw; final recheck pending.
+New PF qualifier/build-receipt tooling being prepared using maintained
+build-bsd world/kernel and existing staging/image/VM runners. It will not
+invent historical success receipts or bootstrap guest dependencies silently.
+Actual linked candidate kernel, seven live K1 cases, existing PF regressions,
+proxy integration and continuous-flow proof remain pending. No host changes.
+
+2026-11-16: lock-duration review and upstream wrapper deadline evidence
+---------------------------------------------------------------------
+PF transaction/alias scans moved before NET/PF locks, retaining pfioctl_rw.
+Parent independent kernel TU syntax PASS, seven source checks PASS; receipt
+/tmp/pf-k1-lock-review-p219hj4i. No new state/transaction lifetime race found
+in scoped source review; per-state rule/global transaction scan costs remain.
+Kubelet queue session85345/PID69305 is live under lockf -k -t3600, last polled
+still waiting; do not launch timed guest tests or change its pinned inputs.
+Read-only activity pf-k1-prebuild-activity-r1 completed: all3QEMU running and
+CPU counters advanced, CP/joined-worker root-disk writes advanced, host CPU
+busy30.19percent. Guest/API readiness and physical watts NOT measured.
+Upstream PF wrapper correction now rejects make errors, FAIL/XPASS/malformed
+records and exposes raw targets; explicit full pf_trans timeout1..60 supported.
+Agent9offlinePASS; independent parent run31042 FAIL with3ten-second
+TimeoutExpired errors,9tests50.449s, no reported assertion mismatch. Later
+host load14.76 with unrelated mkimg/grep D-state observed; causal attribution
+is not proven. Evidence pf-wrapper-offline-timeout-r1/result.json.
+Offline harness deadline/process-group cleanup correction underway; no retry
+until reviewed. Wrapper not committed or live-qualified.
+PF build/stage/guest qualification tool remains under review, including
+explicit consistent test-build configs and optional heavier upstream tier.
+No host installation/reboot, publication, full conformance or live K1 claim.
