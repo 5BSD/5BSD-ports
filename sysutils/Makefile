@@ -651,8 +651,12 @@
     SUBDIR += krename
     SUBDIR += kshutdown
     SUBDIR += ksystemlog
+    SUBDIR += kube-proxy
+    SUBDIR += kubeadm
     SUBDIR += kubectl
     SUBDIR += kubelet
+    SUBDIR += kubernetes-control-plane
+    SUBDIR += kubernetes-pause
     SUBDIR += kubetail
     SUBDIR += kubie
     SUBDIR += kubo-go
