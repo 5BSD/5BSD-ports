@@ -54,10 +54,16 @@ the checked channel and owned-child cleanup; foreground/detached exec validate
 running state and recheck exact jail identity after pre_start. See
 README.ocijail-hooks and README.ocijail-exec for focused tests and limitations.
 
-Actual exec acknowledgement, start/poststart synchronization, createContainer
-namespace context and poststop on failed create remain lifecycle gaps. These
-changes do not label all hooks or OCI lifecycle complete. Full revision 9
-package and native/Linux guest batch remain pending. The maintained guest
+Revision 10 adds existing-kernel NOTE_EXEC/NOTE_EXIT acknowledgement to start
+and detached exec. Running state and poststart now follow actual image install;
+fast exec/exit is accepted. Seven watcher, 12 caller and 15 existing exec groups
+pass with real process events. State saves use exclusive same-directory temp
+files, checked I/O and atomic rename; 11 real-file/fault cases pass. This adds
+no fsync/power-loss or lifecycle transaction-rollback guarantee. See
+README.ocijail-exec-ack and README.ocijail-state-persistence. createContainer
+namespace context, failed-create poststop and PID-only status checks remain
+open. Full revision 10 package and native/Linux guest batch remain pending.
+The maintained guest
 signal harness uses FIFO nonce ordering and checks outside/sibling sentinels;
 its native/Linux static fixtures linked and passed ELF inspection in
 evidence/ocijail-signal-fixtures-20261122, but have not executed in a guest.

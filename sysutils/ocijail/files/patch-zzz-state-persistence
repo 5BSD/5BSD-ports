@@ -1,0 +1,53 @@
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -4,6 +4,7 @@
+ #include <sys/time.h>
+ #include <unistd.h>
+ #include <ctime>
++#include <cstdlib>
+ #include <iomanip>
+ 
+ #include "ocijail/create.h"
+@@ -145,7 +146,41 @@
+ }
+ 
+ void runtime_state::save() {
+-    std::ofstream{state_json_} << state_;
++    // The caller holds the state lock. Publish only a complete serialization;
++    // this is atomic replacement, not a power-loss durability guarantee.
++    const auto data = state_.dump();
++    auto temporary = (state_json_.parent_path() / ".state.json.XXXXXX").string();
++    // mkostemp uses O_EXCL: an existing symlink is never followed. Its accepted
++    // flags do not include O_NOFOLLOW on FreeBSD.
++    const int fd = ::mkostemp(temporary.data(), O_CLOEXEC);
++    if (fd < 0)
++        throw std::system_error(errno, std::system_category(), "creating temporary state");
++    struct temporary_state {
++        int fd;
++        const char* path;
++        ~temporary_state() {
++            if (fd >= 0) ::close(fd);
++            if (path != nullptr) ::unlink(path);
++        }
++    } cleanup{fd, temporary.c_str()};
++    if (::fchmod(fd, 0600) < 0)
++        throw std::system_error(errno, std::system_category(), "setting state permissions");
++    size_t offset = 0;
++    while (offset < data.size()) {
++        const auto written = ::write(fd, data.data() + offset, data.size() - offset);
++        if (written < 0 && errno == EINTR) continue;
++        if (written <= 0)
++            throw std::system_error(written < 0 ? errno : EIO,
++                                    std::system_category(), "writing state");
++        offset += static_cast<size_t>(written);
++    }
++    // Never retry close: the descriptor may already have been released.
++    cleanup.fd = -1;
++    if (::close(fd) < 0)
++        throw std::system_error(errno, std::system_category(), "closing state");
++    if (::rename(temporary.c_str(), state_json_.c_str()) < 0)
++        throw std::system_error(errno, std::system_category(), "publishing state");
++    cleanup.path = nullptr;
+ }
+ 
+ json runtime_state::report() const {

@@ -28,7 +28,7 @@ argc/argv directly and never uses a Linux libc. No native simulation counts as
 Linux execution. Static links and ELF inspection passed in evidence/ocijail-signal-fixtures-20261122.
 Native and Linux C syntax-only compilation passed; neither fixture executed.
 
-Guest command shape, after explicit upload/guest scheduling by the owner:
+Guest command shape, after uploading into the independently observed disposable guest:
   /usr/local/bin/python3.12 /tests/<run>/guest-ocijail-signals.py \
     --expected-hostname <independently-observed-hostname> \
     --expected-hostuuid <independently-observed-UUID> \
