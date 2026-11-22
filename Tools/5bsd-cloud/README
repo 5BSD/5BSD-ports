@@ -88,8 +88,13 @@ Cut or held (2026-11-18)
   cleanup (no jails left; installed runtime unchanged). Linux update and signal
   tests were not reached. Revision 12 removes the invalid self-JID comparison,
   preserving checked named/JID lookup and exact jail_attach error handling.
-  Focused attachment/signal/exec/status tests pass; normal package and guest
-  qualification remain pending (evidence/ocijail-attach-r12-20261122).
+  Revision12 normal build, focused tests, unchanged upstream create-validation
+  tests and stage/check-plist/package pass
+  (evidence/ocijail-attach-r12-20261122). Private guest qualification also passes:
+  native/Linux affinity updates and exec, plus30 scoped-signal/lifecycle ACK
+  rounds with outside controls and verified cleanup
+  (evidence/k-s1-rctl-20261122/ocijail12/assessment.json). The installed runtime
+  remains unchanged; this does not qualify CRI resize or CPU/memory limits.
   The RCTL two-vCPU guest completed all 30 plain-jail observations and cleanup
   (evidence/k-s1-rctl-20261122). Two pcpu:throttle rules were unsupported.
   Direct SIGKILL/virtual-memory-deny rules affected workloads, but parent jail
@@ -154,8 +159,12 @@ Cut or held (2026-11-18)
   waiters and exited (evidence/queue-load-hold-20261122/result.json).
   The isolated build checkout then fast-forwarded to reviewed7a298debf48,
   reusing its verified objects/toolchain. Normal GENERIC and
-  GENERIC-JAIL-WEIGHTS buildkernel/stagekernel are queued under the current
-  shared lock; GENERIC has entered (evidence/kernel-k8s-combined-build-r1-20261122).
+  GENERIC-JAIL-WEIGHTS buildkernel/stagekernel both completed successfully
+  (evidence/kernel-k8s-combined-build-r1-20261122). The combined GENERIC
+  kernel/modules are installed only in the disposable guest: one normal reboot
+  and all737 matched files/root metadata verified
+  (evidence/guest-kernel-combined-boot-verify-r1-20261122). The WEIGHTS profile
+  has not booted; scheduler capability remains0.
   No performance pass follows under this load, and nothing is host-installed.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
@@ -235,8 +244,13 @@ Cut or held (2026-11-18)
   source. Eight C translations cover two modified and two related scheduler/jail
   files with the option on/off. Four final r5 translations also pass with actual
   generated WITNESS/INVARIANTS headers and WITNESS_SKIPSPIN disabled
-  (evidence/kernel-k8s-witness-translation-r2-20261122). Full combined kernel
-  link/boot, real WITNESS and live ATF remain unrun. No frontend/backend staging
+  (evidence/kernel-k8s-witness-translation-r2-20261122). Both combined profiles
+  now link and stage. GENERIC live bridge ATF reports10PASS/2FAIL, no skips:
+  both IPv6 member cases fail their initial hook-disabled positive before the
+  new hook is enabled. Cleanup is verified and original failures retained
+  (evidence/guest-kernel-bridge-tests-r1-20261122/assessment.json). A bounded
+  packet-path diagnostic is prepared; real WEIGHTS/WITNESS remains unrun.
+  No frontend/backend staging
   contract changes are required: the existing maintained configuration inputs
   support this profile (evidence/kernel-k8s-combined-source-r2-20261122).
   Frozen r5 replaces ancestry walks with lifetime-bound masks and reduces exact
@@ -350,6 +364,11 @@ Cut or held (2026-11-18)
   source packets at the backend-facing tap, requiring translation/path diagnosis
   rather than attribution to load alone. All cleanup and actual zero-state/
   empty-anchor drain checks passed (evidence/networkpolicy-pf-concurrent-r7).
+  On the matched combined GENERIC kernel, PF9 now passes all10 IPv4 cases,
+  including genuine SNAT, UDP Service/reverse NAT, concurrent exact state
+  retirement and same-name/IP endpoint recreation. Cleanup/drain checks pass
+  (evidence/networkpolicy-pf-concurrent-r9). This is controlled datapath proof,
+  not qualification of the NetworkPolicy daemon/provider or live Kubernetes.
 - Storage reference fixes, mount options and native UFS formatting are combined
   in one frozen actual mount-utils/local/CSI/subpath test batch
   (evidence/kubelet-storage-ufs-r2-queue-20261122), replacing the confirmed
@@ -360,8 +379,14 @@ Cut or held (2026-11-18)
   blkid/fsck/ext4 fixture failed; local/CSI/subpath were not reached
   (evidence/kubelet-storage-ufs-r2-20261122). The r3 successor explicitly
   marks only that fixture not applicable and collects all four packages
-  independently, reusing compiled dependencies; it is queued, not passed
-  (evidence/kubelet-storage-ufs-r3-queue-20261122). No real device was touched;
+  independently, reusing compiled dependencies. Mount-utils and CSI pass,
+  but local and subpath report no test files, so the batch correctly fails
+  (evidence/kubelet-storage-ufs-r3-20261122). A generic upstream local-test
+  FreeBSD build-tag candidate is queued with all15 top-level tests required.
+  Subpath review found missing containment and pathname replacement hazards;
+  a pinned-FD/nullfs candidate has actual pristine-failure/patched-success
+  regression tests queued (evidence/kubelet-subpath-security-r1-queue-20261122).
+  Source review is not real nullfs/guest qualification. No real device was touched;
   full PV/CSI and guest scratch-disk qualification remain incomplete.
   Native CSI host-path v1.19.0, node-driver-registrar v2.18.0 and unmodified
   external-provisioner v6.4.0 have one normal three-port build/test/package
@@ -483,12 +508,12 @@ What is verified (QEMU TCG guests only; no hardware)
 - Native control plane (etcd, API server, controller-manager, scheduler) with
   a stock Linux worker running DNS, HTTP and volume workloads.
 - Native service log rotation packaged for all four components; newsyslog
-  dry-run checks verify supervisor SIGHUP targets. Package/live rotation
-  validation remains pending; evidence/native-control-logrotation-2026-11-22
+  dry-run checks verify supervisor SIGHUP targets. Live rotation validation
+  remains pending; evidence/native-control-logrotation-2026-11-22
   under /usr/obj/5BSD-kubernetes-upstream records the focused checks. A normal
-  logging-only restage/package batch is queued, with prior executable hashes
-  required unchanged (evidence/native-control-logrotation-package-r2-queue-
-  20261122); this is not a fresh source build or live rotation proof.
+  logging-only restage/package batch passes, with prior executable hashes
+  verified unchanged (evidence/native-control-logrotation-package-r2-20261122);
+  this is not a fresh source build or live rotation proof.
 - kubectl built and verified; minikube revision 21 builds/packages and passes
   the full QEMU and driver Go packages (minikube-candidate21-r1). A startup
   dry run exposed a Linux-only firmware default; an explicit QEMU-port path
