@@ -231,16 +231,23 @@ Cut or held (2026-11-18)
   Independent CPU/CRI resize review found two integration blockers: child
   finite-to-unlimited quota0 is treated as omitted, retaining the old cap;
   native success followed by config-save failure can remain unreconciled if
-  desired resources revert to the saved values. The isolated resource successor
-  is addressing both; frozen CPU/resize candidates remain unpromoted and their
-  actual Go tests remain unrun (/tmp/cpu-cri-resize-independent-r1).
-  Pending-ACK successor review additionally found inherited CPU affinity cannot
-  be restored by replaying an empty/omitted Cpus field: native update preserves
-  the last mask. Authoritative prior-mask capture/restoration is required
-  before clearing pending state (/tmp/cri-pending-affinity-independent-r1.txt).
-  Ordinary default threads share their jail set and follow its changes;
-  application-specific subset affinity has distinct platform semantics. No
-  complete CPUManager/recovery claim follows from source fixtures alone.
+  desired resources revert to the saved values. Review additionally found an
+  empty/omitted Cpus rollback preserves the last native mask. The frozen
+  successor uses explicit quota/memory removal, pending ACK recovery in both
+  status paths, complete old pod annotations and authoritative prior-affinity
+  capture tied to the actual named jail/PID/start identity. Native affinity
+  setters now verify named-JID identity and exact mask readback. Its original
+  findings and bounded correction review are preserved in
+  evidence/resource-resize-frozen-r1-20261122. Normal maintained checksum/patch
+  preparation matches the reviewed final source/module maps
+  (evidence/resource-resize-prepare-r1); the corrected runner respects real
+  EXTRA_PATCHES/PATCHDIR ordering. Actual helper/caller fixtures pass with
+  mocked kernel boundaries, but all six Go package tiers, normal runtime
+  packages and guest enforcement/recovery remain unrun and unpromoted.
+  Ordinary default threads share their jail set; application-specific subset
+  affinity has distinct platform semantics. New maintained kernel placement
+  cases are under review, not executed. No complete CPUManager/recovery or
+  hard resident-memory cap claim follows from these fixtures.
   PF r9 is prepared with all policy states interface-bound and the output hook
   required/read back; its16 offline checks pass, live run unrun
   (evidence/networkpolicy-pf-concurrent-r9-prepared).
