@@ -24,3 +24,20 @@ The runtime state lock serializes this runtime's lifecycle commands. Existing
 name/JID APIs cannot atomically exclude privileged external jail replacement.
 PID reuse inside the same jail retains ordinary numeric-PID semantics. No new
 kernel ABI or build-bsd/backend/publication change is required.
+
+Revision 12 corrects a live guest failure in both exec and scoped signaling.
+kern_proc.c reports ki_jid=0 for processes in the querying process's own prison;
+it cannot verify the helper's attachment by comparing that field to a host JID.
+Keep the locked state/name/JID check before jail::attach(), whose actual
+implementation throws if jail_attach(exact_jid) fails. The impossible subsequent
+self-query is removed. No PID/JID validation or signal confinement is relaxed.
+The privileged external jail replacement race remains outside the runtime lock.
+
+The offline tests remove the synthetic nonzero-self-JID oracle. The new
+ test-ocijail-jail-attach.py --source WRKSRC
+executes the actual jail::attach body with only the syscall stubbed, checking
+three target IDs and success/EPERM/EINVAL/EINTR (12 boundaries). Scoped signal,
+exec, exec acknowledgement and 29 status boundaries also pass on the candidate.
+No host jail calls are made. Revision 11 guest failure evidence is retained;
+revision 12 normal package and guest qualification are separate pending steps.
+No build-bsd/base ABI or staging contract changes are needed.
