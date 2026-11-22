@@ -190,12 +190,15 @@ Cut or held (2026-11-18)
   (evidence/bridge-local-output-r1-final-20261122). Independent bounded source
   review found no concrete ownership/double-hook defect. Production provider
   qualification remains closed until the member output path is proven live.
-  Combined isolated source is now ff9ba84277a: scheduler r5 plus bridge
+  Combined isolated source is now 329da234a08: scheduler r5 plus bridge
   changes, jail(8) documentation, GENERIC-JAIL-WEIGHTS with explicit WITNESS/
   INVARIANTS and spin-lock checks, three API/lifecycle ATF cases and twelve
   IPv4/IPv6 bridge cases. Independent review corrected jail-test ownership:
   UUID names, successful creation IDs and ID-checked cleanup prevent deleting
   a foreign jail; unexpected successful invalid creation is also cleaned up.
+  Cleanup now requires successful full jail enumeration before concluding an
+  owned jail is absent; five actual-function checks with stubbed commands pass
+  (/tmp/weight-cleanup-query-checks-r1.json). No host jail actions were run.
   Source review corrected the bridge tests' original-member L3 filter confound
   using a spare destination leg; known/flood FDB assertions prove the path.
   Shell syntax, normal config(8) and build-bsd's16-CPU KERNCONF/KERNCONFDIR plan
@@ -214,6 +217,9 @@ Cut or held (2026-11-18)
   case remains about1.2ms under the global/TDQ locks. This is a real latency
   concern, not a performance pass; capability remains0 and default kernels omit
   the feature (evidence/ule-jail-shares-source-r5-20261122, /tmp/ule-cost-independent-r5).
+  Independent final combined source review found no new arithmetic, ancestry,
+  lifetime or lock-order blocker; real kernel qualification remains required
+  (/tmp/kernel-combined-independent-r1, reviewed production source ff9ba84277a).
   Independent CPU/CRI resize review found two integration blockers: child
   finite-to-unlimited quota0 is treated as omitted, retaining the old cap;
   native success followed by config-save failure can remain unreconciled if
