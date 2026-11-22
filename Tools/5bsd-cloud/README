@@ -112,9 +112,14 @@ Cut or held (2026-11-18)
   unrun. The frozen successor queues normal kernel-toolchain, GENERIC,
   GENERIC-TEST, then incremental world with existing /usr/obj objects
   (evidence/kernel-resource-ufs-r2-20261122). No current-dev kernel PASS yet.
-  Runtime CPU integration stays unpromoted: its draft rejects routine shares=2
-  and partial period-only updates; fractional sampled caps do not implement
-  aggregate jail relative weighting or scheduler bandwidth periods.
+  Runtime CPU integration stays unpromoted: its first draft rejects routine
+  shares=2 and partial period-only updates. The reviewed intent successor
+  preserves quota/period across partial updates and process interruptions,
+  checks authoritative cap readback and reports unresolved/partial outcomes
+  (evidence/ocijail-cpu-intent-r2-20261122; actual helper/caller fixtures pass,
+  full package/kernel/guest tests unrun). Routine shares remain unsupported;
+  fractional sampled caps do not implement aggregate jail relative weighting
+  or scheduler bandwidth periods. No runtime promotion or power-loss claim.
   The corrected six-case ATF baseline on the historical unfixed guest proves
   missing ancestor rules (count zero), including after a successful rename
   that retains the child rule. All owned cleanup checks passed. Evidence and
