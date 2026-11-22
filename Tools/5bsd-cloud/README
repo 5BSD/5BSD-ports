@@ -61,26 +61,19 @@ Cut or held (2026-11-18)
   /usr/obj/5BSD-kubernetes-upstream, K0 patch about 1,437 lines): no design,
   no owner approval; superseded by the RCTL/RACCT decision. Do not build,
   promote or extend it. Keep the drafts for reference.
-- Jail-descriptor CPU affinity draft remains held. Owner authorized restoring
-  approved-kernel ocijail compatibility on 2026-11-22. The port source uses
-  the previously tested standard jail-affinity API again. Lifecycle generation
-  checks and lock descriptor ownership fixes are implemented; all patches
-  apply normally and 11 filesystem plus nine update-function scenarios pass.
-  Full build/package and guest runtime regression remain pending. No
-  descriptor kernel ABI is required.
-  Revision 7 adds the checked create handshake and owned-child rollback;
-  revision 8 scopes --all/--pid signaling to the validated named jail and
-  deletes through jail removal without global PID signals. Fresh normal ports
-  patching and three offline signal/delete groups pass; full package and guest
-  qualification remain pending. Evidence: evidence/ocijail-scoped-source-20261122.
-  Revision 9 adds checked hook execution/phase errors, prestart placement,
-  detached exec rollback and foreground/detached jail identity checks. Fresh
-  ports patching, real hook executor/three create-order groups and 15 actual
-  exec groups pass (evidence/ocijail-hooks-exec-source-20261122). Full package
-  and guest qualification remain pending. Actual exec
-  acknowledgement, start/poststart ordering, createContainer context and
-  failure-path poststop remain open. Native/Linux guest signal fixtures are
-  linked/ELF-inspected, with guest execution still pending.
+- Jail-descriptor CPU affinity remains held. ocijail revision 10 uses the
+  approved CPU_WHICH_JAIL API, checked lifecycle locks/create channels,
+  jail-scoped signals and checked hooks. Start and detached exec now wait for
+  kernel NOTE_EXEC; a fast successful exec followed by exit is accepted.
+  State saves use checked atomic file replacement, without a new fsync or
+  power-loss guarantee. Fresh normal ports patching and focused native tests
+  pass: seven real watcher groups, 12 caller groups, 15 existing exec groups,
+  and 11 state-write cases (evidence/ocijail-ack-state-source-20261122).
+  Full package/native-Linux guest qualification remains pending. The earlier
+  scoped-signal and hook tests are recorded in evidence/ocijail-scoped-source-
+  20261122 and evidence/ocijail-hooks-exec-source-20261122. No new kernel ABI.
+  createContainer context, failure-path poststop and PID-only status checking
+  remain open. Guest signal fixtures are linked/ELF-inspected, not executed.
 - candidates/cri-hard-resource-validation: by its own README it rejects
   ordinary kubelet pod creation and its Go tests never ran. Superseded by the
   RCTL/RACCT decision; do not promote.

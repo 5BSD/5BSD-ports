@@ -1,0 +1,257 @@
+--- ocijail/exec.cpp.orig
++++ ocijail/exec.cpp
+@@ -9,6 +9,7 @@
+ #include "ocijail/exec.h"
+ #include "ocijail/jail.h"
+ #include "ocijail/process.h"
++#include "ocijail/process_exec_watch.h"
+ #include "ocijail/scoped_jail.h"
+ 
+ namespace fs = std::filesystem;
+@@ -80,6 +81,7 @@
+         if (pid > 0) {
+             char status = 1;
+             try {
++                process_exec_watch execution(pid);
+                 if (pid_file_) {
+                     std::ofstream output{*pid_file_};
+                     output << pid;
+@@ -91,6 +93,8 @@
+                 status = channel.receive();
+                 if (status != 0)
+                     status = 1;
++                else
++                    execution.wait();
+             } catch (...) {
+                 channel.close();
+                 try {
+@@ -134,8 +138,8 @@
+             channel.close();
+             if (status != 0)
+                 ::_exit(status);
+-            // This handshake acknowledges setup/validation. Actual exec
+-            // acknowledgement remains a separate lifecycle requirement.
++            // The channel acknowledges setup; the parent separately waits
++            // for the kernel's image-installation notification.
+             proc.exec(stdin_fd, stdout_fd, stderr_fd);
+         }
+     } else {
+--- ocijail/start.cpp.orig
++++ ocijail/start.cpp
+@@ -1,4 +1,6 @@
+ #include <fcntl.h>
++#include <signal.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ #include <iostream>
+ 
+@@ -6,6 +8,8 @@
+ #include "nlohmann/json.hpp"
+ 
+ #include "hook.h"
++#include "process_exec_watch.h"
++#include "scoped_jail.h"
+ #include "start.h"
+ 
+ namespace fs = std::filesystem;
+@@ -13,6 +17,44 @@
+ using nlohmann::json;
+ 
+ namespace ocijail {
++
++namespace {
++kinfo_proc init_identity(pid_t pid, int jid) {
++    kinfo_proc info{};
++    size_t size = sizeof(info);
++    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
++    if (::sysctl(mib, 4, &info, &size, nullptr, 0) < 0)
++        throw std::system_error(
++            errno, std::system_category(), "read init identity");
++    if (size != sizeof(info) || info.ki_pid != pid || info.ki_jid != jid ||
++        jid <= 0 || info.ki_stat == SZOMB)
++        throw std::runtime_error("container init identity mismatch");
++    return info;
++}
++// Single-threaded CLI: suppress SIGPIPE only around this release write, and
++// restore the caller's disposition before waiting or invoking hooks.
++void release_init(int fd) {
++    struct sigaction old{}, ignored{};
++    ignored.sa_handler = SIG_IGN;
++    sigemptyset(&ignored.sa_mask);
++    if (::sigaction(SIGPIPE, &ignored, &old) < 0)
++        throw std::system_error(
++            errno, std::system_category(), "guard start FIFO write");
++    char token = 0;
++    ssize_t n;
++    do {
++        n = ::write(fd, &token, 1);
++    } while (n < 0 && errno == EINTR);
++    int error = errno;
++    int restored = ::sigaction(SIGPIPE, &old, nullptr);
++    if (n != 1)
++        throw std::system_error(
++            n < 0 ? error : EIO, std::system_category(), "write start FIFO");
++    if (restored < 0)
++        throw std::system_error(
++            errno, std::system_category(), "restore SIGPIPE");
++}
++}  // namespace
+ 
+ void start::init(main_app& app) {
+     static start instance{app};
+@@ -37,27 +79,43 @@
+            << state["status"] << ")";
+         throw std::runtime_error(ss.str());
+     }
++    const pid_t pid = positive_container_id(state["pid"]);
++    auto jail = checked_container_jail(state, id_);
++    const auto before = init_identity(pid, jail.jid());
++    process_exec_watch execution(pid);
++    const auto after = init_identity(pid, jail.jid());
++    if (before.ki_start.tv_sec != after.ki_start.tv_sec ||
++        before.ki_start.tv_usec != after.ki_start.tv_usec)
++        throw std::runtime_error(
++            "container init changed during watch registration");
++
++    auto start_wait = state.get_state_dir() / "start_wait";
++    const int fd = ::open(start_wait.c_str(),
++                          O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
++    if (fd < 0)
++        throw std::system_error(
++            errno, std::system_category(), "open start FIFO");
++    try {
++        struct stat info{};
++        if (::fstat(fd, &info) < 0)
++            throw std::system_error(
++                errno, std::system_category(), "stat start FIFO");
++        if (!S_ISFIFO(info.st_mode))
++            throw std::runtime_error("start release path is not a FIFO");
++        auto current = checked_container_jail(state, id_);
++        if (current.jid() != jail.jid())
++            throw std::runtime_error("container jail changed during start");
++        release_init(fd);
++    } catch (...) {
++        ::close(fd);
++        throw;
++    }
++    ::close(fd);
++    execution.wait();
+     state["status"] = "running";
+     state.save();
+-
+     auto& config_hooks = state["config"]["hooks"];
+ 
+-    auto start_wait = state.get_state_dir() / "start_wait";
+-    auto fd = ::open(start_wait.c_str(), O_RDWR);
+-    char ch = 0;
+-    if (fd < 0) {
+-        throw std::system_error{
+-            errno, std::system_category(), "open start fifo"};
+-    }
+-    auto n = ::write(fd, &ch, 1);
+-    if (n < 0) {
+-        throw std::system_error{
+-            errno, std::system_category(), "write to start fifo"};
+-    }
+-    ::close(fd);
+-
+-    // Somehow sync with executing the container process before
+-    // running poststart hooks?
+     hook::run_hooks(app_, config_hooks, "poststart", state);
+ }
+ 
+--- ocijail/BUILD.orig
++++ ocijail/BUILD
+@@ -38,6 +38,7 @@
+         "mount.h",
+         "process.cpp",
+         "process.h",
++        "process_exec_watch.h",
+         "start.cpp",
+         "start.h",
+         "state.cpp",
+--- /dev/null
++++ ocijail/process_exec_watch.h
+@@ -0,0 +1,82 @@
++#pragma once
++#include <fcntl.h>
++#include <sys/event.h>
++#include <sys/types.h>
++#include <unistd.h>
++#include <cerrno>
++#include <stdexcept>
++#include <system_error>
++
++namespace ocijail {
++// Register while the target is still held behind its release channel/FIFO.
++// The kernel knote attaches to that process, not subsequent users of its PID.
++// This reports image installation, not readiness or successful application
++// exit.
++class process_exec_watch {
++    int queue_{-1};
++    pid_t pid_;
++    static void fail(const char* operation) {
++        throw std::system_error(errno, std::system_category(), operation);
++    }
++
++   public:
++    explicit process_exec_watch(pid_t pid) : pid_(pid) {
++        if (pid <= 0)
++            throw std::runtime_error("invalid exec watch PID");
++        queue_ = ::kqueue();
++        if (queue_ < 0)
++            fail("create exec watch");
++        try {
++            if (::fcntl(queue_, F_SETFD, FD_CLOEXEC) < 0)
++                fail("set exec watch CLOEXEC");
++            struct kevent change;
++            EV_SET(&change,
++                   pid_,
++                   EVFILT_PROC,
++                   EV_ADD,
++                   NOTE_EXEC | NOTE_EXIT,
++                   0,
++                   nullptr);
++            int result;
++            do {
++                result = ::kevent(queue_, &change, 1, nullptr, 0, nullptr);
++            } while (result < 0 && errno == EINTR);
++            if (result < 0)
++                fail("register exec watch");
++        } catch (...) {
++            ::close(queue_);
++            queue_ = -1;
++            throw;
++        }
++    }
++    process_exec_watch(const process_exec_watch&) = delete;
++    process_exec_watch& operator=(const process_exec_watch&) = delete;
++    ~process_exec_watch() {
++        if (queue_ >= 0)
++            ::close(queue_);
++    }
++    void wait() {
++        for (;;) {
++            struct kevent event;
++            int result = ::kevent(queue_, nullptr, 0, &event, 1, nullptr);
++            if (result < 0) {
++                if (errno == EINTR)
++                    continue;
++                fail("wait for container exec");
++            }
++            if (result != 1 || event.filter != EVFILT_PROC ||
++                event.ident != static_cast<uintptr_t>(pid_))
++                throw std::runtime_error("unexpected exec watch event");
++            if (event.flags & EV_ERROR) {
++                errno = static_cast<int>(event.data);
++                fail("container exec watch event");
++            }
++            // A fast successful program may already have exited when read.
++            if (event.fflags & NOTE_EXEC)
++                return;
++            if (event.fflags & NOTE_EXIT)
++                throw std::runtime_error("container exited before exec");
++        }
++    }
++};
++}  // namespace ocijail

@@ -15,12 +15,11 @@ validation and attach errors, premature child exit, and PID-file error are
 covered, including a foreground identity change during pre_start. No test enters host jails or executes a container. Full port build
 and native/Linux guest exec tests remain required.
 
-The detached handshake still acknowledges setup and validation, before
-process::exec. It does not yet acknowledge actual exec or propagate later
-credential/working-directory/exec errors to the parent. This remains a
-lifecycle gap, as does start/poststart ordering; no full exec qualification is
-claimed. Existing numeric PID semantics and privileged external replacement
-limits are described in README.ocijail-scoped-signal.
+Revision 10 follows the setup channel with existing-kernel NOTE_EXEC/NOTE_EXIT
+acknowledgement. Later credential/working-directory/exec errors now cause
+non-success in the parent. See README.ocijail-exec-ack for coverage and exact
+scope. This does not prove loader or application readiness. The original
+15-case fixture now performs real exec rather than bypassing the watcher.
 
 Ports-only code, no new kernel ABI, base build inputs, staging, signing,
 verification or publication change; no build-bsd/backend change is required.

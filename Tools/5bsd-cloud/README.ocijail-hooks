@@ -27,8 +27,8 @@ Changes:
   resource cleanup introduced in the prior lifecycle patch.
 
 Review limitations (not full OCI lifecycle qualification):
-- Existing start FIFO lacks exec acknowledgement: start can report running and
-  run poststart before exec, and cannot report startContainer/exec failure.
+- Revision 10 adds exec acknowledgement and poststart ordering; see
+  README.ocijail-exec-ack. Live guest hook qualification remains pending.
 - createContainer currently chdirs to root but runs before jail attach. Its
   required container context vs runtime path resolution remains unimplemented.
 - Early create-failure cleanup does not yet invoke poststop hooks.
