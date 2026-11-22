@@ -157,9 +157,11 @@ Cut or held (2026-11-18)
   The serialized coordinator/informer and exact translated-state retirement
   candidate has nine source tests queued against the actual native PF package
   (evidence/networkpolicy-coordinator-r1-20261122). No production quarantine/
-  activation backend is supplied. A reviewed Service DNAT/quarantine probe is
-  running in the historical guest (evidence/networkpolicy-pf-nat-r3); it is not
-  an installed provider or a concurrency/atomic-activation qualification.
+  activation backend is supplied. The reviewed Service DNAT/quarantine probe
+  failed its first positive control: no reply and no PF state were observed
+  (evidence/networkpolicy-pf-nat-r3). Later quarantine checks were not reached.
+  Cleanup passed; routing/filter-hook diagnosis precedes a corrected run. This
+  is not an installed provider or a concurrency/atomic-activation qualification.
 - Storage reference fixes, mount options and native UFS formatting are combined
   in one frozen actual mount-utils/local/CSI/subpath test batch
   (evidence/kubelet-storage-ufs-r2-queue-20261122), replacing the confirmed
@@ -167,10 +169,13 @@ Cut or held (2026-11-18)
   every byte of unknown media before formatting, native read-only spellings,
   mount state and device identity; it has not compiled or touched a real device.
   Full PV/CSI and guest scratch-disk qualification remain incomplete.
-  Native CSI release-based host-path and node-driver-registrar ports are
-  prepared under /tmp/native-csi-r1, with real registration/volume RPC tests
-  still unrun. The host-path backend is upstream sample storage; static CSI
-  guest publish/restart/data persistence and broader CSI features remain open.
+  Native CSI release-based host-path and node-driver-registrar ports have a
+  normal two-port build/test/package batch queued, including real registration
+  and volume RPC tests (evidence/native-csi-r3-20261122). Rc quoting/node-name
+  checks pass; compilation and RPC tests remain unrun. The native make recipe
+  regression confirms early package failures already stop the shared Go test
+  loop: no framework change was needed. The host-path backend is upstream
+  sample storage; guest publish/restart/data and broader CSI remain open.
 - kubectl revision 3 refreshes the WebSocket stream-close write deadline.
   The pristine regression fails as expected; patched remotecommand tests have
   34 passes and no skips (evidence/kubectl-websocket-2026-11-22). Normal package
@@ -205,12 +210,16 @@ Current Linux control-plane resumption
 The fresh overlay linux-matching-cp-resume-20261122 reuses the stopped stock
 Linux v1.36.1 fixture on the current private VDE switch, with two vCPUs/3GiB.
 SSH, tool versions and unexpired certificates were observed. API readiness
-failed (connection refused); static pods launched, but startup diagnostics
-show kubelet API timeouts and very high guest CPU pressure. API-server/etcd
-container logs are being collected; no restart or fresh worker join occurred.
+failed (connection refused); actual API-server logs show startup exited with
+"error creating storage factory: context deadline exceeded" after loopback
+etcd TLS/gRPC timeouts. Containerd lists that API-server task STOPPED; etcd
+and the other control-plane tasks remain RUNNING. Etcd logs slow apply/sync
+operations, and guest CPU pressure is very high. These observations do not
+establish the underlying cause; no restart or fresh worker join occurred.
 The failed dpkg and /usr/bin fingerprint probes used the wrong installation
 assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
-those failures; actual executable-path hashes are being collected separately.
+those failures; actual /usr/local/bin executable hashes were collected in
+staticpod-diagnostics.jsonl, alongside current-boot and historical log records.
 Neither slow startup nor pressure alone establishes the cause or a PASS.
 
 What is verified (QEMU TCG guests only; no hardware)
