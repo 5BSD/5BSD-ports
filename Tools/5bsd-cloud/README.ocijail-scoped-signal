@@ -1,0 +1,26 @@
+Offline scoped-signal tests
+
+python3.12 Tools/5bsd-cloud/test-ocijail-scoped-signal.py \
+  --source /path/to/patched/WRKSRC \
+  --json-include /path/to/WRKDIR/headers/include
+
+The runner compiles the actual supplied kill.cpp and kill.h against test-only
+state/jail interfaces, and the actual delete.cpp body against test-only cleanup
+interfaces. It does not keep a duplicate runtime implementation in Tools.
+The actual scoped_signal.h and shared waitable_children.h execute real child
+fork/pipe/wait operations. kill is linker-wrapped; no host signals or jail
+operations are issued. --cxx selects the native C++ compiler (default CXX/c++).
+
+Three groups cover signal names/numbers, inherited SIGCHLD disposition, child
+error/short report and inherited descriptor close, --all/--pid/default/status,
+invalid persisted PIDs, scoped ESRCH versus permission failure, and delete
+identity/absent-jail cleanup of old PID=-1 states. No API-level mock proves
+actual jail confinement: full port build and disposable-guest runtime tests are
+still required. Native source syntax was separately checked with real pinned
+headers during review. This does not qualify Bazel; BUILD lists all local
+sources/headers only for source alignment.
+
+The runtime state lock serializes this runtime's lifecycle commands. Existing
+name/JID APIs cannot atomically exclude privileged external jail replacement.
+PID reuse inside the same jail retains ordinary numeric-PID semantics. No new
+kernel ABI or build-bsd/backend/publication change is required.

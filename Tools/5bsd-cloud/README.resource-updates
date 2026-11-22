@@ -30,9 +30,23 @@ create leaves the container running. Fresh normal ports patching and eleven
 real channel/fork groups plus four extracted setup rollback groups pass.
 The exec test uses a pipe-held child to prove CLOEXEC before child exit.
 Full package and native/Linux guest failure/recovery tests remain pending.
+The existing guest-ocijail-update.py accepts --expected-hostname and optional
+--expected-hostuuid from observed guest identity, allowing the native/Linux
+matrix in the resource-test guest after cleanup. It preserves either the
+installed runtime's exact hash or its initial absence; no runtime installation
+is required to test the uploaded candidate. Historical default hostname is
+retained for old invocations. The guest matrix has not been rerun yet.
 
-Container signal-selection fixes are being prepared before the next guest
-batch. Hook behavior needs a separate batch:
+
+Revision 8 fixes signal selection: --all and --pid are honored after a helper
+attaches to the exact named jail and validates its JID. Default/explicit PIDs
+must be positive; delete uses validated jail removal instead of global PID
+signals, including recovery of old failed-create PID=-1 state. Three offline
+actual-source groups pass; full build/package and real jail confinement remain
+pending. See README.ocijail-scoped-signal for coverage and identity limits.
+No new kernel ABI or build-bsd/backend/publication changes are required.
+
+Hook behavior needs a separate batch:
 nonzero early-hook exits are ignored, supplied argv includes a duplicate
 program path, timeout is not enforced, and hook fork failure is unchecked.
 The correction must preserve phase-specific OCI behavior (fatal early hooks,
