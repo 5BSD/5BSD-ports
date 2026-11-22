@@ -1,3 +1,29 @@
+Approved-kernel compatibility and lifecycle correction (2026-11-22)
+------------------------------------------------------------------
+Port revision6 restores CPU_WHICH_JAIL, removing the unmerged descriptor ABI
+requirement. Runtime state locking and name/JID verification cover normal
+ocijail update/delete operations; privileged external jail replacement remains
+outside that interlock. CPU affinity is placement, not bandwidth enforcement.
+
+The lifecycle patch refuses duplicate create, validates the locked state inode,
+and serializes publication of per-container locks with one runtime-root lock.
+It releases the root lock before waiting on an individual container. Failed
+create cleanup verifies its original state generation before removing the jail,
+RSS rule or mounts. Incomplete state remains deletable. Lock descriptors are
+move-only, closed on scope exit and dropped in the forked child without
+unlocking the parent's shared open file description.
+
+The maintained test-ocijail-lifecycle.py compiles actual patched lifecycle
+functions with real filesystem/flock/fork cases, plus actual update::run with
+stubbed state/jail/syscall edges. Invoke with --source WRKSRC and
+--json-include WRKDIR/headers/include after normal ports patching. Eleven
+filesystem/ownership cases and nine update cases passed in isolated review;
+clean normal port build and guest regression remain pending. Existing parser
+and native/Linux runtime suites remain part of the stable-batch checks.
+
+This port change requires no base build-bsd/backend, kernel ABI, signing or
+publication change. No host installation or reboot occurred.
+
 ocijail resource updates
 ========================
 
