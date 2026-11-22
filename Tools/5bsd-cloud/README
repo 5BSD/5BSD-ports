@@ -123,12 +123,13 @@ Cut or held (2026-11-18)
   ownership from NO_ROOT staging. Corrected extraction completed despite an
   SSH observer timeout: all737 entries and installed metadata were verified
   (evidence/guest-kernel-baseline-r2-20261122/observe-install.json). One normal
-  guest reboot followed. The serial console shows the new source1cff562d5234
-  GENERIC-TEST banner and advancing /etc/rc startup. SSH/kernel-hook guards
-  have not passed; the bounded observers expired before identity verification
-  (evidence/guest-kernel-baseline-boot-r3-20261122 and
-  evidence/guest-kernel-baseline-boot-observe-r4-20261122). No test pass follows;
-  do not reset or repeat deployment merely because observation expired.
+  guest reboot followed. Earlier bounded observers expired during progressing
+  startup; no reset or repeated deployment followed. The final read-only guard
+  verifies source1cff562d5234 GENERIC-TEST, changed boot, hooks and all737 matched
+  files/root ownership (evidence/guest-kernel-baseline-boot-verify-r5-20261122).
+  The nine-case RCTL and two-case UFS guest batch is now running
+  (evidence/guest-kernel-baseline-tests-r1-20261122); results are pending.
+  This baseline excludes the combined ULE/new bridge changes.
   Ten verified unentered port queues were safely superseded after fixing their
   unrelated /usr/src dependency. Checkout snapshots now require explicit
   --source; frozen script/manifest/input hashes remain checked. The CSI queue
@@ -204,7 +205,7 @@ Cut or held (2026-11-18)
   (evidence/bridge-local-output-r1-final-20261122). Independent bounded source
   review found no concrete ownership/double-hook defect. Production provider
   qualification remains closed until the member output path is proven live.
-  Combined isolated source is now 329da234a08: scheduler r5 plus bridge
+  Combined isolated source is now ce47f428cb7: scheduler r5 plus bridge
   changes, jail(8) documentation, GENERIC-JAIL-WEIGHTS with explicit WITNESS/
   INVARIANTS and spin-lock checks, three API/lifecycle ATF cases and twelve
   IPv4/IPv6 bridge cases. Independent review corrected jail-test ownership:
@@ -251,9 +252,17 @@ Cut or held (2026-11-18)
   mocked kernel boundaries, but all six Go package tiers, normal runtime
   packages and guest enforcement/recovery remain unrun and unpromoted.
   Ordinary default threads share their jail set; application-specific subset
-  affinity has distinct platform semantics. New maintained kernel placement
-  cases are under review, not executed. No complete CPUManager/recovery or
-  hard resident-memory cap claim follows from these fixtures.
+  affinity has distinct platform semantics. Three maintained kernel placement
+  cases are committed in ce47f428cb7 with bmake and existing Bazel registration:
+  shared-mask shrink/widen, application subset/disjoint rejection, and nested
+  jail inheritance. Strict link/inventory and six actual cleanup-function checks
+  with injected lookup boundaries pass (/tmp/jail-cpuset-regression-r3).
+  Guest execution remains pending, after RCTL/UFS. The worker selects only its
+  existing root base and rejects inherited effective subsets; shared_mask still
+  requires a launcher with untouched thread affinity. Public getid cannot
+  distinguish a preexisting full-mask anonymous shadow; a widening mismatch
+  remains FAIL with that diagnostic, never a result-driven skip. No complete
+  CPUManager/recovery or hard resident-memory cap claim follows.
   PF r9 is prepared with all policy states interface-bound and the output hook
   required/read back; its16 offline checks pass, live run unrun
   (evidence/networkpolicy-pf-concurrent-r9-prepared).
