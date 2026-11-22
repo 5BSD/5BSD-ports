@@ -110,9 +110,18 @@ Cut or held (2026-11-18)
   case enumeration pass, along with parser/formatter and controlled race fixtures
   (evidence/rctl-fraction-atf-source-20261122); privileged successor cases remain
   unrun. The frozen successor completed normal kernel-toolchain successfully;
-  GENERIC completed successfully (821 seconds, all16 CPUs); GENERIC-TEST
-  is compiling, followed by incremental world with existing /usr/obj objects
-  (evidence/kernel-resource-ufs-r2-20261122). No current-dev kernel PASS yet.
+  GENERIC completed successfully (821 seconds, all16 CPUs), as did GENERIC-TEST;
+  incremental development world is running with existing /usr/obj objects
+  (evidence/kernel-resource-ufs-r2-20261122). Normal NO_ROOT stagekernel also
+  passes: built and staged GENERIC SHA256 is b3f1e1c38b1a66656ba125a77c009fdda9319ab322cdfdf8d50a4e3e80fada85.
+  This is source1cff build/stage evidence, not a current-kernel guest pass.
+  Ten verified unentered port queues were safely superseded after fixing their
+  unrelated /usr/src dependency. Checkout snapshots now require explicit
+  --source; frozen script/manifest/input hashes remain checked. The CSI queue
+  retains its real source checkout guard. Nine regressions and an isolated real
+  lockf test pass (evidence/queue-source-fix-20261122); replacement queues are
+  queue-no-base-r2 under each original evidence directory. No build was retried
+  after entry, and no base build/stage/publication contract changes.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
   preserves quota/period across partial updates and process interruptions,
@@ -133,7 +142,14 @@ Cut or held (2026-11-18)
   target. Both actual kernel files now compile with the option enabled and
   disabled (evidence/ule-jail-shares-native-translation-r2-20261122); extracted
   parser/native/UBSan checks pass. The original failed r1 remains preserved.
-  Semantic review and normal full kernel builds remain pending. The prototype
+  Independent r2 semantic review found a parent lifetime bug: late child
+  destruction could dereference its freed or reused parent. Frozen r3 unlinks
+  scheduler hierarchy references before releasing the parent prison reference,
+  then frees the detached allocation at late destruction. Actual lifecycle
+  extraction native/UBSan tests and four actual scheduler/jail translations
+  (option enabled/disabled) pass (evidence/ule-jail-shares-source-r3-20261122,
+  evidence/ule-jail-shares-native-translation-r3-20261122). Normal full kernel
+  builds and independent follow-up review remain pending. The prototype
   is absent from default configurations and advertises capability0;
   no kernel link, boot, WITNESS or performance qualification follows. Its
   256-group/32-depth bounds and global accounting lock require measurement.
@@ -147,6 +163,16 @@ Cut or held (2026-11-18)
   while the image receipt names source97dfd3d; exact source correspondence is
   unproven. This exploratory run does not qualify current dev. Stay within
   two simultaneous lab VMs, including unrelated priority guests.
+- PF concurrent r8 evidence was recovered after an SSH banner timeout
+  (evidence/networkpolicy-pf-concurrent-r8-recovery). Seven traffic/recovery
+  cases pass, including direct UDP, Service reverse translation, exact state
+  retirement while unrelated traffic continues, and same-name/IP jail
+  recreation. Overall INCONCLUSIVE: separate SNAT positive control times out;
+  concurrent direct/Service/control replies continue. Its translated-source
+  OUT allow has zero packet matches; backend capture retains original source
+  and server reports no return route. All owned cleanup and PF drain pass.
+  This does not qualify SNAT or the production policy provider. Investigate
+  actual routed/bridge filtering points before another guest batch.
 - kube-proxy revision 9 removes the unapproved conditional-delete ABI dependency
   in favor of existing PF inventory/exact ID+creator deletion. Normal ports
   build/package, 36 PF tests plus 36 subtests and complete app tests pass

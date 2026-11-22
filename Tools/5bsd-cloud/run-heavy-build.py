@@ -70,7 +70,7 @@ def entered(request_path, attempt, token, expected_request=None):
         for path, sha in request['inputs_sha256'].items():
             if digest(path) != sha:
                 raise ValueError('queued input changed: ' + path)
-        if source_state(request['source']) != request['source_state']:
+        if request.get('source') is not None and source_state(request['source']) != request['source_state']:
             raise ValueError('source changed while queued')
         result['started_at'] = time.time()
         write(work / 'command-started.json', result, True)
@@ -148,7 +148,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=7200)
     parser.add_argument('--poll', type=float, default=10)
     parser.add_argument('--lock', default=LOCK)
-    parser.add_argument('--source', default='/usr/src')
+    parser.add_argument('--source', help='actual source checkout to snapshot, when applicable')
     parser.add_argument('--input', action='append', default=[])
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -171,9 +171,9 @@ def main():
             raise ValueError('system lockf required')
         inputs = [lockf, str(Path(__file__).resolve()), *[str(Path(p).resolve(strict=True)) for p in args.input]]
         request = {'token': uuid.uuid4().hex, 'command': command, 'cwd': os.getcwd(),
-                   'source': str(Path(args.source).resolve(strict=True)), 'lock': args.lock, 'lockf': lockf,
+                   'source': str(Path(args.source).resolve(strict=True)) if args.source else None, 'lock': args.lock, 'lockf': lockf,
                    'inputs_sha256': {path: digest(path) for path in inputs}}
-        request['source_state'] = source_state(request['source'])
+        request['source_state'] = source_state(request['source']) if request['source'] else None
         result = run_queue(work, request, args.timeout, args.poll)
     except Exception as error:
         result = {'result': 'FAIL', 'error': repr(error)}

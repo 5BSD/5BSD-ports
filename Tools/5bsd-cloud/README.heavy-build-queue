@@ -11,10 +11,11 @@ Example (launch only when the build is authorized):
   python3.12 run-heavy-build.py --work /usr/obj/.../queue-r1 --timeout 7200 \
     --input /usr/obj/.../pipeline.py -- python3.12 /usr/obj/.../pipeline.py
 
-The work path must be new and under /usr/obj. Source defaults to /usr/src; its
-HEAD, tracked/index binary diffs and all nonignored untracked regular files are
-snapshotted at submission and compared after acquisition immediately before the
-command. The helper and resolved system lockf executable are hashed automatically;
+The work path must be new and under /usr/obj. For commands using a source
+checkout, pass --source with that actual checkout: its HEAD, tracked/index binary
+diffs and all nonignored untracked regular files are snapshotted at submission
+and compared after acquisition immediately before the command. Without --source
+no checkout is inspected; port jobs must not depend on unrelated /usr/src edits. The helper and resolved system lockf executable are hashed automatically;
 use --input for pipeline scripts, manifests and other command dependencies. The
 queue does not infer all inputs from arbitrary argv. No shell interprets argv.
 

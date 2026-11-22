@@ -80,10 +80,23 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(result['result'], 'FAIL_ENTERED')
         self.assertIn('source changed', result['child']['error'])
 
+    def test_no_source_checks_inputs_and_executes_without_checkout(self):
+        self.request['source'] = None
+        self.request['source_state'] = None
+        def launch(command, log):
+            with patch.object(h, 'source_state', side_effect=AssertionError('unrelated checkout inspected')) as source, patch.object(h.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as child:
+                rc = h.entered(command[-4], 1, command[-2], command[-1])
+                source.assert_not_called()
+                child.assert_called_once_with(self.request['command'], cwd='/tmp')
+                return rc
+        self.assertEqual(self.queue(launch)['result'], 'PASS')
+
     def test_exit_zero_without_entry_is_not_success(self):
         self.assertEqual(self.queue(lambda c,l: 0)['result'], 'FAIL_NOT_ENTERED')
 
     def test_input_drift_prevents_command(self):
+        self.request['source'] = None
+        self.request['source_state'] = None
         payload = self.work / 'input'; payload.write_text('before')
         self.request['inputs_sha256'][str(payload)] = h.digest(payload)
         payload.write_text('after')
