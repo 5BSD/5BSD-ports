@@ -118,11 +118,17 @@ Cut or held (2026-11-18)
   Normal NO_ROOT stagekernel also completed for GENERIC-TEST; its kernel
   SHA256883533db5c6293980d9e4330633bafca51da4584e044fa7167673c2990eb94a9
   matches the built artifact, with FFS_TEST_HOOKS/INVARIANTS verified. The owned
-  BSD guest is receiving this matched kernel/modules for RCTL/UFS tests. The
+  BSD guest received this matched kernel/modules for RCTL/UFS tests. The
   first deployment driver was superseded before activation to enforce root
-  ownership from NO_ROOT staging. Its corrected remote extraction survived an
-  SSH observer timeout and was verified running; no reboot/test pass follows
-  (evidence/guest-kernel-baseline-r2-20261122).
+  ownership from NO_ROOT staging. Corrected extraction completed despite an
+  SSH observer timeout: all737 entries and installed metadata were verified
+  (evidence/guest-kernel-baseline-r2-20261122/observe-install.json). One normal
+  guest reboot followed. The serial console shows the new source1cff562d5234
+  GENERIC-TEST banner and advancing /etc/rc startup. SSH/kernel-hook guards
+  have not passed; the bounded observers expired before identity verification
+  (evidence/guest-kernel-baseline-boot-r3-20261122 and
+  evidence/guest-kernel-baseline-boot-observe-r4-20261122). No test pass follows;
+  do not reset or repeat deployment merely because observation expired.
   Ten verified unentered port queues were safely superseded after fixing their
   unrelated /usr/src dependency. Checkout snapshots now require explicit
   --source; frozen script/manifest/input hashes remain checked. The CSI queue
@@ -392,10 +398,24 @@ recovery-r2-20261122). Later containerd logs show API creation fails opening
 /proc/0/ns/ipc while the API sandbox task is listed RUNNING. One exact API
 sandbox kill completed after checking its image, namespace, Pod name and kind
 (sandbox-recovery-r1.jsonl). API readiness still failed afterward; runtime
-recovery is ongoing, not a successful cluster restart. The BSD guest private
-NIC is now 172.30.57.8/24 and pinged Linux 172.30.57.1 successfully (3/3);
-this is private-link evidence, not worker join qualification
-(evidence/worker-private-link-r1-20261122).
+recovery is ongoing, not a successful cluster restart. The BSD guest temporary
+private NIC configuration 172.30.57.8/24 pinged Linux 172.30.57.1 successfully
+(3/3; evidence/worker-private-link-r1-20261122). Its subsequent normal reboot
+restored rc.conf's 172.30.71.2/24. Align the lab private network before a fresh
+join; the earlier ping is historical link evidence, not current connectivity
+or worker join qualification.
+Later stock containerd sandbox creation repeatedly exceeded the effective
+four-minute kubelet sandbox bound. One scoped lab recovery changed the
+existing runtimeRequestTimeout scalar from 0s to 5m and restarted kubelet
+once, without a control-plane fork or containerd restart. The new kubelet is
+active, but immediate API readiness still failed. A continuous journal
+observation is running (/tmp/cp-kubelet-timeout-observe-r1); this is neither
+recovery nor performance qualification. Restore the exact original lab
+configuration from /var/tmp/5bsd-kubelet-timeout-recovery-20261122-r1 on the
+Linux guest after recovery/reduced contention, then qualify default-profile
+lifecycle separately. The guarded change and restoration receipt are in
+/tmp/cp-kubelet-timeout-recovery-r1/observations.jsonl. This temporary setting
+is not a customer cluster requirement.
 The failed dpkg and /usr/bin fingerprint probes used the wrong installation
 assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
 those failures; actual /usr/local/bin executable hashes were collected in
