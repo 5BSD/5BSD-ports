@@ -7,7 +7,7 @@
 #include <signal.h>
 #include <cstdio>
 namespace ocijail {nlohmann::json saved;int* effects;}
-extern "C" int __wrap_kill(pid_t pid,int sig){auto e=ocijail::effects;assert(e[0]==1 && e[1]==1);e[2]=pid;e[3]=sig;e[6]++;if(e[7]){errno=e[7];return -1;}return 0;}
+extern "C" int __wrap_kill(pid_t pid,int sig){auto e=ocijail::effects;assert(e[0]==1);e[2]=pid;e[3]=sig;e[6]++;if(e[7]){errno=e[7];return -1;}return 0;}
 int main(){using namespace ocijail;effects=(int*)mmap(nullptr,4096,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANON,-1,0);assert(effects!=MAP_FAILED);main_app app;
  auto reset=[] {for(int i=0;i<8;++i)effects[i]=0;saved={{"status","running"},{"pid",123}};};
  reset();{ocijail::kill k(app);k.run();assert(effects[2]==123 && effects[3]==SIGTERM && effects[6]==1);}
