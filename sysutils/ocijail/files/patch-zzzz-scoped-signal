@@ -9,7 +9,7 @@
  
  namespace fs = std::filesystem;
  
-@@ -30,45 +32,23 @@
+@@ -30,45 +32,22 @@
  }
  
  void kill::run() {
@@ -60,7 +60,6 @@
 +            auto current=checked_container_jail(state,id_);
 +            if (current.jid()!=j.jid()) throw std::runtime_error("container jail changed");
 +            current.attach();
-+            check_attached_jid(current.jid());
 +            if (::kill(target,signum)<0 && errno!=ESRCH)
 +                throw std::system_error(errno,std::system_category(),"sending scoped signal");
 +        });
@@ -236,7 +235,7 @@
 +}
 --- ocijail/scoped_jail.h.orig
 +++ ocijail/scoped_jail.h
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,23 @@
 +#pragma once
 +#include <sys/param.h>
 +#include <sys/sysctl.h>
@@ -246,6 +245,9 @@
 +namespace ocijail {
 +// Caller holds the runtime state lock; this is not an atomic guard against
 +// privileged external jail removal/recreation or renaming.
++// After this check, successful jail::attach() establishes the target prison.
++// Do not check our own kinfo_proc.ki_jid afterward: the kernel reports zero
++// for processes in the querying process's own prison (kern_proc.c).
 +template<class State>
 +jail checked_container_jail(State& state, const std::string& id) {
 +    const int jid=positive_container_id(state["jid"]);
@@ -255,15 +257,6 @@
 +    auto j=jail::find(name);
 +    if (j.jid()!=jid) throw std::runtime_error("container jail identity mismatch");
 +    return j;
-+}
-+inline void check_attached_jid(int expected) {
-+    struct kinfo_proc info{};
-+    size_t size=sizeof(info);
-+    int mib[]={CTL_KERN,KERN_PROC,KERN_PROC_PID,getpid()};
-+    if (sysctl(mib,4,&info,&size,nullptr,0)<0)
-+        throw std::system_error(errno,std::system_category(),"read helper jail identity");
-+    if (size!=sizeof(info) || info.ki_jid!=expected || expected<=0)
-+        throw std::runtime_error("signal helper jail identity mismatch");
 +}
 +}
 --- ocijail/BUILD.orig

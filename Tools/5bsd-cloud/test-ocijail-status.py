@@ -80,7 +80,7 @@ int main(int argc,char** argv) {
 class Status(unittest.TestCase):
  def test_boundaries(self):
   helper=part('scoped_signal.h','template<class Value>','inline int parse_container_signal')
-  helper+=part('scoped_jail.h','template<class State>','inline void check_attached_jid')
+  helper+=part('scoped_jail.h','template<class State>','\n}\n}')+'\n}\n'
   body=part('main.cpp','void runtime_state::check_status() {','main_app::main_app')
   with tempfile.TemporaryDirectory(prefix='ocijail-status-') as d:
    d=pathlib.Path(d);(d/'test.cpp').write_text(PRE+helper+'\n#define sysctl status_sysctl\n'+body+POST)

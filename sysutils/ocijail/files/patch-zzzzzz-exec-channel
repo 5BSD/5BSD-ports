@@ -12,7 +12,7 @@
  
  namespace fs = std::filesystem;
  
-@@ -65,96 +67,87 @@
+@@ -65,96 +67,85 @@
      auto lk = state.lock();
      state.load();
  
@@ -122,7 +122,6 @@
 +                    throw std::runtime_error(
 +                        "container jail changed during exec");
 +                current.attach();
-+                check_attached_jid(current.jid());
                  proc.validate();
              } catch (const std::exception& e) {
 -                std::string_view msg{e.what()};
@@ -166,7 +165,6 @@
 +        if (current.jid() != j.jid())
 +            throw std::runtime_error("container jail changed during exec");
 +        current.attach();
-+        check_attached_jid(current.jid());
          proc.validate();
 +        lk.close();
          proc.exec(stdin_fd, stdout_fd, stderr_fd);
