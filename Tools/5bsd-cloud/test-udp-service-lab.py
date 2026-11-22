@@ -42,6 +42,7 @@ class FakeClient:
     def probe(self, phase, expect, tag=None):
         self.lab.trace.append(('probe', phase, self.source_port))
         result = 'PASS'
+        if self.lab.retained and phase == 'B-persistent': result = 'FAIL'
         if expect == 'timeout':
             if self.lab.retained and phase.endswith('persistent'):
                 result = 'FAIL'
@@ -66,6 +67,8 @@ class SequenceLab(m.Lab):
             def probe(self, *a): return client.probe(*a)
             def finish(self): return {'result': 'PASS', 'state_invalidation_verified': False}
         return Flow()
+    def retained_snapshot(self,label,baseline,source_port=None,backend_role='backend_a'):
+        return self.state_snapshot(label)
     def preflight(self): self.trace.append(('preflight',))
     def provision(self): self.destination = '10.96.0.20'; self.trace.append(('provision',))
     def converge(self, role): self.trace.append(('converge', role))
@@ -108,12 +111,12 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report['traffic_result'], 'PASS')
         self.assertTrue(all(not p['per_probe_counter_attribution_verified'] for p in report['phases']))
         probes = [e for e in lab.trace if e[0] == 'probe' and e[1] != 'A-continuity-established']
-        self.assertEqual([p[1] for p in probes], ['A-persistent', 'A-fresh', 'empty-persistent', 'empty-fresh', 'B-persistent', 'B-fresh'])
+        self.assertEqual([p[1] for p in probes], ['A-persistent', 'A-fresh', 'empty-persistent-0', 'empty-fresh', 'B-persistent', 'B-fresh'])
         self.assertEqual([p[2] for p in probes[::2]], [41000, 41000, 41000])
         self.assertEqual([p[2] for p in probes[1::2]], [41001, 41002, 41003])
         for phase in ('A', 'empty', 'B'):
-            self.assertLess(lab.trace.index(('controls', phase + '-before')), lab.trace.index(('probe', phase + '-persistent', 41000)))
-            self.assertGreater(lab.trace.index(('controls', phase + '-after')), lab.trace.index(('probe', phase + '-persistent', 41000)))
+            self.assertLess(lab.trace.index(('controls', phase + '-before')), lab.trace.index(('probe', phase + ('-persistent-0' if phase=='empty' else '-persistent'), 41000)))
+            self.assertGreater(lab.trace.index(('controls', phase + '-after')), lab.trace.index(('probe', phase + ('-persistent-0' if phase=='empty' else '-persistent'), 41000)))
         self.assertEqual([e for e in lab.trace if e[0] == 'endpoint'], [('endpoint', None), ('endpoint', 'backend_b')])
 
     def test_retained_mapping_failure_continues_to_replacement(self):
@@ -121,7 +124,8 @@ class RunnerTests(unittest.TestCase):
         report = lab.run()
         self.assertEqual(report['result'], 'FAIL')
         self.assertEqual([p['phase'] for p in report['phases']], ['A', 'empty', 'B'])
-        self.assertEqual(report['phases'][1]['result'], 'FAIL')
+        self.assertEqual(report['phases'][2]['result'], 'FAIL')
+        self.assertEqual(report['phases'][1]['result'], 'PASS')
 
     def test_timeout_without_drop_counters_cannot_pass(self):
         lab = SequenceLab(args(self.work)); lab.count_drops = False
@@ -293,7 +297,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(lab.run()['result'], 'FAIL')
 
     def test_nodeport_preflight_checks_registered_and_real_worker_address(self):
-        lab = self.nodeport_lab()
+        lab = self.nodeport_lab(); lab.args.state_collector='/tmp/5bsd-pf-state-owned/collector'
         node = {'metadata': {'uid': 'worker-uid'}, 'status': {'nodeInfo': {'operatingSystem': 'freebsd'},
                 'conditions': [{'type': 'Ready', 'status': 'True'}], 'addresses': [{'type': 'InternalIP', 'address': '172.30.55.2'}]}}
         lab.get = lambda *a: node
@@ -380,7 +384,7 @@ class FlowTests(unittest.TestCase):
             deadline = time.monotonic() + 1
             while len(client.calls) < 3 and time.monotonic() < deadline: time.sleep(.01)
             flow.stage('transition'); flow.probe('transition', 'reply', 'A')
-            flow.stage('empty', 'timeout', None); flow.probe('empty-persistent', 'timeout')
+            flow.stage('empty', 'timeout', None); flow.probe('empty-persistent-0', 'timeout')
         finally: result = flow.finish()
         self.assertEqual(result['result'], 'PASS')
         self.assertGreaterEqual(len(client.calls), 5)
@@ -467,6 +471,28 @@ class StateSnapshotTests(unittest.TestCase):
 
     def correlate(self, data):
         return m.correlate_states(data, ['10.0.0.2', 41000], ['10.96.0.20', 5353], ['10.0.0.3', 5353])
+
+    def test_proxy9_empty_requires_same_typed_state_both_frontends(self):
+        for frontend,port in [('10.96.0.20',5353),('172.30.55.2',32053)]:
+            for change in ('same','absent','wrong-backend','new-id'):
+                with self.subTest(frontend=frontend,change=change), tempfile.TemporaryDirectory() as tmp:
+                    a=args(Path(tmp));a.state_collector='/tmp/5bsd-pf-state-owned/collector';a.state_collector_sha256='a'*64
+                    lab=m.Lab(a,fixture());lab.destination=frontend;lab.udp_port=port
+                    lab.pods={'client':{'status':{'podIP':'10.0.0.2'}},'backend_a':{'status':{'podIP':'10.0.0.3'}}}
+                    before=self.inventory();after=self.inventory(now=105,age=15)
+                    for data in (before,after):
+                        data['states'][0]['wire']['addresses'][1]=frontend;data['states'][0]['wire']['ports'][1]=port
+                    if change=='absent':after['states']=[]
+                    elif change=='wrong-backend':after['states'][0]['stack']['addresses'][1]='10.0.0.4'
+                    elif change=='new-id':after['states'][0]['id']='0000000000000012'
+                    lab.command=MagicMock(side_effect=['a'*64,json.dumps(before),'a'*64,json.dumps(after)])
+                    baseline=lab.state_snapshot('before-empty')
+                    if change=='same':
+                        snapshot=lab.retained_snapshot('empty-converged',baseline)
+                        self.assertTrue(snapshot['expected_retained_state'])
+                        self.assertNotEqual(lab.report['retained_state_result'],'FAIL')
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,'identity lost'):lab.retained_snapshot('empty-converged',baseline)
 
     def test_in_out_keys_and_expiry_preserved(self):
         for direction in ('in', 'out'):

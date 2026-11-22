@@ -37,6 +37,9 @@ class Sequence(m.LifecycleLab):
  def phase(self,label,flow,*unused):self.report['phases'].append({'phase':label,'result':'PASS'})
  def state_snapshot(self,label,baseline=None,source_port=None,backend_role='backend_a'):
   self.trace.append(('snapshot',label,source_port,backend_role));return {'label':label}
+ def retained_snapshot(self,label,baseline,source_port=None,backend_role='backend_a'):return self.state_snapshot(label,source_port=source_port,backend_role=backend_role)
+ def set_endpoint_conditions(self,entries):self.trace.append(('conditions',entries))
+ def rules(self,label):return ''
  def set_endpoint(self,role):self.trace.append(('endpoint',role))
  def delete_service(self):self.trace.append(('delete',));self.service_absent=True
  def recreate_service(self):self.trace.append(('recreate',));self.service_absent=False
@@ -46,6 +49,9 @@ class Sequence(m.LifecycleLab):
  def fresh(self,*a):self.trace.append(('fresh',*a));return {'result':'PASS'}
  def observe_late_traffic(self,flows,port_base):self.trace.append(('late-observation',len(flows)))
  def cleanup(self):self.trace.append(('cleanup',))
+ def run(self):
+  counts=iter(range(100))
+  with patch.object(m.base,'drop_packets',lambda *a:next(counts)):return super().run()
 
 class APILab(m.LifecycleLab):
  def __init__(self,path):
@@ -59,15 +65,15 @@ class Tests(unittest.TestCase):
  def tearDown(self):self.temp.cleanup()
  def test_full_lifecycle_keeps_two_tuples_across_delete_recreate(self):
   lab=Sequence(self.path);r=lab.run()
-  self.assertEqual(r['result'],'PASS');self.assertEqual(r['fix_acceptance'],'NOT_QUALIFIED');self.assertFalse(r['state_invalidation_verified'])
-  self.assertEqual([x for x in lab.trace if x[0]=='start'],[('start',41000,'A'),('start',41100,'B')])
-  self.assertEqual([p['phase'] for p in r['phases']],['A','empty','B','deleted','recreated-A-old','recreated-A-new'])
+  self.assertEqual(r['result'],'PASS');self.assertEqual(r['fix_acceptance'],'TRAFFIC_PASS_NATIVE_ACK_SEPARATE');self.assertFalse(r['state_invalidation_verified'])
+  self.assertEqual([x for x in lab.trace if x[0]=='start'],[('start',41000,'A'),('start',41100,'A')])
+  self.assertEqual([p['phase'] for p in r['phases']],['A','empty','deleted','recreated-B-old','recreated-B-new','unready-serving','nonserving-old','nonserving-new'])
   self.assertLess(lab.trace.index(('delete',)),lab.trace.index(('recreate',)))
   self.assertEqual([x[1] for x in lab.trace if x[0]=='probe' and x[2].startswith('deleted')],[41000,41100])
-  self.assertEqual([(x[2],x[3]) for x in lab.trace if x[0]=='snapshot' and x[1].startswith('deleted')],[(41000,'backend_b'),(41100,'backend_b')])
+  self.assertEqual([(x[2],x[3]) for x in lab.trace if x[0]=='snapshot' and x[1].startswith('deleted')],[(41000,'backend_a'),(41100,'backend_a')])
   self.assertEqual(lab.trace[-1],('cleanup',))
- def test_old_reply_after_deletion_is_failure(self):
-  lab=Sequence(self.path);lab.stale=True;r=lab.run();self.assertEqual(r['result'],'FAIL');self.assertEqual(r['phases'][3]['result'],'FAIL')
+ def test_missing_expected_reply_after_deletion_is_failure(self):
+  lab=Sequence(self.path);lab.stale=True;r=lab.run();self.assertEqual(r['result'],'FAIL');self.assertEqual(r['phases'][2]['result'],'FAIL')
  def test_timeout_without_controls_cannot_pass(self):
   lab=Sequence(self.path);lab.control_error=True;r=lab.run();self.assertEqual(r['result'],'FAIL');self.assertIn('control failed',r['error'])
  def owned(self,lab):
@@ -135,5 +141,53 @@ class Tests(unittest.TestCase):
   lab=APILab(self.path);lab.args.state_collector=None
   with patch.object(m.base.Lab,'preflight',side_effect=AssertionError('must not call')):
    with self.assertRaisesRegex(RuntimeError,'typed collector'):lab.preflight()
+
+class PolicyTests(unittest.TestCase):
+ def test_retained_flow_oracle_rejects_wrong_backend_and_timeout(self):
+  for observed in ('A','B',None):
+   with self.subTest(observed=observed), tempfile.TemporaryDirectory() as tmp:
+    lab=Sequence(Path(tmp));lab.provision();lab.service_absent=True
+    class Flow:
+     def probe(self,label,expect,tag):
+      self.expect,self.tag=expect,tag
+      return {'result':'PASS' if expect=='reply' and observed==tag else 'FAIL'}
+    flow=Flow();lab.retained_phase('deleted',[flow],'A','timeout',None,41200)
+    self.assertEqual((flow.expect,flow.tag),('reply','A'))
+    self.assertEqual(lab.report['phases'][-1]['result'],'PASS' if observed=='A' else 'FAIL')
+ def test_fresh_empty_reply_and_missing_drop_evidence_fail(self):
+  for fresh_ok,counter_increases in ((False,True),(True,False),(True,True)):
+   with tempfile.TemporaryDirectory() as tmp:
+    lab=Sequence(Path(tmp));lab.provision();lab.fresh=lambda *a:{'result':'PASS' if fresh_ok else 'FAIL'}
+    counts=iter([1,2 if counter_increases else 1])
+    with patch.object(m.base,'drop_packets',lambda *a:next(counts)):
+     lab.retained_phase('empty',[FakeFlow(lab,41000)],'A','timeout',None,41200)
+    self.assertEqual(lab.report['phases'][-1]['result'],'PASS' if fresh_ok and counter_increases else 'FAIL')
+ def test_endpoint_serving_flags_and_uid_version_preconditions(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   lab=APILab(Path(tmp));lab.udp={'name':'udp','uid':'owned'}
+   lab.current={'metadata':{'uid':'owned','resourceVersion':'42','labels':{m.base.RUN_LABEL:lab.run_id}}}
+   lab.backend=lambda role:{'addresses':[role],'conditions':{'ready':True}}
+   entries=[('backend_b',False,True),('backend_a',True,True)]
+   lab.set_endpoint_conditions(entries)
+   import json
+   argv=lab.calls[-1][0];operations=json.loads(argv[argv.index('-p')+1])
+   self.assertEqual(operations[:2],[{'op':'test','path':'/metadata/uid','value':'owned'},{'op':'test','path':'/metadata/resourceVersion','value':'42'}])
+   self.assertEqual(operations[-1]['value'][0]['conditions'],{'ready':False,'serving':True,'terminating':False})
+   lab.current={'metadata':{'uid':'owned','resourceVersion':'43','labels':{m.base.RUN_LABEL:lab.run_id}}}
+   lab.set_endpoint_conditions([('backend_b',False,False),('backend_a',True,True)])
+   argv=lab.calls[-1][0];self.assertFalse(json.loads(argv[argv.index('-p')+1])[-1]['value'][0]['conditions']['serving'])
+ def test_full_sequence_expects_recreated_B_then_serving_preservation(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   lab=Sequence(Path(tmp));report=lab.run();self.assertEqual(report['result'],'PASS')
+   self.assertIn(('stage',41000,'recreated-B','reply','B'),lab.trace)
+   self.assertIn(('conditions',[('backend_b',False,True),('backend_a',True,True)]),lab.trace)
+   self.assertIn(('conditions',[('backend_b',False,False),('backend_a',True,True)]),lab.trace)
+   serving=[x for x in lab.trace if x[0]=='probe' and x[2].startswith('unready-serving')]
+   self.assertEqual([(x[3],x[4]) for x in serving],[('reply','B'),('reply','B')])
+ def test_missing_retained_state_fails_not_absence_as_success(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   lab=APILab(Path(tmp));lab.state_snapshot=lambda *a,**kw:{'classification':'absent'}
+   with patch.object(m.base,'retained_former_state',return_value=False):
+    with self.assertRaisesRegex(RuntimeError,'identity lost'):lab.retained_snapshot('empty',{})
 
 if __name__=='__main__':unittest.main()

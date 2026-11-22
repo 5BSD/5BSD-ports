@@ -1,5 +1,5 @@
 #!/usr/bin/env python3.12
-"""Extended disposable UDP lifecycle traffic qualification; never certifies deletion.
+"""Proxy revision9 IPv4 UDP lifecycle traffic qualification; no kernel extension.
 Uses the normal runner's CLI/credentials. IPv4 ClusterIP only. No PF mutation.
 """
 import hashlib
@@ -63,10 +63,8 @@ class LifecycleLab(base.Lab):
             capability=json.loads(output)
             require(capability=={'protocol':'tcp-persistent-v1','connections':1,'server_hard_lifetime_seconds':1800,'server_idle_seconds':30},'persistent TCP fixture capability mismatch')
         self.report['fix_acceptance'] = 'NOT_QUALIFIED'
-        self.report['missing_acceptance_evidence'] = [
-            'Qualified destructive K1 kernel and enabled proxy deletion path',
-            'Exact-state acknowledged DELETED outcomes associated with tested transitions',
-            'Deterministic late old-rule in-flight creation or kernel quiescence proof']
+        self.report['proxy_policy_revision'] = 9
+        self.report['missing_acceptance_evidence'] = ['Separate native exact-ID deletion acknowledgement qualification']
 
     def start_tcp_control(self):
         client=PersistentTCPClient(self,self.control_ip,self.fixture['port'],self.fixture['source_port']+200)
@@ -126,16 +124,36 @@ class LifecycleLab(base.Lab):
             'endpoints':[self.backend('backend_a')]})
 
     def controls(self, phase, port_base):
-        # Keep original same-port TCP Service checks while it exists; direct
-        # backend and independent TCP controls remain mandatory during absence.
-        if getattr(self, 'service_absent', False):
-            self.check_pods()
-            for offset, role, tag in ((0,'backend_a','A'),(1,'backend_b','B')):
-                require(self.fresh(phase+'-direct-'+tag,self.pods[role]['status']['podIP'],port_base+offset,'reply',tag).get('result')=='PASS', 'direct UDP control failed')
-            self.tcp(phase+'-direct',self.pods['backend_a']['status']['podIP'])
-        else:
-            super().controls(phase,port_base)
+        self.check_pods()
+        for record in self.objects:
+            if record.get('lifecycle_deleted_uid') == record.get('uid') and record.get('uid'): continue
+            current=self.get(record['resource'],record['name'])
+            require(current and current['metadata']['uid']==record['uid'] and
+                    current['metadata'].get('labels',{}).get(base.RUN_LABEL)==self.run_id,
+                    'qualification resource ownership changed')
+            if record['resource']=='service':
+                keys=('type','clusterIP','ports','externalTrafficPolicy','internalTrafficPolicy')
+                expected=record['created']['spec']
+                require({k:current['spec'].get(k) for k in keys}=={k:expected.get(k) for k in keys},
+                        'Service frontend/policy changed')
+        for offset,role,tag in ((0,'backend_a','A'),(1,'backend_b','B')):
+            require(self.fresh(phase+'-direct-'+tag,self.pods[role]['status']['podIP'],port_base+offset,'reply',tag).get('result')=='PASS','direct UDP control failed')
+        self.tcp(phase+'-direct',self.pods['backend_a']['status']['podIP'])
+        if not getattr(self,'service_absent',False):self.tcp(phase+'-service',self.destination)
         self.tcp(phase+'-independent',self.control_ip)
+
+    def set_endpoint_conditions(self, entries):
+        current=self.get('endpointslice',self.udp['name'])
+        require(current and current['metadata']['uid']==self.udp['uid'] and
+                current['metadata']['labels'].get(base.RUN_LABEL)==self.run_id,'EndpointSlice ownership changed')
+        endpoints=[]
+        for role,ready,serving in entries:
+            require(type(ready) is bool and type(serving) is bool,'explicit endpoint booleans required')
+            ep=self.backend(role);ep['conditions']={'ready':ready,'serving':serving,'terminating':False};endpoints.append(ep)
+        patch=[{'op':'test','path':'/metadata/uid','value':self.udp['uid']},
+               {'op':'test','path':'/metadata/resourceVersion','value':current['metadata']['resourceVersion']},
+               {'op':'replace','path':'/endpoints','value':endpoints}]
+        self.api(['patch','endpointslice',self.udp['name'],'--type=json','-p',json.dumps(patch),'-o','json'])
 
     def delete_owned(self, record):
         current = self.get(record['resource'],record['name'])
@@ -191,22 +209,15 @@ class LifecycleLab(base.Lab):
             obj={'apiVersion':'discovery.k8s.io/v1','kind':'EndpointSlice',
                  'metadata':{'name':self.name+'-'+protocol,'labels':{'kubernetes.io/service-name':self.name,'endpointslice.kubernetes.io/managed-by':'5bsd-udp-lab'}},
                  'addressType':'IPv4','ports':[{'name':protocol,'protocol':protocol.upper(),'port':self.fixture['port']}],
-                 'endpoints':[self.backend('backend_a')]}
+                 'endpoints':[self.backend('backend_b' if protocol=='udp' else 'backend_a')]}
             record=self.create('endpointslice',obj)
             if protocol=='udp':self.udp=record
         self.service_absent=False
-        self.converge('backend_a')
+        self.converge('backend_b')
         self.report['lifecycle'].append({'event':'recreated','old_uid':old['uid'],'new_uid':self.service['uid'],'frontend':self.destination});self.save()
 
-    def absent_phase(self, flows, base_port):
-        self.controls('deleted-before',base_port+10)
-        results=[flow.probe('deleted-persistent-'+str(i),'timeout') for i,flow in enumerate(flows)]
-        results.append(self.fresh('deleted-fresh',self.destination,base_port+1,'timeout'))
-        self.controls('deleted-after',base_port+12)
-        self.report['phases'].append({'phase':'deleted','result':'PASS' if all(r.get('result')=='PASS' for r in results) else 'FAIL',
-            'required_controls_passed':True,'drop_counter_scope':'not applicable: deleted frontend has no Service drop rule',
-            'state_invalidation_verified':False})
-        self.save()
+    def absent_phase(self,flows,base_port):
+        self.retained_phase('deleted',flows,'A','timeout',None,base_port)
 
     def observe_late_traffic(self, flows, port_base):
         # Two 32-second reconciliation periods plus margin. This observes
@@ -241,31 +252,38 @@ class LifecycleLab(base.Lab):
             self.phase('A',flow,n+1,'reply','A',n+10)
             baseline=self.state_snapshot('before-empty')
             flow.stage('transition');self.set_endpoint(None);self.converge(None)
-            self.state_snapshot('empty-converged',baseline);flow.stage('empty','timeout',None)
-            self.phase('empty',flow,n+2,'timeout',None,n+20)
-            flow.stage('transition');self.set_endpoint('backend_b');self.converge('backend_b')
-            self.state_snapshot('B-converged',baseline);flow.stage('B','reply','B')
-            self.phase('B',flow,n+3,'reply','B',n+30)
-            self.client_probe_timeout=1.0
+            self.retained_snapshot('empty-converged',baseline);flow.stage('empty','reply','A')
+            self.retained_phase('empty',[flow],'A','timeout',None,n+20)
+            flow.stage('transition');self.set_endpoint('backend_a');self.converge('backend_a')
+            flow.stage('A-restored','reply','A')
             second=self.new_client(self.destination,n+100)
-            del self.client_probe_timeout
-            late=self.start_flow(second,tag='B');flows.append(late)
-            late.stage('B-new','reply','B')
-            require(late.probe('B-new-established','reply','B').get('result')=='PASS','new B flow failed')
-            self.report['late_flow']={'source_port':n+100,'kind':'new flow after B convergence','old_rule_inflight_creation_proven':False}
-            before_delete=[self.state_snapshot('before-delete-'+str(i),source_port=port,backend_role='backend_b') for i,port in enumerate((n,n+100))]
+            late=self.start_flow(second,tag='A');flows.append(late);late.stage('A-new','reply','A')
+            require(late.probe('A-new-established','reply','A').get('result')=='PASS','new A flow failed')
+            before_delete=[self.state_snapshot('before-delete-'+str(i),source_port=port) for i,port in enumerate((n,n+100))]
             for f in flows:f.stage('transition')
             self.delete_service()
-            for i,port in enumerate((n,n+100)):self.state_snapshot('deleted-converged-'+str(i),before_delete[i],source_port=port,backend_role='backend_b')
-            for f in flows:f.stage('deleted','timeout',None)
+            for i,port in enumerate((n,n+100)):self.retained_snapshot('deleted-converged-'+str(i),before_delete[i],source_port=port)
+            for f in flows:f.stage('deleted','reply','A')
             self.absent_phase(flows,n+40)
             for f in flows:f.stage('transition')
             self.recreate_service()
-            for f in flows:f.stage('recreated-A','reply','A')
-            self.phase('recreated-A-old',flow,n+4,'reply','A',n+50)
-            self.phase('recreated-A-new',late,n+5,'reply','A',n+60)
-            self.observe_late_traffic(flows,n+70)
-            for i,port in enumerate((n,n+100)):self.state_snapshot('recreated-A-observation-'+str(i),before_delete[i],source_port=port,backend_role='backend_b')
+            for f in flows:f.stage('recreated-B','reply','B')
+            self.phase('recreated-B-old',flow,n+4,'reply','B',n+50)
+            self.phase('recreated-B-new',late,n+5,'reply','B',n+60)
+            for i,port in enumerate((n,n+100)):self.state_snapshot('recreated-B-'+str(i),before_delete[i],source_port=port)
+            serving_baseline=[self.state_snapshot('before-serving-'+str(i),source_port=port,backend_role='backend_b') for i,port in enumerate((n,n+100))]
+            for f in flows:f.stage('transition')
+            self.set_endpoint_conditions([('backend_b',False,True),('backend_a',True,True)]);self.converge('backend_a')
+            for f in flows:f.stage('unready-serving-B','reply','B')
+            self.retained_phase('unready-serving',flows,'B','reply','A',n+80)
+            for i,port in enumerate((n,n+100)):self.retained_snapshot('serving-retained-'+str(i),serving_baseline[i],source_port=port,backend_role='backend_b')
+            for f in flows:f.stage('transition')
+            self.set_endpoint_conditions([('backend_b',False,False),('backend_a',True,True)]);self.converge('backend_a')
+            for f in flows:f.stage('nonserving-withdrawn','reply','A')
+            self.phase('nonserving-old',flow,n+6,'reply','A',n+90)
+            self.phase('nonserving-new',late,n+7,'reply','A',n+94)
+            self.observe_late_traffic(flows,n+110)
+            for i,port in enumerate((n,n+100)):self.state_snapshot('withdrawn-observation-'+str(i),serving_baseline[i],source_port=port,backend_role='backend_b')
             self.report['result']='PASS' if all(p['result']=='PASS' for p in self.report['phases']) else 'FAIL'
         except Exception as error:self.report.update(result='FAIL',error=str(error))
         finally:
@@ -276,9 +294,11 @@ class LifecycleLab(base.Lab):
             if any(f['result']!='PASS' for f in self.report['continuous_flows']):self.report['result']='FAIL'
             self.report['traffic_result']=self.report['result']
             if self.report.get('retained_state_result')=='FAIL':self.report['result']='FAIL'
-            self.report['fix_acceptance']='NOT_QUALIFIED'
+            self.report['fix_acceptance']='TRAFFIC_PASS_NATIVE_ACK_SEPARATE' if self.report['result']=='PASS' else 'FAIL'
             self.report['state_invalidation_verified']=False
-            self.cleanup();self.save()
+            self.cleanup()
+            self.report['fix_acceptance']='TRAFFIC_PASS_NATIVE_ACK_SEPARATE' if self.report['result']=='PASS' else 'FAIL'
+            self.save()
         return self.report
 
 

@@ -1,3 +1,30 @@
+Current proxy9 lifecycle policy (2026-11-22)
+==========================================
+Both runner APIs share retained_phase and retained_snapshot. Supply required
+--state-collector /tmp/5bsd-pf-state-<owned-id>/collector and
+--state-collector-sha256 <verified digest>, along with the existing pinned
+worker/fixture/scoped-credential arguments. No K1 kernel extension is required.
+
+Sequence: establish A; empty retains SAME A state/replies while fresh traffic
+is dropped with counter progress; restore A and establish a second tuple;
+delete retains both A mappings while fresh traffic times out; recreate same
+frontend/new UID with UDP B and require both old tuples plus fresh traffic B.
+Then unready-but-serving B plus ready A must retain established B and send fresh
+traffic A; marking B nonserving must switch both old tuples to A. Direct UDP,
+same-port TCP, independent persistent TCP connection/state and UID ownership
+checks remain mandatory. Missing replies, wrong tags and changed retained
+identities fail. Controls use each Service's own returned spec, and confirmed
+old deleted UIDs cannot be confused with recreated objects.
+
+68 offline checks passed (50 base including continuous-flow and typed inventory,
+18 lifecycle). No live qualification of this corrected sequence yet.
+TRAFFIC_PASS_NATIVE_ACK_SEPARATE distinguishes traffic from acknowledged native
+state deletion; state_invalidation_verified remains false. No absence-as-proof.
+NodePort remains in the base runner and does not prove external reachability.
+
+Historical r2 description below records the former experimental semantics and
+K1 proposal. It is superseded by the policy above; no old receipt was rewritten.
+
 UDP lifecycle qualification extension r2 — maintained experimental tooling
 =============================================================
 

@@ -418,6 +418,7 @@ class Lab:
         return self.api(['get', resource, name, '-o', 'json', '--ignore-not-found=true'])
 
     def preflight(self):
+        require(getattr(self.args,'state_collector',None), 'typed collector required for proxy9 retained-state qualification')
         self.command('cp', ['test', '-f', '/etc/5bsd-cloud-disposable'])
         self.command('worker', ['test', '-f', '/tests/5bsd-cloud-disposable'])
         digest = self.command('worker', ['sha256', '-q', '/usr/local/bin/kube-proxy']).strip()
@@ -578,6 +579,26 @@ class Lab:
         if self.service_type == 'NodePort':
             self.tcp(phase + '-same-cluster-port', self.cluster_ip)
 
+    def retained_phase(self,label,flows,persistent_tag,fresh_expect,fresh_tag,port):
+        self.controls(label+'-before',port+10)
+        before=drop_packets(self.rules(label+'-before'),self.destination,self.udp_port) if fresh_expect=='timeout' and not getattr(self,'service_absent',False) else None
+        results=[f.probe(label+'-persistent-'+str(i),'reply',persistent_tag) for i,f in enumerate(flows)]
+        results.append(self.fresh(label+'-fresh',self.destination,port,fresh_expect,fresh_tag))
+        after=drop_packets(self.rules(label+'-after'),self.destination,self.udp_port) if before is not None else None
+        self.controls(label+'-after',port+12)
+        passed=all(r.get('result')=='PASS' for r in results) and (before is None or after>before)
+        self.report['phases'].append({'phase':label,'result':'PASS' if passed else 'FAIL',
+            'persistent_expected':'reply-'+persistent_tag,'fresh_expected':fresh_expect+'-'+str(fresh_tag),
+            'required_controls_passed':True,'drop_packets':[before,after],
+            'per_probe_counter_attribution_verified':False,'state_invalidation_verified':False})
+        self.save()
+
+    def retained_snapshot(self,label,baseline,source_port=None,backend_role='backend_a'):
+        # Retention is REQUIRED here, not the obsolete unconditional stale-state failure.
+        observed=self.state_snapshot(label,source_port=source_port,backend_role=backend_role)
+        require(retained_former_state(baseline,observed),'required established UDP state identity lost')
+        observed['expected_retained_state']=True;self.save();return observed
+
     def phase(self, label, client, source_port, expect, tag, control_base):
         self.controls(label + '-before', control_base)
         before = drop_packets(self.rules(label + '-before'), self.destination, self.udp_port) if expect == 'timeout' else None
@@ -687,9 +708,9 @@ class Lab:
             flow.stage('transition')
             baseline = self.state_snapshot('before-empty')
             self.set_endpoint(None); self.converge(None)
-            self.state_snapshot('empty-converged', baseline)
-            flow.stage('empty', 'timeout', None)
-            self.phase('empty', flow, base + 2, 'timeout', None, base + 20)
+            self.retained_snapshot('empty-converged', baseline)
+            flow.stage('empty', 'reply', 'A')
+            self.retained_phase('empty', [flow], 'A', 'timeout', None, base + 2)
             flow.stage('transition')
             self.state_snapshot('before-B')
             self.set_endpoint('backend_b'); self.converge('backend_b')
@@ -733,8 +754,8 @@ def main(lab_class=Lab):
     parser.add_argument('--kubeconfig', required=True, help='existing path on control-plane VM; never exported')
     parser.add_argument('--service-type', choices=('ClusterIP', 'NodePort'), default='ClusterIP')
     parser.add_argument('--node-ip', help='explicit registered worker IPv4 for local-Pod NodePort mode')
-    parser.add_argument('--state-collector', help='explicit existing private worker collector executable; read only')
-    parser.add_argument('--state-collector-sha256', help='verified collector binary digest')
+    parser.add_argument('--state-collector', required=True, help='explicit existing private worker collector executable; read only')
+    parser.add_argument('--state-collector-sha256', required=True, help='verified collector binary digest')
     parser.add_argument('--probe-timeout', type=float, default=10)
     parser.add_argument('--command-timeout', type=float, default=180)
     parser.add_argument('--converge-timeout', type=float, default=180)

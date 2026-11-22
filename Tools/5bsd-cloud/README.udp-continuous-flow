@@ -1,3 +1,13 @@
+Proxy9 policy update (2026-11-22)
+================================
+Both runners require --state-collector /tmp/5bsd-pf-state-<owned-id>/collector
+and --state-collector-sha256. Continuous empty/deleted flows must keep the
+expected serving backend and exact observed state identity; fresh empty flows
+must be dropped with healthy direct UDP/TCP controls. A nonempty replacement
+must switch stale flows to the current backend. No K1/custom kernel ABI is
+required. Typed absence alone never proves deletion. Historical observations
+remain unchanged; this update changes the current traffic oracle.
+
 Continuous UDP flow qualification
 =================================
 
@@ -63,8 +73,10 @@ uncertainty and multiple matching states are ambiguous, not silently selected.
 Expiry and creation intervals include one second of integer-granularity margin;
 these are observations, not promises of future expiry under continuing traffic.
 
+For empty/deleted policy, retained_snapshot instead REQUIRES the same mapping
+and records expected_retained_state; missing/replaced mappings fail.
 retained_state_result becomes FAIL when the single exact original-flow mapping
-still identifies backend A after convergence, with the same ID/creator/direction/
+still identifies removed backend A after NONEMPTY replacement convergence, with the same ID/creator/direction/
 both keys, compatible creation interval and nonzero remaining expiry. traffic_result
 remains separate; this retained mapping finding can fail the overall result even
 when explicit traffic checks passed. Missing, expired, changed, ambiguous or

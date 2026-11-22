@@ -1,3 +1,33 @@
+Current proxy9 qualification policy (2026-11-22)
+================================================
+Proxy9 normal port package and native PF/app tests passed in
+/usr/obj/5BSD-kubernetes-upstream/evidence/kube-proxy9-package-r1.
+Actual UDP state deletion/forwarding remains pending live qualification.
+Existing DIOCGETSTATES and exact ID/creator DIOCKILLSTATES are used; no K1
+conditional ioctl, ownership journal, or new kernel ABI is required.
+
+Established UDP flows retain serving backends. Empty/deleted Services retain
+established mappings; fresh empty-Service traffic must be blocked. A recreated
+nonempty frontend is evaluated against its CURRENT serving endpoints and stale
+backends must be removed. Serving-but-unready endpoints remain valid for an
+established flow, even though new flows select ready endpoints.
+Both maintained runners now enforce this policy and require --state-collector
+/private-owned-path and --state-collector-sha256; the allowed executable prefix
+is /tmp/5bsd-pf-state-. The base runner covers ClusterIP/local-Pod NodePort;
+the extended lifecycle runner covers ClusterIP deletion/recreation and serving
+conditions, with a persistent TCP connection and exact TCP state identity.
+Traffic success does not independently acknowledge deletion. Native exact-ID
+cleanup with real states and controls is a separate outstanding test.
+
+Bounded additional guest evidence: evidence/k-s1-rctl-20261122/pf-pool-live
+passed two unreferenced-anchor pool reloads retaining both endpoint addresses,
+and reproduced the old cleanup removing a pool while its redirect rule survives.
+PF remained disabled with no rules/states/anchors after cleanup. This does NOT
+qualify UDP forwarding, state cleanup, Kubernetes integration, or performance.
+
+Historical notes follow; their revision6 status/retention limitations describe
+those old runs, not the current proxy9 implementation. Old receipts unchanged.
+
 PF UDP Service reconciliation batch (2026-11-15)
 ================================================
 
