@@ -61,11 +61,10 @@ Cut or held (2026-11-18)
   /usr/obj/5BSD-kubernetes-upstream, K0 patch about 1,437 lines): no design,
   no owner approval; superseded by the RCTL/RACCT decision. Do not build,
   promote or extend it. Keep the drafts for reference.
-- Jail-descriptor CPU affinity (CPU_WHICH_JAILDESC, JAIL_GET_DESC;
-  jaildesc-affinity-* drafts): an unapproved kernel ABI draft. Commit
-  1eeafb6c9d makes sysutils/ocijail depend on it and fail closed on kernels
-  without it, so CPU updates fail on every approved kernel. Needs owner
-  decision: revert 1eeafb6c9d, or take the kernel change through a design.
+- Jail-descriptor CPU affinity draft remains held. Owner authorized restoring
+  approved-kernel ocijail compatibility on 2026-11-22. The port source uses
+  the previously tested standard jail-affinity API again; clean build and
+  lifecycle-race fixes/tests are pending. No descriptor kernel ABI is required.
 - candidates/cri-hard-resource-validation: by its own README it rejects
   ordinary kubelet pod creation and its Go tests never ran. Superseded by the
   RCTL/RACCT decision; do not promote.
@@ -131,6 +130,9 @@ Critical path
 1. Owner answers the open questions in the method file.
 2. K-S1 RCTL/RACCT limits in a jail; K-S2 bhyve lab feasibility; K-S3 Linux
    control-plane stability root cause (can run in parallel once unblocked).
+   Maintained plain-jail RCTL probes: README.rctl-jail-spike; nine focused
+   tests pass, including workload reporting and cleanup handling. Guest
+   enforcement measurements and runtime wiring remain pending.
 3. Rebuild the lab image from current dev (with the UFS lazy-list fix
    f9b1a994d6e merged) and compile the queued source batches once, as one
    batch.

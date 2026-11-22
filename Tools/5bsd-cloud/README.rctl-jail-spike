@@ -1,0 +1,90 @@
+K-S1 plain-jail resource experiment, 2026-11-22
+
+This implements the first experiment, not runtime enforcement. RCTL/RACCT
+is the owner-selected backend. No rdom, jaildesc, kernel or maintained port
+changes are included. No jail/RCTL experiment has run yet.
+
+Files: rctl-workload.c, test-rctl-workload.py, guest-rctl-matrix.sh.
+Local validation: cc -O2 -Wall -Wextra -Werror; nine unittest cases PASS.
+Tests exercised two 1MiB children, child allocation ENOMEM under RLIMIT_AS,
+one CPU burner for one second, input bounds and shell syntax. The RLIMIT_AS
+case tests the probe's reporting, not RCTL enforcement.
+
+Run in one approved current-dev, disposable two-CPU guest with RACCT enabled:
+  cc -O2 -Wall -Wextra -Werror -o /tmp/k-s1-run/rctl-workload rctl-workload.c
+  sh guest-rctl-matrix.sh /tmp/k-s1-run 5bsd-ks1-run EXPECTED_GUEST_UUID
+Create the private directory and transfer sources first. Choose the expected
+hostname and UUID from independently observed guest identity. The script
+requires a dedicated 5bsd-ks1-* hostname and QEMU/KVM/bhyve VM identity,
+refusing the host before mutation. These are lab accident-prevention checks,
+not protection against compromised root.
+Run local tests: python3.12 test-rctl-workload.py (compiles into a temporary
+directory, runs bounded unjailed workloads, never calls jail or RCTL). The existing
+/tests/5bsd-cloud-disposable marker is required. Do not run the matrix on
+the host. The shell creates only temporary named jails, removes only jails
+it successfully created, and removes only its own parent-jail rules.
+It does not mount filesystems, change host knobs, or install packages.
+The shared / jail root is a disposable experiment convenience, not container
+isolation. Workloads run as nobody. No workload accepts arbitrary commands.
+
+The 30 cases cover direct and nested-child placement. CPU cases compare
+unlimited, pcpu:deny=50 and deliberately unsupported pcpu:throttle=50.
+Memory cases compare unlimited, memoryuse:deny=64MiB,
+memoryuse:sigkill=64MiB and vmemoryuse:deny=64MiB for slow, fast and four-child
+allocation. The rapid case touches128MiB without a hold, deliberately testing
+short-lived growth that periodic enforcement may miss. Raw syscall errno,
+child signal/exit, touched bytes, wall/CPU measurements, rules and RACCT
+usage are retained. The 90s outer timeout is a hang bound: timeout means
+inconclusive, never enforcement failure/pass inferred from host load.
+Read completed as observations collected only; unsupported rule additions
+remain explicit nonzero status. Summarize per resource/action, speed,
+parent coverage and workload-visible result after actual execution.
+
+Source-backed candidate mappings (not measured behavior):
+* limits.cpu: 100 pcpu units = one CPU. pcpu:deny is the supported mechanism;
+  kern_rctl.c:rctl_pcpu_available selects DENY, and racctd throttles processes
+  based on decayed PCTCPU. The daemon pauses hz between scans; this is not
+  a CFS quota/period guarantee. CPU millicores/10 gives percentage; exact
+  rounding for fractional percentages remains a runtime design choice.
+  CPU requests/shares have no demonstrated proportional-weight mapping.
+* memoryuse:deny: accepted specially despite RSS lacking RACCT_DENIABLE.
+  vm_swapout.c checks RSS availability and deactivates resident pages, with
+  conservative per-process reclaim. It is not mmap allocation denial.
+* memoryuse:sigkill: signal enforcement, with asynchronous sampling gaps to
+  measure. Current ocijail patch-ocijail_resource.h already constructs this
+  rule; do not confuse the existing implementation with passing this matrix.
+* vmemoryuse:deny: DENIABLE, INHERITABLE virtual-address-space accounting.
+  It can refuse mappings and differs from resident memory accounting,
+  particularly for runtimes reserving large virtual areas.
+* kern_racct.c walks prison->pr_parent for charging, but parent limits and
+  concurrent children still require this experiment, not a source-only PASS.
+
+Next integration after measurements: apply candidate rules by hand to one
+CRI-O/ocijail pod, compare kubelet/CRI statistics, then batch runtime create,
+update, teardown and restart handling. The CPU weighting, rounding and
+memory behavioral differences must be reported, not hidden behind a new
+kernel subsystem or an automatic unsupported-workload rejection.
+
+Build-bsd assessment: this is a bounded userland guest experiment; no base
+build inputs, security policy, publication, signing or backend contract is
+changed. Use maintained build-bsd for any necessary approved guest kernel;
+this directory introduces no replacement frontend. No host install/reboot.
+
+Guest transfer recipe (new owned directory only):
+  install -d -o root -g wheel -m 0755 /tmp/k-s1-run
+  install -o root -g wheel -m 0755 ./rctl-workload /tmp/k-s1-run/rctl-workload
+Do not change permissions of an existing user directory to make a test pass.
+Before creating results or jails the script runs test -r and test -x as nobody
+through su with /bin/sh, checking actual path traversal and file permissions.
+This checks access, not executable ABI; compile for the guest as above.
+
+memoryuse:sigkill may kill the workload supervisor itself. In that case a
+nonzero outer workload.status and partial JSON are retained; absence of a
+reaped child signal record is NOT proof of that child's signal or successful
+enforcement. Correlate kernel/RCTL observations and report missing attribution.
+cleanup.status records each cleanup attempt, and run.status preserves an
+original nonzero run result and makes any final cleanup failure nonzero.
+A cleanup failure aborts the matrix; never treat collected observations as
+complete enforcement qualification. The exit trap makes one final attempt
+at remaining owned cleanup; the original failure remains nonzero even if
+that last attempt succeeds.
