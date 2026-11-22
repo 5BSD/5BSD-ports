@@ -110,8 +110,8 @@ Cut or held (2026-11-18)
   case enumeration pass, along with parser/formatter and controlled race fixtures
   (evidence/rctl-fraction-atf-source-20261122); privileged successor cases remain
   unrun. The frozen successor completed normal kernel-toolchain successfully;
-  GENERIC is compiling, followed by GENERIC-TEST and incremental world with
-  existing /usr/obj objects
+  GENERIC completed successfully (821 seconds, all16 CPUs); GENERIC-TEST
+  is compiling, followed by incremental world with existing /usr/obj objects
   (evidence/kernel-resource-ufs-r2-20261122). No current-dev kernel PASS yet.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
@@ -128,8 +128,13 @@ Cut or held (2026-11-18)
   GENERIC headers passes scheduler option-on/off and jail option-off, but jail
   option-on FAILS: sched.weight parsing uses opts before vfs_buildopts
   initializes it (evidence/ule-jail-shares-native-translation-r1-20261122).
-  Correction is in progress; do not apply the frozen failed revision. The
-  prototype is absent from default configurations and advertises capability0;
+  The r2 correction parses only after vfs_buildopts, routes errors through
+  existing cleanup, and authorizes the actual caller rather than a descriptor
+  target. Both actual kernel files now compile with the option enabled and
+  disabled (evidence/ule-jail-shares-native-translation-r2-20261122); extracted
+  parser/native/UBSan checks pass. The original failed r1 remains preserved.
+  Semantic review and normal full kernel builds remain pending. The prototype
+  is absent from default configurations and advertises capability0;
   no kernel link, boot, WITNESS or performance qualification follows. Its
   256-group/32-depth bounds and global accounting lock require measurement.
   The corrected six-case ATF baseline on the historical unfixed guest proves
@@ -196,6 +201,15 @@ Cut or held (2026-11-18)
   (evidence/networkpolicy-pf-anchor-r6-cleanup-observe). Deferred state freeing
   retains anchor references; the next batch must observe actual state/anchor
   drain before declaring cleanup complete. Preserve the original FAIL.
+  The r7 concurrent batch completed seven passing cases: initial direct/Service
+  controls, concurrent retirement, same-name/IP recreation under quarantine,
+  new-generation positives and fresh reverse denial. Exact unrelated A-to-C
+  state IDs and replies survived. Old JID95/index9 changed to JID97/index14
+  with a distinct MAC. Overall r7 is INCONCLUSIVE: the separate genuine SNAT
+  positive timed out; no SNAT retirement was qualified. Captures show original
+  source packets at the backend-facing tap, requiring translation/path diagnosis
+  rather than attribution to load alone. All cleanup and actual zero-state/
+  empty-anchor drain checks passed (evidence/networkpolicy-pf-concurrent-r7).
 - Storage reference fixes, mount options and native UFS formatting are combined
   in one frozen actual mount-utils/local/CSI/subpath test batch
   (evidence/kubelet-storage-ufs-r2-queue-20261122), replacing the confirmed
