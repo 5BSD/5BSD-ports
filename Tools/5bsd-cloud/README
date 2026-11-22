@@ -431,16 +431,22 @@ sandbox kill completed after checking its image, namespace, Pod name and kind
 recovery is ongoing, not a successful cluster restart. The BSD guest temporary
 private NIC configuration 172.30.57.8/24 pinged Linux 172.30.57.1 successfully
 (3/3; evidence/worker-private-link-r1-20261122). Its subsequent normal reboot
-restored rc.conf's 172.30.71.2/24. Align the lab private network before a fresh
-join; the earlier ping is historical link evidence, not current connectivity
-or worker join qualification.
+restored rc.conf's 172.30.71.2/24. The guarded persistent correction now sets
+only the private NIC to172.30.57.8/24, retaining its Ethernet options and the
+other interface. Forward and reverse pings both pass3/3
+(evidence/guest-private-nic-persist-r1-20261122); worker join remains pending.
 Later stock containerd sandbox creation repeatedly exceeded the effective
 four-minute kubelet sandbox bound. One scoped lab recovery changed the
 existing runtimeRequestTimeout scalar from 0s to 5m and restarted kubelet
 once, without a control-plane fork or containerd restart. The new kubelet is
-active, but immediate API readiness still failed. A continuous journal
-observation is running (/tmp/cp-kubelet-timeout-observe-r1); this is neither
-recovery nor performance qualification. Restore the exact original lab
+active. All four sandbox/container starts later completed, and existing etcd
+recovered without reset. One authenticated API readyz passed, but the maintained
+three-sample stability observer failed before its first complete sample
+(linux-matching-cp-resume-20261122/adjusted-profile-stability-r1/result.json).
+Later logs show scheduler leadership loss and renewed etcd handshake timeouts.
+Thus this is not stable recovery, performance qualification or a safe fresh
+join point; no further deadline increase follows from CPU pressure alone.
+Restore the exact original lab
 configuration from /var/tmp/5bsd-kubelet-timeout-recovery-20261122-r1 on the
 Linux guest after recovery/reduced contention, then qualify default-profile
 lifecycle separately. The guarded change and restoration receipt are in
