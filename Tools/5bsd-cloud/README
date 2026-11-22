@@ -252,8 +252,11 @@ Cut or held (2026-11-18)
   packet-path diagnostic shows the request reaches its peer, whose return
   gateway NS receives no NA: the member-owned address is absent from the
   bridge/right receiving interfaces. A member-only static reverse-neighbor
-  fixture correction is reviewed for rerun; production NDP remains unqualified.
-  Real WEIGHTS/WITNESS remains unrun.
+  fixture correction now passes all12 cases, zero failures/broken/skips, with
+  verified PF/jail/interface/sysctl cleanup
+  (evidence/guest-kernel-bridge-tests-r2-20261122/assessment.json). Original
+  failures and the capture-reap BROKEN diagnostic are preserved. Production
+  NDP remains unqualified. Real WEIGHTS/WITNESS remains unrun.
   No frontend/backend staging
   contract changes are required: the existing maintained configuration inputs
   support this profile (evidence/kernel-k8s-combined-source-r2-20261122).
@@ -337,8 +340,10 @@ Cut or held (2026-11-18)
   found that incomplete restored sandboxes can still pass the duplicate-create
   Created() check, and corrupt-state restoration can delete storage/release
   names before verified network retirement. Separate fail-closed corrections
-  and actual-caller tests remain required. Frozen queued inputs are unchanged
-  and provider promotion stays closed.
+  and actual-caller tests remain required. Review also found that RUNNING
+  can be persisted before NRI/create completion; a persisted initial-create
+  pending/completion marker is needed to close that later restart/false-ACK
+  window. Frozen queued inputs are unchanged and provider promotion stays closed.
   The serialized coordinator/informer, exact translated-state retirement and
   native owned-anchor/quarantine/CNI authority are queued as one 20-test batch
   against the actual native PF package, reusing the compiled proxy cache
