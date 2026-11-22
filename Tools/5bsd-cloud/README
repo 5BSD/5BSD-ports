@@ -82,8 +82,10 @@ Cut or held (2026-11-18)
   scoped-source-20261122 and evidence/ocijail-hooks-exec-source-20261122.
   No new kernel ABI. createContainer context remains open. Native/Linux guest
   qualification is pending; signal fixtures are linked/ELF-inspected only.
-  The RCTL two-vCPU guest is booting for plain-jail measurements. This image
-  uses historical kernel 97dfd3d; it does not qualify current dev. Stay within
+  The RCTL two-vCPU guest is running the plain-jail measurement matrix.
+  Its observed kernel identifies dev-n288264-61b33441a1c4-dirty (Nov 14),
+  while the image receipt names source97dfd3d; exact source correspondence is
+  unproven. This exploratory run does not qualify current dev. Stay within
   two simultaneous lab VMs, including unrelated priority guests.
 - kube-proxy revision 9 removes the unapproved conditional-delete ABI dependency
   in favor of existing PF inventory/exact ID+creator deletion. Normal ports
