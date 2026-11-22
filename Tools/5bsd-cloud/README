@@ -109,8 +109,9 @@ Cut or held (2026-11-18)
   updates/removals and the nine-case RCTL suite. Native strict compilation and
   case enumeration pass, along with parser/formatter and controlled race fixtures
   (evidence/rctl-fraction-atf-source-20261122); privileged successor cases remain
-  unrun. The frozen successor has entered normal kernel-toolchain, followed
-  by GENERIC, GENERIC-TEST, then incremental world with existing /usr/obj objects
+  unrun. The frozen successor completed normal kernel-toolchain successfully;
+  GENERIC is compiling, followed by GENERIC-TEST and incremental world with
+  existing /usr/obj objects
   (evidence/kernel-resource-ufs-r2-20261122). No current-dev kernel PASS yet.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
@@ -120,6 +121,17 @@ Cut or held (2026-11-18)
   full package/kernel/guest tests unrun). Routine shares remain unsupported;
   fractional sampled caps do not implement aggregate jail relative weighting
   or scheduler bandwidth periods. No runtime promotion or power-loss claim.
+  A full ULE jail-weight prototype is frozen separately against exact 1cff
+  source (evidence/ule-jail-shares-source-r1-20261122). Extracted actual C
+  functions pass native/UBSan arithmetic, fanout, hierarchy, starvation, migration
+  and borrowed-priority cases. Independent full C translation using generated
+  GENERIC headers passes scheduler option-on/off and jail option-off, but jail
+  option-on FAILS: sched.weight parsing uses opts before vfs_buildopts
+  initializes it (evidence/ule-jail-shares-native-translation-r1-20261122).
+  Correction is in progress; do not apply the frozen failed revision. The
+  prototype is absent from default configurations and advertises capability0;
+  no kernel link, boot, WITNESS or performance qualification follows. Its
+  256-group/32-depth bounds and global accounting lock require measurement.
   The corrected six-case ATF baseline on the historical unfixed guest proves
   missing ancestor rules (count zero), including after a successful rename
   that retains the child rule. All owned cleanup checks passed. Evidence and
@@ -158,10 +170,13 @@ Cut or held (2026-11-18)
   metadata; it makes no NDP-payload spoof-protection or delivery claim. This
   remains an uninstalled provider with native PF/IPv6 integration unqualified.
   The serialized coordinator/informer, exact translated-state retirement and
-  native owned-anchor/quarantine/CNI authority are queued as one 18-test batch
+  native owned-anchor/quarantine/CNI authority are queued as one 20-test batch
   against the actual native PF package, reusing the compiled proxy cache
-  (evidence/networkpolicy-native-r3-20261122). It superseded only the confirmed
-  unentered nine-test coordinator waiter; all tests remain unrun and the
+  (evidence/networkpolicy-native-r4-20261122). Confirmed unentered nine-test
+  and 18-test waiters were superseded without running. The correction uses
+  trusted host /sbin/ifconfig -j JID rather than a tenant executable inside
+  the jail; actual CRI sandbox roots are not necessarily host /. All tests
+  remain unrun and the
   production qualification gate remains closed. The first Service DNAT probe failed before
   state creation (evidence/networkpolicy-pf-nat-r3); r4 enabled physical-local
   filtering and captured successful DNAT but a reply denied by the missing
