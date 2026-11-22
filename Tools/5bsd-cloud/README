@@ -109,8 +109,8 @@ Cut or held (2026-11-18)
   updates/removals and the nine-case RCTL suite. Native strict compilation and
   case enumeration pass, along with parser/formatter and controlled race fixtures
   (evidence/rctl-fraction-atf-source-20261122); privileged successor cases remain
-  unrun. The frozen successor queues normal kernel-toolchain, GENERIC,
-  GENERIC-TEST, then incremental world with existing /usr/obj objects
+  unrun. The frozen successor has entered normal kernel-toolchain, followed
+  by GENERIC, GENERIC-TEST, then incremental world with existing /usr/obj objects
   (evidence/kernel-resource-ufs-r2-20261122). No current-dev kernel PASS yet.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
@@ -151,24 +151,37 @@ Cut or held (2026-11-18)
   (evidence/networkpolicy-pf-datapath-r2). A floating state bypassed the deny
   on a different interface after address/tuple reuse; if-bound prevented that
   tested case. Same-interface-name reuse remains unqualified and still needs
-  explicit state retirement. The typed semantic/PF renderer candidate has 23
-  combined tests queued, not passed (evidence/networkpolicy-render-r2-20261122).
-  It is not an installed provider; IPv6/NDP and NAT integration remain open.
+  explicit state retirement. A combined IPv4/IPv6 semantic/PF renderer batch
+  has 28 tests queued, not passed (evidence/networkpolicy-ipv6-r1-20261122);
+  it intentionally superseded only the confirmed unentered 23-test waiter.
+  The IPv6 successor adds scoped static-CNI NS/NA controls with observed link
+  metadata; it makes no NDP-payload spoof-protection or delivery claim. This
+  remains an uninstalled provider with native PF/IPv6 integration unqualified.
   The serialized coordinator/informer and exact translated-state retirement
   candidate has nine source tests queued against the actual native PF package
   (evidence/networkpolicy-coordinator-r1-20261122). No production quarantine/
-  activation backend is supplied. The reviewed Service DNAT/quarantine probe
-  failed its first positive control: no reply and no PF state were observed
-  (evidence/networkpolicy-pf-nat-r3). Later quarantine checks were not reached.
-  Cleanup passed; routing/filter-hook diagnosis precedes a corrected run. This
-  is not an installed provider or a concurrency/atomic-activation qualification.
+  activation backend is supplied. The first Service DNAT probe failed before
+  state creation (evidence/networkpolicy-pf-nat-r3); r4 enabled physical-local
+  filtering and captured successful DNAT but a reply denied by the missing
+  backend-IN gate. Both failures and successful cleanup remain preserved.
+  The complete-direction successor passed six probes, including captured
+  reverse NAT, link-down state creation, exact retirement, fresh quarantine
+  denial and final positive traffic; all 15 cleanup steps passed
+  (evidence/networkpolicy-pf-nat-r5). This proves the tested historical-guest
+  DNAT paths, not concurrent activation, SNAT or a complete policy provider.
 - Storage reference fixes, mount options and native UFS formatting are combined
   in one frozen actual mount-utils/local/CSI/subpath test batch
   (evidence/kubelet-storage-ufs-r2-queue-20261122), replacing the confirmed
   unentered r5 reference-only waiter. The candidate checks recognized filesystems,
   every byte of unknown media before formatting, native read-only spellings,
-  mount state and device identity; it has not compiled or touched a real device.
-  Full PV/CSI and guest scratch-disk qualification remain incomplete.
+  mount state and device identity. Actual mount-utils compilation succeeded:
+  27 native FreeBSD top-level tests passed, while the upstream Linux-only
+  blkid/fsck/ext4 fixture failed; local/CSI/subpath were not reached
+  (evidence/kubelet-storage-ufs-r2-20261122). The r3 successor explicitly
+  marks only that fixture not applicable and collects all four packages
+  independently, reusing compiled dependencies; it is queued, not passed
+  (evidence/kubelet-storage-ufs-r3-queue-20261122). No real device was touched;
+  full PV/CSI and guest scratch-disk qualification remain incomplete.
   Native CSI release-based host-path and node-driver-registrar ports have a
   normal two-port build/test/package batch queued, including real registration
   and volume RPC tests (evidence/native-csi-r3-20261122). Rc quoting/node-name
@@ -215,7 +228,16 @@ failed (connection refused); actual API-server logs show startup exited with
 etcd TLS/gRPC timeouts. Containerd lists that API-server task STOPPED; etcd
 and the other control-plane tasks remain RUNNING. Etcd logs slow apply/sync
 operations, and guest CPU pressure is very high. These observations do not
-establish the underlying cause; no restart or fresh worker join occurred.
+establish the underlying cause. One containerd restart was issued after
+persistent runtime-down/unknown task observations; its client wait expired
+while systemd start job4813 remained running. The same job completed, then
+one deferred kubelet restart completed. Both units are active, but API
+readiness is still connection-refused; no fresh worker join occurred.
+The first stability observation never connected because its UNIX SSH socket
+path was too long. The maintained helper now uses a short private temporary
+directory; readiness tests/native socket bind passed. The corrected r2 run
+connected and observed API refusal (evidence/linux-cp-stability-after-runtime-
+recovery-r2-20261122); fresh logs/activity are being collected.
 The failed dpkg and /usr/bin fingerprint probes used the wrong installation
 assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
 those failures; actual /usr/local/bin executable hashes were collected in
@@ -243,7 +265,10 @@ What is verified (QEMU TCG guests only; no hardware)
 - Native service log rotation packaged for all four components; newsyslog
   dry-run checks verify supervisor SIGHUP targets. Package/live rotation
   validation remains pending; evidence/native-control-logrotation-2026-11-22
-  under /usr/obj/5BSD-kubernetes-upstream records the focused checks.
+  under /usr/obj/5BSD-kubernetes-upstream records the focused checks. A normal
+  logging-only restage/package batch is queued, with prior executable hashes
+  required unchanged (evidence/native-control-logrotation-package-r2-queue-
+  20261122); this is not a fresh source build or live rotation proof.
 - kubectl built and verified; minikube revision 21 builds/packages and passes
   the full QEMU and driver Go packages (minikube-candidate21-r1). A startup
   dry run exposed a Linux-only firmware default; an explicit QEMU-port path
