@@ -249,7 +249,11 @@ Cut or held (2026-11-18)
   both IPv6 member cases fail their initial hook-disabled positive before the
   new hook is enabled. Cleanup is verified and original failures retained
   (evidence/guest-kernel-bridge-tests-r1-20261122/assessment.json). A bounded
-  packet-path diagnostic is prepared; real WEIGHTS/WITNESS remains unrun.
+  packet-path diagnostic shows the request reaches its peer, whose return
+  gateway NS receives no NA: the member-owned address is absent from the
+  bridge/right receiving interfaces. A member-only static reverse-neighbor
+  fixture correction is reviewed for rerun; production NDP remains unqualified.
+  Real WEIGHTS/WITNESS remains unrun.
   No frontend/backend staging
   contract changes are required: the existing maintained configuration inputs
   support this profile (evidence/kernel-k8s-combined-source-r2-20261122).
@@ -326,8 +330,15 @@ Cut or held (2026-11-18)
   and daemon/bridge builds queued (evidence/networkpolicy-daemon-r2-native-r1-queue).
   Independent source review found a restart blocker: an absent active/reserved
   endpoint aborts recovery before the cancellation RPC listener opens, stranding
-  DEL/IPAM replay. A correction and regression are being prepared separately;
-  frozen queued inputs remain unchanged and provider promotion stays closed.
+  DEL/IPAM replay. A source correction and regression are prepared separately.
+  A combined CRI resource/network lifecycle candidate is queued for normal
+  preparation (evidence/resource-network-prepare-queue-r1-20261122); source
+  merge checks do not count as compilation or runtime passes. Further review
+  found that incomplete restored sandboxes can still pass the duplicate-create
+  Created() check, and corrupt-state restoration can delete storage/release
+  names before verified network retirement. Separate fail-closed corrections
+  and actual-caller tests remain required. Frozen queued inputs are unchanged
+  and provider promotion stays closed.
   The serialized coordinator/informer, exact translated-state retirement and
   native owned-anchor/quarantine/CNI authority are queued as one 20-test batch
   against the actual native PF package, reusing the compiled proxy cache
