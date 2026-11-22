@@ -1,18 +1,32 @@
 #!/usr/local/bin/python3.12
 """Guest-only CPU affinity update regression tests; never install the runtime."""
 from pathlib import Path
-import concurrent.futures, hashlib, json, os, subprocess, time
+import argparse, concurrent.futures, hashlib, json, os, subprocess, time
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--expected-hostname', default='5bsd-crio-softupdates')
+parser.add_argument('--expected-hostuuid', help='UUID from independent guest identity observation')
+args=parser.parse_args()
 root=Path(__file__).resolve().parent
 os.chdir(root)
 assert Path('/tests/5bsd-cloud-disposable').is_file()
-assert subprocess.check_output(['hostname'],text=True).strip()=='5bsd-crio-softupdates'
+assert subprocess.check_output(['hostname'],text=True).strip()==args.expected_hostname
+if args.expected_hostuuid:
+    assert subprocess.check_output(['sysctl','-n','kern.hostuuid'],text=True).strip()==args.expected_hostuuid
 assert subprocess.check_output(['sysctl','-n','hw.ncpu'],text=True).strip()=='2'
 assert subprocess.check_output(['jls','-n','jid'],text=True).strip()==''
 (root/'state').mkdir()
 (root/'evidence').mkdir()
 record={'result':'RUNNING','cases':[], 'scope':'OCI CPU-affinity updates on native/Linux jails; no CRI resize or quota/memory qualification'}
 owned=[]
-installed=hashlib.sha256(Path('/usr/local/bin/ocijail').read_bytes()).hexdigest()
+def installed_runtime_hash():
+    path=Path('/usr/local/bin/ocijail')
+    if path.is_file(): return hashlib.sha256(path.read_bytes()).hexdigest()
+    return 'NONREGULAR' if path.exists() or path.is_symlink() else None
+installed=installed_runtime_hash()
+assert installed!='NONREGULAR', 'installed runtime path is not a regular file'
+record['installed_runtime_before']=installed
+record['expected_hostname']=args.expected_hostname
+record['expected_hostuuid']=args.expected_hostuuid
 
 def save(): (root/'result.json').write_text(json.dumps(record,indent=2)+'\n')
 def run(argv,data=None,ok=True):
@@ -152,7 +166,7 @@ finally:
     except Exception as e: errors.append(str(e))
  record['cleanup_errors']=errors
  record['jails_after']=subprocess.check_output(['jls','-n','jid','name'],text=True)
- record['installed_runtime_unchanged']=installed==hashlib.sha256(Path('/usr/local/bin/ocijail').read_bytes()).hexdigest()
+ record['installed_runtime_unchanged']=installed==installed_runtime_hash()
  if errors or record['jails_after'].strip() or not record['installed_runtime_unchanged']: record['result']='FAIL'
  save()
 print(json.dumps({k:v for k,v in record.items() if k!='cases'},indent=2))
