@@ -88,3 +88,13 @@ A cleanup failure aborts the matrix; never treat collected observations as
 complete enforcement qualification. The exit trap makes one final attempt
 at remaining owned cleanup; the original failure remains nonzero even if
 that last attempt succeeds.
+
+2026-11-22 measured follow-up
+---------------------------
+Current authoritative results: evidence/k-s1-rctl-20261122. All30 original
+observations and cleanup completed; two pcpu:throttle rules unsupported. Parent
+rules did not constrain child workloads. Two additional direct slow-memory
+cases with current/peakRSS reporting found about137MB resident under a64MiB
+memoryuse:deny rule; allocation success is not resident-limit proof.
+The matrix optional fourth argument rss runs only these two diagnostic cases.
+Default all still runs30. This does not qualify resource integration.

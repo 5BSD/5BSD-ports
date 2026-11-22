@@ -4,7 +4,9 @@ set -eu
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export PATH
 refuse() { echo "RCTL experiment refused: $*" >&2; exit 2; }
-[ "$#" = 3 ] || refuse 'workdir, expected hostname and expected host UUID required'
+[ "$#" = 3 ] || [ "$#" = 4 ] || refuse 'workdir, expected hostname, expected host UUID and optional all/rss mode required'
+mode=${4:-all}
+case "$mode" in all|rss) ;; *) refuse 'unknown matrix mode';; esac
 work=$1; expected_name=$2; expected_uuid=$3
 case "$expected_name" in 5bsd-ks1-?*) ;; *) refuse 'dedicated 5bsd-ks1-* guest required';; esac
 [ "$(hostname)" = "$expected_name" ] || refuse 'hostname mismatch (never run on host)'
@@ -67,12 +69,16 @@ trap 'exit 125' HUP INT TERM
 sysctl kern.racct > "$work/results/racct-config"
 uname -a > "$work/results/kernel"
 index=0
-for placement in direct nested; do
- for kind in cpu slow fast fork; do
+placements='direct nested'; kinds='cpu slow fast fork'
+# A focused residency follow-up; do not repeat CPU/signal/VMEM cases.
+if [ "$mode" = rss ]; then placements=direct; kinds=slow; fi
+for placement in $placements; do
+ for kind in $kinds; do
   case "$kind" in
    cpu) cases='none pcpu:deny=50 pcpu:throttle=50';;
    *) cases='none memoryuse:deny=67108864 memoryuse:sigkill=67108864 vmemoryuse:deny=67108864';;
   esac
+  if [ "$mode" = rss ]; then cases='none memoryuse:deny=67108864'; fi
   for rule in $cases; do
    index=$((index+1)); out="$work/results/$index";mkdir "$out"
    newparent="ks1-$$-$index"

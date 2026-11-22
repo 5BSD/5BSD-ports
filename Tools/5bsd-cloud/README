@@ -82,7 +82,16 @@ Cut or held (2026-11-18)
   scoped-source-20261122 and evidence/ocijail-hooks-exec-source-20261122.
   No new kernel ABI. createContainer context remains open. Native/Linux guest
   qualification is pending; signal fixtures are linked/ELF-inspected only.
-  The RCTL two-vCPU guest is running the plain-jail measurement matrix.
+  The RCTL two-vCPU guest completed all 30 plain-jail observations and cleanup
+  (evidence/k-s1-rctl-20261122). Two pcpu:throttle rules were unsupported.
+  Direct SIGKILL/virtual-memory-deny rules affected workloads, but parent jail
+  rules did not constrain child jails. Per-container enforcement and descendant
+  handling must be wired explicitly; no pod aggregate enforcement claim.
+  The two-case RSS follow-up measured about137MB resident with an accepted
+  64MiB memoryuse:deny rule, including after the hold; this is not a hard
+  resident cap. Raw current/peak measurements are in the same evidence's rss/.
+  The improved measurement helper passed 11 native tests. Resource integration
+  remains unresolved; do not replace these findings with a limits PASS.
   Its observed kernel identifies dev-n288264-61b33441a1c4-dirty (Nov 14),
   while the image receipt names source97dfd3d; exact source correspondence is
   unproven. This exploratory run does not qualify current dev. Stay within

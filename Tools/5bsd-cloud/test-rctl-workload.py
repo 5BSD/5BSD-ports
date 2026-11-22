@@ -1,4 +1,6 @@
 import errno
+import os
+import sys
 import tempfile
 import json
 import pathlib
@@ -66,6 +68,47 @@ class Workload(unittest.TestCase):
         self.assertGreater(done[0]['cpu'], 0)
         self.assertGreaterEqual(done[0]['wall'], 1)
         self.assertGreater(done[0]['rounds'], 0)
+
+    def test_memory_samples_and_wait4_usage_are_per_child(self):
+        p, rows = self.run_work(('memory','2','8','1024','0','0'))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse([r for r in rows if r['event']=='usage_error'])
+        reaped = [r for r in rows if r['event']=='reaped']
+        self.assertEqual(len(reaped), 2)
+        for result in reaped:
+            samples = [r for r in rows if r['event']=='usage' and r['pid']==result['pid']]
+            self.assertEqual([r['stage'] for r in samples], ['touch']*8+['hold_done'])
+            for record in [*samples, result]:
+                for field in ['maxrss_kib','user_cpu_seconds','system_cpu_seconds','minor_faults','major_faults']:
+                    self.assertGreaterEqual(record[field], 0)
+            self.assertGreaterEqual(result['maxrss_kib'], max(r['maxrss_kib'] for r in samples))
+            if sys.platform.startswith('freebsd'):
+                for sample in samples:
+                    self.assertEqual(sample['rss_current_errno'], 0)
+                    self.assertEqual(sample['rss_current_source'], 'KERN_PROC_PID.ki_rssize')
+                    self.assertGreater(sample['rss_current_bytes'], 0)
+                    self.assertEqual(sample['rss_current_bytes'] % os.sysconf('SC_PAGESIZE'), 0)
+
+    def test_current_rss_error_is_not_fabricated_zero(self):
+        if not sys.platform.startswith('freebsd'):
+            self.skipTest('native sysctl path only')
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            wrapper = d/'wrapper.c'
+            wrapper.write_text('#include <sys/types.h>\n#include <stddef.h>\n#include <errno.h>\n'
+                'int __wrap_sysctl(const int *m, u_int n, void *o, size_t *s, const void *v, size_t z) '
+                '{(void)m;(void)n;(void)o;(void)s;(void)v;(void)z;errno=EACCES;return -1;}\n')
+            binary = d/'workload'
+            subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror',str(ROOT/'rctl-workload.c'),str(wrapper),
+                            '-Wl,--wrap=sysctl','-o',str(binary)],check=True,timeout=60)
+            p = subprocess.run([str(binary),'memory','1','1','1024','0','0'],capture_output=True,text=True,timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            samples = [json.loads(x) for x in p.stdout.splitlines() if json.loads(x)['event']=='usage']
+            self.assertEqual(len(samples), 2)
+            for sample in samples:
+                self.assertIsNone(sample['rss_current_bytes'])
+                self.assertEqual(sample['rss_current_errno'], errno.EACCES)
+                self.assertGreaterEqual(sample['maxrss_kib'], 0)
 
     def test_host_refused_before_mutation(self):
         # Actual local hostname cannot match the deliberately impossible fixture.
