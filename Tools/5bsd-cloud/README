@@ -149,6 +149,12 @@ Cut or held (2026-11-18)
   explicit state retirement. The typed semantic/PF renderer candidate has 23
   combined tests queued, not passed (evidence/networkpolicy-render-r2-20261122).
   It is not an installed provider; IPv6/NDP and NAT integration remain open.
+  The serialized coordinator/informer and exact translated-state retirement
+  candidate has nine source tests queued against the actual native PF package
+  (evidence/networkpolicy-coordinator-r1-20261122). No production quarantine/
+  activation backend is supplied. A reviewed Service DNAT/quarantine probe is
+  running in the historical guest (evidence/networkpolicy-pf-nat-r3); it is not
+  an installed provider or a concurrency/atomic-activation qualification.
 - Storage reference fixes, mount options and native UFS formatting are combined
   in one frozen actual mount-utils/local/CSI/subpath test batch
   (evidence/kubelet-storage-ufs-r2-queue-20261122), replacing the confirmed
@@ -156,6 +162,10 @@ Cut or held (2026-11-18)
   every byte of unknown media before formatting, native read-only spellings,
   mount state and device identity; it has not compiled or touched a real device.
   Full PV/CSI and guest scratch-disk qualification remain incomplete.
+  Native CSI release-based host-path and node-driver-registrar ports are
+  prepared under /tmp/native-csi-r1, with real registration/volume RPC tests
+  still unrun. The host-path backend is upstream sample storage; static CSI
+  guest publish/restart/data persistence and broader CSI features remain open.
 - kubectl revision 3 refreshes the WebSocket stream-close write deadline.
   The pristine regression fails as expected; patched remotecommand tests have
   34 passes and no skips (evidence/kubectl-websocket-2026-11-22). Normal package
@@ -184,6 +194,19 @@ pf-k1-qualification-r1, minikube-candidate21-r1). storage-recovery-r3 is a
 tool under successors/, not an evidence run. New evidence for a gate goes in
 /usr/obj/5BSD-kubernetes-upstream/evidence/<spike>-<date>/ with a short
 summary file, and this section cites it by path.
+
+Current Linux control-plane resumption
+---------------------------------------
+The fresh overlay linux-matching-cp-resume-20261122 reuses the stopped stock
+Linux v1.36.1 fixture on the current private VDE switch, with two vCPUs/3GiB.
+SSH, tool versions and unexpired certificates were observed. API readiness
+failed (connection refused); static pods launched, but startup diagnostics
+show kubelet API timeouts and very high guest CPU pressure. API-server/etcd
+container logs are being collected; no restart or fresh worker join occurred.
+The failed dpkg and /usr/bin fingerprint probes used the wrong installation
+assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
+those failures; actual executable-path hashes are being collected separately.
+Neither slow startup nor pressure alone establishes the cause or a PASS.
 
 What is verified (QEMU TCG guests only; no hardware)
 ----------------------------------------------------
