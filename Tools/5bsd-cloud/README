@@ -80,8 +80,13 @@ Cut or held (2026-11-18)
   (evidence/ocijail-lifecycle-r11-20261122); guest qualification remains pending.
   The earlier scoped-signal and hook tests are recorded in evidence/ocijail-
   scoped-source-20261122 and evidence/ocijail-hooks-exec-source-20261122.
-  No new kernel ABI. createContainer context remains open. Native/Linux guest
-  qualification is pending; signal fixtures are linked/ELF-inspected only.
+  No new kernel ABI. createContainer context remains open. Revision 11 live
+  qualification failed in native exec after successful jail/process/thread CPU
+  affinity updates: the post-attach identity check compares a host JID with
+  ki_jid, which the kernel deliberately reports as zero for self inside a jail.
+  Evidence/k-s1-rctl-20261122/ocijail11 retains the failure and successful owned
+  cleanup (no jails left; installed runtime unchanged). Linux update and signal
+  tests were not reached. A correction is in preparation; no live PASS claim.
   The RCTL two-vCPU guest completed all 30 plain-jail observations and cleanup
   (evidence/k-s1-rctl-20261122). Two pcpu:throttle rules were unsupported.
   Direct SIGKILL/virtual-memory-deny rules affected workloads, but parent jail
