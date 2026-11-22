@@ -14,7 +14,7 @@ LICENSE_FILE=	${WRKSRC}/LICENSE
 ONLY_FOR_ARCHS=	aarch64 amd64
 ONLY_FOR_ARCHS_REASON=	module modernc.org/sqlite only supported on aarch64 and amd64
 
-RUN_DEPENDS=	kubectl:sysutils/kubectl
+RUN_DEPENDS=	kubectl>=0:sysutils/kubectl
 
 USES=		go:modules
 GO_MODULE=	github.com/derailed/k9s

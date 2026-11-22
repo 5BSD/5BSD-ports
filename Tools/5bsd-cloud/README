@@ -542,6 +542,11 @@ What is verified (QEMU TCG guests only; no hardware)
   cleanup. On 2026-11-22 all recorded port input hashes, binary/package hashes
   and extracted package payload were rechecked; terminal output shows the
   Linux control-plane node Ready. Broader operator features remain unqualified.
+  Revision7 declares kubectl as a runtime dependency: k9s executes it for
+  shell/attach actions. Ports metadata evaluation passes; normal metadata
+  repackage is queued using a private registry from the verified kubectl
+  archive (evidence/k9s-runtime-dependency-r1-queue-20261122). Existing payload
+  hashes must remain unchanged; this is not live shell/attach qualification.
 
 Open, with no root cause yet
 ----------------------------
