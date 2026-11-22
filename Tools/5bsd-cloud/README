@@ -114,6 +114,11 @@ Cut or held (2026-11-18)
   build/package, 36 PF tests plus 36 subtests and complete app tests pass
   (evidence/kube-proxy9-package-r1). Size-query/growth replaces the inherited
   65,536-state cap. Live forwarding and memory/CPU qualification remain pending.
+  The maintained PF pool-cleanup regression passed in the historical two-vCPU
+  guest (evidence/k-s1-rctl-20261122/pf-pool-live): two targeted removals kept
+  both pool endpoints; the old broad table flush reproduced the missing-pool
+  bug. PF remained disabled and empty afterward. This does not qualify UDP
+  forwarding, native exact-state deletion or the current-dev kernel.
 - kubectl revision 3 refreshes the WebSocket stream-close write deadline.
   The pristine regression fails as expected; patched remotecommand tests have
   34 passes and no skips (evidence/kubectl-websocket-2026-11-22). Normal package
