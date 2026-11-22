@@ -10,7 +10,16 @@ case "$expected_name" in 5bsd-ks1-?*) ;; *) refuse 'dedicated 5bsd-ks1-* guest r
 [ "$(hostname)" = "$expected_name" ] || refuse 'hostname mismatch (never run on host)'
 [ "$(sysctl -n kern.hostuuid)" = "$expected_uuid" ] || refuse 'host UUID mismatch'
 case "$expected_uuid" in ????????-????-????-????-????????????) ;; *) refuse 'invalid UUID';; esac
-case "$(sysctl -n kern.vm_guest)" in kvm|qemu|bhyve) ;; *) refuse 'unsupported or non-VM system';; esac
+case "$(sysctl -n kern.vm_guest)" in
+ kvm|qemu|bhyve) ;;
+ generic)
+    # QEMU TCG with -cpu max can be reported as generic by this kernel.
+    case "$(sysctl -n hw.model)" in
+      'QEMU TCG CPU '*) ;;
+      *) refuse 'generic VM without QEMU TCG CPU identity';;
+    esac ;;
+ *) refuse 'unsupported or non-VM system';;
+esac
 [ "$(id -u)" = 0 ] || refuse 'guest root required'
 [ -f /tests/5bsd-cloud-disposable ] || refuse 'disposable guest marker missing'
 [ "$(sysctl -n hw.ncpu)" = 2 ] || refuse 'two CPUs required'
