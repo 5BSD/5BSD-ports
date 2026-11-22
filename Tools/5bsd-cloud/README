@@ -86,7 +86,10 @@ Cut or held (2026-11-18)
   ki_jid, which the kernel deliberately reports as zero for self inside a jail.
   Evidence/k-s1-rctl-20261122/ocijail11 retains the failure and successful owned
   cleanup (no jails left; installed runtime unchanged). Linux update and signal
-  tests were not reached. A correction is in preparation; no live PASS claim.
+  tests were not reached. Revision 12 removes the invalid self-JID comparison,
+  preserving checked named/JID lookup and exact jail_attach error handling.
+  Focused attachment/signal/exec/status tests pass; normal package and guest
+  qualification remain pending (evidence/ocijail-attach-r12-20261122).
   The RCTL two-vCPU guest completed all 30 plain-jail observations and cleanup
   (evidence/k-s1-rctl-20261122). Two pcpu:throttle rules were unsupported.
   Direct SIGKILL/virtual-memory-deny rules affected workloads, but parent jail
@@ -97,6 +100,11 @@ Cut or held (2026-11-18)
   resident cap. Raw current/peak measurements are in the same evidence's rss/.
   The improved measurement helper passed 11 native tests. Resource integration
   remains unresolved; do not replace these findings with a limits PASS.
+  Reviewed ancestor inheritance and jail-subject accounting fixes are committed
+  on isolated fix/ufs-resume-k8s (40f56746bc5, atop the UFS resume fix). Three
+  ATF cases compile/link and enumerate; privileged cases remain unrun. Normal
+  development world/GENERIC/GENERIC-TEST builds are queued under the shared lock
+  (evidence/kernel-resource-ufs-20261122). No current-dev kernel PASS yet.
   Its observed kernel identifies dev-n288264-61b33441a1c4-dirty (Nov 14),
   while the image receipt names source97dfd3d; exact source correspondence is
   unproven. This exploratory run does not qualify current dev. Stay within
