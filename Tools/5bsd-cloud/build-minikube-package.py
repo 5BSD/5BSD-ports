@@ -15,10 +15,12 @@ import subprocess
 
 
 QEMU_PACKAGE = "k8s.io/minikube/pkg/drivers/qemu"
+QEMU_REGISTRY_PACKAGE = "k8s.io/minikube/pkg/minikube/registry/drvs/qemu2"
 DRIVER_PACKAGE = "k8s.io/minikube/pkg/minikube/driver"
 REQUIRED = {
     QEMU_PACKAGE: {"TestBuiltinNetworkArgumentsLoopback", "TestSocketVMNetNetworkArgumentsUnchanged", "TestUnknownNetworkArgumentsRejected"},
     DRIVER_PACKAGE: set(),
+    QEMU_REGISTRY_PACKAGE: {"TestQEMUFirmwareCustomPath", "TestFreeBSDFirmwareArchitectures", "TestQEMUFirmwareNativeDefault", "TestQEMUFirmwareStatus"},
 }
 
 
@@ -41,8 +43,8 @@ def port_revision(port):
 
 def validate_candidate_revision(port, expected):
     revision = port_revision(port)
-    if revision != expected or revision != 21:
-        raise ValueError('minikube loopback qualification requires explicit candidate PORTREVISION 21')
+    if revision != expected or revision != 22:
+        raise ValueError('minikube package qualification requires explicit candidate PORTREVISION 22')
     return revision
 
 
@@ -109,7 +111,7 @@ def main():
               'go_bindata': {'path': str(bindata), 'sha256': args.go_bindata_sha256},
               'portrevision': revision, 'expected_portrevision': args.expected_portrevision,
               'required_tests': {pkg: sorted(names) for pkg, names in REQUIRED.items()}, 'live_qualified': False,
-              'logical_cpus': cpus, 'test_packages': ['./pkg/drivers/qemu', './pkg/minikube/driver'], 'commands': []}
+              'logical_cpus': cpus, 'test_packages': ['./pkg/drivers/qemu', './pkg/minikube/driver', './pkg/minikube/registry/drvs/qemu2'], 'commands': []}
 
     def save():
         (work/'result.json').write_text(json.dumps(report, indent=2)+'\n')
@@ -119,7 +121,7 @@ def main():
             'DEFAULT_VERSIONS=go=1.26', 'NO_DEPENDS=yes', 'BATCH=yes',
             'PORT_DBDIR='+str(work/'options'), 'MAKE_JOBS_NUMBER='+str(cpus),
             'GO_BINDATA='+str(bindata),
-            'GO_TESTTARGET=./pkg/drivers/qemu ./pkg/minikube/driver',
+            'GO_TESTTARGET=./pkg/drivers/qemu ./pkg/minikube/driver ./pkg/minikube/registry/drvs/qemu2',
             'GO_TESTFLAGS=-json -buildvcs=false -mod=vendor -count=1 -p='+str(cpus)]
     save()
     try:

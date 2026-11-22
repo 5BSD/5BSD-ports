@@ -1,8 +1,8 @@
 Minikube candidate package qualification
 ========================================
-build-minikube-package.py builds only explicit candidate PORTREVISION 21 in a
+build-minikube-package.py builds only explicit candidate PORTREVISION 22 in a
 fresh /usr/obj work directory. It never installs packages or starts a VM. Candidate
-21 is unbuilt/unqualified until its own terminal receipt exists; revision 20's
+22 is unbuilt/unqualified until its own terminal receipt exists; revision 21's
 historical message-package/recovery receipts do not qualify the new binary.
 
 The port requires go-bindata for generated assets. Supply an existing verified
@@ -21,8 +21,8 @@ paths/digest with reviewed inputs; work and queue directories must be new):
     --input /usr/obj/.../go-bindata -- \
     python3.12 /absolute/path/build-minikube-package.py \
     --ports /usr/obj/5BSD-ports-kubernetes \
-    --work /usr/obj/5BSD-kubernetes-upstream/minikube-candidate21-r1 \
-    --expected-portrevision 21 --go-bindata /usr/obj/.../go-bindata \
+    --work /usr/obj/5BSD-kubernetes-upstream/minikube-candidate22-r1 \
+    --expected-portrevision 22 --go-bindata /usr/obj/.../go-bindata \
     --go-bindata-sha256 VERIFIED_SHA256
 
 Also include every selected minikube port input plus Mk/Uses/go.mk and
@@ -38,12 +38,17 @@ or vendor regeneration outside the normal ports extract target is substituted.
 Exact expanded test commands and Go environment are retained. Stage, check-plist
 and package use the same work tree and normal port targets.
 
-Full ./pkg/drivers/qemu and ./pkg/minikube/driver run with Go JSON and -count=1.
+Full ./pkg/drivers/qemu, ./pkg/minikube/driver and
+./pkg/minikube/registry/drvs/qemu2 run with Go JSON and -count=1.
 The oracle requires package start/completion, at least one test per package,
 all started tests completed, no skips/failures and these exact QEMU tests:
   TestBuiltinNetworkArgumentsLoopback
   TestSocketVMNetNetworkArgumentsUnchanged
   TestUnknownNetworkArgumentsRejected
+  TestQEMUFirmwareCustomPath
+  TestFreeBSDFirmwareArchitectures
+  TestQEMUFirmwareNativeDefault
+  TestQEMUFirmwareStatus
 Thus an earlier failed package cannot hide behind the shell loop's last exit0.
 This is not the complete upstream minikube test suite.
 
@@ -61,3 +66,9 @@ Service behavior; do not infer this from argument-generation tests alone.
 Build-bsd review: this auxiliary port runner preserves existing ports targets and
 changes no base build inputs, staging, signing, verification or publication
 contract. /usr/src/usr.sbin/bsd-build/build-bsd.c needs no change for this batch.
+
+Revision 22 fixes FreeBSD firmware discovery: amd64 uses edk2-x86_64-code.fd
+and arm64 edk2-aarch64-code.fd under LOCALBASE/share/qemu. The port binds
+LOCALBASE with its existing Go linker flags. Explicit --qemu-firmware-path
+remains authoritative; other OS defaults are unchanged. Status tests use file
+fixtures and do not execute QEMU or validate firmware contents.

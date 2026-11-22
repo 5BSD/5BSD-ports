@@ -29,7 +29,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual(set(result[m.QEMU_PACKAGE]), m.REQUIRED[m.QEMU_PACKAGE])
 
     def test_each_required_test_missing(self):
-        for name in m.REQUIRED[m.QEMU_PACKAGE]:
+        for name in m.REQUIRED[m.QEMU_PACKAGE] | m.REQUIRED[m.QEMU_REGISTRY_PACKAGE]:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 m.verify_go_tests(self.log([e for e in self.events() if e.get('Test') != name]))
 
@@ -83,13 +83,13 @@ class Evidence(unittest.TestCase):
     def test_explicit_candidate_revision(self):
         with tempfile.TemporaryDirectory() as directory:
             port = Path(directory)
-            for actual, requested in ((21,21),(20,21),(21,20),(20,20)):
+            for actual, requested in ((22,22),(21,22),(22,21),(21,21)):
                 (port/'Makefile').write_text('PORTREVISION=\t'+str(actual)+'\n')
-                if actual == requested == 21: self.assertEqual(m.validate_candidate_revision(port,requested),21)
+                if actual == requested == 22: self.assertEqual(m.validate_candidate_revision(port,requested),22)
                 else:
                     with self.assertRaises(ValueError): m.validate_candidate_revision(port,requested)
-            for contents in ('', 'PORTREVISION=${REV}\n', 'PORTREVISION=21\nPORTREVISION=20\n'):
+            for contents in ('', 'PORTREVISION=${REV}\n', 'PORTREVISION=22\nPORTREVISION=21\n'):
                 (port/'Makefile').write_text(contents)
-                with self.assertRaises(ValueError): m.validate_candidate_revision(port,21)
+                with self.assertRaises(ValueError): m.validate_candidate_revision(port,22)
 
 if __name__ == '__main__': unittest.main(verbosity=2)

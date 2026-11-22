@@ -6,6 +6,8 @@ Select the driver explicitly with --driver.
 
 For VirtualBox, install emulators/virtualbox-ose or
 emulators/virtualbox-ose-nox11. For QEMU, install emulators/qemu.
+FreeBSD firmware defaults to the QEMU port's share/qemu directory. Use
+--qemu-firmware-path to override it and --network=builtin for user networking.
 The QEMU driver runs a Linux guest; it does not create a native 5BSD node.
 
 QEMU support on 5BSD is experimental. The builtin/user network forwards

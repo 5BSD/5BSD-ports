@@ -128,6 +128,12 @@ Cut or held (2026-11-18)
   both pool endpoints; the old broad table flush reproduced the missing-pool
   bug. PF remained disabled and empty afterward. This does not qualify UDP
   forwarding, native exact-state deletion or the current-dev kernel.
+  A separate bridge-member PF experiment passed seven directional traffic
+  checks, then failed its floating-state bypass expectation: the source-IN
+  floating state did not bypass destination-OUT filtering in this topology.
+  Cleanup restored PF, interfaces, jails and bridge sysctls. Evidence is in
+  evidence/networkpolicy-pf-datapath-r1; this is datapath research, not a
+  NetworkPolicy provider or completed NAT/Service qualification.
 - kubectl revision 3 refreshes the WebSocket stream-close write deadline.
   The pristine regression fails as expected; patched remotecommand tests have
   34 passes and no skips (evidence/kubectl-websocket-2026-11-22). Normal package
@@ -180,7 +186,11 @@ What is verified (QEMU TCG guests only; no hardware)
   validation remains pending; evidence/native-control-logrotation-2026-11-22
   under /usr/obj/5BSD-kubernetes-upstream records the focused checks.
 - kubectl built and verified; minikube revision 21 builds/packages and passes
-  the full QEMU and driver Go packages (minikube-candidate21-r1), but has never
+  the full QEMU and driver Go packages (minikube-candidate21-r1). A startup
+  dry run exposed a Linux-only firmware default; an explicit QEMU-port path
+  lets the dry run pass. Revision 22 fixes FreeBSD defaults using LOCALBASE
+  and adds actual registry/status tests; its normal build is queued, not yet
+  qualified. No minikube VM qualification has completed. Revision 21 has never
   started a cluster.
 - k9s revision 6 builds/packages; operator-k9s-live-r3 records its read-only
   terminal node view against stock Linux v1.36.1, then normal exit and tunnel

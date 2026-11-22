@@ -1,7 +1,7 @@
 PORTNAME=	minikube
 PORTVERSION=	1.37.0
 DISTVERSIONPREFIX=	v
-PORTREVISION=	21
+PORTREVISION=	22
 CATEGORIES=	sysutils
 
 MAINTAINER=	danilo@FreeBSD.org
@@ -21,7 +21,8 @@ GO_TARGET=	./cmd/${PORTNAME}
 GO_BUILDFLAGS=	-ldflags="-X k8s.io/minikube/pkg/version.version=v${PORTVERSION} \
 		-X k8s.io/minikube/pkg/version.isoVersion=v1.37.0 \
 		-X k8s.io/minikube/pkg/version.storageProvisionerVersion=v5 \
-		-X k8s.io/minikube/pkg/version.isoPath=minikube/iso"
+		-X k8s.io/minikube/pkg/version.isoPath=minikube/iso \
+		-X k8s.io/minikube/pkg/minikube/registry/drvs/qemu2.freeBSDQEMUShare=${LOCALBASE}/share/qemu"
 
 PLIST_FILES=	bin/${PORTNAME}
 
