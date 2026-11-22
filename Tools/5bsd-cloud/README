@@ -158,8 +158,15 @@ Open, with no root cause yet
   limits. To be replaced by RCTL/RACCT (spike K-S1).
 - UDP ClusterIP keeps removed backends (udp-native-continuous-clusterip-r2).
 - Combined PF world+kernel qualification pf-k1-qualification-r1 is FAIL.
-- Source batches never compiled or run: CRI-O 15 Linux handler, proxy rev 8,
-  cri-tools rev 6, kubectl WebSocket fix.
+- CRI-O 15 Linux handler and cri-tools rev 6 still need the queued batch
+  qualification. Proxy revision 9 has now built/packaged with PF/app tests;
+  kubectl WebSocket source tests pass and its normal package build is queued.
+- Storage: historical projection tests do not prove persistent-volume or CSI
+  integration. FreeBSD mount-utils error propagation, mount-table enumeration
+  and mount-reference lookup gaps were identified; a focused fix is in review.
+- createContainer hooks still execute outside the target jail. The jail/root
+  coupling and implementation choices are documented in
+  ~/5bsd-designs/ocijail-createcontainer-context.md; no ABI or subset chosen.
 
 Critical path
 -------------
