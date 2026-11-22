@@ -159,8 +159,9 @@ Cut or held (2026-11-18)
   remains an uninstalled provider with native PF/IPv6 integration unqualified.
   The serialized coordinator/informer and exact translated-state retirement
   candidate has nine source tests queued against the actual native PF package
-  (evidence/networkpolicy-coordinator-r1-20261122). No production quarantine/
-  activation backend is supplied. The first Service DNAT probe failed before
+  (evidence/networkpolicy-coordinator-r1-20261122). The native owned-anchor/
+  quarantine/CNI authority successor has 18 Go tests prepared, still unrun;
+  its production qualification gate remains closed. The first Service DNAT probe failed before
   state creation (evidence/networkpolicy-pf-nat-r3); r4 enabled physical-local
   filtering and captured successful DNAT but a reply denied by the missing
   backend-IN gate. Both failures and successful cleanup remain preserved.
@@ -169,6 +170,16 @@ Cut or held (2026-11-18)
   denial and final positive traffic; all 15 cleanup steps passed
   (evidence/networkpolicy-pf-nat-r5). This proves the tested historical-guest
   DNAT paths, not concurrent activation, SNAT or a complete policy provider.
+  The separate-anchor r6 probe passed all eight traffic cases plus a host
+  management counter control, including a quick empty-Service drop before
+  later policy allows. It confirms np-host needs a quick enclosing anchor.
+  Overall r6 is FAIL: final cleanup still listed np-policy after visible
+  states were cleared (evidence/networkpolicy-pf-anchor-r6). A later read-only
+  observation found PF disabled, current entries zero and anchors/rules/states/
+  jails empty with exact original interfaces, without further cleanup actions
+  (evidence/networkpolicy-pf-anchor-r6-cleanup-observe). Deferred state freeing
+  retains anchor references; the next batch must observe actual state/anchor
+  drain before declaring cleanup complete. Preserve the original FAIL.
 - Storage reference fixes, mount options and native UFS formatting are combined
   in one frozen actual mount-utils/local/CSI/subpath test batch
   (evidence/kubelet-storage-ufs-r2-queue-20261122), replacing the confirmed
