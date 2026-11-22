@@ -108,11 +108,12 @@ Cut or held (2026-11-18)
   No current-dev kernel PASS yet. The matched system compiler/linker permits
   a maintained kernel-toolchain-first path for later builds; this already
   running batch retains its original order.
-  Six extended ATF baseline cases ran on the historical unfixed guest: five
-  rule-membership failures and one rename-fixture setup error; all six owned
-  cleanups succeeded with no remaining jails/rules. Evidence is in
-  evidence/k-s1-rctl-20261122/rctl-atf-baseline-r2. Rename setup is being
-  corrected; direct ATF execution is not a Kyua/upstream-suite pass.
+  The corrected six-case ATF baseline on the historical unfixed guest proves
+  missing ancestor rules (count zero), including after a successful rename
+  that retains the child rule. All owned cleanup checks passed. Evidence and
+  test source: evidence/k-s1-rctl-20261122/rctl-atf-baseline-r3. The original
+  r2 rename-fixture error is preserved separately. Direct ATF execution is not
+  a Kyua/upstream-suite pass or passing resource-enforcement qualification.
   Its observed kernel identifies dev-n288264-61b33441a1c4-dirty (Nov 14),
   while the image receipt names source97dfd3d; exact source correspondence is
   unproven. This exploratory run does not qualify current dev. Stay within
