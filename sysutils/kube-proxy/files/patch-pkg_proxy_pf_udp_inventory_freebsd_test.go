@@ -1,6 +1,6 @@
 --- pkg/proxy/pf/udp_inventory_freebsd_test.go.orig
 +++ pkg/proxy/pf/udp_inventory_freebsd_test.go
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,146 @@
 +//go:build freebsd && cgo
 +
 +package pf
@@ -11,6 +11,7 @@
 +	"errors"
 +	"fmt"
 +	"reflect"
++	"syscall"
 +	"testing"
 +	"unsafe"
 +)
@@ -71,7 +72,7 @@
 +}
 +
 +func TestUDPInventoryNativeBatchBoundariesAndCancellation(t *testing.T) {
-+	for _, count := range []int{0, 1, 255, 256, 257} {
++	for _, count := range []int{0, 1, 255, 256, 257, 100001} {
 +		t.Run(fmt.Sprint(count), func(t *testing.T) {
 +			records := newNativeUDPInventoryRecords(count)
 +			for i := range records {
@@ -80,6 +81,9 @@
 +				binary.BigEndian.PutUint32(raw[236:240], 0xa1b2c3d4)
 +				copy(raw[8:24], "vtnet0")
 +				raw[251] = 17
++				if count > 100000 && i < count-1 {
++					raw[251] = 6
++				}
 +				raw[252] = 1
 +				for _, offset := range []int{24, 64} {
 +					raw[offset+38] = 2
@@ -98,7 +102,12 @@
 +				if err != nil {
 +					t.Fatal(err)
 +				}
-+				if state.ID != uint64(i+1) || binary.BigEndian.Uint32(r.Address[1][1][:4]) != 0x0af50000+uint32(i+1) || state.Stack.Address[1].Port() != uint16(8000+i) {
++				if state.Protocol != func() uint8 {
++					if count > 100000 && i < count-1 {
++						return 6
++					}
++					return 17
++				}() || state.ID != uint64(i+1) || binary.BigEndian.Uint32(r.Address[1][1][:4]) != 0x0af50000+uint32(i+1) || state.Stack.Address[1].Port() != uint16(8000+i) {
 +					t.Fatalf("batch skipped/repeated/corrupted row%d: %+v", i, state)
 +				}
 +			}
@@ -116,5 +125,25 @@
 +func TestUDPInventoryNativeCreatorEndian(t *testing.T) {
 +	if got := nativeUDPInventoryStatusFixture([4]byte{0xa1, 0xb2, 0xc3, 0xd4}); got != 0xa1b2c3d4 {
 +		t.Fatalf("creator endian: %08x", got)
++	}
++}
++
++func TestUDPInventoryNativeSizeAndAllocationErrors(t *testing.T) {
++	for _, n := range []uint64{0, 264, 264 * 100000} {
++		got, err := nativeUDPInventoryCountFixture(n)
++		if err != nil || got != n/264 {
++			t.Fatal(n, got, err)
++		}
++	}
++	for _, n := range []uint64{1, 265, ^uint64(0)} {
++		if _, err := nativeUDPInventoryCountFixture(n); err == nil {
++			t.Fatal("invalid byte length", n)
++		}
++	}
++	if err := nativeUDPInventoryAllocationFixture(100000); !errors.Is(err, syscall.ENOMEM) {
++		t.Fatal(err)
++	}
++	if err := nativeUDPInventoryAllocationFixture(^uint64(0)); !errors.Is(err, syscall.EOVERFLOW) {
++		t.Fatal(err)
 +	}
 +}

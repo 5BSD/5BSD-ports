@@ -1,10 +1,6 @@
 --- pkg/proxy/pf/proxier.go.orig
 +++ pkg/proxy/pf/proxier.go
-@@ -17,12 +17,14 @@
- package pf
- 
- import (
--	"bytes"
+@@ -21,8 +21,11 @@
  	"context"
  	"crypto/sha256"
  	"encoding/base32"
@@ -16,21 +12,20 @@
  	"strconv"
  	"strings"
  	"sync"
-@@ -52,11 +54,12 @@
- 	// The following fields are computed and stored for performance reasons.
- 	nameString string
- 	anchorName string
-+	serviceUID string
- }
+@@ -97,6 +100,12 @@
+ // Proxier is an pf based proxy for connections between a localhost:lport
+ // and services that provide the actual backends.
+ type Proxier struct {
++	// Successful serving view only; failed inventory/deletion retains old view
++	// so the normal sync retry rescans. No state IDs persist across syncs.
++
++	udpInventory func(context.Context) (udpPlanInventory, error)
++	udpRemove    func(context.Context, []udpExistingStateID) (int, error)
++
+ 	// Address family for this proxier
+ 	ipFamily v1.IPFamily
  
- // returns a new proxy.ServicePort which abstracts a serviceInfo
- func newServiceInfo(port *v1.ServicePort, service *v1.Service, bsvcPortInfo *proxy.BaseServicePortInfo, ipFamily v1.IPFamily) proxy.ServicePort {
--	svcPort := &servicePortInfo{BaseServicePortInfo: bsvcPortInfo}
-+	svcPort := &servicePortInfo{BaseServicePortInfo: bsvcPortInfo, serviceUID: string(service.UID)}
- 
- 	// Store the following for performance reasons.
- 	svcName := types.NamespacedName{Namespace: service.Namespace, Name: service.Name}
-@@ -107,10 +110,14 @@
+@@ -107,10 +116,12 @@
  	endpointsChanges *proxy.EndpointsChangeTracker
  	serviceChanges   *proxy.ServiceChangeTracker
  
@@ -42,80 +37,40 @@
 +	svcPortMap proxy.ServicePortMap
 +	// Retain failed deletions after the service change tracker consumes them.
 +	pendingStaleAnchors sets.String
-+	udpOwnership        *udpJournal
-+	udpCleanup          *udpReconciliation
 +	endpointsMap        proxy.EndpointsMap
 +	topologyLabels      map[string]string
  	// endpointSlicesSynced, and servicesSynced are set to true when
  	// corresponding objects are synced after startup. This is used to avoid
  	// updating pf with some partial data after kube-proxy restart.
-@@ -160,6 +167,7 @@
+@@ -160,7 +171,11 @@
  	recorder events.EventRecorder,
  	healthzServer *healthcheck.ProxyHealthServer,
  	nodePortAddressStrings []string,
 +	nodePodCIDRs ...string,
  ) (*Proxier, error) {
++	if os.Getenv("FIVEBSD_PF_JOURNAL_DIR") != "" || os.Getenv("FIVEBSD_PF_UDP_CLEANUP") != "" {
++		return nil, fmt.Errorf("retired experimental UDP journal/conditional settings unsupported; remove before using standard userspace cleanup")
++	}
  	logger := klog.LoggerWithValues(klog.FromContext(ctx), "ipFamily", ipFamily)
  	nodePortAddresses := proxyutil.NewNodePortAddresses(ipFamily, nodePortAddressStrings)
-@@ -189,6 +197,29 @@
- 		logger:              logger,
+ 
+@@ -170,6 +185,7 @@
+ 		return newServiceInfo(port, service, bsvcPortInfo, ipFamily)
  	}
- 
-+	if directory := os.Getenv("FIVEBSD_PF_JOURNAL_DIR"); directory != "" {
-+		identity, err := exec.Command("sysctl", "-n", "kern.hostuuid", "kern.boottime").CombinedOutput()
-+		if err != nil {
-+			return nil, fmt.Errorf("UDP journal boot identity: %w", err)
-+		}
-+		if len(strings.Split(strings.TrimSpace(string(identity)), "\n")) != 2 {
-+			return nil, fmt.Errorf("incomplete UDP journal host/boot identity")
-+		}
-+		journal, err := openUDPJournal(directory, string(ipFamily), strings.TrimSpace(string(identity)))
-+		if err != nil {
-+			return nil, err
-+		}
-+		proxier.udpOwnership = journal
-+		logger.Info("Experimental UDP ownership journal enabled; state invalidation remains disabled", "directory", directory)
-+	}
-+	cleanup, err := newUDPReconciliation(os.Getenv("FIVEBSD_PF_UDP_CLEANUP"), proxier.udpOwnership, ipFamily, nodePodCIDRs)
-+	if err != nil {
-+		if proxier.udpOwnership != nil && proxier.udpOwnership.lock != nil {
-+			proxier.udpOwnership.lock.Close()
-+		}
-+		return nil, err
-+	}
-+	proxier.udpCleanup = cleanup
- 	logger.V(2).Info("PF sync params", "minSyncPeriod", minSyncPeriod, "syncPeriod", syncPeriod, "maxSyncPeriod", proxyutil.FullSyncPeriod)
- 	proxier.syncRunner = runner.NewBoundedFrequencyRunner("sync-runner", proxier.syncProxyRules, minSyncPeriod, syncPeriod, proxyutil.FullSyncPeriod)
- 
-@@ -207,7 +238,11 @@
+ 	proxier := &Proxier{
++		udpInventory: nativeUDPInventory, udpRemove: removeUDPExistingStates,
+ 		ipFamily:            ipFamily,
+ 		svcPortMap:          make(proxy.ServicePortMap),
+ 		serviceChanges:      proxy.NewServiceChangeTracker(ipFamily, newServiceInfoWrapper, nil),
+@@ -207,6 +223,7 @@
  	recorder events.EventRecorder,
  	healthzServer *healthcheck.ProxyHealthServer,
  	nodePortAddresses []string,
 +	nodePodCIDRs ...string,
  ) (proxy.Provider, error) {
-+	if os.Getenv("FIVEBSD_PF_UDP_CLEANUP") != "" {
-+		return nil, fmt.Errorf("UDP cleanup dual-stack policy unqualified")
-+	}
  	ipv4Proxier, err := NewProxier(
  		ctx,
- 		v1.IPv4Protocol,
-@@ -220,6 +255,7 @@
- 		recorder,
- 		healthzServer,
- 		nodePortAddresses,
-+		nodePodCIDRs...,
- 	)
- 	if err != nil {
- 		return nil, fmt.Errorf("unable to create ipv4 proxier: %v", err)
-@@ -236,6 +272,7 @@
- 		recorder,
- 		healthzServer,
- 		nodePortAddresses,
-+		nodePodCIDRs...,
- 	)
- 	if err != nil {
- 		return nil, fmt.Errorf("unable to create ipv6 proxier: %v", err)
-@@ -260,8 +297,7 @@
+@@ -260,8 +277,7 @@
  		anchor = strings.TrimSpace(anchor)
  		if strings.HasPrefix(anchor, "cni-rdr/kube-svc-") {
  			klog.V(2).Infof("deleting PF anchor %s", anchor)
@@ -125,7 +80,7 @@
  			if err != nil {
  				klog.Errorf("deleting anchor %s: %v", anchor, err)
  				encounteredError = true
-@@ -408,21 +444,25 @@
+@@ -408,21 +424,25 @@
  }
  
  func (proxier *Proxier) redirectRule(af, proto string, destinationIP net.IP, destinationPort int, targetIPs string, targetPort int) {
@@ -159,29 +114,15 @@
  	)
  }
  
-@@ -439,6 +479,10 @@
- 		return nil
- 	}
- 
-+	if proxier.udpCleanup != nil {
-+		proxier.udpCleanup.unavailable = map[string]string{}
-+		defer proxier.scheduleUDPCleanup()
-+	}
- 	// Keep track of how long syncs take.
- 	start := time.Now()
- 
-@@ -458,6 +502,10 @@
+@@ -458,6 +478,7 @@
  	// Get a pre-update list of anchors - we will remove entries from this
  	// set for each active anchor and what remains can be removed.
  	staleAnchors := sets.NewString()
 +	staleAnchors.Insert(proxier.pendingStaleAnchors.List()...)
-+	if proxier.udpOwnership != nil {
-+		staleAnchors.Insert(proxier.udpOwnership.anchors()...)
-+	}
  	for _, svc := range proxier.svcPortMap {
  		if svcInfo, ok := svc.(*servicePortInfo); ok {
  			staleAnchors.Insert(svcInfo.anchorName)
-@@ -468,16 +516,21 @@
+@@ -468,16 +489,21 @@
  	proxier.svcPortMap.Update(proxier.serviceChanges)
  	proxier.endpointsMap.Update(proxier.endpointsChanges)
  
@@ -207,7 +148,7 @@
  
  	// Build rules for each service-port.
  	for svcName, svc := range proxier.svcPortMap {
-@@ -503,71 +556,15 @@
+@@ -503,71 +529,15 @@
  			klog.Infof("allLocallyReachableEndpoints: %v", allLocallyReachableEndpoints)
  		}
  
@@ -283,40 +224,15 @@
  
  		if proxier.logger.V(2).Enabled() {
  			klog.Infof("pfctl -a cni-rdr/%s -f - <EOF", svcInfo.anchorName)
-@@ -578,22 +575,68 @@
- 			klog.Infof("EOF")
- 		}
- 		input := proxier.pfData.Bytes()
--		cmd := proxier.exec.Command("pfctl", "-a", "cni-rdr/"+svcInfo.anchorName, "-f", "-")
--		cmd.SetStdin(bytes.NewReader(input))
--		output, err := cmd.CombinedOutput()
-+		load := func(rules string) error {
-+			cmd := proxier.exec.Command("pfctl", "-a", "cni-rdr/"+svcInfo.anchorName, "-f", "-")
-+			cmd.SetStdin(strings.NewReader(rules))
-+			output, err := cmd.CombinedOutput()
-+			if err != nil {
-+				return fmt.Errorf("load service anchor %s: %w: %s", svcInfo.anchorName, err, output)
-+			}
-+			return nil
-+		}
-+		var err error
-+		if proxier.udpOwnership != nil && svcInfo.Protocol() == v1.ProtocolUDP {
-+			read := func() (string, error) {
-+				output, err := proxier.exec.Command("pfctl", "-a", "cni-rdr/"+svcInfo.anchorName, "-sr").CombinedOutput()
-+				return string(output), err
-+			}
-+			err = proxier.applyUDPPolicy(svcInfo.anchorName, svcInfo.serviceUID, string(input), svcInfo, clusterEndpoints, localEndpoints, read, load)
-+		} else {
-+			err = load(string(input))
-+		}
+@@ -583,17 +553,42 @@
+ 		output, err := cmd.CombinedOutput()
  		if err != nil {
--			klog.Errorf("error loading rules input: '%s', output: %s, err: %v", input, output, err)
+ 			klog.Errorf("error loading rules input: '%s', output: %s, err: %v", input, output, err)
 -		}
 -	}
 -	for a := range staleAnchors {
-+			syncErrors = append(syncErrors, err)
++			syncErrors = append(syncErrors, fmt.Errorf("load service anchor %s: %w: %s", svcInfo.anchorName, err, output))
 +		}
-+
 +		if err == nil && (!svcInfo.ExternalPolicyLocal() || svcInfo.NodePort() == 0) {
 +			// PF creates automatic tables for multi-endpoint redirect pools.
 +			// Delete only the obsolete policy table; flushing all tables breaks them.
@@ -331,35 +247,30 @@
  		proxier.logger.V(2).Info("deleting PF anchor", a)
 -		cmd := proxier.exec.Command("pfctl", "-a", "cni-rdr/"+a, "-F", "nat")
 -		err := cmd.Run()
-+		var err error
-+		if proxier.udpOwnership != nil && proxier.udpOwnership.data.Anchors[a] != nil {
-+			read := func() (string, error) {
-+				output, err := proxier.exec.Command("pfctl", "-a", "cni-rdr/"+a, "-sr").CombinedOutput()
-+				return string(output), err
-+			}
-+			load := func(rules string) error {
-+				cmd := proxier.exec.Command("pfctl", "-a", "cni-rdr/"+a, "-f", "-")
-+				cmd.SetStdin(strings.NewReader(rules))
-+				return cmd.Run()
-+			}
-+			err = proxier.applyUDPAbsence(a, read, load)
-+			if err == nil {
-+				err = clearServiceTables(proxier.exec, "cni-rdr/"+a)
-+			}
-+		} else {
-+			err = clearServiceAnchor(proxier.exec, "cni-rdr/"+a)
++		if err := clearServiceAnchor(proxier.exec, "cni-rdr/"+a); err != nil {
++			proxier.pendingStaleAnchors.Insert(a)
++			syncErrors = append(syncErrors, fmt.Errorf("delete service anchor %s: %w", a, err))
 +		}
++	}
++	if len(syncErrors) == 0 {
++		serving, err := udpServingClusterIPs(proxier.svcPortMap, proxier.endpointsMap, nodeIPs)
  		if err != nil {
 -			klog.Errorf("error flushing rules, err: %v", err)
 -		}
 -	}
 -	return nil
-+			proxier.pendingStaleAnchors.Insert(a)
-+			syncErrors = append(syncErrors, fmt.Errorf("delete service anchor %s: %w", a, err))
++			syncErrors = append(syncErrors, err)
++		} else {
++			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++			result, err := cleanupUDPClusterIPs(ctx, serving, proxier.udpInventory, proxier.udpRemove)
++			cancel()
++			if err != nil {
++				syncErrors = append(syncErrors, fmt.Errorf("cleanup stale UDP states: %w", err))
++			}
++			if result.Unsupported != 0 {
++				proxier.logger.Info("UDP state mappings outside supported cleanup scope", "count", result.Unsupported)
++			}
 +		}
-+	}
-+	if err := proxier.reconcileUDPCleanup(context.Background()); err != nil {
-+		syncErrors = append(syncErrors, err)
 +	}
 +	return errors.Join(syncErrors...)
  }

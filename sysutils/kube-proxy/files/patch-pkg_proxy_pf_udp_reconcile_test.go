@@ -1,6 +1,6 @@
 --- pkg/proxy/pf/udp_reconcile_test.go.orig
 +++ pkg/proxy/pf/udp_reconcile_test.go
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,396 @@
 +package pf
 +
 +import (
@@ -41,25 +41,14 @@
 +	}
 +	return &udpPFCmd{exec: e, args: args}
 +}
-+func (c *udpPFCmd) SetStdin(r io.Reader) { c.stdin = r }
-+func (c *udpPFCmd) CombinedOutput() ([]byte, error) {
-+	if err := c.Run(); err != nil {
-+		return nil, err
-+	}
-+	if len(c.args) == 3 && c.args[2] == "-sr" {
-+		return []byte(c.exec.rules[c.args[1]]), nil
-+	}
-+	return nil, nil
-+}
++func (c *udpPFCmd) SetStdin(r io.Reader)            { c.stdin = r }
++func (c *udpPFCmd) CombinedOutput() ([]byte, error) { return nil, c.Run() }
 +func (c *udpPFCmd) Run() error {
 +	command := strings.Join(c.args, " ")
 +	c.exec.calls = append(c.exec.calls, command)
 +	if c.exec.fail != "" && strings.Contains(command, c.exec.fail) {
 +		c.exec.fail = ""
 +		return errors.New("injected PF transaction failure")
-+	}
-+	if len(c.args) == 3 && c.args[0] == "-a" && c.args[2] == "-sr" {
-+		return nil
 +	}
 +	if len(c.args) < 4 || c.args[0] != "-a" {
 +		panic("unexpected PF command: " + command)
@@ -82,7 +71,6 @@
 +	return []net.Addr{&net.IPNet{IP: net.ParseIP("172.30.55.2"), Mask: net.CIDRMask(24, 32)}}, n.err
 +}
 +func newUDPTestProxier(t *testing.T) (*Proxier, *udpPFExec, *udpPFNetwork) {
-+	t.Setenv("FIVEBSD_PF_UDP_CLEANUP", "")
 +	t.Helper()
 +	e := &udpPFExec{rules: map[string]string{}}
 +	p, err := NewProxier(context.Background(), v1.IPv4Protocol, e, time.Second, time.Millisecond,
@@ -92,6 +80,13 @@
 +	}
 +	n := &udpPFNetwork{}
 +	p.networkInterfacer = n
++	p.udpInventory = func(context.Context) (udpPlanInventory, error) {
++		return udpPlanInventory{Complete: true, LocalCreator: 42}, nil
++	}
++	p.udpRemove = func(context.Context, []udpExistingStateID) (int, error) {
++		t.Fatal("unexpected state deletion")
++		return 0, nil
++	}
 +	p.setInitialized(true)
 +	return p, e, n
 +}

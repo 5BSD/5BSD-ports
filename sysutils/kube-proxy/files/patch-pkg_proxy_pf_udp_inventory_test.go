@@ -1,6 +1,6 @@
 --- pkg/proxy/pf/udp_inventory_test.go.orig
 +++ pkg/proxy/pf/udp_inventory_test.go
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,332 @@
 +package pf
 +
 +import (
@@ -9,6 +9,7 @@
 +	"errors"
 +	"net/netip"
 +	"reflect"
++	"syscall"
 +	"testing"
 +)
 +
@@ -33,6 +34,7 @@
 +}
 +
 +type inventoryFake struct {
++	sizeFn       func(context.Context) (int, error)
 +	creatorCalls int
 +	creatorFn    func(context.Context) (uint32, error)
 +	capacities   []int
@@ -140,7 +142,7 @@
 +	}
 +	f = &inventoryFake{reads: func(_ context.Context, n int) (udpInventoryRead, error) { return udpInventoryRead{Count: n}, nil }}
 +	out, err = runUDPInventory(context.Background(), udpInventoryInitial, udpInventoryMaximum, f.open)
-+	if err == nil || out.Complete || len(out.States) != 0 || len(f.capacities) != 7 || f.closes != 1 {
++	if err == nil || out.Complete || len(out.States) != 0 || len(f.capacities) == 0 || f.capacities[len(f.capacities)-1] != udpInventoryMaximum || f.closes != 1 {
 +		t.Fatalf("full maximum wasn't incomplete: %+v %v %+v", out, err, f)
 +	}
 +	f = &inventoryFake{reads: func(context.Context, int) (udpInventoryRead, error) { return udpInventoryRead{}, nil }}
@@ -250,4 +252,84 @@
 +			}
 +		})
 +	}
++}
++
++func (f *inventoryFake) size(ctx context.Context) (int, error) {
++	if f.sizeFn != nil {
++		return f.sizeFn(ctx)
++	}
++	return 0, ctx.Err()
++}
++
++func TestUDPInventoryDynamicSizingAndResourceErrors(t *testing.T) {
++	t.Run("tcp-heavy", func(t *testing.T) {
++		rows := make([]udpInventoryRaw, 100001)
++		for i := range rows {
++			rows[i] = inventoryFixture()
++			rows[i].Protocol = 6
++		}
++		rows[100000].Protocol = 17
++		f := &inventoryFake{sizeFn: func(context.Context) (int, error) { return len(rows), nil }, reads: func(_ context.Context, n int) (udpInventoryRead, error) {
++			if n <= len(rows) {
++				t.Fatal("no headroom", n)
++			}
++			return udpInventoryRead{Rows: rows, Count: len(rows)}, nil
++		}}
++		got, err := runUDPInventory(context.Background(), udpInventoryInitial, udpInventoryMaximum, f.open)
++		if err != nil || !got.Complete || len(got.States) != len(rows) || got.States[100000].Protocol != 17 {
++			t.Fatal("TCP-heavy omission", err)
++		}
++	})
++	t.Run("growth-after-query", func(t *testing.T) {
++		queries := 0
++		f := &inventoryFake{sizeFn: func(context.Context) (int, error) {
++			queries++
++			if queries == 1 {
++				return 2, nil
++			}
++			return 9, nil
++		}, reads: func(_ context.Context, n int) (udpInventoryRead, error) {
++			if n == 4 {
++				return udpInventoryRead{Count: n}, nil
++			}
++			return udpInventoryRead{}, nil
++		}}
++		got, err := runUDPInventory(context.Background(), 1, 100, f.open)
++		if err != nil || !got.Complete || !reflect.DeepEqual(f.capacities, []int{4, 18}) {
++			t.Fatal(err, f.capacities)
++		}
++	})
++	for _, n := range []int{-1, udpInventoryMaximum + 1} {
++		f := &inventoryFake{sizeFn: func(context.Context) (int, error) { return n, nil }}
++		got, err := runUDPInventory(context.Background(), 1, udpInventoryMaximum, f.open)
++		if err == nil || got.Complete || len(f.capacities) != 0 {
++			t.Fatal("bad query", n)
++		}
++	}
++	t.Run("enomem-retry", func(t *testing.T) {
++		failed := true
++		f := &inventoryFake{reads: func(context.Context, int) (udpInventoryRead, error) {
++			if failed {
++				return udpInventoryRead{}, syscall.ENOMEM
++			}
++			return udpInventoryRead{}, nil
++		}}
++		got, err := runUDPInventory(context.Background(), 1, 100, f.open)
++		if !errors.Is(err, syscall.ENOMEM) || got.Complete {
++			t.Fatal(err)
++		}
++		failed = false
++		got, err = runUDPInventory(context.Background(), 1, 100, f.open)
++		if err != nil || !got.Complete {
++			t.Fatal(err)
++		}
++	})
++	t.Run("query-cancel", func(t *testing.T) {
++		ctx, cancel := context.WithCancel(context.Background())
++		f := &inventoryFake{sizeFn: func(context.Context) (int, error) { cancel(); return 100000, nil }}
++		got, err := runUDPInventory(ctx, 1, udpInventoryMaximum, f.open)
++		if !errors.Is(err, context.Canceled) || got.Complete || len(f.capacities) != 0 {
++			t.Fatal(err)
++		}
++	})
 +}

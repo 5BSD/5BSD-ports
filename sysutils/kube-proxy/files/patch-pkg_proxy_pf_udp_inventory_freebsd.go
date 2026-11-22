@@ -1,6 +1,6 @@
 --- pkg/proxy/pf/udp_inventory_freebsd.go.orig
 +++ pkg/proxy/pf/udp_inventory_freebsd.go
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,288 @@
 +//go:build freebsd && cgo
 +
 +package pf
@@ -73,17 +73,35 @@
 + if(!S_ISCHR(st.st_mode)){close(*fd);*fd=-1;return ENODEV;}
 + return 0;
 +}
-+static int udp_inventory_read(int fd,size_t capacity,struct pfsync_state **states,size_t *count) {
-+ struct pfioc_states q;
-+ *states=NULL;*count=0;
-+ if(capacity==0||capacity>65536||capacity>SIZE_MAX/sizeof(**states))return EINVAL;
-+ size_t bytes=capacity*sizeof(**states);
-+ struct pfsync_state *p=calloc(capacity,sizeof(*p));if(p==NULL)return ENOMEM;
-+ memset(&q,0,sizeof(q));q.ps_len=bytes;q.ps_states=p;
-+ if(ioctl(fd,DIOCGETSTATES,&q)<0){int e=errno;free(p);return e;}
-+ if(q.ps_len>bytes||q.ps_len%sizeof(*p)!=0){free(p);return EPROTO;}
-+ *states=p;*count=q.ps_len/sizeof(*p);return 0;
++static int udp_inventory_count(size_t bytes,size_t *count) {
++ if(bytes>PTRDIFF_MAX || bytes%sizeof(struct pfsync_state)!=0)return EOVERFLOW;
++ *count=bytes/sizeof(struct pfsync_state);return 0;
 +}
++static int udp_inventory_size(int fd,size_t *count) {
++ struct pfioc_states q;memset(&q,0,sizeof(q));
++ if(ioctl(fd,DIOCGETSTATES,&q)<0)return errno;
++ return udp_inventory_count(q.ps_len,count);
++}
++static int udp_inventory_allocate(size_t capacity,struct pfsync_state **states,void *(*allocate)(size_t,size_t)) {
++ *states=NULL;
++ if(capacity==0)return EINVAL;
++ if(capacity>SIZE_MAX/sizeof(**states) || capacity>PTRDIFF_MAX/sizeof(**states))return EOVERFLOW;
++ *states=allocate(capacity,sizeof(**states));return *states==NULL?ENOMEM:0;
++}
++static int udp_inventory_read(int fd,size_t capacity,struct pfsync_state **states,size_t *count) {
++ struct pfioc_states q;*count=0;
++ int e=udp_inventory_allocate(capacity,states,calloc);if(e)return e;
++ size_t bytes=capacity*sizeof(**states);
++ memset(&q,0,sizeof(q));q.ps_len=bytes;q.ps_states=*states;
++ if(ioctl(fd,DIOCGETSTATES,&q)<0){e=errno;goto fail;}
++ if(q.ps_len>bytes){e=EPROTO;goto fail;}
++ e=udp_inventory_count(q.ps_len,count);if(e)goto fail;
++ return 0;
++fail:free(*states);*states=NULL;return e;
++}
++// Allocation error fixture exercises the same checked allocator without memory pressure.
++static void *udp_inventory_no_memory(size_t n,size_t z){(void)n;(void)z;return NULL;}
++static int udp_inventory_allocation_fixture(size_t n){struct pfsync_state *p=NULL;return udp_inventory_allocate(n,&p,udp_inventory_no_memory);}
 +static void udp_inventory_status_creator(const struct PF_KTAG(pf_status) *status,uint8_t creator[4]) {memcpy(creator,&status->hostid,4);}
 +static int udp_inventory_creator(int fd,uint8_t creator[4]) {
 + struct PF_KTAG(pf_status) status;
@@ -247,4 +265,27 @@
 +	C.udp_inventory_status_creator(&status, &raw[0])
 +	b := [4]byte{byte(raw[0]), byte(raw[1]), byte(raw[2]), byte(raw[3])}
 +	return binary.BigEndian.Uint32(b[:])
++}
++
++func (s *nativeUDPInventorySession) size(ctx context.Context) (int, error) {
++	if err := ctx.Err(); err != nil {
++		return 0, err
++	}
++	var count C.size_t
++	if err := inventoryNativeErr(C.udp_inventory_size(s.fd, &count)); err != nil {
++		return 0, err
++	}
++	if uint64(count) > uint64(udpInventoryMaximum) {
++		return 0, fmt.Errorf("PF inventory count overflow")
++	}
++	return int(count), ctx.Err()
++}
++
++func nativeUDPInventoryAllocationFixture(n uint64) error {
++	return inventoryNativeErr(C.udp_inventory_allocation_fixture(C.size_t(n)))
++}
++func nativeUDPInventoryCountFixture(n uint64) (uint64, error) {
++	var count C.size_t
++	err := inventoryNativeErr(C.udp_inventory_count(C.size_t(n), &count))
++	return uint64(count), err
 +}

@@ -1,11 +1,8 @@
 [
 { type: install
-  message: <<EOM
-Experimental 5BSD Kubernetes worker component. No service is enabled automatically.
-Configure and test in a disposable guest before enabling it. The qualification
-requirements and known resource/statistics gaps are in Tools/5bsd-cloud/README
-in the 5BSD ports tree. Installing this package does not establish Kubernetes
-conformance, Linux image support, network policy, or enforced resource limits.
+  message: <<UDP stale-state cleanup inventories all PF protocols with dynamically sized
+buffers. Resource or incomplete-inventory errors leave cleanup pending and
+retry; large state tables still need workload-specific memory/CPU validation.
 EOM
 }
 ]

@@ -90,6 +90,143 @@ def verify_go_tests(log, package=PF_PACKAGE, required=P1_TESTS):
     return sorted(passed)
 
 
+CURRENT_PF_TESTS = {
+    'TestExistingUDPEmptyDeleteThenRecreated',
+    'TestExistingUDPExpiredContextNoInventory',
+    'TestExistingUDPFailuresPreserveAcknowledgedCount',
+    'TestExistingUDPLateStateAfterFirstScan',
+    'TestExistingUDPOutboundAndSourceNAT',
+    'TestExistingUDPPeriodicScanAndFailureRetries',
+    'TestExistingUDPReconcileNodePortAndFailureRetry',
+    'TestExistingUDPSelectsOnlyRemovedBackend',
+    'TestExistingUDPServingUnreadyEndpointPreserved',
+    'TestHostSourceIPv6AndEmptyPool',
+    'TestHostSourcePolicies',
+    'TestNodePortClusterSNAT',
+    'TestPolicyPoolDeterministic',
+    'TestPolicyRules',
+    'TestUDPInventoryBoundedGrowthAndEmpty',
+    'TestUDPInventoryCancellationAroundCalls',
+    'TestUDPInventoryDecodeFieldsAndFamilies',
+    'TestUDPInventoryDynamicSizingAndResourceErrors',
+    'TestUDPInventoryFailuresAndCloseDiscardSnapshot',
+    'TestUDPInventoryLocalCreatorStability',
+    'TestUDPInventoryNativeBatchBoundariesAndCancellation',
+    'TestUDPInventoryNativeCreatorEndian',
+    'TestUDPInventoryNativeLayoutDecode',
+    'TestUDPInventoryNativeSizeAndAllocationErrors',
+    'TestUDPInventoryNilAndFailedOpen',
+    'TestUDPInventoryRejectsBeforeOpen',
+    'TestUDPReconcileAddressFailurePreservesDeletion',
+    'TestUDPReconcileAlreadyAbsentAnchor',
+    'TestUDPReconcileDeleteRetry',
+    'TestUDPReconcileEndpointEligibility',
+    'TestUDPReconcileEndpointLifecycle',
+    'TestUDPReconcileLoadFailureAndRetry',
+    'TestUDPReconcilePolicyTableFailureAndRetry',
+    'TestUDPReconcileProtocolIsolation',
+    'TestUDPReconcileRecreatedServiceCancelsDeletion',
+    'TestUDPReconcileRemoteOnlyLocalPolicy',
+}
+CURRENT_APP_TESTS = {"TestPFUDPCleanupRequiresNodeCIDRWatchdog", "TestPFUDPCleanupForwardsActualNodePodCIDRs"}
+
+def current_test_receipt(log, package, required):
+    passed = verify_go_tests(log, package=package, required=set(required))
+    starts, terminal = 0, False
+    for line in log.splitlines():
+        try: event = json.loads(line)
+        except ValueError: continue
+        if not isinstance(event, dict) or event.get('Package') != package: continue
+        if terminal: raise ValueError('event after package completion')
+        if event.get('Action') == 'start': starts += 1
+        if event.get('Action') == 'pass' and not event.get('Test'): terminal = True
+    if starts != 1 or not terminal: raise ValueError('one complete package execution required')
+    return passed
+
+
+def current_payload_member(listing):
+    # Match only normal spellings of the exact binary, not traversal aliases.
+    allowed = {'usr/local/bin/kube-proxy', '/usr/local/bin/kube-proxy',
+               './usr/local/bin/kube-proxy'}
+    members = [name for name in listing.splitlines() if name in allowed]
+    if len(members) != 1:
+        raise ValueError('expected one exact kube-proxy payload member')
+    return members[0]
+
+
+def build_current(args):
+    # Normal ports path. Historical7/8 retain their original reproduction gates.
+    if args.native_candidate_config or args.native_config_sha256 or any(
+            getattr(args, n.replace('-', '_')+'_review') or
+            getattr(args, n.replace('-', '_')+'_review_sha256')
+            for n in ('pf-cgo','pf-nocgo','app')):
+        raise ValueError('revision9 uses installed native headers and normal ports, not legacy native review arguments')
+    ports, work = args.ports.resolve(), args.work.resolve()
+    if not all(p.is_relative_to('/usr/obj') for p in (ports, work)):
+        raise ValueError('ports and work must be under /usr/obj')
+    port = ports/'sysutils/kube-proxy'
+    if work.exists() or port_revision(port) != 9:
+        raise ValueError('fresh work and actual revision9 required')
+    before = inputs(port)
+    pinned = {str(p):sha(p) for p in (Path(__file__).resolve(),ports/'Mk/Uses/go.mk',
+                                     ports/'Mk/bsd.port.mk',Path('/usr/include/net/pfvar.h'))}
+    cpus = int(subprocess.check_output(['sysctl','-n','hw.ncpu'],text=True))
+    if cpus < 1: raise ValueError('invalid logical CPU count')
+    os.umask(0o077); work.mkdir()
+    report = {'result':'RUNNING','portrevision':9,'expected_portrevision':9,
+              'port_inputs':before,'builder_sha256':sha(Path(__file__)),
+              'inputs_sha256':pinned,'logical_cpus':cpus,'commands':[],
+              'tests':{},'state_invalidation_verified':False,
+              'scope':'normal native ports PF/app tests and package; no live PF/conformance proof'}
+    def save(): (work/'result.json').write_text(json.dumps(report,indent=2)+'\n')
+    def guard():
+        if inputs(port)!=before or any(sha(Path(p))!=h for p,h in pinned.items()):
+            raise RuntimeError('build input changed')
+    env={'PATH':'/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'}
+    base=['make','-C',str(port),'WRKDIRPREFIX='+str(work/'workdirs'),
+          'PORT_DBDIR='+str(work/'options'),'PACKAGES='+str(work/'packages'),'DEFAULT_VERSIONS=go=1.26',
+          'NO_DEPENDS=yes','BATCH=yes','INSTALL_AS_USER=true','MAKE_JOBS_NUMBER='+str(cpus)]
+    def execute(command,label):
+        guard();report['commands'].append(command);save()
+        with (work/(label+'.log')).open('wb') as log:
+            rc=subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT).returncode
+        (work/(label+'-exit-status')).write_text(str(rc)+'\n')
+        guard()
+        if rc: raise RuntimeError(label+' exited '+str(rc))
+    save()
+    try:
+        goenv=subprocess.check_output([*base,'-V','GO_ENV'],env=env,text=True).strip()
+        base+=['GO_ENV='+goenv+' GOENV=off GOTOOLCHAIN=local GOMAXPROCS='+str(cpus)+
+               ' GOCACHE='+str(work/'go-cache')+' GOSUMDB=off']
+        (work/'resolved-GO_ENV.txt').write_text(goenv+'\n')
+        for target in ('checksum','patch'):
+            execute(['nice','-n','20',*base,target],target);report[target]='PASS';save()
+        for name,package,target,required in (
+                ('pf',PF_PACKAGE,'./pkg/proxy/pf',CURRENT_PF_TESTS),
+                ('app','k8s.io/kubernetes/cmd/kube-proxy/app','./cmd/kube-proxy/app',CURRENT_APP_TESTS)):
+            flags='-json -count=1 -p='+str(cpus)+' -mod=vendor -buildvcs=false'
+            execute(['nice','-n','20',*base,'GO_TESTTARGET='+target,'GO_TESTFLAGS='+flags,'do-test'],'test-'+name)
+            log=work/('test-'+name+'.log')
+            passed=current_test_receipt(log.read_text(),package,required)
+            report['tests'][name]={'package':package,'required':sorted(required),'passed':passed,'log_sha256':sha(log)};save()
+        for target in ('stage','check-plist','package'):
+            execute(['nice','-n','20',*base,target],target);report[target]='PASS';save()
+        wrkdir=work/'workdirs'/str(port).lstrip('/')/'work'
+        packages=list((wrkdir/'pkg').glob('*.pkg'))
+        if len(packages)!=1: raise RuntimeError('expected one package')
+        package=packages[0];binary=wrkdir/'stage/usr/local/bin/kube-proxy'
+        binary_hash=sha(binary)
+        payload_member=current_payload_member(subprocess.check_output(['tar','-tf',str(package)],text=True))
+        report['package_payload_member']=payload_member
+        payload=hashlib.sha256(subprocess.check_output(['tar','-xOf',str(package),payload_member])).hexdigest()
+        if payload!=binary_hash: raise RuntimeError('package binary differs from staged binary')
+        guard()
+        report.update(result='PASS',package_path=str(package),package_sha256=sha(package),
+                      binary_path=str(binary),binary_sha256=binary_hash,package_payload='PASS')
+    except Exception as error: report.update(result='FAIL',error=str(error))
+    save();print(json.dumps(report,indent=2));return int(report['result']!='PASS')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ports', type=Path, required=True)
@@ -101,6 +238,8 @@ def main():
         parser.add_argument('--'+name+'-review',type=Path)
         parser.add_argument('--'+name+'-review-sha256')
     args = parser.parse_args()
+    if args.expected_portrevision == 9:
+        return build_current(args)
     integration_path=Path(__file__).with_name('proxy-integrated-gates.py')
     integration_hash=sha(integration_path)
     spec=importlib.util.spec_from_file_location('integrated',integration_path)

@@ -1,6 +1,6 @@
 --- pkg/proxy/pf/udp_inventory.go.orig
 +++ pkg/proxy/pf/udp_inventory.go
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,193 @@
 +package pf
 +
 +import (
@@ -13,7 +13,9 @@
 +)
 +
 +const udpInventoryInitial = 1024
-+const udpInventoryMaximum = 65536
++
++// Representability bound, not a policy state-count ceiling. Native record is264 bytes.
++const udpInventoryMaximum = int(^uint(0)>>1) / 264
 +
 +var errUDPInventoryUnsupported = errors.New("native PF inventory unavailable")
 +
@@ -35,6 +37,7 @@
 +}
 +type udpInventorySession interface {
 +	creator(context.Context) (uint32, error)
++	size(context.Context) (int, error)
 +	read(context.Context, int) (udpInventoryRead, error)
 +	close() error
 +}
@@ -103,7 +106,11 @@
 +	if creator == 0 {
 +		return out, fmt.Errorf("zero local PF creator")
 +	}
-+	for capacity := initial; ; {
++	capacity, e := inventoryCapacity(ctx, session, initial, maximum)
++	if e != nil {
++		return out, e
++	}
++	for {
 +		if err = ctx.Err(); err != nil {
 +			return out, err
 +		}
@@ -121,10 +128,13 @@
 +			if capacity == maximum {
 +				return out, fmt.Errorf("inventory full at bounded maximum; incomplete")
 +			}
-+			if capacity > maximum/2 {
-+				capacity = maximum
-+			} else {
-+				capacity *= 2
++			next := maximum
++			if capacity <= maximum/2 {
++				next = capacity * 2
++			}
++			capacity, e = inventoryCapacity(ctx, session, next, maximum)
++			if e != nil {
++				return out, e
 +			}
 +			continue
 +		}
@@ -158,4 +168,29 @@
 +		}
 +		return udpPlanInventory{States: states, Complete: true, LocalCreator: creator}, nil
 +	}
++}
++
++// A size query is only a hint; the actual export must still be non-full.
++func inventoryCapacity(ctx context.Context, session udpInventorySession, minimum, maximum int) (int, error) {
++	if err := ctx.Err(); err != nil {
++		return 0, err
++	}
++	n, err := session.size(ctx)
++	if err != nil {
++		return 0, err
++	}
++	if err = ctx.Err(); err != nil {
++		return 0, err
++	}
++	if n < 0 || n > maximum {
++		return 0, fmt.Errorf("PF inventory size outside representable bounds")
++	}
++	capacity := maximum
++	if n <= maximum/2 {
++		capacity = n * 2
++	}
++	if capacity < minimum {
++		capacity = minimum
++	}
++	return capacity, nil
 +}
