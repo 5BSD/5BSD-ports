@@ -1,4 +1,4 @@
-Current status and decisions (2026-11-18)
+Current status and decisions (2026-11-22)
 =========================================
 This section is the single current status for the Kubernetes effort. It
 supersedes "current", "latest" and "next" wording elsewhere in this README,
@@ -7,7 +7,9 @@ history. Update this section in place; do not prepend new dated log entries.
 How the work proceeds: ~/5bsd-designs/k8s-method-2026-11-18.md. Background:
 ~/5bsd-designs/status-k8s-bazel-2026-11-18.md.
 
-State: idle. Last lab evidence 2026-11-16; lab guests shut down 2026-11-17
+State: resumed by owner 2026-11-22: complete integrated Kubernetes features
+and testing before optional cleanup. No QEMU guests observed on resumption.
+The two older workers were stopped 2026-11-17
 (/usr/obj/5BSD-kubernetes-upstream/retired-workers-shutdown-20261117.json).
 Branch work/kubernetes-workers is committed locally (110 commits ahead of
 origin/main on 2026-11-18) and is NOT pushed.
@@ -29,6 +31,9 @@ Owner decisions
 2026-11-18  Hold: no Kubernetes work starts until the current branch reviews
             and the bad-fix audit are finished.
 2026-11-18  Commit the work locally; do not push.
+2026-11-22  Resume toward full completion, then cleanup. Prioritize integrated
+            features and batch tests; reuse existing verification tools.
+            RCTL/RACCT remains the selected resource-control approach.
 
 Acceptance gates: provenance
 ----------------------------
@@ -93,6 +98,10 @@ What is verified (QEMU TCG guests only; no hardware)
 - CRI-O rev 14 passes the 67 functional critest cases compiled for FreeBSD,
   native and Linux fixtures (50 of the 117 Linux cases are not compiled).
 - NodePort transitions 8/8; IPv4 cross-node HTTP and DNS.
+- Default /dev/termination-log: kubernetes-termination-r3 contains 16 native/
+  Linux, writable/read-only root, UID 0/1000, exit 0/43 API results with exact
+  messages and zero restarts. All 16 raw terminal Pod records rechecked
+  2026-11-22; this is historical runtime proof, not a new guest run.
 - Native control plane (etcd, API server, controller-manager, scheduler) with
   a stock Linux worker running DNS, HTTP and volume workloads.
 - kubectl built and verified; minikube builds and packages, never started a
@@ -104,8 +113,6 @@ Open, with no root cause yet
   guest CPU ~95%). Cause unproven; TCG starvation is a hypothesis only.
 - Lab guests needed a QEMU quit at shutdown: SwitchBoard was killed and CRI-O
   would not stop. Not recorded in ~/5bsd-issues yet.
-- /dev/termination-log does not work on devfs; tests use an override. This is
-  a workaround, not a fix.
 - Memory limits are periodic RSS SIGKILL only and can be bypassed; no CPU
   limits. To be replaced by RCTL/RACCT (spike K-S1).
 - UDP ClusterIP keeps removed backends (udp-native-continuous-clusterip-r2).
@@ -115,7 +122,8 @@ Open, with no root cause yet
 
 Critical path
 -------------
-0. Hold until the branch reviews and the bad-fix audit are done.
+0. Owner resumed completion on 2026-11-22. Preserve the RCTL/RACCT choice
+   and avoid extending the cut kernel drafts or provenance machinery.
 1. Owner answers the open questions in the method file.
 2. K-S1 RCTL/RACCT limits in a jail; K-S2 bhyve lab feasibility; K-S3 Linux
    control-plane stability root cause (can run in parallel once unblocked).
