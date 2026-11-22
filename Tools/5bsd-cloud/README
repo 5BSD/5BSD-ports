@@ -115,8 +115,14 @@ What is verified (QEMU TCG guests only; no hardware)
   dry-run checks verify supervisor SIGHUP targets. Package/live rotation
   validation remains pending; evidence/native-control-logrotation-2026-11-22
   under /usr/obj/5BSD-kubernetes-upstream records the focused checks.
-- kubectl built and verified; minikube builds and packages, never started a
-  cluster; k9s untested.
+- kubectl built and verified; minikube revision 21 builds/packages and passes
+  the full QEMU and driver Go packages (minikube-candidate21-r1), but has never
+  started a cluster.
+- k9s revision 6 builds/packages; operator-k9s-live-r3 records its read-only
+  terminal node view against stock Linux v1.36.1, then normal exit and tunnel
+  cleanup. On 2026-11-22 all recorded port input hashes, binary/package hashes
+  and extracted package payload were rechecked; terminal output shows the
+  Linux control-plane node Ready. Broader operator features remain unqualified.
 
 Open, with no root cause yet
 ----------------------------
