@@ -1,7 +1,7 @@
 PORTNAME=	etcd
 DISTVERSIONPREFIX=	v
 DISTVERSION=	3.6.16
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	devel
 MASTER_SITES=	https://raw.githubusercontent.com/etcd-io/${PORTNAME}/${DISTVERSIONFULL}/:gomod
 PKGNAMEPREFIX=	coreos-
@@ -37,6 +37,7 @@ CONFLICTS_INSTALL=	coreos-etcd[0-9][0-9]
 PLIST_FILES=	bin/etcd \
 		bin/etcdctl \
 		bin/etcdutl
+PLIST_FILES+=	"@sample etc/newsyslog.conf.d/etcd36.conf.sample"
 
 # This target is based on the post-extract target from Uses/go.mk
 post-extract:
@@ -65,5 +66,7 @@ do-build:
 
 post-install:
 	${MV} ${STAGEDIR}${PREFIX}/bin/server ${STAGEDIR}${PREFIX}/bin/etcd
+	${MKDIR} ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d
+	${INSTALL_DATA} ${FILESDIR}/etcd36.newsyslog.conf ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d/etcd36.conf.sample
 
 .include <bsd.port.mk>

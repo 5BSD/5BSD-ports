@@ -104,6 +104,10 @@ What is verified (QEMU TCG guests only; no hardware)
   2026-11-22; this is historical runtime proof, not a new guest run.
 - Native control plane (etcd, API server, controller-manager, scheduler) with
   a stock Linux worker running DNS, HTTP and volume workloads.
+- Native service log rotation packaged for all four components; newsyslog
+  dry-run checks verify supervisor SIGHUP targets. Package/live rotation
+  validation remains pending; evidence/native-control-logrotation-2026-11-22
+  under /usr/obj/5BSD-kubernetes-upstream records the focused checks.
 - kubectl built and verified; minikube builds and packages, never started a
   cluster; k9s untested.
 
