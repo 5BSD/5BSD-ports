@@ -63,8 +63,11 @@ Cut or held (2026-11-18)
   promote or extend it. Keep the drafts for reference.
 - Jail-descriptor CPU affinity draft remains held. Owner authorized restoring
   approved-kernel ocijail compatibility on 2026-11-22. The port source uses
-  the previously tested standard jail-affinity API again; clean build and
-  lifecycle-race fixes/tests are pending. No descriptor kernel ABI is required.
+  the previously tested standard jail-affinity API again. Lifecycle generation
+  checks and lock descriptor ownership fixes are implemented; all patches
+  apply normally and 11 filesystem plus nine update-function scenarios pass.
+  Full build/package and guest runtime regression remain pending. No
+  descriptor kernel ABI is required.
 - candidates/cri-hard-resource-validation: by its own README it rejects
   ordinary kubelet pod creation and its Go tests never ran. Superseded by the
   RCTL/RACCT decision; do not promote.
