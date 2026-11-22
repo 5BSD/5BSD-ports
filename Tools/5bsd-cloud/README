@@ -124,7 +124,11 @@ summary file, and this section cites it by path.
 What is verified (QEMU TCG guests only; no hardware)
 ----------------------------------------------------
 - Stock Linux v1.36.1 control plane with a 5BSD worker: join, Ready, native
-  and Linux pods, kubelet restart and reboot recovery.
+  and Linux pods, kubelet restart and reboot recovery. The proven native and
+  Linux-ABI Pods omit spec.os, select the freebsd-labelled node and tolerate
+  its OS taint. An explicit spec.os=linux does not match a FreeBSD kubelet;
+  RuntimeClass does not bypass that admission check. No Linux API-server fork
+  is needed for the proven configuration (kubernetes-termination-r3 raw Pods).
 - 25 distinct unchanged upstream e2e cases (not conformance).
 - CRI-O rev 14 passes the 67 functional critest cases compiled for FreeBSD,
   native and Linux fixtures (50 of the 117 Linux cases are not compiled).
@@ -1028,8 +1032,11 @@ Kubernetes resource management from these partial statistics or RSS limits.
 Pinned single-manifest static Linux probes run with the normal Linux ABI setup.
 Multi-platform image selection, broader distribution/syscall coverage and
 explicit Pod spec.os=linux admission on a freebsd-labelled worker remain open.
-The default /dev/termination-log is still incompatible with devfs; tested pods
-use the standard terminationMessagePath=/tmp/termination-log override.
+The earlier default /dev/termination-log incompatibility was fixed and qualified
+in kubernetes-termination-r3: 16 native/Linux, writable/read-only root, UID 0/1000,
+exit 0/43 API results contain exact messages with zero restarts. The top-level
+verified-evidence summary records this historical runtime result; a /tmp
+terminationMessagePath override is no longer required by that qualified stack.
 
 5BSD build integration
 -----------------------
