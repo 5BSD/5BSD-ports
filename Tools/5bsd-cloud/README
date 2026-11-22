@@ -115,6 +115,14 @@ Cut or held (2026-11-18)
   (evidence/kernel-resource-ufs-r2-20261122). Normal NO_ROOT stagekernel also
   passes: built and staged GENERIC SHA256 is b3f1e1c38b1a66656ba125a77c009fdda9319ab322cdfdf8d50a4e3e80fada85.
   This is source1cff build/stage evidence, not a current-kernel guest pass.
+  Normal NO_ROOT stagekernel also completed for GENERIC-TEST; its kernel
+  SHA256883533db5c6293980d9e4330633bafca51da4584e044fa7167673c2990eb94a9
+  matches the built artifact, with FFS_TEST_HOOKS/INVARIANTS verified. The owned
+  BSD guest is receiving this matched kernel/modules for RCTL/UFS tests. The
+  first deployment driver was superseded before activation to enforce root
+  ownership from NO_ROOT staging. Its corrected remote extraction survived an
+  SSH observer timeout and was verified running; no reboot/test pass follows
+  (evidence/guest-kernel-baseline-r2-20261122).
   Ten verified unentered port queues were safely superseded after fixing their
   unrelated /usr/src dependency. Checkout snapshots now require explicit
   --source; frozen script/manifest/input hashes remain checked. The CSI queue
@@ -226,6 +234,13 @@ Cut or held (2026-11-18)
   desired resources revert to the saved values. The isolated resource successor
   is addressing both; frozen CPU/resize candidates remain unpromoted and their
   actual Go tests remain unrun (/tmp/cpu-cri-resize-independent-r1).
+  Pending-ACK successor review additionally found inherited CPU affinity cannot
+  be restored by replaying an empty/omitted Cpus field: native update preserves
+  the last mask. Authoritative prior-mask capture/restoration is required
+  before clearing pending state (/tmp/cri-pending-affinity-independent-r1.txt).
+  Ordinary default threads share their jail set and follow its changes;
+  application-specific subset affinity has distinct platform semantics. No
+  complete CPUManager/recovery claim follows from source fixtures alone.
   PF r9 is prepared with all policy states interface-bound and the output hook
   required/read back; its16 offline checks pass, live run unrun
   (evidence/networkpolicy-pf-concurrent-r9-prepared).
