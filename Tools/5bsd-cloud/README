@@ -157,11 +157,12 @@ Cut or held (2026-11-18)
   The IPv6 successor adds scoped static-CNI NS/NA controls with observed link
   metadata; it makes no NDP-payload spoof-protection or delivery claim. This
   remains an uninstalled provider with native PF/IPv6 integration unqualified.
-  The serialized coordinator/informer and exact translated-state retirement
-  candidate has nine source tests queued against the actual native PF package
-  (evidence/networkpolicy-coordinator-r1-20261122). The native owned-anchor/
-  quarantine/CNI authority successor has 18 Go tests prepared, still unrun;
-  its production qualification gate remains closed. The first Service DNAT probe failed before
+  The serialized coordinator/informer, exact translated-state retirement and
+  native owned-anchor/quarantine/CNI authority are queued as one 18-test batch
+  against the actual native PF package, reusing the compiled proxy cache
+  (evidence/networkpolicy-native-r3-20261122). It superseded only the confirmed
+  unentered nine-test coordinator waiter; all tests remain unrun and the
+  production qualification gate remains closed. The first Service DNAT probe failed before
   state creation (evidence/networkpolicy-pf-nat-r3); r4 enabled physical-local
   filtering and captured successful DNAT but a reply denied by the missing
   backend-IN gate. Both failures and successful cleanup remain preserved.
