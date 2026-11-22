@@ -103,8 +103,16 @@ Cut or held (2026-11-18)
   Reviewed ancestor inheritance and jail-subject accounting fixes are committed
   on isolated fix/ufs-resume-k8s (40f56746bc5, atop the UFS resume fix). Three
   ATF cases compile/link and enumerate; privileged cases remain unrun. Normal
-  development world/GENERIC/GENERIC-TEST builds are queued under the shared lock
-  (evidence/kernel-resource-ufs-20261122). No current-dev kernel PASS yet.
+  development world build entered the shared lock at 19:11 UTC; GENERIC and
+  GENERIC-TEST follow sequentially (evidence/kernel-resource-ufs-20261122).
+  No current-dev kernel PASS yet. The matched system compiler/linker permits
+  a maintained kernel-toolchain-first path for later builds; this already
+  running batch retains its original order.
+  Six extended ATF baseline cases ran on the historical unfixed guest: five
+  rule-membership failures and one rename-fixture setup error; all six owned
+  cleanups succeeded with no remaining jails/rules. Evidence is in
+  evidence/k-s1-rctl-20261122/rctl-atf-baseline-r2. Rename setup is being
+  corrected; direct ATF execution is not a Kyua/upstream-suite pass.
   Its observed kernel identifies dev-n288264-61b33441a1c4-dirty (Nov 14),
   while the image receipt names source97dfd3d; exact source correspondence is
   unproven. This exploratory run does not qualify current dev. Stay within
