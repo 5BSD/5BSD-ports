@@ -173,6 +173,17 @@ Cut or held (2026-11-18)
   and server reports no return route. All owned cleanup and PF drain pass.
   This does not qualify SNAT or the production policy provider. Investigate
   actual routed/bridge filtering points before another guest batch.
+  Source review confirms bridge_transmit/bridge_output can enqueue local/routed
+  traffic without the destination member OUT hook used by the current renderer.
+  The isolated fix/k8s-bridge-local-output candidate (54bb78d123e, worktree
+  /usr/obj/5BSD-k8s-bridge-output) adds default-off VNET pfil_local_phys_out
+  filtering at known and flooded destination members, with bridge(4) docs and
+  six maintained ATF cases. Actual full if_bridge translation passes; 19 actual
+  bridge_transmit boundary cases pass native/UBSan. ATF shell syntax passes;
+  all six live cases, full kernel link/boot, SNAT and IPv6 remain unrun
+  (evidence/bridge-local-output-r1-final-20261122). Independent bounded source
+  review found no concrete ownership/double-hook defect. Production provider
+  qualification remains closed until the member output path is proven live.
 - kube-proxy revision 9 removes the unapproved conditional-delete ABI dependency
   in favor of existing PF inventory/exact ID+creator deletion. Normal ports
   build/package, 36 PF tests plus 36 subtests and complete app tests pass
