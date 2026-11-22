@@ -111,8 +111,9 @@ Cut or held (2026-11-18)
   (evidence/rctl-fraction-atf-source-20261122); privileged successor cases remain
   unrun. The frozen successor completed normal kernel-toolchain successfully;
   GENERIC completed successfully (821 seconds, all16 CPUs), as did GENERIC-TEST;
-  incremental development world is running with existing /usr/obj objects
-  (evidence/kernel-resource-ufs-r2-20261122). Normal NO_ROOT stagekernel also
+  incremental development world completed successfully in6513 seconds using
+  all16 CPUs and existing /usr/obj objects
+  (evidence/kernel-resource-ufs-r2-20261122/world.exit). Normal NO_ROOT stagekernel also
   passes: built and staged GENERIC SHA256 is b3f1e1c38b1a66656ba125a77c009fdda9319ab322cdfdf8d50a4e3e80fada85.
   This is source1cff build/stage evidence, not a current-kernel guest pass.
   Normal NO_ROOT stagekernel also completed for GENERIC-TEST; its kernel
@@ -127,9 +128,18 @@ Cut or held (2026-11-18)
   startup; no reset or repeated deployment followed. The final read-only guard
   verifies source1cff562d5234 GENERIC-TEST, changed boot, hooks and all737 matched
   files/root ownership (evidence/guest-kernel-baseline-boot-verify-r5-20261122).
-  The nine-case RCTL and two-case UFS guest batch is now running
-  (evidence/guest-kernel-baseline-tests-r1-20261122); results are pending.
-  This baseline excludes the combined ULE/new bridge changes.
+  All nine RCTL and both UFS cases passed, zero skips/broken/failures, with
+  verified cleanup and raw Kyua DB/XML retained
+  (evidence/guest-kernel-baseline-tests-r1-20261122/assessment.json).
+  The repeated30-case workload matrix also completed with clean owned state
+  (evidence/guest-kernel-rctl-matrix-r2-20261122). Parent SIGKILL/VMEM rules
+  now affect nested workloads. RSS deny still permits about137MB under a
+  64MiB rule; sampled SIGKILL missed the direct fast allocation in this run.
+  pcpu50 reduced aggregate CPU work from16.081 to6.672 seconds directly and
+  from19.320 to7.995 seconds nested over about10 wall seconds: an observed
+  effect with overshoot, not exact quota qualification. Both pcpu:throttle
+  additions remain unsupported. This baseline excludes combined ULE/new bridge
+  changes, CRI resource ACK/restart and whole-pod atomicity.
   Ten verified unentered port queues were safely superseded after fixing their
   unrelated /usr/src dependency. Checkout snapshots now require explicit
   --source; frozen script/manifest/input hashes remain checked. The CSI queue
@@ -138,11 +148,15 @@ Cut or held (2026-11-18)
   queue-no-base-r2 under each original evidence directory. No build was retried
   after entry, and no base build/stage/publication contract changes.
   Host inspection later found our active wrapper75823 holds an unlinked lock
-  inode while an unrelated world holds the pathname's different inode. Both
-  builds are active. To prevent our waiting builds adding another overlap,
-  their10 verified-unentered waiters are temporarily stopped; live monitor85350
-  automatically continues them when75823 exits
-  (evidence/queue-load-hold-20261122). No performance pass follows under this load.
+  inode while an unrelated world held the pathname's different inode. To
+  prevent more overlap, ten verified-unentered port waiters were stopped.
+  The baseline build is now terminal PASS; monitor85350 continued all ten
+  waiters and exited (evidence/queue-load-hold-20261122/result.json).
+  The isolated build checkout then fast-forwarded to reviewed7a298debf48,
+  reusing its verified objects/toolchain. Normal GENERIC and
+  GENERIC-JAIL-WEIGHTS buildkernel/stagekernel are queued under the current
+  shared lock; GENERIC has entered (evidence/kernel-k8s-combined-build-r1-20261122).
+  No performance pass follows under this load, and nothing is host-installed.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
   preserves quota/period across partial updates and process interruptions,
@@ -205,7 +219,7 @@ Cut or held (2026-11-18)
   (evidence/bridge-local-output-r1-final-20261122). Independent bounded source
   review found no concrete ownership/double-hook defect. Production provider
   qualification remains closed until the member output path is proven live.
-  Combined isolated source is now ce47f428cb7: scheduler r5 plus bridge
+  Combined isolated source is now 7a298debf48: scheduler r5 plus bridge
   changes, jail(8) documentation, GENERIC-JAIL-WEIGHTS with explicit WITNESS/
   INVARIANTS and spin-lock checks, three API/lifecycle ATF cases and twelve
   IPv4/IPv6 bridge cases. Independent review corrected jail-test ownership:
@@ -249,20 +263,21 @@ Cut or held (2026-11-18)
   preparation matches the reviewed final source/module maps
   (evidence/resource-resize-prepare-r1); the corrected runner respects real
   EXTRA_PATCHES/PATCHDIR ordering. Actual helper/caller fixtures pass with
-  mocked kernel boundaries, but all six Go package tiers, normal runtime
-  packages and guest enforcement/recovery remain unrun and unpromoted.
+  mocked kernel boundaries. The frozen actual six-Go-package test batch is
+  now queued under the maintained heavy-build lock
+  (evidence/resource-resize-tests-queue-r1-20261122); no test pass follows yet.
+  Normal runtime packages and guest enforcement/recovery remain unpromoted.
   Ordinary default threads share their jail set; application-specific subset
-  affinity has distinct platform semantics. Three maintained kernel placement
-  cases are committed in ce47f428cb7 with bmake and existing Bazel registration:
-  shared-mask shrink/widen, application subset/disjoint rejection, and nested
-  jail inheritance. Strict link/inventory and six actual cleanup-function checks
-  with injected lookup boundaries pass (/tmp/jail-cpuset-regression-r3).
-  Guest execution remains pending, after RCTL/UFS. The worker selects only its
-  existing root base and rejects inherited effective subsets; shared_mask still
-  requires a launcher with untouched thread affinity. Public getid cannot
-  distinguish a preexisting full-mask anonymous shadow; a widening mismatch
-  remains FAIL with that diagnostic, never a result-driven skip. No complete
-  CPUManager/recovery or hard resident-memory cap claim follows.
+  affinity has distinct platform semantics. The maintained three-case cpuset
+  suite now passes live on the matched baseline kernel, with no skips and
+  verified cleanup (evidence/guest-kernel-cpuset-tests-r4-20261122).
+  The earlier r3 run's shared_mask failure is preserved: its worker selected
+  system ROOT set0, causing attach to create a private jail base. Corrected
+  commit7a298debf48 selects documented process-default set1 only for the
+  worker and passes all three cases. It never changes host/default-set masks.
+  Public getid still cannot distinguish a preexisting full-mask anonymous
+  shadow; shared_mask requires untouched launcher thread affinity. These are
+  kernel placement cases, not complete CPUManager or CRI rollback qualification.
   PF r9 is prepared with all policy states interface-bound and the output hook
   required/read back; its16 offline checks pass, live run unrun
   (evidence/networkpolicy-pf-concurrent-r9-prepared).
@@ -293,6 +308,12 @@ Cut or held (2026-11-18)
   The IPv6 successor adds scoped static-CNI NS/NA controls with observed link
   metadata; it makes no NDP-payload spoof-protection or delivery claim. This
   remains an uninstalled provider with native PF/IPv6 integration unqualified.
+  The frozen daemon/CNI/CRI retry successor has its actual native package tests
+  and daemon/bridge builds queued (evidence/networkpolicy-daemon-r2-native-r1-queue).
+  Independent source review found a restart blocker: an absent active/reserved
+  endpoint aborts recovery before the cancellation RPC listener opens, stranding
+  DEL/IPAM replay. A correction and regression are being prepared separately;
+  frozen queued inputs remain unchanged and provider promotion stays closed.
   The serialized coordinator/informer, exact translated-state retirement and
   native owned-anchor/quarantine/CNI authority are queued as one 20-test batch
   against the actual native PF package, reusing the compiled proxy cache
