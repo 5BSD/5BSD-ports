@@ -5,6 +5,7 @@ import datetime
 import json
 import shlex
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -58,7 +59,9 @@ def main():
         p.error('valid SSH port required')
     w.mkdir(mode=0o700)
     (w/'runner.py').write_bytes(Path(__file__).read_bytes())
-    ssh = ['ssh', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=60', '-o', 'ControlPath='+str(w/'cp.sock'), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=45', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile='+str(cp/'known_hosts'), '-i', str(cp/'id_ed25519'), '-p', str(a.ssh_port), 'tester@127.0.0.1']
+    # UNIX socket paths are limited independently of evidence-directory paths.
+    control = tempfile.TemporaryDirectory(prefix='5bsd-cp-', dir='/tmp')
+    ssh = ['ssh', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=60', '-o', 'ControlPath='+str(Path(control.name)/'cp.sock'), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=45', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile='+str(cp/'known_hosts'), '-i', str(cp/'id_ed25519'), '-p', str(a.ssh_port), 'tester@127.0.0.1']
     guest = '''import json,subprocess,time
 from pathlib import Path
 assert Path('/etc/5bsd-cloud-disposable').is_file()
@@ -103,7 +106,10 @@ print(json.dumps(r))
         result.update(result='FAIL', error=repr(e))
     finally:
         save()
-        subprocess.run(ssh[:-1]+['-O', 'exit', ssh[-1]], capture_output=True, timeout=15)
+        try:
+            subprocess.run(ssh[:-1]+['-O', 'exit', ssh[-1]], capture_output=True, timeout=15)
+        finally:
+            control.cleanup()
     print(json.dumps(result, indent=2))
     return result['result'] != 'PASS'
 
