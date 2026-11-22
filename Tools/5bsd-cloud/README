@@ -68,6 +68,11 @@ Cut or held (2026-11-18)
   apply normally and 11 filesystem plus nine update-function scenarios pass.
   Full build/package and guest runtime regression remain pending. No
   descriptor kernel ABI is required.
+  Revision 7 adds the checked create handshake and owned-child rollback;
+  revision 8 scopes --all/--pid signaling to the validated named jail and
+  deletes through jail removal without global PID signals. Fresh normal ports
+  patching and three offline signal/delete groups pass; full package and guest
+  qualification remain pending. Evidence: evidence/ocijail-scoped-source-20261122.
 - candidates/cri-hard-resource-validation: by its own README it rejects
   ordinary kubelet pod creation and its Go tests never ran. Superseded by the
   RCTL/RACCT decision; do not promote.
