@@ -8,6 +8,7 @@
 #include <iostream>
 #include "nlohmann/json.hpp"
 #include "ocijail/create_channel.h"
+#include "ocijail/process_exec_watch.h"
 #include "ocijail/scoped_signal.h"
 namespace fs=std::filesystem;
 using nlohmann::json;
@@ -27,5 +28,5 @@ struct App{test_mode get_test_mode(){return test_mode::NORMAL;}State get_runtime
 struct Jail{int jid(){return 42;}void attach(){event("attach");if(scenario=="attach-fail")throw std::runtime_error("attach");}};
 Jail checked_container_jail(State&,const std::string&){event("checked-jail");if(scenario=="mismatch" || (scenario=="foreground-replaced" && did_pre_start))throw std::runtime_error("mismatch");return{};}
 void check_attached_jid(int n){event("attached-jid="+std::to_string(n));if(scenario=="attached-mismatch")throw std::runtime_error("wrong jid");}
-struct process{template<class...T>process(T&&...){}std::tuple<int,int,int>pre_start(){did_pre_start=true;event("pre-start");if(scenario=="pre-fail")throw std::runtime_error("pre");if(scenario=="child-exit")::_exit(12);return{0,1,2};}void validate(){event("validate");if(scenario=="validate-fail")throw std::runtime_error("validate");}void exec(int,int,int){event("exec");::_exit(42);}};
+struct process{template<class...T>process(T&&...){}std::tuple<int,int,int>pre_start(){did_pre_start=true;event("pre-start");if(scenario=="pre-fail")throw std::runtime_error("pre");if(scenario=="child-exit")::_exit(12);return{0,1,2};}void validate(){event("validate");if(scenario=="validate-fail")throw std::runtime_error("validate");}void exec(int,int,int){event("exec");execl("/usr/bin/true","true",nullptr);::_exit(126);}};
 struct Exec{App app_;std::string id_="test";fs::path process_;std::optional<fs::path>console_socket_,pid_file_;std::optional<bool>tty_;bool detach_=true;int preserve_fds_=0;void run();};

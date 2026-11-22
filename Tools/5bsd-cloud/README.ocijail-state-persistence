@@ -1,0 +1,45 @@
+Atomic runtime state replacement, maintained revision 10
+
+patch-zzz-state-persistence changes only ocijail/main.cpp: serialize before I/O; create a
+unique same-directory exclusive CLOEXEC file; enforce mode 0600; handle partial
+write and EINTR, reject zero writes; check close without retry; rename only after
+successful close. Scope cleanup closes/unlinks on failure. Existing caller-held
+state lock and trusted root-owned state directory remain required. mkostemp's
+O_EXCL avoids temporary symlink traversal; FreeBSD rejects O_NOFOLLOW as a
+mkostemp flag. Rename replaces an existing destination symlink, not its target.
+
+No fsync or power-loss durability guarantee is introduced. An abrupt process
+exit can leave a hidden temporary file (normal stopped-state delete removes the
+whole directory). Cleanup unlink errors cannot promise removal on a broken or
+externally modified filesystem. Privileged external state-directory replacement
+remains outside the supported runtime lock interlock.
+
+load() and JSON schema remain unchanged. dump() matches the previous default
+compact JSON output. Readers see the old or new complete file; failures now
+propagate instead of silently publishing/truncating invalid state. In-memory
+caller state is not rolled back by save(). Caller lifecycle error handling must
+therefore remain authoritative. No runtime data-path operation or new fsync is
+added: only lifecycle saves allocate serialized state and perform temp creation,
+fchmod, writes, close, rename instead of in-place stream truncation.
+
+Run maintained-form test:
+python3.12 test-ocijail-state-persistence.py --source WRKSRC --json-include WORK/headers/include
+The source argument selects a freshly patched real main.cpp. Harness extracts the actual save function and
+uses the pinned actual bundled JSON implementation. Only syscall boundaries
+are fault-injected; writes/close/rename otherwise operate on real temporary
+files. Eleven cases cover normal/first publication, destination symlink,
+partial writes with EINTR, open/mode/partial-write/zero-write/close/rename errors,
+and serialization failure. Failures preserve both old bytes and inode; opened
+FDs close and temporary files disappear. Close failure injection closes the real
+FD then returns EIO, verifying no unsafe close retry. No jail, signal, guest, or
+full port build was run. Initial vendor-header warning failure is retained;
+-isystem marks the unmodified bundled JSON header while -Werror checks test/code.
+
+Build-bsd: no base ABI, build input contract, staging, signing, verification or
+publication change. Normal ocijail port patch/build is sufficient. No frontend
+or backend change required. Parent coordinates maintained patch/revision/build.
+
+Maintained patch name: patch-zzz-state-persistence (after existing lifecycle
+patch); maintained test has no pinned historical source path. Error cases also
+verify exact errno. Full real-header syntax check uses existing project C++20;
+initial C++17 invocation rejected upstream abbreviated function templates.
