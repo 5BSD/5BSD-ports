@@ -122,6 +122,12 @@ Cut or held (2026-11-18)
   lockf test pass (evidence/queue-source-fix-20261122); replacement queues are
   queue-no-base-r2 under each original evidence directory. No build was retried
   after entry, and no base build/stage/publication contract changes.
+  Host inspection later found our active wrapper75823 holds an unlinked lock
+  inode while an unrelated world holds the pathname's different inode. Both
+  builds are active. To prevent our waiting builds adding another overlap,
+  their10 verified-unentered waiters are temporarily stopped; live monitor85350
+  automatically continues them when75823 exits
+  (evidence/queue-load-hold-20261122). No performance pass follows under this load.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
   preserves quota/period across partial updates and process interruptions,
@@ -184,6 +190,21 @@ Cut or held (2026-11-18)
   (evidence/bridge-local-output-r1-final-20261122). Independent bounded source
   review found no concrete ownership/double-hook defect. Production provider
   qualification remains closed until the member output path is proven live.
+  Combined isolated source is now194d5c811d7: frozen scheduler r3 plus bridge
+  changes, jail(8) documentation, GENERIC-JAIL-WEIGHTS with explicit WITNESS/
+  INVARIANTS, three API/lifecycle ATF cases and twelve IPv4/IPv6 bridge cases.
+  Source review corrected the tests' original-member L3 filter confound using
+  a spare destination leg, and known/flood FDB assertions now prove the path.
+  Shell syntax, normal config(8) and build-bsd's16-CPU KERNCONF/KERNCONFDIR plan
+  pass; the plan still targets /usr/src and was not executed against held shared
+  source. Eight C translations cover two modified and two related scheduler/jail
+  files with the option on/off. Full combined link/boot/live ATF remain unrun
+  (evidence/kernel-k8s-combined-source-r1-20261122). A separate actual-helper
+  scaling run found material spinlocked balancing cost at255 groups/16 views;
+  the repeated ancestry walk is being optimized before kernel qualification.
+  PF r9 is prepared with all policy states interface-bound and the output hook
+  required/read back; its16 offline checks pass, live run unrun
+  (evidence/networkpolicy-pf-concurrent-r9-prepared).
 - kube-proxy revision 9 removes the unapproved conditional-delete ABI dependency
   in favor of existing PF inventory/exact ID+creator deletion. Normal ports
   build/package, 36 PF tests plus 36 subtests and complete app tests pass
