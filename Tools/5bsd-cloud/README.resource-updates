@@ -46,14 +46,21 @@ actual-source groups pass; full build/package and real jail confinement remain
 pending. See README.ocijail-scoped-signal for coverage and identity limits.
 No new kernel ABI or build-bsd/backend/publication changes are required.
 
-Hook behavior needs a separate batch:
-nonzero early-hook exits are ignored, supplied argv includes a duplicate
-program path, timeout is not enforced, and hook fork failure is unchecked.
-The correction must preserve phase-specific OCI behavior (fatal early hooks,
-warning-only post hooks), enforce timeout over input transfer and waiting,
-and test actual child cleanup. createContainer namespace context and poststart
-synchronization remain separate gaps. Existing CRI functional passes do not
-prove these OCI hook paths.
+Revision 9 corrects hook argv/path and timeout validation, enforces a single
+monotonic timeout across stdin delivery and exit, checks fork errors, and
+propagates early-hook failures while warning/continuing post hooks. Deprecated
+prestart now runs in guarded create before createRuntime. Detached exec uses
+the checked channel and owned-child cleanup; foreground/detached exec validate
+running state and recheck exact jail identity after pre_start. See
+README.ocijail-hooks and README.ocijail-exec for focused tests and limitations.
+
+Actual exec acknowledgement, start/poststart synchronization, createContainer
+namespace context and poststop on failed create remain lifecycle gaps. These
+changes do not label all hooks or OCI lifecycle complete. Full revision 9
+package and native/Linux guest batch remain pending. The maintained guest
+signal harness uses FIFO nonce ordering and checks outside/sibling sentinels;
+its native/Linux static fixtures linked and passed ELF inspection in
+evidence/ocijail-signal-fixtures-20261122, but have not executed in a guest.
 
 
 This port change requires no base build-bsd/backend, kernel ABI, signing or
