@@ -61,7 +61,7 @@ Cut or held (2026-11-18)
   /usr/obj/5BSD-kubernetes-upstream, K0 patch about 1,437 lines): no design,
   no owner approval; superseded by the RCTL/RACCT decision. Do not build,
   promote or extend it. Keep the drafts for reference.
-- Jail-descriptor CPU affinity remains held. ocijail revision 10 uses the
+- Jail-descriptor CPU affinity remains held. ocijail revision 11 uses the
   approved CPU_WHICH_JAIL API, checked lifecycle locks/create channels,
   jail-scoped signals and checked hooks. Start and detached exec now wait for
   kernel NOTE_EXEC; a fast successful exec followed by exit is accepted.
@@ -69,11 +69,32 @@ Cut or held (2026-11-18)
   power-loss guarantee. Fresh normal ports patching and focused native tests
   pass: seven real watcher groups, 12 caller groups, 15 existing exec groups,
   and 11 state-write cases (evidence/ocijail-ack-state-source-20261122).
-  Full package/native-Linux guest qualification remains pending. The earlier
-  scoped-signal and hook tests are recorded in evidence/ocijail-scoped-source-
-  20261122 and evidence/ocijail-hooks-exec-source-20261122. No new kernel ABI.
-  createContainer context, failure-path poststop and PID-only status checking
-  remain open. Guest signal fixtures are linked/ELF-inspected, not executed.
+  Revision 10 built, staged and packaged with the focused regression batch
+  and all 12 unchanged upstream create-validation tests passing; package payload
+  matches the staged binary (evidence/ocijail-approved-compat-2026-11-22).
+  Its first test-harness failure (vendor headers passed with -I under -Werror)
+  is preserved; the corrected -isystem invocation passes without source changes.
+  Revision 11 adds exact jail/process status checks and failed-create poststop
+  after successful cleanup. Fresh normal ports build/package and combined tests
+  pass, including 29 status scenarios, 15 cleanup groups and 12 upstream tests
+  (evidence/ocijail-lifecycle-r11-20261122); guest qualification remains pending.
+  The earlier scoped-signal and hook tests are recorded in evidence/ocijail-
+  scoped-source-20261122 and evidence/ocijail-hooks-exec-source-20261122.
+  No new kernel ABI. createContainer context remains open. Native/Linux guest
+  qualification is pending; signal fixtures are linked/ELF-inspected only.
+  The RCTL two-vCPU guest is booting for plain-jail measurements. This image
+  uses historical kernel 97dfd3d; it does not qualify current dev. Stay within
+  two simultaneous lab VMs, including unrelated priority guests.
+- kube-proxy revision 9 removes the unapproved conditional-delete ABI dependency
+  in favor of existing PF inventory/exact ID+creator deletion. Normal ports
+  build/package, 36 PF tests plus 36 subtests and complete app tests pass
+  (evidence/kube-proxy9-package-r1). Size-query/growth replaces the inherited
+  65,536-state cap. Live forwarding and memory/CPU qualification remain pending.
+- kubectl revision 3 refreshes the WebSocket stream-close write deadline.
+  The pristine regression fails as expected; patched remotecommand tests have
+  34 passes and no skips (evidence/kubectl-websocket-2026-11-22). Normal package
+  build/test is queued (evidence/kubectl3-package-20261122).
+
 - candidates/cri-hard-resource-validation: by its own README it rejects
   ordinary kubelet pod creation and its Go tests never ran. Superseded by the
   RCTL/RACCT decision; do not promote.

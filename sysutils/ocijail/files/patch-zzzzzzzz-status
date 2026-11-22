@@ -1,0 +1,72 @@
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -17,6 +17,7 @@
+ #include "ocijail/mount.h"
+ #include "ocijail/start.h"
+ #include "ocijail/state.h"
++#include "ocijail/scoped_jail.h"
+ #include "ocijail/update.h"
+ 
+ using namespace ocijail;
+@@ -242,11 +243,56 @@
+ }
+ 
+ void runtime_state::check_status() {
+-    if (state_["status"] == "created" || state_["status"] == "running") {
+-        if (::kill(state_["pid"], 0) < 0 && errno == ESRCH) {
+-            state_["status"] = "stopped";
+-            save();
+-        }
++    if (state_.at("status") != "created" && state_.at("status") != "running")
++        return;
++    // Do not turn malformed persisted IDs into process-group/global probes.
++    const int pid = positive_container_id(state_.at("pid"));
++    const int jid = positive_container_id(state_.at("jid"));
++    bool stopped = false;
++    try {
++        (void)checked_container_jail(*this, std::string{id_});
++    } catch (const std::system_error& e) {
++        if (e.code().value() != ENOENT) throw;
++        stopped = true;
++    }
++    if (!stopped) {
++        struct kinfo_proc info{};
++        size_t size = sizeof(info);
++        int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
++        if (::sysctl(mib, 4, &info, &size, nullptr, 0) < 0) {
++            if (errno != ESRCH)
++                throw std::system_error(errno, std::system_category(),
++                                        "reading container init status");
++            stopped = true;
++        } else if (size == 0) {
++            stopped = true;
++        } else {
++            if (size != sizeof(info) || info.ki_pid != pid || info.ki_jid < 0)
++                throw std::runtime_error("container init identity mismatch");
++            stopped = info.ki_stat == SZOMB;
++            if (!stopped && info.ki_jid != jid) {
++                // PID reuse outside the container is ordinary init termination.
++                // An init may legitimately enter a descendant jail, however.
++                stopped = true;
++                if (info.ki_jid > 0) {
++                    std::string name{id_};
++                    if (state_.contains("parent_jail"))
++                        name = state_.at("parent_jail").get<std::string>() + "." + std::string{id_};
++                    try {
++                        const auto actual = jail::find(info.ki_jid).get<std::string>("name");
++                        const auto prefix = name + ".";
++                        if (actual.compare(0, prefix.size(), prefix) == 0)
++                            stopped = false;
++                    } catch (const std::system_error& e) {
++                        if (e.code().value() != ENOENT) throw;
++                    }
++                }
++            }
++        }
++    }
++    if (stopped) {
++        state_["status"] = "stopped";
++        save();
+     }
+ }
+ 

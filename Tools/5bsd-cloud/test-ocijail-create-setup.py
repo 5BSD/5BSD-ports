@@ -8,7 +8,7 @@ ap.add_argument('--cxx', default='c++')
 args = ap.parse_args()
 r = args.source.resolve()
 source=(r/'ocijail/create.cpp').read_text()
-body=source[source.index('    std::optional<jail> owned_jail;'):source.index('    auto& j = *owned_jail;')]
+body=source[source.index('    bool poststop_on_failure = false;'):source.index('    auto& j = *owned_jail;')]
 body=body.replace('channel.fork_child()', 'channel.fork_child(failed_fork)').replace('::unmount(', 'fake_unmount(')
 prefix=r'''
 #include "ocijail/create_channel.h"
@@ -35,11 +35,12 @@ struct jail {static jail find(const std::string&){return {};}
  int jid(){return 42;}void remove(){calls.push_back("jail_remove");if(failure==2)throw std::runtime_error("remove");}};
 struct App{std::ostringstream out;auto& log(){return out;}};
 struct Mounts{bool is_array(){return true;}};
+struct hook {static void run_hooks(App&,int,const char*,State&){calls.push_back("poststop");}};
 void unmount_volumes(App&,State&,const fs::path&,Mounts&){calls.push_back("unmount_volumes");}
 void require_unmounted_tree(const fs::path&,bool){calls.push_back("check_tree");}
 int fake_unmount(const char*,int){calls.push_back("unmount_root");return 0;}
 void run(const fs::path& dir){
- State state;state.dir=dir;App app_;Mounts config_mounts;
+ State state;state.dir=dir;App app_;Mounts config_mounts;int config_hooks=0;
  fs::path root_path=dir;bool root_readonly=true;
  std::optional<std::string> parent_jail;std::string memory_rule;int jconf=0;
  create_channel channel;
