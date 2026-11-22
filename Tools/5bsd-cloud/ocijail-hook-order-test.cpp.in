@@ -1,0 +1,36 @@
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cassert>
+#include <fstream>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <vector>
+std::vector<std::string> calls;
+std::string fail;
+struct App {std::ostringstream out; auto& log(){return out;}};
+struct State {int& operator[](const char*){static int value;return value;}
+ void save(){calls.push_back("save");}};
+struct Lock {int fd_;void unlock(){calls.push_back("unlock");}};
+struct Channel {void close(){calls.push_back("close");}};
+void stop_create_child(pid_t&){calls.push_back("stop/reap");}
+struct hook {static void run_hooks(App&,int,const char* phase,State&){
+ calls.push_back(phase);if(fail==phase)throw std::runtime_error(phase);}};
+void setup(int fd){
+ App app_;State state;Lock lk{fd};Channel channel;int config_hooks=0;pid_t pid=42;
+ std::optional<std::string> pid_file_;
+ auto cleanup_setup=[] {calls.push_back("cleanup");};
+@CREATE_PARENT_SETUP@
+}
+int main(){
+ int fd=open("/dev/null",O_RDONLY);assert(fd>=0);
+ for(const auto* phase:{"", "prestart", "createRuntime"}){
+  fail=phase;calls.clear();
+  try{setup(fd);assert(fail.empty());}catch(const std::runtime_error& e){assert(fail==e.what());}
+  if(fail.empty())assert((calls==std::vector<std::string>{"save","prestart","createRuntime","unlock"}));
+  if(fail=="prestart")assert((calls==std::vector<std::string>{"save","prestart","close","stop/reap","cleanup"}));
+  if(fail=="createRuntime")assert((calls==std::vector<std::string>{"save","prestart","createRuntime","close","stop/reap","cleanup"}));
+ }
+ close(fd);
+}

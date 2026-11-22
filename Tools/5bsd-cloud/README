@@ -73,6 +73,14 @@ Cut or held (2026-11-18)
   deletes through jail removal without global PID signals. Fresh normal ports
   patching and three offline signal/delete groups pass; full package and guest
   qualification remain pending. Evidence: evidence/ocijail-scoped-source-20261122.
+  Revision 9 adds checked hook execution/phase errors, prestart placement,
+  detached exec rollback and foreground/detached jail identity checks. Fresh
+  ports patching, real hook executor/three create-order groups and 15 actual
+  exec groups pass (evidence/ocijail-hooks-exec-source-20261122). Full package
+  and guest qualification remain pending. Actual exec
+  acknowledgement, start/poststart ordering, createContainer context and
+  failure-path poststop remain open. Native/Linux guest signal fixtures are
+  linked/ELF-inspected, with guest execution still pending.
 - candidates/cri-hard-resource-validation: by its own README it rejects
   ordinary kubelet pod creation and its Go tests never ran. Superseded by the
   RCTL/RACCT decision; do not promote.

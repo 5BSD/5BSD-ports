@@ -1,0 +1,26 @@
+Detached exec lifecycle correction, 2026-11-22
+
+The exec command validates running state and exact named jail/JID, including
+post-attach verification. It uses the create-channel helper for detach, so fork
+failure cannot publish PID=-1, unused socket endpoints close, premature child
+exit is EOF, parent/setup errors stop/reap only the owned fork child, and child
+setup drops its inherited state lock without unlocking the parent's reference.
+PID-file output errors are checked before releasing the child.
+
+Run test-ocijail-exec.py --source WRKSRC --json-include WRKDIR/headers/include.
+Fifteen actual exec::run scenarios run real forks/channels, with jail/process
+boundaries stubbed. Foreground success, detached success (also ignored SIGCHLD),
+created/stopped/bad-PID rejection, jail mismatch, fork failure, pre_start,
+validation and attach errors, premature child exit, and PID-file error are
+covered, including a foreground identity change during pre_start. No test enters host jails or executes a container. Full port build
+and native/Linux guest exec tests remain required.
+
+The detached handshake still acknowledges setup and validation, before
+process::exec. It does not yet acknowledge actual exec or propagate later
+credential/working-directory/exec errors to the parent. This remains a
+lifecycle gap, as does start/poststart ordering; no full exec qualification is
+claimed. Existing numeric PID semantics and privileged external replacement
+limits are described in README.ocijail-scoped-signal.
+
+Ports-only code, no new kernel ABI, base build inputs, staging, signing,
+verification or publication change; no build-bsd/backend change is required.
