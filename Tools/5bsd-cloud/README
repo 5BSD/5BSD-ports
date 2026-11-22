@@ -101,13 +101,20 @@ Cut or held (2026-11-18)
   The improved measurement helper passed 11 native tests. Resource integration
   remains unresolved; do not replace these findings with a limits PASS.
   Reviewed ancestor inheritance and jail-subject accounting fixes are committed
-  on isolated fix/ufs-resume-k8s (40f56746bc5, atop the UFS resume fix). Three
-  ATF cases compile/link and enumerate; privileged cases remain unrun. Normal
-  development world build entered the shared lock at 19:11 UTC; GENERIC and
-  GENERIC-TEST follow sequentially (evidence/kernel-resource-ufs-20261122).
-  No current-dev kernel PASS yet. The matched system compiler/linker permits
-  a maintained kernel-toolchain-first path for later builds; this already
-  running batch retains its original order.
+  on isolated fix/ufs-resume-k8s (40f56746bc5, atop the UFS resume fix). The first
+  normal development world failed linking libfidl_bsd before target libm existed
+  (evidence/kernel-resource-ufs-20261122); neither kernel phase was reached.
+  f1e2fcb82a3 corrects the maintained Makefile.inc1 C++ prebuild dependencies.
+  1cff562d523 adds reviewed fractional pcpu syntax, serialized administrative
+  updates/removals and the nine-case RCTL suite. Native strict compilation and
+  case enumeration pass, along with parser/formatter and controlled race fixtures
+  (evidence/rctl-fraction-atf-source-20261122); privileged successor cases remain
+  unrun. The frozen successor queues normal kernel-toolchain, GENERIC,
+  GENERIC-TEST, then incremental world with existing /usr/obj objects
+  (evidence/kernel-resource-ufs-r2-20261122). No current-dev kernel PASS yet.
+  Runtime CPU integration stays unpromoted: its draft rejects routine shares=2
+  and partial period-only updates; fractional sampled caps do not implement
+  aggregate jail relative weighting or scheduler bandwidth periods.
   The corrected six-case ATF baseline on the historical unfixed guest proves
   missing ancestor rules (count zero), including after a successful rename
   that retains the child rule. All owned cleanup checks passed. Evidence and
@@ -134,6 +141,21 @@ Cut or held (2026-11-18)
   Cleanup restored PF, interfaces, jails and bridge sysctls. Evidence is in
   evidence/networkpolicy-pf-datapath-r1; this is datapath research, not a
   NetworkPolicy provider or completed NAT/Service qualification.
+  The revised same-IN state-reuse experiment passed all six probes with exact
+  retained IDs, fresh-flow controls and complete cleanup
+  (evidence/networkpolicy-pf-datapath-r2). A floating state bypassed the deny
+  on a different interface after address/tuple reuse; if-bound prevented that
+  tested case. Same-interface-name reuse remains unqualified and still needs
+  explicit state retirement. The typed semantic/PF renderer candidate has 23
+  combined tests queued, not passed (evidence/networkpolicy-render-r2-20261122).
+  It is not an installed provider; IPv6/NDP and NAT integration remain open.
+- Storage reference fixes, mount options and native UFS formatting are combined
+  in one frozen actual mount-utils/local/CSI/subpath test batch
+  (evidence/kubelet-storage-ufs-r2-queue-20261122), replacing the confirmed
+  unentered r5 reference-only waiter. The candidate checks recognized filesystems,
+  every byte of unknown media before formatting, native read-only spellings,
+  mount state and device identity; it has not compiled or touched a real device.
+  Full PV/CSI and guest scratch-disk qualification remain incomplete.
 - kubectl revision 3 refreshes the WebSocket stream-close write deadline.
   The pristine regression fails as expected; patched remotecommand tests have
   34 passes and no skips (evidence/kubectl-websocket-2026-11-22). Normal package
