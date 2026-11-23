@@ -1,4 +1,4 @@
-Current status and decisions (2026-11-22)
+Current status and decisions (2026-11-23)
 =========================================
 This section is the single current status for the Kubernetes effort. It
 supersedes "current", "latest" and "next" wording elsewhere in this README,
@@ -568,9 +568,13 @@ What is verified (QEMU TCG guests only; no hardware)
   the full QEMU and driver Go packages (minikube-candidate21-r1). A startup
   dry run exposed a Linux-only firmware default; an explicit QEMU-port path
   lets the dry run pass. Revision 22 fixes FreeBSD defaults using LOCALBASE
-  and adds actual registry/status tests; its normal build is queued, not yet
-  qualified. No minikube VM qualification has completed. Revision 21 has never
-  started a cluster.
+  and adds actual registry/status tests. Revision22 normal checksum/patch/build,
+  all three complete selected Go test packages, stage/check-plist/package and
+  archive payload verification pass (evidence/minikube22-package-20261122/build).
+  Current port inputs, executable, package and test-log hashes were rechecked
+  against that result on2026-11-23. No revision22 VM qualification has completed;
+  a fresh profile, loopback listener checks, workload and restart remain required.
+  Revision21 has never started a cluster.
 - k9s revision 6 builds/packages; operator-k9s-live-r3 records its read-only
   terminal node view against stock Linux v1.36.1, then normal exit and tunnel
   cleanup. On 2026-11-22 all recorded port input hashes, binary/package hashes

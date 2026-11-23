@@ -2,8 +2,13 @@ Minikube candidate package qualification
 ========================================
 build-minikube-package.py builds only explicit candidate PORTREVISION 22 in a
 fresh /usr/obj work directory. It never installs packages or starts a VM. Candidate
-22 is unbuilt/unqualified until its own terminal receipt exists; revision 21's
-historical message-package/recovery receipts do not qualify the new binary.
+22 now has a terminal normal build/test/stage/check-plist/package PASS at
+/usr/obj/5BSD-kubernetes-upstream/evidence/minikube22-package-20261122/build/result.json.
+All three selected packages passed with no skips. Current port inputs, test log,
+executable and package hashes were independently rechecked on2026-11-23. Package
+SHA256:55814467d6b7a8a0e87a25afadd250d3577ae8ac718805db42d0a3ce9683f678.
+Live qualification remains open; revision21 historical VM observations do not
+qualify this binary.
 
 The port requires go-bindata for generated assets. Supply an existing verified
 staged executable under /usr/obj and its independently verified SHA256; no host
