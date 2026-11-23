@@ -275,9 +275,16 @@ Cut or held (2026-11-18)
   diff checks pass. The existing heavy launcher was started for one combined
   normal/UBSan regression, precise pristine assertion control, and incremental
   GENERIC/WEIGHTS build/stage batch (evidence/ule-runtime-reset-build-r2-queue-
-  20261123, queue PID31063/launcher31062). At launch it is collecting the source
-  inventory, with another owner's world build holding the shared lock. This is
-  no compilation, fixture or boot pass. No corrected boot pass.
+  20261123, queue PID31063/launcher31062). It completed with both normal and
+  UBSan actual-source fixtures passing, the precise pristine SIGABRT/assertion
+  control verified, and both profiles buildkernel/stagekernel exit0 (all16 CPUs).
+  The full terminal result is BUILT_STAGED_FIXTURES_PASS_NOT_BOOTED. New WEIGHTS
+  f141dcff391a18c09c07fb4124d72f22ff49a0888aa47cdf5262356fd18dffc9
+  was independently reviewed and installed with all737 files checked in the
+  disposable guest (guest-kernel-weights-reset-r1-20261123). GENERIC backups and
+  prior failed kernels remain. One guarded normal reboot was requested with
+  current passive serial capture; boot/options/complete hashes still require
+  authenticated verification. No scheduler fairness/performance PASS follows.
   Controlled recovery booted qualified source7a GENERIC from its intact backup.
   The durable restore verified all737 backup files and the new default copy,
   restored /boot/kernel, and retained the running backup and failed WEIGHTS
