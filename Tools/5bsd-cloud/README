@@ -641,6 +641,10 @@ What is verified (QEMU TCG guests only; no hardware)
   native kubeadm init phases must run after API/controller readiness. Serving
   CSR opt-in and approval remain separate standard cluster policy; do not invent
   a BSD autoapprover or count a Pending serving CSR as a port failure.
+  README.native-tls-bootstrap documents the existing standard API phase workflow,
+  private token handling and distinct client/serving rotation acceptance. The
+  historical native-bootstrap-phases-r1/r2 already applied those API phases;
+  this documentation is not a new issuance or rotation success claim.
 - Native service log rotation packaged for all four components; newsyslog
   dry-run checks verify supervisor SIGHUP targets. Live rotation validation
   remains pending; evidence/native-control-logrotation-2026-11-22

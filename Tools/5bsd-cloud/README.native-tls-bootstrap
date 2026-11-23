@@ -1,0 +1,136 @@
+Native rc-managed control plane: bootstrap and certificate lifecycle
+=================================================================
+
+This is the operator continuation of prepare-native-cluster-pki.py,
+prepare-native-control-config.py and prepare-native-worker-bootstrap.py in
+Tools/5bsd-cloud. Those helpers prepare private files; they do not apply API
+objects. Run the following steps only on the intended control plane after
+explicit deployment. They are standard kubeadm operations, not a custom CSR
+approver. Do not run a second full kubeadm init: native control-plane services
+are managed by rc, not static pods.
+
+Existing evidence, not a new deployment claim
+-------------------------------------------
+/usr/obj/5BSD-kubernetes-upstream/native-bootstrap-phases-r1 and -r2 both
+record PASS/exit 0. Their stdout records kubeadm-config and kubelet-config
+uploads, bootstrap CSR authorization, client-rotation authorization and
+cluster-info discovery. The maintained README also records the subsequent
+stock Linux worker join and native controller client-certificate issuance.
+This guide closes the operator-documentation gap; those historical phases
+were not missing. Historical issuance does not prove later client rotation
+or serving-certificate renewal.
+
+Prepare and apply the standard phases
+-------------------------------------
+Use the existing helpers with fresh private /usr/obj work directories. The
+worker helper currently targets the specific native lab endpoint
+172.30.56.1:6443 and linux-native-worker; it is not a general worker configurator.
+Its bootstrap.yaml contains the InitConfiguration/ClusterConfiguration and a
+one-hour token. Its join.yaml contains the token and CA public-key pin.
+Never print either file, pass a token on a command line, enable shell tracing,
+or copy super-admin.conf/CA private keys to a worker. Keep private files and
+logs mode 0600 and their containing directory 0700. Transfer using the existing
+verified private deployment path; do not reuse historical expired tokens.
+
+On the intended native control plane, set BOOTSTRAP to the privately deployed
+bootstrap.yaml from this invocation. Verify its hash against the helper's
+result.json before use. The configuration must describe this cluster; do not
+upload another cluster's configuration or overwrite deliberate shared kubelet
+configuration without reviewing the change.
+
+    set -eu
+    umask 077
+    : "${BOOTSTRAP:?absolute path to this invocation's private bootstrap.yaml}"
+    export KUBECONFIG=/usr/local/etc/kubernetes/admin.conf
+    /usr/local/bin/kubectl get --raw=/readyz
+    /usr/local/bin/kubeadm init phase upload-config all \
+        --config "$BOOTSTRAP" --kubeconfig "$KUBECONFIG"
+    /usr/local/bin/kubeadm init phase bootstrap-token --skip-token-print \
+        --config "$BOOTSTRAP" --kubeconfig "$KUBECONFIG"
+
+The bootstrap-token phase normally prints the token; --skip-token-print keeps
+it out of terminal output and captured logs.
+Stop on any command failure. API readiness alone does not establish signing:
+confirm the packaged kube-controller-manager is running with its generated
+cluster-signing certificate/key and root CA configuration. External-CA mode
+without a configured signer needs the cluster's external issuance process.
+The generated configuration enables bootstrapsigner/tokencleaner; do not add
+an approver that bypasses Kubernetes CSR identity checks.
+
+Check the standard objects without disclosing bootstrap Secret contents:
+
+    kubectl -n kube-system get configmap kubeadm-config kubelet-config
+    kubectl -n kube-public get configmap cluster-info -o name
+    kubectl get clusterrolebinding kubeadm:kubelet-bootstrap \
+        kubeadm:node-autoapprove-bootstrap kubeadm:node-autoapprove-certificate-rotation
+
+On the intended Linux worker, deploy the helper's per-node patch at
+/etc/kubernetes/5bsd-lab-linux-patches/kubeletconfiguration0+merge.yaml and
+use its private JoinConfiguration with stock kubeadm join --config. The patch
+changes only native control-plane path defaults to Linux paths. On a native
+worker, use the native kubeadm/rc workflow and native paths instead; do not
+apply the Linux patch. The native kubelet rc service reads
+/var/db/kubelet/config.yaml and /var/db/kubelet/kubeadm-flags.env, uses
+/usr/local/etc/kubernetes/{bootstrap-kubelet.conf,kubelet.conf}, and stores
+rotating certificates under /var/db/kubelet/pki. Do not require the bootstrap
+kubeconfig to remain after kubeadm has completed the join.
+
+Client rotation acceptance (separate live qualification)
+--------------------------------------------------------
+Kubeadm defaults rotateCertificates=true. Check the actual node configuration
+and rc arguments for overrides. On the target native worker, collect only
+public certificate metadata before rotation:
+
+    openssl x509 -in /var/db/kubelet/pki/kubelet-client-current.pem \
+        -noout -serial -subject -issuer -dates -fingerprint -sha256
+
+Use /var/lib/kubelet/pki on a stock Linux worker. Never cat the combined PEM:
+it includes the private key. From the administrator context inspect CSRs:
+
+    kubectl get csr -o custom-columns='NAME:.metadata.name,SIGNER:.spec.signerName,USER:.spec.username,CONDITIONS:.status.conditions[*].type'
+    kubectl get node NODE -o wide
+
+Observe the normal renewal window, or use a separately configured disposable
+cluster with a short supported signing lifetime. Do not delete a production
+node's certificate, change the host clock, or shorten a shared cluster's signer
+lifetime merely to speed this check. Acceptance needs a new client CSR signed
+by kubernetes.io/kube-apiserver-client-kubelet, the correct node identity and
+usages, a changed installed certificate with later validity, and continued
+successful authenticated node updates. Record a kubelet restart using the
+new certificate without relying on the original bootstrap token. A Ready
+node or an approved CSR alone does not prove certificate installation/rotation.
+
+Serving certificates: explicit opt-in and separate authorization
+----------------------------------------------------------------
+serverTLSBootstrap is independent of client rotation. Enable it deliberately
+in the worker's KubeletConfiguration using normal kubeadm configuration/patch
+handling; preserve OS-specific paths. Keep RotateKubeletServerCertificate
+enabled. Default Kubernetes approvers do not automatically approve serving
+CSRs. A cluster administrator must validate each requested DNS/IP SAN against
+that exact node's authoritative addresses, node identity, signer
+kubernetes.io/kubelet-serving and server-auth usages before approving that
+specific CSR through the cluster's existing policy. Do not bulk approve CSR
+lists or treat a node-controlled CSR request as authoritative proof of SANs.
+
+    kubectl get csr CSR_NAME -o jsonpath='{.spec.request}' | openssl base64 -d -A | openssl req -noout -text
+    kubectl get node NODE -o json
+    # Only after independent policy validation:
+    kubectl certificate approve CSR_NAME
+
+Verify the installed kubelet-server certificate and the actual TLS endpoint
+using the cluster CA and an approved SAN, then qualify renewal separately.
+Client issuance/rotation does not imply serving CSR approval or metrics/logs
+TLS qualification. See the upstream kubelet TLS bootstrapping and kubeadm
+certificate-management documentation for the standard policy:
+https://kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/
+https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/
+https://kubernetes.io/docs/tasks/tls/certificate-rotation/
+
+Build and validation scope
+--------------------------
+This guide uses maintained packages, rc services and existing preparation
+helpers. No changes to build-bsd.c, backend build targets, staging, signing,
+verification or publication are required. It neither qualifies verified boot
+nor protects credentials against a compromised root. No commands above were
+executed against a cluster during this documentation audit. Normal native and
+Linux client/serving rotation remain live acceptance work.
