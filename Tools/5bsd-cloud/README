@@ -127,6 +127,15 @@ Cut or held (2026-11-18)
   (evidence/ocijail-hook-base-build-r3/result.json). No world/kernel build or
   stage pass follows. The allowance remains unchanged; matched-base work needs
   additional space before a fresh attempt.
+  Necessary cache-only cleanup subsequently removed29 retired Go build caches
+  (307679 canonical cache files), retaining source, package artifacts and evidence.
+  Actual deferred-free space was76.07GiB afterward, still below the unchanged
+  80GiB guard; no H build was relaunched. Automatic review rejected the separate
+  56-path stage/root.ufs proposal and those targets remain untouched. The distinct
+  cache-only action was approved; evidence/go-cache-space-reclaim-r1-20261123
+  records the proposal, checks, removal and measured free space. H's later
+  refreshed softclock source pins also require a newly reviewed runner before
+  any retry; old r3 source pins are not current build authority.
   Four obsolete makefs root.ufs intermediates were removed after process/input
   checks; assembled guest.img disks, source, inputs and logs remain. Deferred
   free-space accounting rose from about74.5 to83.4GiB, satisfying the unchanged
