@@ -593,6 +593,9 @@ One normal-profile three-sample observation subsequently timed out in SSH at
 150s before collecting any sample (original-profile-stability-r1-20261123).
 That is incomplete collection, not an observed API failure or health PASS;
 remote collector completion must be reconciled separately before another run.
+The subsequent process-only reconciliation also hit its150s transport bound
+without output; host observer/SSH handles ended, but guest collector state
+remains unknown. No health retry, configuration change or restart followed.
 The temporary5m setting is no longer active and is not a customer requirement.
 The failed dpkg and /usr/bin fingerprint probes used the wrong installation
 assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
@@ -631,6 +634,13 @@ What is verified (QEMU TCG guests only; no hardware)
   (evidence/kubelet-auth-upstream-queue-r1-20261123). No skips are accepted.
   These tests use temporary stores, fake clients and a local TLS test server;
   live CSR approval, client/serving rotation and control-plane renewal remain open.
+  Source audit (/tmp/kubelet-tls-bootstrap-audit-r1) finds native kubeadm/rc paths
+  aligned, client RotateCertificates defaulting intact and common certificate
+  managers enabled; two actual rc-argument fixture tests pass. Offline PKI/config
+  preparation does not itself apply API bootstrap/CSR RBAC objects: standard
+  native kubeadm init phases must run after API/controller readiness. Serving
+  CSR opt-in and approval remain separate standard cluster policy; do not invent
+  a BSD autoapprover or count a Pending serving CSR as a port failure.
 - Native service log rotation packaged for all four components; newsyslog
   dry-run checks verify supervisor SIGHUP targets. Live rotation validation
   remains pending; evidence/native-control-logrotation-2026-11-22
