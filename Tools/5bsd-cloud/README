@@ -181,6 +181,11 @@ Cut or held (2026-11-18)
   restored /boot/kernel, and retained the running backup and failed WEIGHTS
   directory (evidence/guest-kernel-weights-r1-20261122/recovery-restore-observation-r3.stdout).
   The earlier SSH hash observation was incomplete and is not counted as PASS.
+  The revised GENERIC common-window baseline also failed: four fanout workers
+  explicitly missed the10s window; another woke9.884s late. Equal-case wake
+  delays were2.634s and0.035s. Raw errors/timing and verified cleanup are preserved
+  (evidence/jail-weights-generic-baseline-r3-20261123/failure-assessment.json).
+  There was no retry/window increase; neither case is a fairness comparator.
   No performance pass follows under this load, and nothing is host-installed.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
@@ -461,8 +466,13 @@ Cut or held (2026-11-18)
   explicit rc flag clarifies that contract. Rc quoting/node-name checks pass;
   corrected RPC tests and package completion remain pending. The native make recipe
   regression confirms early package failures already stop the shared Go test
-  loop: no framework change was needed. The host-path backend is upstream
-  sample storage; guest publish/restart/data and broader CSI remain open.
+  loop: no framework change was needed. Source review found an occupied-target
+  bug: filesystem NodePublish accepts an existing mount without checking volume
+  source or requested read-only mode and can omit persisted publication state.
+  A separate successor is implementing exact FreeBSD nullfs source/mode checks
+  and safe unpublish/retry reconciliation; the queued r5 source is unchanged.
+  The host-path backend is upstream sample storage; real publish/restart/data,
+  occupied-target negatives and broader CSI remain open.
 - kubectl revision 3 refreshes the WebSocket stream-close write deadline.
   The pristine regression fails as expected; patched remotecommand tests have
   34 passes and no skips (evidence/kubectl-websocket-2026-11-22). Normal package
