@@ -315,10 +315,27 @@ Cut or held (2026-11-18)
   fix was incomplete. Reviewed commit8782975c827 now drops CC before acquiring
   the scheduler lock, reacquires CC and rechecks for work before IWAIT; work
   arriving during the gap is processed rather than losing its wakeup. Its
-  four-step normal GENERIC/WEIGHTS incremental build/stage batch is queued
-  (evidence/softclock-idle-build-r1-queue-20261123, launcher92261), reusing pinned
-  unchanged normal/UBSan/pristine core fixture evidence. A new boot and live
-  callout/workload testing remain required. H received the exact source file
+  four-step normal GENERIC/WEIGHTS incremental build/stage batch completed
+  with exit0 for both build/stage pairs (evidence/softclock-idle-build-r1-20261123),
+  reusing pinned unchanged normal/UBSan/pristine core fixture evidence. WEIGHTS
+  7126f0b275fbfdd0ed940e745f62eb0afe29953f89b5958ee89b65c194e48579
+  was installed with all737 files checked. One normal reboot reached login;
+  its boot is sec1795409404/usec540595 and source878 #3. Authenticated readback
+  confirms expected options/module path, WITNESS watch1/skipspin0, RACCT1 and
+  capability0. The full737 post-boot hash check exceeded its90s observation
+  bound; original remote sh1638/python1668 remained live in the first explicit
+  reconciliation. Do not count an authenticated complete-inventory PASS yet,
+  duplicate that still-running check, or reset the guest because of this timeout.
+  Subsequent authenticated observation confirmed both original processes gone
+  on the same boot. The missing-inventory-only detached continuation1705 then
+  saved INVENTORY_737_VERIFIED for all737 entries, with empty stderr; a fresh
+  observation confirmed its process exited. Original124 and raw preflight,
+  same-boot observations, continuation source/result and serial are archived in
+  evidence/guest-kernel-weights-idle-inventory-r1-20261123. This completes the
+  missing inventory evidence; the original command remains recorded as124.
+  Serial from this new boot through the reconciliation has no anchored panic,
+  debugger entry or lock-order reversal; callout/workload testing is pending.
+  H received the exact source file
   after all32 previous pins matched; refreshed inputs are separately retained
   in /tmp/ocijail-hook-softclock-integration-r1, old frozen manifests unchanged.
   The exact owned passive collector stopped after collection. No clean-WITNESS,
@@ -534,8 +551,17 @@ Cut or held (2026-11-18)
   Review found that duplicate/detached IPv6 flags also blocked exact-owner DEL.
   A separate cleanup successor retains strict admission while allowing owned
   retirement; failed ADD->DEL, restart->DEL and foreign-identity regressions
-  are queued (evidence/networkpolicy-daemon-r6-cleanup-native-r1-queue,
-  PID1592 at launch). Previous frozen inputs/results remain unchanged.
+  ran in evidence/networkpolicy-daemon-r6-cleanup-native-r1 and the overall
+  result is FAIL: PF/CNI/resource-store tiers pass, policy and three CRI tiers
+  fail. Review found stale test expectations and a stale CRI source baseline;
+  its nonvendor Go tree differs from normal prepared port source in85 paths.
+  A Linux-only exclusion of portable artifacts tests was withdrawn. A fresh
+  normal preparation and explicit daemon overlay rebase reconstructed strictly
+  in candidate r8, retaining all85 normal-source differences and portable tests.
+  Semantic review then found an actual Ready publication gap: restored CREATED
+  sandboxes briefly became created before restore-incomplete was set. A separate
+  r9 correction and deterministic regression are in preparation. No replacement
+  batch is queued; previous inputs/results remain unchanged.
   The obsolete guest r3 build waiter PID46779 was canceled after verifying its
   whole group suspended, no entry/command markers and subsequent disappearance
   (evidence/networkpolicy-native-dad-build-r1-queue/canceled-unentered.json).
@@ -544,8 +570,10 @@ Cut or held (2026-11-18)
   tuple, checks denied nonces through a joined receive cutoff and blocks
   dependent teardown on unresolved process cleanup. Independent review accepts
   those source corrections. Its three-artifact build and four pure oracle tests
-  are queued (evidence/networkpolicy-native-dad-build-r2-queue-r2, PID56897 at
-  launch). The saved guest test, host-local and loopback artifacts are never
+  completed (evidence/networkpolicy-native-dad-build-r2): all three artifacts
+  compile and all four pure oracle tests pass with no skips. This is not guest
+  DAD or NetworkPolicy runtime qualification. The saved guest test, host-local
+  and loopback artifacts are never
   invoked on the host. Actual guest execution remains pending. Finite observation
   is not a permanent UDP nondelivery guarantee; PF counters are aggregate only.
   The first two launch attempts created their directories too early and exited
