@@ -150,6 +150,11 @@ Cut or held (2026-11-18)
   unchanged80/20/10/10GiB guards. World/three kernel results are pending; nothing
   is staged, installed or qualified by entry. No further deletion is needed;
   the pending56-path cleanup question is superseded by sufficient actual space.
+  A controlled runtime comparison was not run: stopping only launcher52453's
+  process group left make/compiler descendants running in separate groups, and
+  host CPU remained busy. The independent watchdog resumed the verified group;
+  the build is advancing again. No whole-build pause or quiet-host comparison
+  is claimed (evidence/controlled-runtime-window-r1-20261123).
   Four obsolete makefs root.ufs intermediates were removed after process/input
   checks; assembled guest.img disks, source, inputs and logs remain. Deferred
   free-space accounting rose from about74.5 to83.4GiB, satisfying the unchanged
@@ -572,9 +577,14 @@ Cut or held (2026-11-18)
   paused semantics, actual LoadSandbox behavior and synchronized Ready-boundary
   tests. No textual source-pattern test remains. Fresh normal CRI preparation,
   exact overlay reconstruction and nine offline runner checks pass. Its12-tier
-  native batch is queued behind the matched-base build
-  (evidence/networkpolicy-daemon-r10-native-r1-queue, launcher10201). No native
-  successor PASS follows yet; previous source/results remain unchanged.
+  native batch r10 was canceled before entry after confirming its complete
+  owned process group had stopped, no command had started, and the group was
+  gone (evidence/networkpolicy-daemon-r10-native-r1-queue/canceled-unentered.json).
+  Review caught an unused kubeAnnotationsJSON local, a real Go compile error.
+  Source r11 removes only that dead Marshal block; strict reconstruction and
+  nine offline checks pass. Its12-tier native batch is queued behind the
+  matched-base build (evidence/networkpolicy-daemon-r11-native-r1-queue,
+  launcher52446). No native successor PASS follows; r10 is not a test pass.
   The obsolete guest r3 build waiter PID46779 was canceled after verifying its
   whole group suspended, no entry/command markers and subsequent disappearance
   (evidence/networkpolicy-native-dad-build-r1-queue/canceled-unentered.json).
@@ -591,11 +601,27 @@ Cut or held (2026-11-18)
   guest-native ldd/provider observations passed; raw ASLR addresses are retained
   and ignored only for dependency comparison. One durable fixture supervisor1864
   launched exact TestGuestManagedConnectedDAD as job1900 in the same boot
-  (evidence/networkpolicy-dad-r4-guest-r1-20261123). The first observation confirms
-  ipv6 entered; terminal runtime/cleanup/packet proof remains pending. This does
-  not run a CNI conflist, daemon or CRI sandbox. The saved host-local/loopback
-  artifacts are never
-  invoked on the host. Actual guest execution remains pending. Finite observation
+  (evidence/networkpolicy-dad-r4-guest-r1-20261123). The real run FAILED:
+  ipv6 stopped in PrepareUnconfiguredNeighborDiscovery at the native bridge-hook
+  readback with signal:killed; parent/subtest report232.48s. DAD packet checks
+  were not reached and the other three modes did not run. Cleanup's final PF
+  queries exhausted its90s context. A separate successful read-only observation
+  then confirmed the same878 boot, no jails/RCTL rules, empty PF rules/states/
+  anchors, disabled PF, original three interfaces and all four bridge hooks0.
+  Both supervisor1864 and job1900 were gone; raw logs and collected evidence are
+  retained under that run's run/assessment.json and run/collected. The existing
+  serial snapshot is static and does not prove continuous console coverage.
+  This is a failure with a clean post-observation, not a DAD pass or
+  evidence that host load caused the failure. Diagnostic fixture r5 corrects
+  /usr/sbin/ndp and records monotonic elapsed/context deadlines at command and
+  setup boundaries, preserving existing deadlines and packet oracles. Its guest
+  compile and five pure host-safe tests are queued via the existing heavy-build
+  lock (evidence/networkpolicy-native-dad-build-r4-queue, launcher53923); exact
+  prior host-local/loopback binaries are reused. No r5 Go or runtime pass yet.
+  These changes affect test diagnostics, not build-bsd inputs/staging policy or
+  backend contracts. This does not run a CNI conflist, daemon or CRI sandbox.
+  The saved host-local/loopback artifacts are never invoked on the host.
+  Finite observation
   is not a permanent UDP nondelivery guarantee; PF counters are aggregate only.
   The first two launch attempts created their directories too early and exited
   before queue requests/entry; their launch logs remain preserved separately.
@@ -913,6 +939,14 @@ informer-sync and reported poststart hooks passed
 not API stability or a proven host-pressure cause. No three-sample stability
 run followed that failure, and no restart/configuration mutation was performed.
 Fresh joins and stability acceptance remain pending.
+Two later read-only SSH attempts authenticated but timed out before any guest
+output. Local source review of the complete verbose traces shows neither reached
+"Sending command", which this SSH client logs before transmitting its exec
+request. These are not evidence that the requested diagnostic shell ran and
+hung, or evidence of current API health. PAM/session setup remains only a
+hypothesis. The local review and existing alternate-access limits are recorded
+in /tmp/cp-ssh-session-local-review-r1/README. No restart, guest-agent hotplug,
+console authentication change or further deadline increase was performed.
 The temporary5m setting is no longer active and is not a customer requirement.
 The failed dpkg and /usr/bin fingerprint probes used the wrong installation
 assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
