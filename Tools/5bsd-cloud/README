@@ -117,8 +117,18 @@ Cut or held (2026-11-18)
   (evidence/ocijail-hook-base-build-r2-queue, PID43027) was canceled after verified
   unentered suspension/group disappearance: the source now has a reproduced
   scheduler boot panic. Its cancellation receipt is authoritative over the old
-  WAITING result. A replacement awaits the reviewed kernel fix and refreshed
-  source pins; H has not been edited. Its r1 waiter PID27624 was
+  WAITING result. H now includes the reviewed reset/fixture/softclock changes:
+  all25 existing hook files are unchanged and seven additional files match S.
+  The refreshed32-file normal world/GENERIC/TEST/WEIGHTS r3 batch was launched
+  (evidence/ocijail-hook-base-build-r3-queue, PID33010/launcher33008), initially
+  collecting its source inventory. No build or stage pass follows from launch.
+  Four obsolete makefs root.ufs intermediates were removed after process/input
+  checks; assembled guest.img disks, source, inputs and logs remain. Deferred
+  free-space accounting rose from about74.5 to83.4GiB, satisfying the unchanged
+  80GiB pre-world planning guard at launch. The guard is rechecked at execution;
+  evidence/image-intermediates-reclaim-r1-20261123.json retains exact paths and
+  the limited other-user visibility of fstat. No global empty-handle claim.
+  Its r1 waiter PID27624 was
   canceled only after verified unentered suspension and group disappearance;
   evidence/ocijail-hook-base-build-r1-queue/canceled-unentered.json retains proof.
   WEIGHTS stays separate from the authority-bypass TEST tier and advertises0.
