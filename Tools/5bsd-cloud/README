@@ -242,8 +242,16 @@ Cut or held (2026-11-18)
   without notifying the active scheduler dispatch. The new issue and trace are
   ~/5bsd-issues/2026-11-23-ule-jail-weights-runtime-counter-reversed.md and
   evidence/guest-kernel-weights-corrected-r1-20261123. Earlier callout->sched spin
-  WITNESS reversal has a separate source review; no correction is applied. Guest stays in DDB, no reset/automatic
-  retry. Independently reviewed source corrections are now local on S:
+  WITNESS reversal has a separate reviewed correction below. The diagnosed
+  second panic was preserved; one guarded recovery reset reached a fresh loader,
+  followed by inspected GENERIC7a backup kernel/module selection and one boot.
+  Recovery2 evidence is guest-kernel-weights-corrected-recovery-r1-20261123.
+  Files/diagnostics were retained, without a new immutable whole-disk snapshot.
+  The boot observer stopped on a benign sysctl warning; backend output proved
+  continued boot and a separate input-free observer follows the same operation.
+  GENERIC reached /etc/rc; authenticated identity/full737 verification and default
+  restoration are pending. No second reset/boot or new scheduler pass follows.
+  Independently reviewed source corrections are now local on S:
   54180d5eb244 rebases the active dispatch at the explicit accounting reset;
   a23c32bf9420 permits private fixture output; 99ca6145ffac separately corrects
   the stopped softclock thread lock order. Applied hashes match review and
