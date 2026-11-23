@@ -2247,6 +2247,20 @@ remain incomplete. Per-container RSS transport is not full memory qualification.
 Build frontend reviewed: application ports and VM fixture changes only; no
 base/hardware/publication inputs or policy change requiring build-bsd updates.
 
+2026-11-23 parent-owned RSS inheritance: ocijail12 PASS on recovered GENERIC7a
+(kernel SHA157cb652..., boot1795405386). The annotation-installed parent
+memoryuse:sigkill=536870912 rule appeared exactly once in both native and Linux
+child init limits before and after start; neither child owned an RSS rule.
+Deleting each child preserved the CREATED parent and its rule. Final parent
+deletion left no jails, RCTL rules, pending operations or fixture processes;
+PF remained disabled/empty and the installed runtime remained absent. Evidence:
+evidence/ocijail12-parent-rss-guest-r2-20261123 (result SHA4dd080637e68b244...).
+The initial preflight failure used the file stem linux64 as a module name;
+actual linux64.ko exports linux64elf. That failure is preserved separately;
+the corrected check loaded no module. This proves inherited rule membership
+and owned cleanup, not pressure response, a hard RSS cap, resize, CRI resource
+transport, a running parent workload, or independent OCI exec coverage.
+
 resource-stack-r1 update stopped before binary replacement because the older
 worker fixture lacked /usr/local/etc/rc.d/crio; kubelet restarted and old CRI-O
 remained running. Installed the maintained port rc script in that guest.
