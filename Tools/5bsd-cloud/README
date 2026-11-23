@@ -100,7 +100,16 @@ Cut or held (2026-11-18)
   ordering tests. Their fail(9) controls are recorded under the maintained
   DQ_TEST_OPEN ledger so build-bsd/VM checks retain the normal test-kernel rules.
   Runtime reaper error/descendant tests and native/Linux actual OCI phase/ACK
-  tests remain unrun; final assembly must retain the pending resource changes.
+  tests remain unrun. The frozen coherent runtime candidate is now
+  /tmp/ocijail-hook-resource-r3 (manifest6504c7f3ce2d168da5e2778c81c2d3c1
+  dfd42bfa1c9e36d968568b922e25d72c). It preserves all46 r2 production files
+  and integrates five safe test programs, normal and UBSan, into normal ports
+  make test; Python is test-only. Normal25patch reconstruction passes, but native
+  compilation/execution remains pending. Source fixes set the child hook PID,
+  validate provided state PIDs and report stopped only after completed deletion.
+  The separate guest r3 oracle has seven passing offline Python tests; these
+  do not run OCI hooks, jails or native C++ tests. Matched-base package and actual
+  native/Linux hook lifecycle qualification remain required.
   The isolated matched buildworld/GENERIC/GENERIC-TEST batch is now queued
   (evidence/ocijail-hook-base-build-r1-queue, PID27624 at launch), with all25
   changed source inputs verified and per-target free-space estimates recorded.
@@ -402,6 +411,13 @@ Cut or held (2026-11-18)
   Native DAD/PF guest-test and host-local/FreeBSD-loopback compilation is queued
   separately (evidence/networkpolicy-native-dad-build-r1-queue, PID46779 at
   launch). These three artifacts compile only: no host jail/PF test execution.
+  Do not run that queued guest r3 artifact: review found its UDP negative oracle
+  could miss a late packet and changed source ports between policy phases.
+  Frozen guest r4 retains one socket/tuple, checks denied nonces through a joined
+  receive cutoff and blocks dependent teardown on unresolved process cleanup.
+  Independent source review accepts those corrections; replacement compilation
+  and actual guest execution are pending. Finite observation is not a permanent
+  UDP nondelivery guarantee, and PF counters remain aggregate evidence.
   Actual native CommandIO still uses production command/context behavior; the
   fixture wrapper does not imply full native command transcripts or strict
   descendant/ioctl wall-clock bounds. Live proof and provider activation remain open.
