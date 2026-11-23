@@ -479,16 +479,20 @@ Cut or held (2026-11-18)
   package has no tests and is not counted as a test pass. R5 uses short owned
   socket directories in those two fixtures and keeps all RPC assertions and
   controller groups. Its unentered queue was canceled in favor of the reviewed
-  r6 correctness batch (evidence/native-csi-r6-20261123), including11 hostpath
+  r7 correctness batch (evidence/native-csi-r7-20261123), including11 hostpath
   groups and compilation/inventory of three guarded guest RPC tests. All three
-  normal port suites remain required; no r6 compile or guest PASS is claimed.
-  Review found the queued guest fixture can race native cleanup with an RPC's
-  external mount after client timeout. Do not launch its r1 guest binary.
-  /tmp/native-csi-guest-r2 (manifest385cce2937674d19b019d5b609e08386200cbec0e7f22c5d5c818ebcda5746b1)
-  uses gRPC WaitForHandlers before fallback cleanup and state reload; it needs
-  a separate guest-only overlay compile against r6 and exact test inventory.
+  normal port suites remain required; no r7 compile or guest PASS is claimed.
+  Review found the r6 guest fixture could race native cleanup with an RPC's
+  external mount after client timeout. Its verified unentered queue was canceled
+  (native-csi-r6-20261123/canceled-unentered.json); frozen r6 remains unchanged.
+  R7 manifest2eba418af5dac9263ea740b7a43e3c2519904a7435c81ecbf356b56a0ecfdbf9
+  changes only the guest fixture and its port-patch section to the reviewed
+  /tmp/native-csi-guest-r2: gRPC WaitForHandlers drains handlers before fallback
+  cleanup and state reload. Product/native-test/builder bytes are unchanged.
+  Actual archive patch application/source comparison and five lightweight
+  checks pass; the normal build batch will compile the corrected fixture once.
   A hung handler remains incomplete; run each RPC test separately and inspect
-  processes/mounts before continuing after any failure. Frozen r6 is unchanged.
+  processes/mounts before continuing after any failure.
   Source review confirms NodeStage/Unstage only persist staging state in this
   driver; real filesystem NodePublish is reserved for the guest. No host mount
   was invoked by these native RPC fixtures. Node-local dynamic provisioning uses standard topology,
@@ -585,6 +589,10 @@ unchanged guest boot, and no pending service jobs. Evidence:
 linux-matching-cp-resume-20261122/original-timeout-rollback-r1-20261123/
 assessment.json and raw post-r1 output. API/etcd health was NOT tested by the
 rollback; normal-profile stability and lifecycle qualification remain open.
+One normal-profile three-sample observation subsequently timed out in SSH at
+150s before collecting any sample (original-profile-stability-r1-20261123).
+That is incomplete collection, not an observed API failure or health PASS;
+remote collector completion must be reconciled separately before another run.
 The temporary5m setting is no longer active and is not a customer requirement.
 The failed dpkg and /usr/bin fingerprint probes used the wrong installation
 assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
