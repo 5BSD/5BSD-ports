@@ -105,7 +105,10 @@ Cut or held (2026-11-18)
   dfd42bfa1c9e36d968568b922e25d72c). It preserves all46 r2 production files
   and integrates five safe test programs, normal and UBSan, into normal ports
   make test; Python is test-only. Normal25patch reconstruction passes, but native
-  compilation/execution remains pending. Source fixes set the child hook PID,
+  compilation/execution remains pending. The focused ten-execution helper batch
+  is queued (evidence/ocijail-hook-tests-r1-queue-r2, PID56902 at launch);
+  it builds no runtime and does not bypass the matched-base package gate.
+  Source fixes set the child hook PID,
   validate provided state PIDs and report stopped only after completed deletion.
   The separate guest r3 oracle has seven passing offline Python tests; these
   do not run OCI hooks, jails or native C++ tests. Matched-base package and actual
@@ -408,16 +411,20 @@ Cut or held (2026-11-18)
   retirement; failed ADD->DEL, restart->DEL and foreign-identity regressions
   are queued (evidence/networkpolicy-daemon-r6-cleanup-native-r1-queue,
   PID1592 at launch). Previous frozen inputs/results remain unchanged.
-  Native DAD/PF guest-test and host-local/FreeBSD-loopback compilation is queued
-  separately (evidence/networkpolicy-native-dad-build-r1-queue, PID46779 at
-  launch). These three artifacts compile only: no host jail/PF test execution.
-  Do not run that queued guest r3 artifact: review found its UDP negative oracle
-  could miss a late packet and changed source ports between policy phases.
-  Frozen guest r4 retains one socket/tuple, checks denied nonces through a joined
-  receive cutoff and blocks dependent teardown on unresolved process cleanup.
-  Independent source review accepts those corrections; replacement compilation
-  and actual guest execution are pending. Finite observation is not a permanent
-  UDP nondelivery guarantee, and PF counters remain aggregate evidence.
+  The obsolete guest r3 build waiter PID46779 was canceled after verifying its
+  whole group suspended, no entry/command markers and subsequent disappearance
+  (evidence/networkpolicy-native-dad-build-r1-queue/canceled-unentered.json).
+  Review found its UDP negative oracle could miss a late packet and changed
+  source ports between policy phases. Replacement guest r4 retains one socket/
+  tuple, checks denied nonces through a joined receive cutoff and blocks
+  dependent teardown on unresolved process cleanup. Independent review accepts
+  those source corrections. Its three-artifact build and four pure oracle tests
+  are queued (evidence/networkpolicy-native-dad-build-r2-queue-r2, PID56897 at
+  launch). The saved guest test, host-local and loopback artifacts are never
+  invoked on the host. Actual guest execution remains pending. Finite observation
+  is not a permanent UDP nondelivery guarantee; PF counters are aggregate only.
+  The first two launch attempts created their directories too early and exited
+  before queue requests/entry; their launch logs remain preserved separately.
   Actual native CommandIO still uses production command/context behavior; the
   fixture wrapper does not imply full native command transcripts or strict
   descendant/ioctl wall-clock bounds. Live proof and provider activation remain open.
