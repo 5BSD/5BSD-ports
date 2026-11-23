@@ -643,7 +643,14 @@ Cut or held (2026-11-18)
   controller groups. Its unentered queue was canceled in favor of the reviewed
   r7 correctness batch (evidence/native-csi-r7-20261123), including11 hostpath
   groups and compilation/inventory of three guarded guest RPC tests. All three
-  normal port suites remain required; no r7 compile or guest PASS is claimed.
+  normal port suites were attempted. R7 completed registrar and provisioner
+  tests/stage/plist/package, but the hostpath suite failed
+  TestDeleteVolumeClearsHealthMarker: its mount-utils inventory rejects a valid
+  anonymous ZFS mount with mountpoint [anon] on this host. The overall r7 batch
+  is FAIL; hostpath packaging and guest RPC execution did not follow. This is
+  a shared kubelet/CSI mount-inventory compatibility issue, not permission to
+  discard malformed entries or anonymous nullfs references. Investigation:
+  /home/koryheard/5bsd-issues/2026-11-23-kubernetes-mount-inventory-anonymous-mount.md.
   Review found the r6 guest fixture could race native cleanup with an RPC's
   external mount after client timeout. Its verified unentered queue was canceled
   (native-csi-r6-20261123/canceled-unentered.json); frozen r6 remains unchanged.
@@ -652,7 +659,8 @@ Cut or held (2026-11-18)
   /tmp/native-csi-guest-r2: gRPC WaitForHandlers drains handlers before fallback
   cleanup and state reload. Product/native-test/builder bytes are unchanged.
   Actual archive patch application/source comparison and five lightweight
-  checks pass; the normal build batch will compile the corrected fixture once.
+  checks pass. The completed batch built hostpath and ran its native tests,
+  but its failed suite prevents qualification of the corrected guest fixture.
   A hung handler remains incomplete; run each RPC test separately and inspect
   processes/mounts before continuing after any failure.
   Source review confirms NodeStage/Unstage only persist staging state in this
@@ -771,9 +779,19 @@ not a transport timeout. Only the outer collection allowance was300s; API
 request/command bounds and the original kubelet configuration were unchanged.
 Concurrent host/QEMU activity samples showed both VMs running with CPU time
 advancing and high host load (evidence/normal-profile-health-activity-r1-20261123).
-Physical power was not measured. These observations do not establish why the
-API refused connections. Fresh joins and stability acceptance remain pending;
-current component diagnosis precedes any further recovery action.
+Physical power was not measured. Subsequent bounded read-only diagnosis found
+no6443 listener while etcd2379/2380 were listening. Containerd had delayed
+handling apiserver attempt207 exit137/StopContainer with deadline errors; it
+completed that stop and started attempt208 at04:19:30 without intervention
+(/tmp/cp-api-refusal-r1 and /tmp/cp-api-refusal-task-map-r1). The original0s
+kubelet configuration hash remained exact. One maintained readiness observation
+then completed in53.25s with API/SSH exit1: the authenticated API answered an
+InternalError with etcd health failed (reason withheld), while etcd-readiness,
+informer-sync and reported poststart hooks passed
+(normal-profile-health-attempt208-r1-20261123). This is changed failure evidence,
+not API stability or a proven host-pressure cause. No three-sample stability
+run followed that failure, and no restart/configuration mutation was performed.
+Fresh joins and stability acceptance remain pending.
 The temporary5m setting is no longer active and is not a customer requirement.
 The failed dpkg and /usr/bin fingerprint probes used the wrong installation
 assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
