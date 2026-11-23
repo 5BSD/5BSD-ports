@@ -566,9 +566,15 @@ Cut or held (2026-11-18)
   normal preparation and explicit daemon overlay rebase reconstructed strictly
   in candidate r8, retaining all85 normal-source differences and portable tests.
   Semantic review then found an actual Ready publication gap: restored CREATED
-  sandboxes briefly became created before restore-incomplete was set. A separate
-  r9 correction and deterministic regression are in preparation. No replacement
-  batch is queued; previous inputs/results remain unchanged.
+  sandboxes were marked created before restore-incomplete was set. The current
+  caller restores before CRI serving, so this is not a proven live client race.
+  Source r10 orders incomplete/stopped flags before created, retaining unknown/
+  paused semantics, actual LoadSandbox behavior and synchronized Ready-boundary
+  tests. No textual source-pattern test remains. Fresh normal CRI preparation,
+  exact overlay reconstruction and nine offline runner checks pass. Its12-tier
+  native batch is queued behind the matched-base build
+  (evidence/networkpolicy-daemon-r10-native-r1-queue, launcher10201). No native
+  successor PASS follows yet; previous source/results remain unchanged.
   The obsolete guest r3 build waiter PID46779 was canceled after verifying its
   whole group suspended, no entry/command markers and subsequent disappearance
   (evidence/networkpolicy-native-dad-build-r1-queue/canceled-unentered.json).
@@ -579,8 +585,16 @@ Cut or held (2026-11-18)
   those source corrections. Its three-artifact build and four pure oracle tests
   completed (evidence/networkpolicy-native-dad-build-r2): all three artifacts
   compile and all four pure oracle tests pass with no skips. This is not guest
-  DAD or NetworkPolicy runtime qualification. The saved guest test, host-local
-  and loopback artifacts are never
+  DAD or NetworkPolicy runtime qualification. After the reconciled878 boot and
+  timer proof, actual guest read-only preflight passed with clean PF/jail/RCTL
+  inventories and original interfaces/hooks. Payload hashes, root modes and
+  guest-native ldd/provider observations passed; raw ASLR addresses are retained
+  and ignored only for dependency comparison. One durable fixture supervisor1864
+  launched exact TestGuestManagedConnectedDAD as job1900 in the same boot
+  (evidence/networkpolicy-dad-r4-guest-r1-20261123). The first observation confirms
+  ipv6 entered; terminal runtime/cleanup/packet proof remains pending. This does
+  not run a CNI conflist, daemon or CRI sandbox. The saved host-local/loopback
+  artifacts are never
   invoked on the host. Actual guest execution remains pending. Finite observation
   is not a permanent UDP nondelivery guarantee; PF counters are aggregate only.
   The first two launch attempts created their directories too early and exited
@@ -746,6 +760,18 @@ Cut or held (2026-11-18)
   a shared kubelet/CSI mount-inventory compatibility issue, not permission to
   discard malformed entries or anonymous nullfs references. Investigation:
   /home/koryheard/5bsd-issues/2026-11-23-kubernetes-mount-inventory-anonymous-mount.md.
+  Reviewed shared successors narrowly omit supported descriptor-only ZFS rows
+  while rejecting unknown/ambiguous identities. CSI deletion now resolves all
+  visible nullfs subtree aliases; a missing final leaf is anchored in its actual
+  existing parent but only that leaf's subtree is matched, preserving retries
+  while unrelated sibling volumes remain mounted. Dangling symlinks, missing
+  parents and unresolvable source identities refuse. Shared source/tests are
+  identical in CSI r9 and kubelet mount-anonymous r2, preserving UFS/subpath fixes.
+  Both native batches are queued (native-csi-r9-hostpath-20261123-queue launcher
+  34420; kubelet-mount-anonymous-r2-20261123-queue launcher34421). CSI rebuilds
+  only changed hostpath and checks reuse of the two unchanged r7 ports and
+  actual package payloads; no original artifact hash was recorded retrospectively.
+  Reconstruction/offline checks pass; native tests and guest storage remain open.
   Review found the r6 guest fixture could race native cleanup with an RPC's
   external mount after client timeout. Its verified unentered queue was canceled
   (native-csi-r6-20261123/canceled-unentered.json); frozen r6 remains unchanged.
