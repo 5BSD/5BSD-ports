@@ -90,7 +90,18 @@ Cut or held (2026-11-18)
   (evidence/ocijail-lifecycle-r11-20261122); guest qualification remains pending.
   The earlier scoped-signal and hook tests are recorded in evidence/ocijail-
   scoped-source-20261122 and evidence/ocijail-hooks-exec-source-20261122.
-  No new kernel ABI. createContainer context remains open. Revision 11 live
+  Those revisions use no new kernel ABI; createContainer context remains open.
+  An isolated, uncompiled successor in /usr/obj/5BSD-ocijail-hook-context adds
+  privileged jail_attach_flags KEEP_ROOT for trusted runtime hook workers,
+  flags-aware MAC callbacks (ABI36) and a candidate base API floor1600028.
+  Existing world/kernel/backend and package version propagation apply; no host
+  upgrade or general mixed-base deployment is qualified. Six guest-only ATF
+  groups are prepared, including deterministic ordinary/KEEP_ROOT DQ admission
+  ordering tests. Their fail(9) controls are recorded under the maintained
+  DQ_TEST_OPEN ledger so build-bsd/VM checks retain the normal test-kernel rules.
+  Runtime reaper error/descendant tests and native/Linux actual OCI phase/ACK
+  tests remain unrun; final assembly must retain the pending resource changes.
+  Revision 11 live
   qualification failed in native exec after successful jail/process/thread CPU
   affinity updates: the post-attach identity check compares a host JID with
   ki_jid, which the kernel deliberately reports as zero for self inside a jail.
@@ -376,6 +387,11 @@ Cut or held (2026-11-18)
   never run on the host. Only the three injected bridge cases run on the host.
   The prior r4 batch stopped before reaching bridge, so that suite did not run.
   No production DAD, managed IPv6 or full provider qualification is claimed.
+  Review found that duplicate/detached IPv6 flags also blocked exact-owner DEL.
+  A separate cleanup successor retains strict admission while allowing owned
+  retirement; failed ADD->DEL, restart->DEL and foreign-identity regressions
+  are queued (evidence/networkpolicy-daemon-r6-cleanup-native-r1-queue,
+  PID1592 at launch). Previous frozen inputs/results remain unchanged.
   Independent source review found a restart blocker: an absent active/reserved
   endpoint aborts recovery before the cancellation RPC listener opens, stranding
   DEL/IPAM replay. A source correction and regression are prepared separately.
@@ -721,7 +737,9 @@ Open, with no root cause yet
   and mount-reference lookup gaps were identified; a focused fix is in review.
 - createContainer hooks still execute outside the target jail. The jail/root
   coupling and implementation choices are documented in
-  ~/5bsd-designs/ocijail-createcontainer-context.md; no ABI or subset chosen.
+  ~/5bsd-designs/ocijail-createcontainer-context.md. The isolated KEEP_ROOT
+  successor described above is uncompiled and unqualified; deployed behavior
+  remains unchanged pending matched-base and actual OCI lifecycle tests.
 
 Critical path
 -------------
