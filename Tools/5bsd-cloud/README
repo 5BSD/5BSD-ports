@@ -334,7 +334,14 @@ Cut or held (2026-11-18)
   evidence/guest-kernel-weights-idle-inventory-r1-20261123. This completes the
   missing inventory evidence; the original command remains recorded as124.
   Serial from this new boot through the reconciliation has no anchored panic,
-  debugger entry or lock-order reversal; callout/workload testing is pending.
+  debugger entry or lock-order reversal. The subsequent per-CPU softclock smoke
+  passed48 one-shot timer deliveries across CPU0/1 (1/10/50/1000ms requests,
+  six waves each), with both owned workers exit0 and empty cleanup errors. Fresh
+  same-boot identity and all transferred hashes matched. Serial reviewed through
+  completion remains free of panic/debugger/reversal (evidence/callout-idle-smoke-
+  r2-20261123/review.json). Delays are retained without an upper-latency claim;
+  this is not fairness, physical idle or comprehensive callout qualification.
+  Native networking and resource workload validation remain pending.
   H received the exact source file
   after all32 previous pins matched; refreshed inputs are separately retained
   in /tmp/ocijail-hook-softclock-integration-r1, old frozen manifests unchanged.
