@@ -289,11 +289,14 @@ Cut or held (2026-11-18)
   (evidence/jail-weights-generic-baseline-r3-20261123/failure-assessment.json).
   There was no retry/window increase; neither case is a fairness comparator.
   No performance pass follows under this load, and nothing is host-installed.
-  The aggregate CPU-budget helper normal/UBSan build and ordinary-child sync/
-  observer protocol tests are queued (evidence/jail-weights-cpu-budget-build-r3-
-  queue, PID2968 at launch). Six offline cleanup/oracle regressions pass; native
-  protocol tests remain unrun. This replaces no failed measurement and supplies
-  no fairness result. Old guest driver kernel pins must not be launched.
+  The aggregate CPU-budget helper normal/UBSan builds and all11 ordinary-child
+  sync tests per profile passed. The original observer suites failed because
+  Python kqueue does not support the context-manager protocol. A narrow fixture
+  fix uses explicit acquisition/finally-close; all five observer groups then
+  passed on each same compiled artifact, zero skips and checked child cleanup
+  (evidence/jail-weights-observer-resume-r1). Original failures remain intact.
+  This supplies no guest scheduling/fairness result. Old guest driver kernel
+  pins must not be launched.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
   preserves quota/period across partial updates and process interruptions,
@@ -541,9 +544,12 @@ Cut or held (2026-11-18)
   the test build tag (evidence/crio16-mount-policy-resume-r1). No selected Go
   case passed. The r2 continuation adds test only to GO_TESTFLAGS, retaining
   production build flags, all11 selected cases and exact prepared source pins;
-  it is queued (evidence/crio16-mount-policy-resume-r2-queue, launcher71556).
-  Its syntax, source pins and actual make-to-shell regression pass; Go tests
-  and the normal stage/plist/package continuation remain pending.
+  its completed run passed all eight server and two config selected groups,
+  then failed sandbox test compilation: upstream infra_test.go refers to
+  Linux-only SetupShm (evidence/crio16-mount-policy-resume-r2). No sandbox
+  selected-test or stage/plist/package PASS follows. The portable tests need
+  separation from the Linux-specific shared-memory context before retesting;
+  no replacement stub or skipped whole sandbox suite is accepted as coverage.
   A separate resource guest-update successor preserves affinity controls and
   adds actual quota/RSS readback, rollback and explicitly seeded checkpoint
   replay. Its9 offline oracle groups pass and independent final review accepts
