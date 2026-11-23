@@ -113,9 +113,12 @@ Cut or held (2026-11-18)
   The separate guest r3 oracle has seven passing offline Python tests; these
   do not run OCI hooks, jails or native C++ tests. Matched-base package and actual
   native/Linux hook lifecycle qualification remain required.
-  The matched buildworld/GENERIC/GENERIC-TEST/GENERIC-JAIL-WEIGHTS batch is queued
-  (evidence/ocijail-hook-base-build-r2-queue, PID43027 at launch), with the same25
-  source inputs and per-target free-space estimates. Its r1 waiter PID27624 was
+  The matched buildworld/GENERIC/GENERIC-TEST/GENERIC-JAIL-WEIGHTS r2 batch
+  (evidence/ocijail-hook-base-build-r2-queue, PID43027) was canceled after verified
+  unentered suspension/group disappearance: the source now has a reproduced
+  scheduler boot panic. Its cancellation receipt is authoritative over the old
+  WAITING result. A replacement awaits the reviewed kernel fix and refreshed
+  source pins; H has not been edited. Its r1 waiter PID27624 was
   canceled only after verified unentered suspension and group disappearance;
   evidence/ocijail-hook-base-build-r1-queue/canceled-unentered.json retains proof.
   WEIGHTS stays separate from the authority-bypass TEST tier and advertises0.
@@ -221,7 +224,16 @@ Cut or held (2026-11-18)
   review verifies each built/staged kernel hash, all737 staged files per profile,
   ELF identity and actual profile options. Corrected GENERIC SHA773143c2f7e4a164
   b4337f354af377af8a2ff883877cb4f150cf1520d881ef00; WEIGHTS SHAe0cb91c7a541340e
-  0c0098db6585c596b83bb309239a69569062f0905a2272b9. No corrected boot pass yet.
+  0c0098db6585c596b83bb309239a69569062f0905a2272b9. The corrected WEIGHTS guest
+  installation verified all737 files/root metadata, then one normal reboot hit
+  a NEW panic: ULE group runtime counter reversed during PMC CPU binding, time5,
+  CPU0/thread0. Actual DDB confirms dispatch baseline0x717d09c16554 while the same
+  thread runtime is0x862d54. Source review identifies proc0_post clearing runtime
+  without notifying the active scheduler dispatch. The new issue and trace are
+  ~/5bsd-issues/2026-11-23-ule-jail-weights-runtime-counter-reversed.md and
+  evidence/guest-kernel-weights-corrected-r1-20261123. Earlier callout->sched spin
+  WITNESS reversal has a separate source review; no correction is applied. Guest stays in DDB, no reset/automatic
+  retry; a source fix is under independent review. No corrected boot pass.
   Controlled recovery booted qualified source7a GENERIC from its intact backup.
   The durable restore verified all737 backup files and the new default copy,
   restored /boot/kernel, and retained the running backup and failed WEIGHTS
@@ -476,6 +488,12 @@ Cut or held (2026-11-18)
   execution. A corrected continuation reuses the exact prepared source and is
   queued (evidence/crio16-mount-policy-resume-r1-queue, PID81068 at launch); the
   actual make-to-shell escaping regression passes, not the Go tests.
+  A separate resource guest-update successor preserves affinity controls and
+  adds actual quota/RSS readback, rollback and explicitly seeded checkpoint
+  replay. Its9 offline oracle groups pass and independent final review accepts
+  the corrected ownership/pending-cleanup/final-query guards
+  (evidence/ocijail-resource-update-oracles-r1-20261123.json). Guest execution
+  remains pending; it proves no hard RSS cap, fairness, real crash or CRI resize.
   Full-suite execution and packaging remain unqualified. The earlier resource-test runner independently failed because make
   consumed the anchored regex dollar. Exact make-to-shell argv regression now
   proves the corrected escaping; actual Go resource tests have not passed.
@@ -723,8 +741,12 @@ What is verified (QEMU TCG guests only; no hardware)
   builder checks pass. That normal batch entered and failed artifact discovery:
   parser3groups/7subtests, stage, plist and make package all pass, but PACKAGES
   did not exist so the framework wrote WRKDIR/pkg. The package is preserved
-  there; a corrected verifier continuation is being prepared without rebuilding.
-  The original batch remains FAIL. Live revision6/earlier inputs remain untouched.
+  there; its verifier continuation reuses it without rebuilding.
+  A package-only continuation now waits in the normal queue (evidence/cri-tools7-
+  package-continuation-r1-queue, PID20819); it preserves source/build/stage cookies
+  and requires published bytes equal the existing artifact before the unchanged
+  registration/compile tail.24 offline builder checks pass. The original batch
+  remains FAIL. Live revision6/earlier inputs remain untouched.
   The new freebsd71 runner and additive utility-image builder are prepared
   separately; historical67 remains unchanged. The pinned Linux busybox import
   is graph-verified (critest71-busybox-base-r1/import.json), including honest
