@@ -136,6 +136,14 @@ Cut or held (2026-11-18)
   records the proposal, checks, removal and measured free space. H's later
   refreshed softclock source pins also require a newly reviewed runner before
   any retry; old r3 source pins are not current build authority.
+  A second approved cache-only batch removed8 retired caches (103263 files),
+  preserving failed-run evidence and active sources. It initially left77.80GiB;
+  subsequent actual pool accounting rose to124.22GiB during concurrent activity,
+  so that entire increase is not attributed to this cleanup. The80GiB guard is
+  met at that observation, not reserved for a future build. A prepared third
+  CSI/topology cache batch was not executed because further removal was no
+  longer necessary. evidence/go-cache-space-reclaim-r2-20261123 retains exact
+  checks/results; rejected stage/root.ufs targets remain untouched by this lane.
   Four obsolete makefs root.ufs intermediates were removed after process/input
   checks; assembled guest.img disks, source, inputs and logs remain. Deferred
   free-space accounting rose from about74.5 to83.4GiB, satisfying the unchanged
