@@ -101,6 +101,10 @@ Cut or held (2026-11-18)
   DQ_TEST_OPEN ledger so build-bsd/VM checks retain the normal test-kernel rules.
   Runtime reaper error/descendant tests and native/Linux actual OCI phase/ACK
   tests remain unrun; final assembly must retain the pending resource changes.
+  The isolated matched buildworld/GENERIC/GENERIC-TEST batch is now queued
+  (evidence/ocijail-hook-base-build-r1-queue, PID27624 at launch), with all25
+  changed source inputs verified and per-target free-space estimates recorded.
+  This compiles only; no staging, installation or guest qualification is implied.
   Revision 11 live
   qualification failed in native exec after successful jail/process/thread CPU
   affinity updates: the post-attach identity check compares a host JID with
@@ -655,6 +659,11 @@ What is verified (QEMU TCG guests only; no hardware)
   compiles critest and inventories 71 selected cases by Ginkgo dry-run only
   (evidence/critest-hostnetwork-freebsd-20261122). Those 71 cases have not run
   against a guest runtime; this does not extend the historical 67-case result.
+  The new freebsd71 runner and additive utility-image builder are prepared
+  separately; historical67 remains unchanged. The pinned Linux busybox import
+  is graph-verified (critest71-busybox-base-r1/import.json), including honest
+  Docker-to-OCI digest conversion. Native utility base reuse is verified; new
+  /probe binaries and combined fixtures still need queued compilation and review.
 - NodePort transitions 8/8; IPv4 cross-node HTTP and DNS.
 - Default /dev/termination-log: kubernetes-termination-r3 contains 16 native/
   Linux, writable/read-only root, UID 0/1000, exit 0/43 API results with exact
