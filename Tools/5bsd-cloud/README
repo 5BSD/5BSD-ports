@@ -430,7 +430,8 @@ Cut or held (2026-11-18)
   descendant/ioctl wall-clock bounds. Live proof and provider activation remain open.
   Independent source review found a restart blocker: an absent active/reserved
   endpoint aborts recovery before the cancellation RPC listener opens, stranding
-  DEL/IPAM replay. A source correction and regression are prepared separately.
+  DEL/IPAM replay. The correction and two startup-absence regression groups are
+  included in the queued r6 cleanup source; their actual Go results remain pending.
   Corrected normal CRI source preparation now passes maintained checksum/patch
   (evidence/resource-network-normal-prepare-r2). This non-compilation task was
   moved outside the heavy build lock after safely canceling its unentered waiter.
@@ -691,6 +692,11 @@ What is verified (QEMU TCG guests only; no hardware)
   compiles critest and inventories 71 selected cases by Ginkgo dry-run only
   (evidence/critest-hostnetwork-freebsd-20261122). Those 71 cases have not run
   against a guest runtime; this does not extend the historical 67-case result.
+  The HostNetwork source is now also prepared as a normal revision7 port patch
+  (/tmp/cri-tools-hostnetwork-port-r1). Normal checksum/patch passes, the added
+  file matches the compiled overlay and all40 prior pkg Go files are unchanged
+  (evidence/cri-tools-hostnetwork-normal-prepare-r1). Fresh normal build/test/
+  stage/package is pending; live revision6 and queued inputs remain untouched.
   The new freebsd71 runner and additive utility-image builder are prepared
   separately; historical67 remains unchanged. The pinned Linux busybox import
   is graph-verified (critest71-busybox-base-r1/import.json), including honest
