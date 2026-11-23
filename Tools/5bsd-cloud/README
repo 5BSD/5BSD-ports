@@ -113,9 +113,14 @@ Cut or held (2026-11-18)
   The separate guest r3 oracle has seven passing offline Python tests; these
   do not run OCI hooks, jails or native C++ tests. Matched-base package and actual
   native/Linux hook lifecycle qualification remain required.
-  The isolated matched buildworld/GENERIC/GENERIC-TEST batch is now queued
-  (evidence/ocijail-hook-base-build-r1-queue, PID27624 at launch), with all25
-  changed source inputs verified and per-target free-space estimates recorded.
+  The matched buildworld/GENERIC/GENERIC-TEST/GENERIC-JAIL-WEIGHTS batch is queued
+  (evidence/ocijail-hook-base-build-r2-queue, PID43027 at launch), with the same25
+  source inputs and per-target free-space estimates. Its r1 waiter PID27624 was
+  canceled only after verified unentered suspension and group disappearance;
+  evidence/ocijail-hook-base-build-r1-queue/canceled-unentered.json retains proof.
+  WEIGHTS stays separate from the authority-bypass TEST tier and advertises0.
+  That profile supports later experimental scheduler measurements; compiling or
+  booting it does not qualify OCI shares or promote the runtime capability.
   This compiles only; no staging, installation or guest qualification is implied.
   Revision 11 live
   qualification failed in native exec after successful jail/process/thread CPU
@@ -696,7 +701,11 @@ What is verified (QEMU TCG guests only; no hardware)
   (/tmp/cri-tools-hostnetwork-port-r1). Normal checksum/patch passes, the added
   file matches the compiled overlay and all40 prior pkg Go files are unchanged
   (evidence/cri-tools-hostnetwork-normal-prepare-r1). Fresh normal build/test/
-  stage/package is pending; live revision6 and queued inputs remain untouched.
+  stage/package is now queued from isolated /usr/obj/5BSD-cri-tools7-ports
+  (evidence/cri-tools7-package-r1-queue, PID41592 at launch). The reviewed builder
+  requires exact71 dry registrations, the three parser groups/seven subtests,
+  unchanged benchmark names and matching staged/package payloads;18 offline
+  builder checks pass. Live revision6 and earlier queued inputs remain untouched.
   The new freebsd71 runner and additive utility-image builder are prepared
   separately; historical67 remains unchanged. The pinned Linux busybox import
   is graph-verified (critest71-busybox-base-r1/import.json), including honest
