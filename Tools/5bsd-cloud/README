@@ -169,6 +169,13 @@ Cut or held (2026-11-18)
   defect diagnosis is active; boot verification and weight ATF/workloads were
   not reached. Qualified GENERIC is backed up and debugger evidence retained;
   scheduler capability remains0. Issue: ~/5bsd-issues/2026-11-23-ule-jail-weights-ap-boot-panic.md.
+  DDB identifies vmlazyinit/PRI_MIN_IDLE224 as the sole weighted queue member.
+  Fix1e206f444b5 excludes idle-priority timeshare threads from ordinary weight
+  accounting and handles queued/running priority transitions. The exact original
+  selector reproduces the panic; maintained actual-source normal/UBSan tests
+  and GENERIC/WEIGHTS C translations pass. Clean build source advanced to that
+  commit; normal incremental buildkernel/stagekernel for both profiles is queued
+  (evidence/kernel-k8s-boot-fix-r1-20261123). No corrected boot pass yet.
   No performance pass follows under this load, and nothing is host-installed.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
