@@ -121,7 +121,12 @@ Cut or held (2026-11-18)
   all25 existing hook files are unchanged and seven additional files match S.
   The refreshed32-file normal world/GENERIC/TEST/WEIGHTS r3 batch was launched
   (evidence/ocijail-hook-base-build-r3-queue, PID33010/launcher33008), initially
-  collecting its source inventory. No build or stage pass follows from launch.
+  collecting its source inventory. It has now exited before compilation:
+  the pre-world guard observed80397709312 free bytes, below85899345920
+  (80GiB), and recorded NOT_STARTED_INSUFFICIENT_ESTIMATED_SPACE
+  (evidence/ocijail-hook-base-build-r3/result.json). No world/kernel build or
+  stage pass follows. The allowance remains unchanged; matched-base work needs
+  additional space before a fresh attempt.
   Four obsolete makefs root.ufs intermediates were removed after process/input
   checks; assembled guest.img disks, source, inputs and logs remain. Deferred
   free-space accounting rose from about74.5 to83.4GiB, satisfying the unchanged
@@ -531,9 +536,14 @@ Cut or held (2026-11-18)
   A separate mount/image-policy batch failed before Go execution: make consumed
   its regex dollar, leaving an unterminated shell quote (evidence/crio16-mount-
   policy-20261122). Its11 host-safe focused cases are absent from combined r5
-  execution. A corrected continuation reuses the exact prepared source and is
-  queued (evidence/crio16-mount-policy-resume-r1-queue, PID81068 at launch); the
-  actual make-to-shell escaping regression passes, not the Go tests.
+  execution. The r1 continuation fixed make-to-shell escaping but server test
+  compilation failed: upstream SetState/SetStateAndSpoofPid helpers require
+  the test build tag (evidence/crio16-mount-policy-resume-r1). No selected Go
+  case passed. The r2 continuation adds test only to GO_TESTFLAGS, retaining
+  production build flags, all11 selected cases and exact prepared source pins;
+  it is queued (evidence/crio16-mount-policy-resume-r2-queue, launcher71556).
+  Its syntax, source pins and actual make-to-shell regression pass; Go tests
+  and the normal stage/plist/package continuation remain pending.
   A separate resource guest-update successor preserves affinity controls and
   adds actual quota/RSS readback, rollback and explicitly seeded checkpoint
   replay. Its9 offline oracle groups pass and independent final review accepts
@@ -748,10 +758,22 @@ rollback; normal-profile stability and lifecycle qualification remain open.
 One normal-profile three-sample observation subsequently timed out in SSH at
 150s before collecting any sample (original-profile-stability-r1-20261123).
 That is incomplete collection, not an observed API failure or health PASS;
-remote collector completion must be reconciled separately before another run.
-The subsequent process-only reconciliation also hit its150s transport bound
-without output; host observer/SSH handles ended, but guest collector state
-remains unknown. No health retry, configuration change or restart followed.
+The first process-only reconciliation also reached its150s transport bound.
+A later read-only inventory completed on the same boot in135.36s with exit0
+(collector-reconcile-r2-20261123). No earlier Python/kubectl collector remained;
+the only other Python process was the boot-time unattended-upgrades shutdown
+helper. This resolves collector ownership, not API or node health.
+One subsequent maintained observe-linux-health.py run completed in98.892s:
+SSH authenticated at13.083s, guest execution began at96.390s, and the API
+request finished at98.882s with connection refused and exit1
+(normal-profile-health-stage-r1-20261123). This is an observed API failure,
+not a transport timeout. Only the outer collection allowance was300s; API
+request/command bounds and the original kubelet configuration were unchanged.
+Concurrent host/QEMU activity samples showed both VMs running with CPU time
+advancing and high host load (evidence/normal-profile-health-activity-r1-20261123).
+Physical power was not measured. These observations do not establish why the
+API refused connections. Fresh joins and stability acceptance remain pending;
+current component diagnosis precedes any further recovery action.
 The temporary5m setting is no longer active and is not a customer requirement.
 The failed dpkg and /usr/bin fingerprint probes used the wrong installation
 assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
