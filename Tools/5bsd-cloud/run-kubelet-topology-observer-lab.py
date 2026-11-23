@@ -163,12 +163,14 @@ def preserve_states(before,after,connection):
 REMOTE = r'''
 import hashlib,json,os,signal,subprocess,sys,time
 from pathlib import Path
-c=json.loads(sys.argv[1]);d=Path(c['directory']);result={'result':'RUNNING','observer_started':False}
+c=json.loads(sys.argv[1]);d=Path(c['directory']);result={'result':'RUNNING','observer_started':False,'borrowed_state_version':2}
 def save():
  p=d/'result.tmp';p.write_text(json.dumps(result,indent=2)+'\n');p.replace(d/'result.json')
 def command(argv):
  r=subprocess.run(argv,capture_output=True,text=True,timeout=60)
- if r.returncode:raise RuntimeError(str(argv)+' exit '+str(r.returncode)+': '+r.stderr)
+ if r.returncode:
+  result.setdefault('command_failures',[]).append({'argv':argv,'exit':r.returncode,'stdout':r.stdout,'stderr':r.stderr})
+  raise RuntimeError(str(argv)+' exit '+str(r.returncode)+': '+r.stderr)
  return r.stdout
 
 def absent(name):
@@ -193,8 +195,8 @@ def snapshot():
  if not pid.isdigit():raise RuntimeError('single CRI-O process required')
  state={'kernel':{key:command(['sysctl','-n',key]).strip() for key in c['kernel']},'crio_pid':pid,'crio_process':command(['ps','-p',pid,'-o','ppid=','-o','lstart=','-o','command='])}
  if not state['crio_process'].strip():raise RuntimeError('CRI-O vanished')
- queries={'pf_rules':['pfctl','-sr'],'pf_nat':['pfctl','-sn'],'pf_states':['pfctl','-ss'],'pf_states_verbose':['pfctl','-ss','-vv'],'pf_anchors':['pfctl','-s','Anchors'],
-          'pf_anchor_rules':['pfctl','-a','*','-sr'],'pf_anchor_nat':['pfctl','-a','*','-sn'],'pf_nested_anchors':['pfctl','-a','*','-s','Anchors'],
+ queries={'pf_rules':['pfctl','-sr'],'pf_ether_rules':['pfctl','-s','ethernet'],'pf_states':['pfctl','-ss'],'pf_states_verbose':['pfctl','-ss','-vv'],'pf_anchors':['pfctl','-s','Anchors'],
+          'pf_anchor_rules':['pfctl','-a','*','-sr'],'pf_anchor_ether_rules':['pfctl','-a','*','-s','ethernet'],'pf_nested_anchors':['pfctl','-a','*','-s','Anchors'],
           'jails':['jls','-n','jid','name'],'mounts':['mount','-p']}
  for name,args in queries.items():state[name]=command(args)
  for kind,args in [('pods',['pods','-q']),('containers',['ps','-a','-q'])]:
@@ -283,7 +285,8 @@ def guest_guard(c):
 def validate_observation(result, checker, oracle):
     require(result.get('result')=='OBSERVATION_CAPTURED','guest did not complete observation/preservation')
     require(result.get('observer_started') is True and type(result.get('observer_exit')) is int and result.get('observer_exit')==0 and not result.get('observer_timeout'),'observer did not exit successfully')
-    expected={'kernel','crio_pid','crio_process','pf_rules','pf_nat','pf_states','pf_states_verbose','pf_anchors','pf_anchor_rules','pf_anchor_nat','pf_nested_anchors','jails','mounts','pods','containers','file_hashes'}
+    require(result.get('borrowed_state_version')==2,'unsupported borrowed-state version; historical evidence requires its original validator')
+    expected={'kernel','crio_pid','crio_process','pf_rules','pf_ether_rules','pf_states','pf_states_verbose','pf_anchors','pf_anchor_rules','pf_anchor_ether_rules','pf_nested_anchors','jails','mounts','pods','containers','file_hashes'}
     require(set(result['before'])==expected and set(result['after'])==expected,'incomplete borrowed-state evidence')
     require(isinstance(result['before']['crio_pid'],str) and result['before']['crio_pid'].isdigit() and result['before']['crio_process'].strip(),'missing CRI-O identity')
     require(result['before']['mounts'].strip() and result['before']['file_hashes'],'empty borrowed-state evidence')

@@ -23,10 +23,10 @@ def states(offset=0):
 
 
 def observed():
- state=dict.fromkeys(('pf_rules','pf_nat','pf_states','pf_states_verbose','pf_anchors','pf_anchor_rules','pf_anchor_nat','pf_nested_anchors','jails'),'')
+ state=dict.fromkeys(('pf_rules','pf_ether_rules','pf_states','pf_states_verbose','pf_anchors','pf_anchor_rules','pf_anchor_ether_rules','pf_nested_anchors','jails'),'')
  state.update(kernel={'kern.version':'test','kern.boottime':'boot','kern.bootfile':'/boot/kernel/kernel'},crio_pid='123',crio_process='122 Wed Nov16 /usr/local/bin/crio',mounts='ufs / rw',pods=[],containers=[],file_hashes={'/usr/local/bin/crio':'a'*64})
  info={'topology':ORACLE['topology'],'num_cores':2,'num_physical_cores':2,'num_sockets':1}
- return {'result':'OBSERVATION_CAPTURED','states_before':states(),'states_after':states(1),'ssh_connection':'10.0.2.2 12345 10.0.2.15 22','observer_started':True,'observer_exit':0,'before':state,'after':copy.deepcopy(state),'machine_stdout':json.dumps(info)}
+ return {'borrowed_state_version':2,'result':'OBSERVATION_CAPTURED','states_before':states(),'states_after':states(1),'ssh_connection':'10.0.2.2 12345 10.0.2.15 22','observer_started':True,'observer_exit':0,'before':state,'after':copy.deepcopy(state),'machine_stdout':json.dumps(info)}
 
 class Runner(unittest.TestCase):
  def test_success_requires_full_mapping_and_state(self):
@@ -109,6 +109,9 @@ class Runner(unittest.TestCase):
       calls=[]
       def command(args):
         calls.append(args)
+        if args[0]=='pfctl':
+          allowed=[['pfctl','-sr'],['pfctl','-s','ethernet'],['pfctl','-ss'],['pfctl','-ss','-vv'],['pfctl','-s','Anchors'],['pfctl','-a','*','-sr'],['pfctl','-a','*','-s','ethernet'],['pfctl','-a','*','-s','Anchors']]
+          if args not in allowed:raise RuntimeError('unsupported PF query '+repr(args))
         if args[0]=='pgrep':return '123\n'
         if args[0]=='ps':return '122 process-start /usr/local/bin/crio\n'
         if args[0]=='mount':return 'root / ufs rw\n'
@@ -117,9 +120,50 @@ class Runner(unittest.TestCase):
       ns={'c':{'kernel':{'kern.version':'test'}},'identity':lambda:None,'command':command,'Path':lambda p:Path(d)/str(p).lstrip('/'),'hashlib':hashlib}
       exec(compile(ast.Module(body=[node],type_ignores=[]),'<remote-snapshot>','exec'),ns)
       state=ns['snapshot']();self.assertEqual(state['pods'],['a','b'])
-      for args in (['pfctl','-sr'],['pfctl','-sn'],['pfctl','-ss','-vv'],['pfctl','-a','*','-sr'],['jls','-n','jid','name'],['mount','-p']):self.assertIn(args,calls)
+      for args in (['pfctl','-sr'],['pfctl','-s','ethernet'],['pfctl','-ss','-vv'],['pfctl','-a','*','-sr'],['pfctl','-a','*','-s','ethernet'],['pfctl','-s','Anchors'],['pfctl','-a','*','-s','Anchors'],['pfctl','-ss'],['jls','-n','jid','name'],['mount','-p']):self.assertIn(args,calls)
+      with self.assertRaisesRegex(RuntimeError,'unsupported PF'):command(['pfctl','-sn'])
+      with self.assertRaisesRegex(RuntimeError,'unsupported PF'):command(['pfctl','-a','*','-sn'])
       ns['command']=lambda args:'123\n456\n'
       with self.assertRaisesRegex(RuntimeError,'single CRI-O'):ns['snapshot']()
+ def test_unified_translation_and_ether_changes_fail(self):
+    for key in ('pf_rules','pf_anchor_rules','pf_ether_rules','pf_anchor_ether_rules'):
+      r=observed();r['after'][key]='match out all nat-to 192.0.2.1\n'
+      with self.subTest(key=key),self.assertRaisesRegex(ValueError,'borrowed state changed'):m.validate_observation(r,c,ORACLE)
+    r=observed();del r['borrowed_state_version']
+    with self.assertRaisesRegex(ValueError,'historical evidence'):m.validate_observation(r,c,ORACLE)
+ def test_actual_command_preserves_failed_query_output(self):
+    from types import SimpleNamespace
+    tree=ast.parse(m.REMOTE)
+    node=next(x for x in tree.body if isinstance(x,ast.FunctionDef) and x.name=='command')
+    result={}
+    ns={'result':result,'subprocess':SimpleNamespace(run=lambda *a,**k:SimpleNamespace(returncode=1,stdout='partial rules',stderr='PF query refused'))}
+    exec(compile(ast.Module(body=[node],type_ignores=[]),'<remote-command>','exec'),ns)
+    argv=['pfctl','-a','*','-s','ethernet']
+    with self.assertRaisesRegex(RuntimeError,'PF query refused'):ns['command'](argv)
+    self.assertEqual(result['command_failures'],[{'argv':argv,'exit':1,'stdout':'partial rules','stderr':'PF query refused'}])
+ def test_snapshot_failure_is_saved_without_starting_observer(self):
+    from types import SimpleNamespace
+    tree=ast.parse(m.REMOTE)
+    functions=[x for x in tree.body if isinstance(x,ast.FunctionDef) and x.name in ('command','snapshot')]
+    outer=next(x for x in tree.body if isinstance(x,ast.Try))
+    with tempfile.TemporaryDirectory() as d:
+      calls=[];saved=[];result={'observer_started':False}
+      def run(argv,**kwargs):
+        calls.append(argv)
+        if argv[0]=='pgrep':return SimpleNamespace(returncode=0,stdout='123',stderr='')
+        if argv[0]=='ps':return SimpleNamespace(returncode=0,stdout='process identity',stderr='')
+        if argv==['pfctl','-s','ethernet']:return SimpleNamespace(returncode=1,stdout='partial ethernet rules',stderr='ioctl failure')
+        return SimpleNamespace(returncode=0,stdout='',stderr='')
+      ns={'c':{'kernel':{}},'identity':lambda:None,'subprocess':SimpleNamespace(run=run),'result':result,'Path':lambda p:Path(d)/str(p).lstrip('/'),'hashlib':hashlib,'save':lambda:saved.append(copy.deepcopy(result)),'print':lambda *a:None,'json':json}
+      # Actual snapshot and actual exception/finalizer, with only the guarded
+      # operation body replaced; no native setup or observer can run here.
+      probe=ast.Try(body=ast.parse('snapshot()').body,handlers=outer.handlers,orelse=[],finalbody=outer.finalbody)
+      exec(compile(ast.fix_missing_locations(ast.Module(body=functions+[probe],type_ignores=[])),'<remote-failure>','exec'),ns)
+      self.assertEqual(saved[-1]['result'],'INCONCLUSIVE_FAILURE')
+      self.assertFalse(saved[-1]['observer_started'])
+      self.assertIn('ioctl failure',saved[-1]['error'])
+      self.assertEqual(saved[-1]['command_failures'][0]['stdout'],'partial ethernet rules')
+      self.assertEqual(calls[-1],['pfctl','-s','ethernet'])
  def test_remote_syntax_guards_and_owned_timeout(self):
     compile(m.REMOTE,'<remote>','exec')
     self.assertLess(m.REMOTE.index("result['states_before']="),m.REMOTE.index('process=subprocess.Popen'))

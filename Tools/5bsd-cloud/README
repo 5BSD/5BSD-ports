@@ -249,8 +249,17 @@ Cut or held (2026-11-18)
   Files/diagnostics were retained, without a new immutable whole-disk snapshot.
   The boot observer stopped on a benign sysctl warning; backend output proved
   continued boot and a separate input-free observer follows the same operation.
-  GENERIC reached /etc/rc; authenticated identity/full737 verification and default
-  restoration are pending. No second reset/boot or new scheduler pass follows.
+  Authenticated fresh GENERIC identity and both complete737 inventories now
+  pass. The initial read-only verifier stopped on unsupported pfctl -sn; actual
+  stderr is retained, and the corrected verifier checks combined IP/NAT rules,
+  Ethernet rules, states and disabled status with supported commands. Durable
+  default restoration is running as guest PID1739, bound to the observed boot;
+  no second reset/boot or new scheduler pass follows.
+  The maintained topology observer had the same legacy query. It now captures
+  explicit IP/NAT and Ethernet inventories with version2 borrowed-state evidence;
+  historical receipts require their original validator. Failed queries retain
+  argv/exit/stdout/stderr and refuse observation. All13 offline regression groups
+  pass; no native topology observer run is claimed by this correction.
   Independently reviewed source corrections are now local on S:
   54180d5eb244 rebases the active dispatch at the explicit accounting reset;
   a23c32bf9420 permits private fixture output; 99ca6145ffac separately corrects
