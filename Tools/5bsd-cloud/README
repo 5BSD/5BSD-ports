@@ -233,7 +233,16 @@ Cut or held (2026-11-18)
   ~/5bsd-issues/2026-11-23-ule-jail-weights-runtime-counter-reversed.md and
   evidence/guest-kernel-weights-corrected-r1-20261123. Earlier callout->sched spin
   WITNESS reversal has a separate source review; no correction is applied. Guest stays in DDB, no reset/automatic
-  retry; a source fix is under independent review. No corrected boot pass.
+  retry. Independently reviewed source corrections are now local on S:
+  54180d5eb244 rebases the active dispatch at the explicit accounting reset;
+  a23c32bf9420 permits private fixture output; 99ca6145ffac separately corrects
+  the stopped softclock thread lock order. Applied hashes match review and
+  diff checks pass. The existing heavy launcher was started for one combined
+  normal/UBSan regression, precise pristine assertion control, and incremental
+  GENERIC/WEIGHTS build/stage batch (evidence/ule-runtime-reset-build-r2-queue-
+  20261123, queue PID31063/launcher31062). At launch it is collecting the source
+  inventory, with another owner's world build holding the shared lock. This is
+  no compilation, fixture or boot pass. No corrected boot pass.
   Controlled recovery booted qualified source7a GENERIC from its intact backup.
   The durable restore verified all737 backup files and the new default copy,
   restored /boot/kernel, and retained the running backup and failed WEIGHTS
