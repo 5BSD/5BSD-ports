@@ -216,8 +216,12 @@ Cut or held (2026-11-18)
   accounting and handles queued/running priority transitions. The exact original
   selector reproduces the panic; maintained actual-source normal/UBSan tests
   and GENERIC/WEIGHTS C translations pass. Clean build source advanced to that
-  commit; normal incremental buildkernel/stagekernel for both profiles is queued
-  (evidence/kernel-k8s-boot-fix-r1-20261123). No corrected boot pass yet.
+  commit; normal buildkernel/stagekernel for both profiles now passes, all4
+  targets exit0 (evidence/kernel-k8s-boot-fix-r1-20261123). Independent artifact
+  review verifies each built/staged kernel hash, all737 staged files per profile,
+  ELF identity and actual profile options. Corrected GENERIC SHA773143c2f7e4a164
+  b4337f354af377af8a2ff883877cb4f150cf1520d881ef00; WEIGHTS SHAe0cb91c7a541340e
+  0c0098db6585c596b83bb309239a69569062f0905a2272b9. No corrected boot pass yet.
   Controlled recovery booted qualified source7a GENERIC from its intact backup.
   The durable restore verified all737 backup files and the new default copy,
   restored /boot/kernel, and retained the running backup and failed WEIGHTS
@@ -229,6 +233,11 @@ Cut or held (2026-11-18)
   (evidence/jail-weights-generic-baseline-r3-20261123/failure-assessment.json).
   There was no retry/window increase; neither case is a fairness comparator.
   No performance pass follows under this load, and nothing is host-installed.
+  The aggregate CPU-budget helper normal/UBSan build and ordinary-child sync/
+  observer protocol tests are queued (evidence/jail-weights-cpu-budget-build-r3-
+  queue, PID2968 at launch). Six offline cleanup/oracle regressions pass; native
+  protocol tests remain unrun. This replaces no failed measurement and supplies
+  no fairness result. Old guest driver kernel pins must not be launched.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
   preserves quota/period across partial updates and process interruptions,
@@ -461,6 +470,12 @@ Cut or held (2026-11-18)
   found shared server setup leaves NRI enabled with /opt/nri/plugins autostart;
   the earlier broad host-safety inference was withdrawn before any execution.
   Host success is explicitly GUEST_SUITES_PENDING, never a full-suite test PASS.
+  A separate mount/image-policy batch failed before Go execution: make consumed
+  its regex dollar, leaving an unterminated shell quote (evidence/crio16-mount-
+  policy-20261122). Its11 host-safe focused cases are absent from combined r5
+  execution. A corrected continuation reuses the exact prepared source and is
+  queued (evidence/crio16-mount-policy-resume-r1-queue, PID81068 at launch); the
+  actual make-to-shell escaping regression passes, not the Go tests.
   Full-suite execution and packaging remain unqualified. The earlier resource-test runner independently failed because make
   consumed the anchored regex dollar. Exact make-to-shell argv regression now
   proves the corrected escaping; actual Go resource tests have not passed.
@@ -705,7 +720,11 @@ What is verified (QEMU TCG guests only; no hardware)
   (evidence/cri-tools7-package-r1-queue, PID41592 at launch). The reviewed builder
   requires exact71 dry registrations, the three parser groups/seven subtests,
   unchanged benchmark names and matching staged/package payloads;18 offline
-  builder checks pass. Live revision6 and earlier queued inputs remain untouched.
+  builder checks pass. That normal batch entered and failed artifact discovery:
+  parser3groups/7subtests, stage, plist and make package all pass, but PACKAGES
+  did not exist so the framework wrote WRKDIR/pkg. The package is preserved
+  there; a corrected verifier continuation is being prepared without rebuilding.
+  The original batch remains FAIL. Live revision6/earlier inputs remain untouched.
   The new freebsd71 runner and additive utility-image builder are prepared
   separately; historical67 remains unchanged. The pinned Linux busybox import
   is graph-verified (critest71-busybox-base-r1/import.json), including honest
