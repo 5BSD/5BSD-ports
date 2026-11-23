@@ -423,9 +423,16 @@ Cut or held (2026-11-18)
   Public getid still cannot distinguish a preexisting full-mask anonymous
   shadow; shared_mask requires untouched launcher thread affinity. These are
   kernel placement cases, not complete CPUManager or CRI rollback qualification.
-  PF r9 is prepared with all policy states interface-bound and the output hook
-  required/read back; its16 offline checks pass, live run unrun
-  (evidence/networkpolicy-pf-concurrent-r9-prepared).
+  PF r9 passed all ten live IPv4 UDP datapath cases in83.51s on GENERIC7a
+  (evidence/networkpolicy-pf-concurrent-r9): direct/Service traffic, concurrent
+  quarantine and exact-state retirement, same-name interface/IP reuse with new
+  JID/index/MAC, reverse-fresh denial, genuine SNAT and combined retirement.
+  Unrelated A-to-C state identities/replies survived; all23 cleanup steps passed
+  and the final observed PF entry count and anchors were empty. All policy
+  states were interface-bound and the member-OUT hook required/read back.
+  This is a controlled PF datapath proof, not execution of the Go NativePipeline,
+  CNI/daemon/informer/CRI provider, IPv6 DAD or complete NetworkPolicy semantics.
+  Production activation remains closed pending those integration proofs.
 - kube-proxy revision 9 removes the unapproved conditional-delete ABI dependency
   in favor of existing PF inventory/exact ID+creator deletion. Normal ports
   build/package, 36 PF tests plus 36 subtests and complete app tests pass
@@ -658,7 +665,11 @@ Cut or held (2026-11-18)
 - kubectl revision 3 refreshes the WebSocket stream-close write deadline.
   The pristine regression fails as expected; patched remotecommand tests have
   34 passes and no skips (evidence/kubectl-websocket-2026-11-22). Normal package
-  build/test is queued (evidence/kubectl3-package-20261122).
+  target batch now passes checksum/patch/stage/do-test/plist/package
+  (evidence/kubectl3-package-20261122). Current port inputs and package hash
+  d3751965... were rechecked; staged binary99f4de17... runs client-only version
+  v1.37.1 on freebsd/amd64 with no cluster query. Live CLI/streaming integration
+  with the resumed cluster remains pending; no host package was installed.
 
 - candidates/cri-hard-resource-validation: by its own README it rejects
   ordinary kubelet pod creation and its Go tests never ran. Superseded by the
