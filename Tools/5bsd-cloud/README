@@ -369,8 +369,18 @@ Cut or held (2026-11-18)
   fix uses explicit acquisition/finally-close; all five observer groups then
   passed on each same compiled artifact, zero skips and checked child cleanup
   (evidence/jail-weights-observer-resume-r1). Original failures remain intact.
-  This supplies no guest scheduling/fairness result. Old guest driver kernel
-  pins must not be launched.
+  This helper test result supplies no guest scheduling/fairness result. Old
+  guest driver kernel pins must not be launched. The reviewed r3 driver and
+  reused helper are now running against the reconciled878 WEIGHTS boot through
+  /tmp/jail-weights-budget-controller-r1 (evidence/jail-weights-budget-878-guest-
+  r1-20261123, wrapper55715, guest supervisor2296/job2299). Fresh authenticated
+  identity and clean PF/jail/RCTL checks passed. Early read-only progress shows
+  completed equal/fanout/weighted/SMP phases and the second repetition entered;
+  this is not a terminal result. Raw service vectors, overshoot and skew are
+  retained; capability remains0, with no fairness/latency qualification. Three
+  passive samples show QEMU running/CPU time advancing and host100% busy
+  (evidence/weights-budget-878-activity-r1-20261123); physical watts and guest
+  health were not measured by that monitor.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
   preserves quota/period across partial updates and process interruptions,
@@ -678,6 +688,23 @@ Cut or held (2026-11-18)
   r2 PASS groups this completes the selected11-group batch, without rerunning
   those ten. Package SHA e69db1a84336acf4b898e19e18e2c74108d7f1d22d6e519ed084a6a2151c6fc1.
   This is package/focused-test evidence, not current full CRI/guest qualification.
+  Coherent normal source candidates now combine the pending resource, networking
+  and storage work. CRI17 /tmp/crio-integrated-build-r1 preserves all11 mount16
+  host-safe tests, resource/readiness regressions and54 full-server guest specs;
+  it is not queued because its real OCI13 dependency package/database and matched
+  1600028 base remain outstanding. The existing matched-base guest/build plan is
+  the route; no fabricated package registration or host ABI substitution.
+  Kubelet8 /tmp/kubelet-resource-storage-r5 preserves all resource/storage source
+  bytes, adds a concrete maintained-builder integrated profile and is queued as
+  above. Complete cadvisor/four storage packages run on host; full cm/kuberuntime/
+  lifecycle/constructor suites compile only for later guest execution. Ten offline
+  builder checks pass, not native qualification. Its normal private PACKAGES is
+  created before make queries, expected archive identity is checked, and an
+  existing Go126 action cache is passed through the queried normal GO_ENV without
+  dropping defaults. No shared maintained builder or port was promoted; source
+  changes there would invalidate current queued input pins. The reviewed builder
+  patch must land with the qualified port. Build-bsd/backends remain unchanged:
+  normal ports and existing matched-base staging contracts cover these batches.
   A separate resource guest-update successor preserves affinity controls and
   adds actual quota/RSS readback, rollback and explicitly seeded checkpoint
   replay. Its9 offline oracle groups pass and independent final review accepts
@@ -793,8 +820,13 @@ Cut or held (2026-11-18)
   while unrelated sibling volumes remain mounted. Dangling symlinks, missing
   parents and unresolvable source identities refuse. Shared source/tests are
   identical in CSI r9 and kubelet mount-anonymous r2, preserving UFS/subpath fixes.
-  Both native batches are queued (native-csi-r9-hostpath-20261123-queue launcher
-  34420; kubelet-mount-anonymous-r2-20261123-queue launcher34421). CSI rebuilds
+  CSI remains queued (native-csi-r9-hostpath-20261123-queue launcher34420).
+  The older kubelet storage-only waiter34421 was canceled after verified whole
+  owned-group suspension, no entry/command markers and group disappearance;
+  its canceled-unentered.json supersedes its old WAITING record. Its exact
+  storage sources and complete four-package tests are included in the integrated
+  kubelet8 normal port batch instead (kubelet8-integrated-r1-queue, wrapper28299),
+  avoiding a duplicate storage-only test run. CSI rebuilds
   only changed hostpath and checks reuse of the two unchanged r7 ports and
   actual package payloads; no original artifact hash was recorded retrospectively.
   Reconstruction/offline checks pass; native tests and guest storage remain open.
@@ -975,6 +1007,17 @@ What is verified (QEMU TCG guests only; no hardware)
   compiles critest and inventories 71 selected cases by Ginkgo dry-run only
   (evidence/critest-hostnetwork-freebsd-20261122). Those 71 cases have not run
   against a guest runtime; this does not extend the historical 67-case result.
+  Source/receipt review recomputes117 Linux,67 historical native and71 candidate
+  functional registrations. The four additions are two HostNetwork and two
+  SupplementalGroupsPolicy cases; BeforeSuite is not another functional case.
+  Both117/71 inventories are dry runs. The remaining46 cases require real Linux
+  features or native fixture/implementation work, not just build-tag changes
+  (/tmp/critest-upstream-coverage-review-r1/README). Independent kernel review
+  confirms existing jail SysV keyed lookup and inherited ID visibility differ;
+  blindly enabling HostIPC would not provide pod isolation/sharing. An explicit
+  creation-only namespace mode preserving legacy defaults is under isolated
+  implementation/review. DAC/MAC still apply to existing ID access; no executed
+  exploit, SysV feature pass or full HostIPC support is claimed.
   The HostNetwork source is now also prepared as a normal revision7 port patch
   (/tmp/cri-tools-hostnetwork-port-r1). Normal checksum/patch passes, the added
   file matches the compiled overlay and all40 prior pkg Go files are unchanged
