@@ -282,9 +282,16 @@ Cut or held (2026-11-18)
   f141dcff391a18c09c07fb4124d72f22ff49a0888aa47cdf5262356fd18dffc9
   was independently reviewed and installed with all737 files checked in the
   disposable guest (guest-kernel-weights-reset-r1-20261123). GENERIC backups and
-  prior failed kernels remain. One guarded normal reboot was requested with
-  current passive serial capture; boot/options/complete hashes still require
-  authenticated verification. No scheduler fairness/performance PASS follows.
+  prior failed kernels remain. One guarded normal reboot reached login and
+  authenticated verification passed all737 hashes, source/options/module paths,
+  WITNESS watch1/skipspin0 and capability0; new boot1795408363/usec507059
+  (guest-kernel-weights-reset-boot-r1-20261123). The original runtime-counter
+  panic did not recur in that boot. Captured serial nevertheless reports a
+  callout/sched lock reversal: start_softclock establishes sched->callout, then
+  softclock_thread acquires thread_lock under CC_LOCK. The creation-only order
+  fix was incomplete; idle-handoff diagnosis/correction remains required.
+  The exact owned passive collector stopped after collection. No clean-WITNESS,
+  scheduler fairness or performance PASS follows from this successful boot.
   Controlled recovery booted qualified source7a GENERIC from its intact backup.
   The durable restore verified all737 backup files and the new default copy,
   restored /boot/kernel, and retained the running backup and failed WEIGHTS
@@ -845,11 +852,16 @@ What is verified (QEMU TCG guests only; no hardware)
   parser3groups/7subtests, stage, plist and make package all pass, but PACKAGES
   did not exist so the framework wrote WRKDIR/pkg. The package is preserved
   there; its verifier continuation reuses it without rebuilding.
-  A package-only continuation now waits in the normal queue (evidence/cri-tools7-
-  package-continuation-r1-queue, PID20819); it preserves source/build/stage cookies
-  and requires published bytes equal the existing artifact before the unchanged
-  registration/compile tail.24 offline builder checks pass. The original batch
-  remains FAIL. Live revision6/earlier inputs remain untouched.
+  The first continuation stopped on GO_CMD path spelling before packaging:
+  /usr/local/bin/go126 resolves to the exact originally hashed compiler. Its
+  created empty package directory was reconciled by inode/owner/mode. A narrow
+  continuation completed normal package publication with identical preserved
+  payload bytes, all71 functional dry registrations/five skipped benchmark
+  registrations, and Linux compile-only outputs
+  (evidence/cri-tools7-package-continuation-r2). Package SHA256
+  b74e70e66b9a0f722091a714f54a0bff9c55c3b2c0a6b55eeefd7f0ad223f70d.
+  Earlier failures remain preserved. No actual71-case guest/runtime PASS is
+  claimed; live revision6/earlier inputs remain untouched.
   The new freebsd71 runner and additive utility-image builder are prepared
   separately; historical67 remains unchanged. The pinned Linux busybox import
   is graph-verified (critest71-busybox-base-r1/import.json), including honest
