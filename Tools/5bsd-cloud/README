@@ -253,8 +253,11 @@ Cut or held (2026-11-18)
   pass. The initial read-only verifier stopped on unsupported pfctl -sn; actual
   stderr is retained, and the corrected verifier checks combined IP/NAT rules,
   Ethernet rules, states and disabled status with supported commands. Durable
-  default restoration is running as guest PID1739, bound to the observed boot;
-  no second reset/boot or new scheduler pass follows.
+  default restoration completed with unchanged fresh boot sec1795405386/usec592073.
+  The running GENERIC7a backup, restored /boot/kernel and retained failed e0cb
+  tree each verified737 entries; incoming path is gone and restore processes
+  exited. recovery-result.json pins the final observation. No second reset/boot
+  or new scheduler pass follows; this is baseline recovery only.
   The maintained topology observer had the same legacy query. It now captures
   explicit IP/NAT and Ethernet inventories with version2 borrowed-state evidence;
   historical receipts require their original validator. Failed queries retain
