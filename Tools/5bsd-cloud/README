@@ -482,6 +482,13 @@ Cut or held (2026-11-18)
   r6 correctness batch (evidence/native-csi-r6-20261123), including11 hostpath
   groups and compilation/inventory of three guarded guest RPC tests. All three
   normal port suites remain required; no r6 compile or guest PASS is claimed.
+  Review found the queued guest fixture can race native cleanup with an RPC's
+  external mount after client timeout. Do not launch its r1 guest binary.
+  /tmp/native-csi-guest-r2 (manifest385cce2937674d19b019d5b609e08386200cbec0e7f22c5d5c818ebcda5746b1)
+  uses gRPC WaitForHandlers before fallback cleanup and state reload; it needs
+  a separate guest-only overlay compile against r6 and exact test inventory.
+  A hung handler remains incomplete; run each RPC test separately and inspect
+  processes/mounts before continuing after any failure. Frozen r6 is unchanged.
   Source review confirms NodeStage/Unstage only persist staging state in this
   driver; real filesystem NodePublish is reserved for the guest. No host mount
   was invoked by these native RPC fixtures. Node-local dynamic provisioning uses standard topology,
@@ -494,8 +501,9 @@ Cut or held (2026-11-18)
   loop: no framework change was needed. Source review found an occupied-target
   bug: filesystem NodePublish accepts an existing mount without checking volume
   source or requested read-only mode and can omit persisted publication state.
-  A separate successor is implementing exact FreeBSD nullfs source/mode checks
-  and safe unpublish/retry reconciliation; the queued r5 source is unchanged.
+  The queued r6 includes exact FreeBSD nullfs source/mode checks, safe
+  unpublish/retry reconciliation and mounted-volume deletion protection;
+  the canceled r5 source is retained as history.
   The host-path backend is upstream sample storage; real publish/restart/data,
   occupied-target negatives and broader CSI remain open.
 - kubectl revision 3 refreshes the WebSocket stream-close write deadline.
