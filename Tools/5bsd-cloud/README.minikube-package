@@ -7,8 +7,12 @@ fresh /usr/obj work directory. It never installs packages or starts a VM. Candid
 All three selected packages passed with no skips. Current port inputs, test log,
 executable and package hashes were independently rechecked on2026-11-23. Package
 SHA256:55814467d6b7a8a0e87a25afadd250d3577ae8ac718805db42d0a3ce9683f678.
-Live qualification remains open; revision21 historical VM observations do not
-qualify this binary.
+Packaged revision22 startup dry-run also passes using the actual FreeBSD default
+firmware and a fresh isolated2CPU/2GiB/12GiB builtin-network profile; evidence:
+/usr/obj/5BSD-kubernetes-upstream/evidence/minikube22-dryrun-r1-20261123.
+This created no machine or kubeconfig and did not boot QEMU. Builtin mode reports
+service/tunnel unsupported. Live qualification remains open; revision21 historical
+VM observations do not qualify this binary.
 
 The port requires go-bindata for generated assets. Supply an existing verified
 staged executable under /usr/obj and its independently verified SHA256; no host

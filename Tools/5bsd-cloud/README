@@ -375,6 +375,12 @@ Cut or held (2026-11-18)
   zero deletions and45 non-Go fixtures. The exact -p0 patch reproduces the final
   tree. The subsequent581-file assembly retains the corrupt-state correction and
   Linux handler capability delta; all11 corrupt-state source files match exactly.
+  Combined r5 native compilation/internal tests are queued
+  (evidence/resource-network-r5-host-queue-r1). Full cm/kuberuntime/lifecycle/server
+  binaries compile on host but run unchanged only in the disposable guest. Review
+  found shared server setup leaves NRI enabled with /opt/nri/plugins autostart;
+  the earlier broad host-safety inference was withdrawn before any execution.
+  Host success is explicitly GUEST_SUITES_PENDING, never a full-suite test PASS.
   Full-suite execution and packaging remain unqualified. The earlier resource-test runner independently failed because make
   consumed the anchored regex dollar. Exact make-to-shell argv regression now
   proves the corrected escaping; actual Go resource tests have not passed.
@@ -613,8 +619,12 @@ What is verified (QEMU TCG guests only; no hardware)
   all three complete selected Go test packages, stage/check-plist/package and
   archive payload verification pass (evidence/minikube22-package-20261122/build).
   Current port inputs, executable, package and test-log hashes were rechecked
-  against that result on2026-11-23. No revision22 VM qualification has completed;
-  a fresh profile, loopback listener checks, workload and restart remain required.
+  against that result on2026-11-23. The packaged revision22 also passes actual
+  startup dry-run using its firmware default, builtin networking and a fresh
+  isolated2CPU/2GiB/12GiB profile (evidence/minikube22-dryrun-r1-20261123).
+  No machine or kubeconfig was created. Builtin QEMU mode reports service/tunnel
+  commands unsupported. No revision22 VM qualification has completed; fresh boot,
+  loopback listener checks, workload and restart remain required.
   Revision21 has never started a cluster.
 - k9s revision 6 builds/packages; operator-k9s-live-r3 records its read-only
   terminal node view against stock Linux v1.36.1, then normal exit and tunnel
