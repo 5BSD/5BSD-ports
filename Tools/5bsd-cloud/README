@@ -564,6 +564,14 @@ Cut or held (2026-11-18)
   selected-test or stage/plist/package PASS follows. The portable tests need
   separation from the Linux-specific shared-memory context before retesting;
   no replacement stub or skipped whole sandbox suite is accepted as coverage.
+  The r3 continuation splits only the three Linux SetupShm cases into a Linux
+  test file through a test-only overlay, retaining portable sandbox cases.
+  The missing sandbox policy group then passed; normal stage/check-plist/package
+  and exact staged/package payload comparison completed
+  (evidence/crio16-mount-policy-resume-r3). Together with ten uniquely verified
+  r2 PASS groups this completes the selected11-group batch, without rerunning
+  those ten. Package SHA e69db1a84336acf4b898e19e18e2c74108d7f1d22d6e519ed084a6a2151c6fc1.
+  This is package/focused-test evidence, not current full CRI/guest qualification.
   A separate resource guest-update successor preserves affinity controls and
   adds actual quota/RSS readback, rollback and explicitly seeded checkpoint
   replay. Its9 offline oracle groups pass and independent final review accepts
@@ -649,8 +657,9 @@ Cut or held (2026-11-18)
   record. The r2 actual-source batch ran all 15 groups: 14 pass and the busy
   publication-cleanup group fails because string wrapping loses the EBUSY cause
   (evidence/kubelet-subpath-security-r2-20261123). R3 changes that wrapper to %w;
-  all test sources and 15 required groups are unchanged, with the successor queued
-  (evidence/kubelet-subpath-security-r3-queue-20261123). Real restart/busy-target
+  all test sources and15 required groups are unchanged. Its actual package
+  tests now pass with35 test terminals, zero failures/skips
+  (evidence/kubelet-subpath-security-r3-20261123). Real restart/busy-target
   qualification remains open. No real device was touched; full PV/CSI and guest
   scratch-disk qualification remain incomplete.
   Native CSI host-path v1.19.0, node-driver-registrar v2.18.0 and unmodified
@@ -879,8 +888,8 @@ What is verified (QEMU TCG guests only; no hardware)
 - Authentication/certificate baseline: actual FreeBSD kubelet defaults use
   /var/db/kubelet and its pki subdirectory. Three complete unchanged upstream
   packages (kubelet certificate, bootstrap, client-go certificate;36 top-level
-  groups) are queued using the full native modules/vendor and existing cache
-  (evidence/kubelet-auth-upstream-queue-r1-20261123). No skips are accepted.
+  groups:4/5/27) now pass using the full native modules/vendor and existing
+  cache, zero failed/skipped cases (evidence/kubelet-auth-upstream-r1-20261123).
   These tests use temporary stores, fake clients and a local TLS test server;
   live CSR approval, client/serving rotation and control-plane renewal remain open.
   Source audit (/tmp/kubelet-tls-bootstrap-audit-r1) finds native kubeadm/rc paths
