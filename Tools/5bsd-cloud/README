@@ -430,15 +430,21 @@ Cut or held (2026-11-18)
   executed. Mock tests are not real nullfs/PV qualification. No real device was touched;
   full PV/CSI and guest scratch-disk qualification remain incomplete.
   Native CSI host-path v1.19.0, node-driver-registrar v2.18.0 and unmodified
-  external-provisioner v6.4.0 have one normal three-port build/test/package
-  batch queued (evidence/native-csi-r4-20261122), superseding the unentered r3
-  queue. It requires real registration/volume RPC tests and five upstream
-  provisioner groups. Node-local dynamic provisioning uses standard topology,
+  external-provisioner v6.4.0 completed all three normal port builds in r4,
+  but the batch failed: real host-path and registration RPC fixtures exceeded
+  FreeBSD's Unix socket pathname limit before binding. State tests and the
+  five required upstream provisioner controller groups passed. The features
+  package has no tests and is not counted as a test pass. R5 uses short owned
+  socket directories in those two fixtures and keeps all RPC assertions and
+  controller groups; its normal batch is queued (evidence/native-csi-r5-20261123).
+  Source review confirms NodeStage/Unstage only persist staging state in this
+  driver; real filesystem NodePublish is reserved for the guest. No host mount
+  was invoked by these native RPC fixtures. Node-local dynamic provisioning uses standard topology,
   WaitForFirstConsumer and an explicit service-account kubeconfig; it remains
   unqualified until real PVC scheduling, publish, restart/data and deletion
   work in the guest. Host-path already defaults topology on upstream; the
   explicit rc flag clarifies that contract. Rc quoting/node-name checks pass;
-  compilation and RPC tests remain unrun. The native make recipe
+  corrected RPC tests and package completion remain pending. The native make recipe
   regression confirms early package failures already stop the shared Go test
   loop: no framework change was needed. The host-path backend is upstream
   sample storage; guest publish/restart/data and broader CSI remain open.
