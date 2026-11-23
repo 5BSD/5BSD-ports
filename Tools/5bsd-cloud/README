@@ -383,8 +383,11 @@ Cut or held (2026-11-18)
   (evidence/networkpolicy-daemon-r4-native-r1). Later tiers were not reached.
   Source r5 replaces CNI any with interface{} without raising its module version
   and adds managed dual-stack/DAD ordering, pending-owner gates and recovery
-  regressions. Its native successor is queued with runner r6
-  (evidence/networkpolicy-daemon-r5-native-r2-queue, PID9309 at launch).
+  regressions. Its initial native successor with runner r6 was canceled only
+  after verified unentered suspension and disappearance of its owned process
+  group (evidence/networkpolicy-daemon-r5-native-r2-queue/canceled-unentered.json).
+  The cleanup successor below preserves all29 existing test files and supersedes
+  that batch; no entered test work was stopped.
   Independent tier failures preserve overall FAIL while later tiers run once;
   changed input/source guards abort immediately. The complete upstream bridge
   suite is compiled only for guest execution: its jail-creating TestSample must
@@ -396,6 +399,12 @@ Cut or held (2026-11-18)
   retirement; failed ADD->DEL, restart->DEL and foreign-identity regressions
   are queued (evidence/networkpolicy-daemon-r6-cleanup-native-r1-queue,
   PID1592 at launch). Previous frozen inputs/results remain unchanged.
+  Native DAD/PF guest-test and host-local/FreeBSD-loopback compilation is queued
+  separately (evidence/networkpolicy-native-dad-build-r1-queue, PID46779 at
+  launch). These three artifacts compile only: no host jail/PF test execution.
+  Actual native CommandIO still uses production command/context behavior; the
+  fixture wrapper does not imply full native command transcripts or strict
+  descendant/ioctl wall-clock bounds. Live proof and provider activation remain open.
   Independent source review found a restart blocker: an absent active/reserved
   endpoint aborts recovery before the cancellation RPC listener opens, stranding
   DEL/IPAM replay. A source correction and regression are prepared separately.
@@ -663,7 +672,9 @@ What is verified (QEMU TCG guests only; no hardware)
   separately; historical67 remains unchanged. The pinned Linux busybox import
   is graph-verified (critest71-busybox-base-r1/import.json), including honest
   Docker-to-OCI digest conversion. Native utility base reuse is verified; new
-  /probe binaries and combined fixtures still need queued compilation and review.
+  /probe binaries and combined fixtures are queued for compilation and seven
+  required offline probe tests (evidence/critest71-utility-build-r1-queue-20261123,
+  PID31740 at launch). No publication or runtime test follows from this queue.
 - NodePort transitions 8/8; IPv4 cross-node HTTP and DNS.
 - Default /dev/termination-log: kubernetes-termination-r3 contains 16 native/
   Linux, writable/read-only root, UID 0/1000, exit 0/43 API results with exact
@@ -754,7 +765,8 @@ Critical path
 -------------
 0. Owner resumed completion on 2026-11-22. Preserve the RCTL/RACCT choice
    and avoid extending the cut kernel drafts or provenance machinery.
-1. Owner answers the open questions in the method file.
+1. Resolve remaining implementation and qualification gates within the owner's
+   existing completion scope. Host installation and reboot remain excluded.
 2. K-S1 RCTL/RACCT limits in a jail; K-S2 bhyve lab feasibility; K-S3 Linux
    control-plane stability root cause (can run in parallel once unblocked).
    Maintained plain-jail RCTL probes: README.rctl-jail-spike; nine focused
