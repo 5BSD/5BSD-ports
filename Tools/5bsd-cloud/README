@@ -144,6 +144,12 @@ Cut or held (2026-11-18)
   CSI/topology cache batch was not executed because further removal was no
   longer necessary. evidence/go-cache-space-reclaim-r2-20261123 retains exact
   checks/results; rejected stage/root.ufs targets remain untouched by this lane.
+  Actual free space at the new r4 launch was169.45GiB. Its normal shared-queue
+  job entered buildworld (evidence/ocijail-hook-base-build-r4, launcher52453),
+  using refreshed32 source pins, all16 CPUs/nice20, development malloc and the
+  unchanged80/20/10/10GiB guards. World/three kernel results are pending; nothing
+  is staged, installed or qualified by entry. No further deletion is needed;
+  the pending56-path cleanup question is superseded by sufficient actual space.
   Four obsolete makefs root.ufs intermediates were removed after process/input
   checks; assembled guest.img disks, source, inputs and logs remain. Deferred
   free-space accounting rose from about74.5 to83.4GiB, satisfying the unchanged
