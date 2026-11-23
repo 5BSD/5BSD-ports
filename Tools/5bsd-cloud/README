@@ -164,7 +164,11 @@ Cut or held (2026-11-18)
   kernel/modules are installed only in the disposable guest: one normal reboot
   and all737 matched files/root metadata verified
   (evidence/guest-kernel-combined-boot-verify-r1-20261122). The WEIGHTS profile
-  has not booted; scheduler capability remains0.
+  first boot panicked at AP1: "ULE group eligible without ordinary thread"
+  (evidence/guest-kernel-weights-r1-20261122/boot-failure.json). Actual kernel
+  defect diagnosis is active; boot verification and weight ATF/workloads were
+  not reached. Qualified GENERIC is backed up and debugger evidence retained;
+  scheduler capability remains0. Issue: ~/5bsd-issues/2026-11-23-ule-jail-weights-ap-boot-panic.md.
   No performance pass follows under this load, and nothing is host-installed.
   Runtime CPU integration stays unpromoted: its first draft rejects routine
   shares=2 and partial period-only updates. The reviewed intent successor
@@ -256,7 +260,8 @@ Cut or held (2026-11-18)
   verified PF/jail/interface/sysctl cleanup
   (evidence/guest-kernel-bridge-tests-r2-20261122/assessment.json). Original
   failures and the capture-reap BROKEN diagnostic are preserved. Production
-  NDP remains unqualified. Real WEIGHTS/WITNESS remains unrun.
+  NDP remains unqualified. WEIGHTS/WITNESS boot qualification failed with the
+  AP-start panic above; no runtime weight tests passed.
   No frontend/backend staging
   contract changes are required: the existing maintained configuration inputs
   support this profile (evidence/kernel-k8s-combined-source-r2-20261122).
