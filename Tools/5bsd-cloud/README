@@ -351,14 +351,16 @@ Cut or held (2026-11-18)
   The IPv6 successor adds scoped static-CNI NS/NA controls with observed link
   metadata; it makes no NDP-payload spoof-protection or delivery claim. This
   remains an uninstalled provider with native PF/IPv6 integration unqualified.
-  The frozen daemon/CNI/CRI retry successor has its actual native package tests
-  and daemon/bridge builds queued (evidence/networkpolicy-daemon-r2-native-r1-queue).
+  The daemon/CNI/CRI retry successor r4 has its complete native batch queued
+  (evidence/networkpolicy-daemon-r4-native-r1-queue). The prior unentered r2
+  corrected-transport waiter was canceled before replacement; no test was killed.
   Independent source review found a restart blocker: an absent active/reserved
   endpoint aborts recovery before the cancellation RPC listener opens, stranding
   DEL/IPAM replay. A source correction and regression are prepared separately.
-  A combined CRI resource/network lifecycle candidate is queued for normal
-  preparation (evidence/resource-network-prepare-queue-r1-20261122); source
-  merge checks do not count as compilation or runtime passes. Further review
+  Corrected normal CRI source preparation now passes maintained checksum/patch
+  (evidence/resource-network-normal-prepare-r2). This non-compilation task was
+  moved outside the heavy build lock after safely canceling its unentered waiter.
+  Source merge checks do not count as compilation or runtime passes. Further review
   found that incomplete restored sandboxes can still pass the duplicate-create
   Created() check, and corrupt-state restoration can delete storage/release
   names before verified network retirement. Separate fail-closed corrections
@@ -368,20 +370,24 @@ Cut or held (2026-11-18)
   window. The combined normal-prepare attempt failed: its patch uses -p1
   headers while this port requires -p0. Deeper audit invalidated its reverse-
   reconstructed baseline proof (truncated paths/resource changes omitted);
-  regeneration must use fresh normally prepared maintained CRI plus exact mount
-  inputs. The earlier resource-test runner independently failed because make
+  regeneration now uses fresh normally prepared maintained CRI plus exact mount
+  inputs. Independent rehashing confirms all573 baseline/final files,47 changes,
+  zero deletions and45 non-Go fixtures. The exact -p0 patch reproduces the final
+  tree. The subsequent581-file assembly retains the corrupt-state correction and
+  Linux handler capability delta; all11 corrupt-state source files match exactly.
+  Full-suite execution and packaging remain unqualified. The earlier resource-test runner independently failed because make
   consumed the anchored regex dollar. Exact make-to-shell argv regression now
   proves the corrected escaping; actual Go resource tests have not passed.
   Both entered failures remain recorded. Provider promotion stays closed.
   The serialized coordinator/informer, exact translated-state retirement and
-  native owned-anchor/quarantine/CNI authority are queued as one 20-test batch
-  against the actual native PF package, reusing the compiled proxy cache
-  (evidence/networkpolicy-native-r4-20261122). Confirmed unentered nine-test
+  native owned-anchor/quarantine/CNI authority pass all20 actual source tests,
+  with zero skips/failures and a package PASS, reusing the compiled proxy cache
+  (evidence/networkpolicy-native-r4-20261122/queue-no-base-r2/attempt-392.log). Confirmed unentered nine-test
   and 18-test waiters were superseded without running. The correction uses
   trusted host /sbin/ifconfig -j JID rather than a tenant executable inside
-  the jail; actual CRI sandbox roots are not necessarily host /. All tests
-  remain unrun and the
-  production qualification gate remains closed. The first Service DNAT probe failed before
+  the jail; actual CRI sandbox roots are not necessarily host /. These tests
+  inject external command boundaries; the production qualification gate remains
+  closed. The first Service DNAT probe failed before
   state creation (evidence/networkpolicy-pf-nat-r3); r4 enabled physical-local
   filtering and captured successful DNAT but a reply denied by the missing
   backend-IN gate. Both failures and successful cleanup remain preserved.
@@ -456,7 +462,10 @@ Cut or held (2026-11-18)
   five required upstream provisioner controller groups passed. The features
   package has no tests and is not counted as a test pass. R5 uses short owned
   socket directories in those two fixtures and keeps all RPC assertions and
-  controller groups; its normal batch is queued (evidence/native-csi-r5-20261123).
+  controller groups. Its unentered queue was canceled in favor of the reviewed
+  r6 correctness batch (evidence/native-csi-r6-20261123), including11 hostpath
+  groups and compilation/inventory of three guarded guest RPC tests. All three
+  normal port suites remain required; no r6 compile or guest PASS is claimed.
   Source review confirms NodeStage/Unstage only persist staging state in this
   driver; real filesystem NodePublish is reserved for the guest. No host mount
   was invoked by these native RPC fixtures. Node-local dynamic provisioning uses standard topology,
