@@ -289,7 +289,15 @@ Cut or held (2026-11-18)
   panic did not recur in that boot. Captured serial nevertheless reports a
   callout/sched lock reversal: start_softclock establishes sched->callout, then
   softclock_thread acquires thread_lock under CC_LOCK. The creation-only order
-  fix was incomplete; idle-handoff diagnosis/correction remains required.
+  fix was incomplete. Reviewed commit8782975c827 now drops CC before acquiring
+  the scheduler lock, reacquires CC and rechecks for work before IWAIT; work
+  arriving during the gap is processed rather than losing its wakeup. Its
+  four-step normal GENERIC/WEIGHTS incremental build/stage batch is queued
+  (evidence/softclock-idle-build-r1-queue-20261123, launcher92261), reusing pinned
+  unchanged normal/UBSan/pristine core fixture evidence. A new boot and live
+  callout/workload testing remain required. H received the exact source file
+  after all32 previous pins matched; refreshed inputs are separately retained
+  in /tmp/ocijail-hook-softclock-integration-r1, old frozen manifests unchanged.
   The exact owned passive collector stopped after collection. No clean-WITNESS,
   scheduler fairness or performance PASS follows from this successful boot.
   Controlled recovery booted qualified source7a GENERIC from its intact backup.
