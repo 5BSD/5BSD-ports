@@ -14,6 +14,16 @@ The two older workers were stopped 2026-11-17
 Branch work/kubernetes-workers is committed locally (110 commits ahead of
 origin/main on 2026-11-18) and is NOT pushed.
 
+Port availability (checked 2026-11-23)
+---------------------------------------
+The main /usr/obj/5BSD-ports checkout tracks and registers kubectl, k9s,
+minikube, ocijail, kube-apiserver, kube-controller-manager and kube-scheduler.
+The worker stack (kubelet, kube-proxy, kubeadm, cri-o, kubernetes-pause) and
+kubernetes-control-plane metaport are in /usr/obj/5BSD-ports-kubernetes on
+work/kubernetes-workers. Their presence is not full integration qualification;
+the pending source candidates and guest acceptance results below still apply.
+Do not advertise the complete worker stack as merged into the main tree.
+
 Owner decisions
 ---------------
 2026-11-13  Port Kubernetes. 5BSD workers run 5BSD and Linux containers; a
@@ -558,12 +568,16 @@ three-sample stability observer failed before its first complete sample
 Later logs show scheduler leadership loss and renewed etcd handshake timeouts.
 Thus this is not stable recovery, performance qualification or a safe fresh
 join point; no further deadline increase follows from CPU pressure alone.
-Restore the exact original lab
-configuration from /var/tmp/5bsd-kubelet-timeout-recovery-20261122-r1 on the
-Linux guest after recovery/reduced contention, then qualify default-profile
-lifecycle separately. The guarded change and restoration receipt are in
-/tmp/cp-kubelet-timeout-recovery-r1/observations.jsonl. This temporary setting
-is not a customer cluster requirement.
+The exact original lab configuration has now been restored from
+/var/tmp/5bsd-kubelet-timeout-recovery-20261122-r1: original SHA256
+1061968b3a7a95fcde4b873e920d45f9a8bd8b33fc382f0d06111a8b15fd37fe,
+runtimeRequestTimeout0s. One guarded rollback requested one kubelet restart;
+postcheck verified PID4210->10140 active/running, unchanged containerd PID1160,
+unchanged guest boot, and no pending service jobs. Evidence:
+linux-matching-cp-resume-20261122/original-timeout-rollback-r1-20261123/
+assessment.json and raw post-r1 output. API/etcd health was NOT tested by the
+rollback; normal-profile stability and lifecycle qualification remain open.
+The temporary5m setting is no longer active and is not a customer requirement.
 The failed dpkg and /usr/bin fingerprint probes used the wrong installation
 assumption: these tools are standalone binaries, not Ubuntu packages. Preserve
 those failures; actual /usr/local/bin executable hashes were collected in
