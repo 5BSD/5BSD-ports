@@ -44,6 +44,10 @@ Owner decisions
 2026-11-22  Resume toward full completion, then cleanup. Prioritize integrated
             features and batch tests; reuse existing verification tools.
             RCTL/RACCT remains the selected resource-control approach.
+2026-11-26  After Kubernetes acceptance, make ocijail, Kubernetes components,
+            and Podman available as optional base components. Do not enable or
+            install them by default. Treat base integration as a final phase,
+            with build-bsd/backend, package, inventory, and guest checks aligned.
 
 Acceptance gates: provenance
 ----------------------------
@@ -147,13 +151,45 @@ Cut or held (2026-11-18)
   Actual free space at the new r4 launch was169.45GiB. Its normal shared-queue
   job entered buildworld (evidence/ocijail-hook-base-build-r4, launcher52453),
   using refreshed32 source pins, all16 CPUs/nice20, development malloc and the
-  unchanged80/20/10/10GiB guards. World/three kernel results are pending; nothing
-  is staged, installed or qualified by entry. No further deletion is needed;
-  the pending56-path cleanup question is superseded by sufficient actual space.
+  unchanged80/20/10/10GiB guards. R4 is now terminal FAILED: world exit2 at
+  jail_attach_flags_test.c's three undeclared ATF_FAIL calls; no kernel phase ran.
+  The minimal ATF-C correction uses atf_tc_fail, matches the declared noreturn API
+  and leaves the other31 frozen source files unchanged. R5 world passed, then its
+  kernels failed on stale generated MAC tracing argument definitions. R6 updates
+  those generated contracts and synthetic dispatch tests; those tests and world
+  pass, but all three kernels now stop at an old mac_capability prison attach
+  callback signature that lacks the new flags argument. The callback audit found
+  that FI must require the same FI_JAIL_ATTACH token for
+  KEEP_ROOT and ordinary attach. The callback now accepts flags, rejects
+  unreviewed bits, and retains that authorization; the MAC prison DTrace probe
+  now defines and emits all four hook arguments. The generated 348-hook contract
+  check and synthetic dispatch smoke pass. R7 was canceled unentered after the
+  owner noted the kernel had changed: its November 23 base diverges from current
+  /usr/src commit 7b7340a73fc. The exact cancellation receipt is in
+  ocijail-hook-base-build-r7-queue/canceled-unentered.json. An isolated checkout
+  /usr/obj/5BSD-ocijail-hook-current at that current commit now carries the hook
+  API, capability-policy and tracing fixes plus adapted guest-test registration
+  and test-option ledger; unrelated /usr/src working changes are untouched. The
+  updated MAC hook contract check passes. Source review confirms the six guest
+  test cases match the adapted Bazel registration and both fail-point sysctls
+  are included in the current test-option ledger. The current-source world and
+  GENERIC/GENERIC-TEST batch is queued (ocijail-hook-current-build-r1-queue,
+  wrapper41922); no build or guest test has passed yet. The current build-bsd
+  frontend still invokes installworld, distribution, installkernel and
+  capimage-stage for private staging; the existing provider supports the needed
+  test tier and extras. Stage/provider execution requires a passing current build.
+  Hook-context
+  deployment still needs a coherent matched base plus runtime/package integration.
+  The maintained build-bsd path remains the normal world/kernel path; backend
+  inputs did not change, but final package tests and manuals must reflect the API
+  and security policy before publication.
+  No further deletion is needed; the pending56-path cleanup question is
+  superseded by sufficient actual space.
   A controlled runtime comparison was not run: stopping only launcher52453's
   process group left make/compiler descendants running in separate groups, and
   host CPU remained busy. The independent watchdog resumed the verified group;
-  the build is advancing again. No whole-build pause or quiet-host comparison
+  the build advanced again before its later test compilation failure. No
+  whole-build pause or quiet-host comparison
   is claimed (evidence/controlled-runtime-window-r1-20261123).
   Four obsolete makefs root.ufs intermediates were removed after process/input
   checks; assembled guest.img disks, source, inputs and logs remain. Deferred
@@ -374,10 +410,14 @@ Cut or held (2026-11-18)
   reused helper are now running against the reconciled878 WEIGHTS boot through
   /tmp/jail-weights-budget-controller-r1 (evidence/jail-weights-budget-878-guest-
   r1-20261123, wrapper55715, guest supervisor2296/job2299). Fresh authenticated
-  identity and clean PF/jail/RCTL checks passed. Early read-only progress shows
-  completed equal/fanout/weighted/SMP phases and the second repetition entered;
-  this is not a terminal result. Raw service vectors, overshoot and skew are
-  retained; capability remains0, with no fairness/latency qualification. Three
+  identity and clean PF/jail/RCTL checks passed. The job is now terminal0:
+  all12 cases and24 phases completed, no zero-service workers, no owned jails,
+  and independent final same-boot/clean inventory checks passed. Raw service
+  vectors, overshoot and skew are retained. Equal-weight ratios were0.994-1.009
+  for equal fanout and0.972-0.997 for1:8 fanout;2:1 weighted SMP ratios varied
+  1.584-2.136. Aggregate cutoff overshoot ranged0.074-8.351 guest CPU seconds
+  for a10-second budget. These are service observations, not baseline-paired
+  fairness/latency qualification; capability remains0. Three
   passive samples show QEMU running/CPU time advancing and host100% busy
   (evidence/weights-budget-878-activity-r1-20261123); physical watts and guest
   health were not measured by that monitor.
@@ -627,7 +667,27 @@ Cut or held (2026-11-18)
   setup boundaries, preserving existing deadlines and packet oracles. Its guest
   compile and five pure host-safe tests are queued via the existing heavy-build
   lock (evidence/networkpolicy-native-dad-build-r4-queue, launcher53923); exact
-  prior host-local/loopback binaries are reused. No r5 Go or runtime pass yet.
+  prior host-local/loopback binaries are reused. Its compile and all five pure
+  Go groups now pass, with no skips; guest artifact SHA
+  3ba2bd8711988bc134d71b1d1fcf67160223cf591544476a64f0f57ada7c95f1.
+  R5 guest execution completed: three native IPv6/dual-stack UDP quarantine
+  cycles passed, but the duplicate-address case failed to observe the collision.
+  Packet counters identify the bridge output address fence blocking the host
+  neighbour advertisement before it reaches the member interface; this is evidence
+  of a policy ordering problem, not proof of a kernel defect. Candidate daemon r12
+  adds a bridge-specific outgoing multicast neighbour-advertisement exception for
+  the exact allocated IPv6 address while preserving the data fence. Its regression
+  covers other protocols, addresses, interfaces and ICMP codes; runner offline
+  checks pass. The normal 12-tier batch is queued (networkpolicy-daemon-r12-native-
+  queue, wrapper39737); the live DAD fixture and full CNI/CRI qualification remain
+  pending. PF type/code filtering does not validate neighbour-discovery payloads.
+  The former 5BSD test guest PID63383 and SSH listener22253 were absent on
+  2026-11-26; its previous boot identity and clean inventory are historical.
+  A new disposable overlay boot (kubelet-full-suites-guest-20261126, PID40448)
+  selected the older kernel 61b33441a1c4 and automatic fsck halted on an inherited
+  filesystem inconsistency. Preserve that failure; it has not run a suite.
+  Use a fresh guest with the current source and verify its identity and provider
+  closure before running DAD or the prepared full kubelet guest suites.
   These changes affect test diagnostics, not build-bsd inputs/staging policy or
   backend contracts. This does not run a CNI conflist, daemon or CRI sandbox.
   The saved host-local/loopback artifacts are never invoked on the host.
@@ -695,10 +755,16 @@ Cut or held (2026-11-18)
   1600028 base remain outstanding. The existing matched-base guest/build plan is
   the route; no fabricated package registration or host ABI substitution.
   Kubelet8 /tmp/kubelet-resource-storage-r5 preserves all resource/storage source
-  bytes, adds a concrete maintained-builder integrated profile and is queued as
-  above. Complete cadvisor/four storage packages run on host; full cm/kuberuntime/
-  lifecycle/constructor suites compile only for later guest execution. Ten offline
-  builder checks pass, not native qualification. Its normal private PACKAGES is
+  bytes and adds a concrete maintained-builder integrated profile. Its actual
+  integrated native batch now passes build/stage/check-plist/package,18 cadvisor,
+  38 mount,15 local,90 CSI and15 subpath top-level tests. Only the explicit
+  Linux-backend formatting fixture is not applicable; no other skips. Four full
+  cm/kuberuntime/lifecycle/constructor binaries compile but have not run. Root
+  independently checked all263 reconstructed source hashes, deleted files, raw
+  package terminals and actual package/staged binary hashes. Evidence:
+  kubelet8-integrated-r1/result.json and independent-review-r1.txt. Package SHA
+  199be0407119dae08a8217b228ded3dc9bb1d5e1d7493a92da6af574dee798b9.
+  This is native package/host-test success, not full guest integration. Its normal private PACKAGES is
   created before make queries, expected archive identity is checked, and an
   existing Go126 action cache is passed through the queried normal GO_ENV without
   dropping defaults. No shared maintained builder or port was promoted; source
@@ -820,7 +886,13 @@ Cut or held (2026-11-18)
   while unrelated sibling volumes remain mounted. Dangling symlinks, missing
   parents and unresolvable source identities refuse. Shared source/tests are
   identical in CSI r9 and kubelet mount-anonymous r2, preserving UFS/subpath fixes.
-  CSI remains queued (native-csi-r9-hostpath-20261123-queue launcher34420).
+  CSI r9 reached native tests but failed its required-coverage gate: two
+  unpublish safety tests were removed by a subsequent patch. The r10 successor
+  restored test bodies but omitted the imports and test helper; its queue was
+  stopped before entry and retains canceled-unentered.json. R11 restores both
+  tests and their dependencies, with patch application and Go formatting parse
+  checked; normal hostpath build/test/package is queued at
+  native-csi-r11-hostpath-20261126-queue. No native or guest PASS follows yet.
   The older kubelet storage-only waiter34421 was canceled after verified whole
   owned-group suspension, no entry/command markers and group disappearance;
   its canceled-unentered.json supersedes its old WAITING record. Its exact
@@ -1151,6 +1223,13 @@ Critical path
    NetworkPolicy), storage, native control plane as services, operator tools.
 5. Full critest, e2e/conformance at the owner's chosen level; the 4-6 VM
    mixed-load tier; hardware only if the owner keeps gate 8.
+6. After Kubernetes acceptance passes, integrate ocijail, Kubernetes
+   components, and Podman into base as optional components that are available
+   but not installed or enabled by default. Update build-bsd and maintained
+   backend targets, component manifests, tests, and manuals together; prove the
+   default install excludes them and the optional component set builds and
+   installs in a disposable guest. Do not begin this phase before the
+   Kubernetes acceptance evidence is complete.
 
 2026-11-15 combined-candidate PF NodePort qualification PASS
 ---------------------------------------------------------
