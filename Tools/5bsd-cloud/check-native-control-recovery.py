@@ -104,6 +104,99 @@ def job_complete(status):
         raise RuntimeError('fresh workload Job failed: ' + json.dumps(status))
     return 'Complete' in conditions and status.get('succeeded') == 1
 
+def successful_job_pod(pods, job_uid, expected_namespace, expected_node):
+    """Bind retrieved logs to the successful Pod controlled by the created Job."""
+    if not isinstance(job_uid, str) or not job_uid:
+        raise RuntimeError('created Job UID missing')
+    if (pods.get('apiVersion') != 'v1' or pods.get('kind') != 'PodList' or
+            pods.get('metadata', {}).get('continue')):
+        raise RuntimeError('incomplete or invalid Job Pod list')
+    items = pods.get('items', [])
+    if len(items) != 1:
+        raise RuntimeError('expected exactly one fresh Job Pod')
+    pod = items[0]
+    metadata = pod.get('metadata', {})
+    owners = metadata.get('ownerReferences', [])
+    if (metadata.get('namespace') != expected_namespace or
+            not metadata.get('uid') or not metadata.get('name') or
+            metadata.get('deletionTimestamp')):
+        raise RuntimeError('fresh Job Pod identity or namespace missing')
+    controllers = [owner for owner in owners if owner.get('controller') is True]
+    if not (len(controllers) == 1 and controllers[0].get('apiVersion') == 'batch/v1' and
+            controllers[0].get('kind') == 'Job' and controllers[0].get('uid') == job_uid):
+        raise RuntimeError('fresh Job Pod is not controlled by created Job UID')
+    if not expected_node or pod.get('spec', {}).get('nodeName') != expected_node:
+        raise RuntimeError('fresh Job Pod did not run on expected Linux node')
+    if pod.get('status', {}).get('phase') != 'Succeeded':
+        raise RuntimeError('fresh Job Pod did not succeed')
+    return pod
+
+def linux_node_ready(node, expected_name):
+    """Use the kubelet's reported OS as well as the scheduling label."""
+    meta, status = node.get('metadata', {}), node.get('status', {})
+    conditions = [c for c in status.get('conditions', []) if c.get('type') == 'Ready']
+    return (node.get('apiVersion') == 'v1' and node.get('kind') == 'Node' and
+            meta.get('name') == expected_name and bool(meta.get('uid')) and
+            not meta.get('deletionTimestamp') and
+            meta.get('labels', {}).get('kubernetes.io/os') == 'linux' and
+            status.get('nodeInfo', {}).get('operatingSystem') == 'linux' and
+            len(conditions) == 1 and conditions[0].get('status') == 'True')
+
+
+def controlled_by(metadata, kind, uid):
+    controllers = [r for r in metadata.get('ownerReferences', [])
+                   if r.get('controller') is True]
+    return (bool(uid) and len(controllers) == 1 and
+            controllers[0].get('apiVersion') == 'apps/v1' and
+            controllers[0].get('kind') == kind and controllers[0].get('uid') == uid)
+
+
+def deployment_workload_ready(dep, replicasets, pods, expected_namespace, node_name):
+    """Require nonterminating Linux pods owned through this Deployment; revision is not inferred."""
+    if (replicasets.get('apiVersion') != 'apps/v1' or
+            replicasets.get('kind') != 'ReplicaSetList' or
+            replicasets.get('metadata', {}).get('continue') or
+            pods.get('apiVersion') != 'v1' or pods.get('kind') != 'PodList' or
+            pods.get('metadata', {}).get('continue')):
+        return False
+    meta, status = dep.get('metadata', {}), dep.get('status', {})
+    uid = meta.get('uid')
+    generation = meta.get('generation')
+    if (not uid or meta.get('namespace') != expected_namespace or
+            generation is None or status.get('observedGeneration', 0) < generation or
+            dep.get('spec', {}).get('replicas', 1) != 2 or
+            status.get('availableReplicas') != 2 or
+            status.get('updatedReplicas') != 2):
+        return False
+    owned_rs = {r.get('metadata', {}).get('uid') for r in replicasets.get('items', [])
+                if r.get('metadata', {}).get('namespace') == expected_namespace and
+                controlled_by(r.get('metadata', {}), 'Deployment', uid)}
+    owned_rs.discard(None)
+    owned_rs.discard('')
+    items = pods.get('items', [])
+    if not owned_rs or len(items) != 2:
+        return False
+    pod_uids = set()
+    for pod in items:
+        pm, spec, ps = pod.get('metadata', {}), pod.get('spec', {}), pod.get('status', {})
+        puid = pm.get('uid')
+        names = [c.get('name') for c in spec.get('containers', [])]
+        cs = ps.get('containerStatuses', [])
+        ready_conditions = [c for c in ps.get('conditions', []) if c.get('type') == 'Ready']
+        if (pm.get('namespace') != expected_namespace or pm.get('deletionTimestamp') or not puid or puid in pod_uids or
+                spec.get('nodeName') != node_name or
+                not any(controlled_by(pm, 'ReplicaSet', rs) for rs in owned_rs) or
+                ps.get('phase') != 'Running' or
+                len(ready_conditions) != 1 or ready_conditions[0].get('status') != 'True' or
+                not names or None in names or len(set(names)) != len(names) or
+                len(cs) != len(names) or
+                {c.get('name') for c in cs} != set(names) or
+                any(c.get('ready') is not True or not c.get('containerID') or
+                    c.get('restartCount') is None for c in cs)):
+            return False
+        pod_uids.add(puid)
+    return True
+
 snapshot_count = 0
 
 def snapshot():
@@ -115,12 +208,11 @@ def snapshot():
     node = api('GET', '/api/v1/nodes/linux-native-worker')
     dep = api('GET', '/apis/apps/v1/namespaces/' + namespace + '/deployments/native-web')
     pods = api('GET', '/api/v1/namespaces/' + namespace + '/pods?labelSelector=app%3Dnative-web')
-    evidence = {'node': node, 'deployment': dep, 'pods': pods}
+    replicasets = api('GET', '/apis/apps/v1/namespaces/' + namespace + '/replicasets?labelSelector=app%3Dnative-web')
+    evidence = {'node': node, 'deployment': dep, 'replicasets': replicasets, 'pods': pods}
     (w / ('snapshot-%03d.json' % snapshot_count)).write_text(json.dumps(evidence, indent=2) + '\n')
-    ready = any(c['type'] == 'Ready' and c['status'] == 'True' for c in node['status']['conditions'])
-    ready = ready and dep.get('status', {}).get('availableReplicas') == 2 and len(pods['items']) == 2
-    for pod in pods['items']:
-        ready = ready and any(c['type'] == 'Ready' and c['status'] == 'True' for c in pod['status'].get('conditions', []))
+    ready = linux_node_ready(node, 'linux-native-worker')
+    ready = ready and deployment_workload_ready(dep, replicasets, pods, namespace, 'linux-native-worker')
     identities = {'namespace_uid': ns['metadata']['uid'], 'node_uid': node['metadata']['uid'], 'deployment_uid': dep['metadata']['uid'], 'pod_uids': sorted(x['metadata']['uid'] for x in pods['items']), 'containers': sorted((x['metadata']['uid'], c['name'], c.get('containerID'), c.get('restartCount')) for x in pods['items'] for c in x['status'].get('containerStatuses', []))}
     return ready, identities
 
@@ -141,10 +233,12 @@ def wait_cluster(label, baseline=None):
 save()
 tunnel = None
 try:
-    assert json.loads((b / 'native-linux-workloads-r2/result.json').read_text())['result'] == 'PASS'
+    if json.loads((b / 'native-linux-workloads-r2/result.json').read_text())['result'] != 'PASS':
+        raise RuntimeError('baseline Linux workload did not pass')
     audit = json.loads((b / 'native-control-service-packages-r1/package-audit.json').read_text())
     build = json.loads((b / 'native-control-service-packages-r1/result.json').read_text())
-    assert audit['result'] == build['result'] == 'PASS'
+    if audit['result'] != 'PASS' or build['result'] != 'PASS':
+        raise RuntimeError('native control-plane package checks did not pass')
     guard = 'set -eu\ntest -f /tests/5bsd-cloud-disposable\ntest "$(hostname)" = 5bsd-native-control-plane\n'
     preflight = guard + 'command -v pwait >/dev/null\nsleep 2 &\nprobe_pid=$!\nprobe_exit=$(pwait -v "$probe_pid")\ncase "$probe_exit" in\n  "$probe_pid: exited with status 0.") ;;\n  *) echo "missing expected pwait exit notification: $probe_exit" >&2; exit 1 ;;\nesac\nwait "$probe_pid"\n'
     for origin, row in build['ports'].items():
@@ -158,7 +252,8 @@ try:
     with (w / 'tunnel.stderr').open('w') as err:
         tunnel = subprocess.Popen(['ssh', '-N', '-o', 'ExitOnForwardFailure=yes', *opts, '-p', '22242', '-L', '127.0.0.1:26443:127.0.0.1:6443', 'root@127.0.0.1'], stdout=subprocess.DEVNULL, stderr=err)
         time.sleep(2)
-        assert tunnel.poll() is None
+        if tunnel.poll() is not None:
+            raise RuntimeError('API tunnel exited before readiness')
         result['initial_ready_attempts'] = wait_ready('initial')
         baseline = wait_cluster('initial')
         result['baseline'] = baseline
@@ -196,7 +291,8 @@ try:
             deadline = time.monotonic() + 330
             while time.monotonic() < deadline:
                 current = api('GET', job_path + '/' + job_name)
-                assert current['metadata']['uid'] == row['job_uid']
+                if current['metadata']['uid'] != row['job_uid']:
+                    raise RuntimeError('fresh workload Job identity changed')
                 (w / (name + '-job.json')).write_text(json.dumps(current, indent=2) + '\n')
                 status = current.get('status', {})
                 if job_complete(status):
@@ -205,10 +301,17 @@ try:
             else:
                 raise RuntimeError(name + ': fresh workload deadline')
             pods = api('GET', '/api/v1/namespaces/' + namespace + '/pods?labelSelector=job-name%3D' + job_name)
-            assert len(pods['items']) == 1
-            log = api('GET', '/api/v1/namespaces/' + namespace + '/pods/' + pods['items'][0]['metadata']['name'] + '/log', raw=True)
+            pod = successful_job_pod(pods, row['job_uid'], namespace, 'linux-native-worker')
+            row['job_pod_uid'] = pod['metadata']['uid']
+            save()
+            log = api('GET', '/api/v1/namespaces/' + namespace + '/pods/' + pod['metadata']['name'] + '/log', raw=True)
             (w / (name + '-job.log')).write_text(log)
-            assert 'DNS_SERVICE_CONFIGMAP_EMPTYDIR_PROJECTED_TOKEN_PASS' in log
+            observed_pod = api('GET', '/api/v1/namespaces/' + namespace + '/pods/' + pod['metadata']['name'])
+            observed_pod = successful_job_pod({'apiVersion': 'v1', 'kind': 'PodList', 'items': [observed_pod]}, row['job_uid'], namespace, 'linux-native-worker')
+            if observed_pod['metadata']['uid'] != row['job_pod_uid']:
+                raise RuntimeError('fresh Job Pod changed while retrieving logs')
+            if 'DNS_SERVICE_CONFIGMAP_EMPTYDIR_PROJECTED_TOKEN_PASS' not in log:
+                raise RuntimeError('fresh workload success marker missing')
             wait_cluster(name + '-after-job', baseline)
             row['result'] = 'PASS'
             row['phase'] = 'complete'
