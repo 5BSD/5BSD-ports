@@ -17,6 +17,7 @@ SUITES = {
     'volume': './pkg/volume',
     'volume-fs': './pkg/volume/util/fs',
     'kuberuntime': './pkg/kubelet/kuberuntime',
+    'prober-results': './pkg/kubelet/prober/results',
 }
 
 
@@ -45,6 +46,61 @@ def execution_result(log, exit_code):
             tests[action].append(test)
     result = 'FAIL' if exit_code or tests['fail'] else ('PASS' if tests['pass'] else 'NO_TESTS_RUN')
     return {'result': result, 'exit': exit_code, 'top_level_tests': tests}
+
+
+PROBER_PACKAGE = 'k8s.io/kubernetes/pkg/kubelet/prober/results'
+PROBER_TESTS = frozenset(('TestCacheOperations', 'TestUpdates',
+                          'TestResult_ToPrometheusType', 'TestResult_String'))
+
+
+def prober_execution_result(log, exit_code):
+    """Require complete JSON evidence for every started test and named spec."""
+    result = execution_result(log, exit_code)
+    started, passed = set(), set()
+    package_started = package_passed = False
+    try:
+        if exit_code:
+            raise ValueError('go test exited unsuccessfully')
+        for line in log.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                raise ValueError('malformed test JSON')
+            if not isinstance(event, dict) or event.get('Package') != PROBER_PACKAGE:
+                raise ValueError('invalid event or unexpected package')
+            action, test = event.get('Action'), event.get('Test')
+            if test is not None and (not isinstance(test, str) or not test):
+                raise ValueError('invalid test name')
+            if action in ('fail', 'skip'):
+                raise ValueError('test or package failed or skipped')
+            if action == 'start' and test is None:
+                if package_started:
+                    raise ValueError('duplicate package start')
+                package_started = True
+            elif not package_started or package_passed:
+                raise ValueError('event outside package execution')
+            elif action == 'run' and test is not None:
+                if test in started:
+                    raise ValueError('duplicate test start')
+                started.add(test)
+            elif action == 'pass' and test is not None:
+                if test not in started or test in passed:
+                    raise ValueError('invalid test completion')
+                passed.add(test)
+            elif action == 'pass' and test is None:
+                package_passed = True
+            elif action == 'output':
+                pass
+            elif action in ('pause', 'cont') and test in started and test not in passed:
+                pass
+            else:
+                raise ValueError('invalid test action')
+        if not package_passed or started != passed or not PROBER_TESTS <= passed:
+            raise ValueError('missing test or package completion')
+        result.update(result='PASS', verified_tests=sorted(passed))
+    except ValueError as error:
+        result.update(result='FAIL', oracle_error=str(error))
+    return result
 
 
 def main():
@@ -114,14 +170,25 @@ def main():
             report['suites'][suite] = row
             save()
             logpath = work / (suite + '.log')
+            suite_env = env
+            if suite == 'prober-results':
+                if not (source / 'go.work').is_file():
+                    raise RuntimeError('prober-results requires the Kubernetes workspace')
+                suite_env = dict(env, GOWORK=str(source / 'go.work'),
+                                 GO_NO_VENDOR_CHECKS='1', GO111MODULE='on',
+                                 GOPROXY='off', GOSUMDB='off', GOENV='off', GOFLAGS='')
+                row['go_environment'] = {key: suite_env[key] for key in
+                    ('GOWORK', 'GO_NO_VENDOR_CHECKS', 'GO111MODULE', 'GOPROXY',
+                     'GOSUMDB', 'GOENV', 'GOFLAGS', 'GOTOOLCHAIN')}
             with logpath.open('wb') as log:
-                result = subprocess.run(cmd, cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT)
+                result = subprocess.run(cmd, cwd=source, env=suite_env, stdout=log, stderr=subprocess.STDOUT)
             row.update(result='PASS' if result.returncode == 0 else 'FAIL', exit=result.returncode)
             if args.compile_only:
                 if result.returncode == 0:
                     row.update(binary=str(binary), binary_sha256=sha(binary))
             else:
-                row.update(execution_result(logpath.read_text(errors='replace'), result.returncode))
+                classify = prober_execution_result if suite == 'prober-results' else execution_result
+                row.update(classify(logpath.read_text(errors='replace'), result.returncode))
             save()
         unchanged()
         outcomes = {r['result'] for r in report['suites'].values()}

@@ -9096,7 +9096,17 @@ status and top-level pass/fail/skip names. Failures remain failures; subsequent
 suites still run. It refuses root execution on the host. Add --compile-only
 to produce hashed guest test binaries; this records compilation only and does
 not count tests as passed. Available suites also include kuberuntime, whose
-known resize and exact-delay failures remain open.
+known resize and exact-delay failures remain open. The prober-results suite
+runs the upstream kubelet probe results package. Its execution gate requires
+package completion and all four named top-level tests, every started subtest
+passing, and no skipped or failed tests. It uses the patched source's Go
+workspace and disables Go module network lookup; the preceding ports checksum
+and patch preparation may still fetch missing distfiles. A compile-only result
+is compilation evidence, not a test pass. This runner hashes port inputs but
+does not pin the entire extracted source tree or Go toolchain; its result is
+not equivalent to a fully pinned qualification. The separate offline r10 run
+kubelet-r10-prober-tests-r2 passed the four required tests and six subtests;
+it is unit evidence, not a cluster, workload, or conformance test.
 Initial maintained runner validation is kubelet-maintained-units-r1, pending.
 This is a ports qualification tool, not a replacement for build-bsd: no base
 build, staging, signing, security or publication requirements are changed.
