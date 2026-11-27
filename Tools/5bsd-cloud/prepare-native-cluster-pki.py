@@ -27,10 +27,11 @@ try:
  for name,ca in [('apiserver','ca'),('apiserver-kubelet-client','ca'),('front-proxy-client','front-proxy-ca'),('etcd/server','etcd/ca'),('etcd/peer','etcd/ca'),('etcd/healthcheck-client','etcd/ca'),('apiserver-etcd-client','etcd/ca')]:
   run('verify-'+name.replace('/','-'),['openssl','verify','-CAfile',str(pki/(ca+'.crt')),str(pki/(name+'.crt'))])
  run('api-certificate',['openssl','x509','-in',str(pki/'apiserver.crt'),'-noout','-ext','subjectAltName'])
- assert 'IP Address:172.30.56.1' in (w/'api-certificate.log').read_text()
+ if 'IP Address:172.30.56.1' not in (w/'api-certificate.log').read_text():raise ValueError('API certificate missing advertised IP SAN')
  expected={'admin.conf','super-admin.conf','kubelet.conf','controller-manager.conf','scheduler.conf'}
- assert {x.name for x in configs.iterdir()}==expected
- for f in [*pki.rglob('*.key'),*configs.iterdir()]:assert stat.S_IMODE(f.stat().st_mode)&0o077==0,'credential mode: '+f.name
+ if {x.name for x in configs.iterdir()}!=expected:raise ValueError('unexpected kubeconfig set')
+ for f in [*pki.rglob('*.key'),*configs.iterdir()]:
+  if stat.S_IMODE(f.stat().st_mode)&0o077:raise ValueError('credential mode: '+f.name)
  r.update(result='PREPARED',credential_file_hashes={str(f.relative_to(w)):sha(f) for f in [*pki.rglob('*'),*configs.iterdir()] if f.is_file()},config_sha256=sha(config),note='Private CA keys remain in this mode-0700 staging directory. Deployment must preserve permissions and rewrite host-only certificatesDir in the guest kubeadm configuration.')
 except Exception as e:r.update(result='FAIL',error=str(e))
 save();print(json.dumps({k:v for k,v in r.items() if k not in ('commands','credential_file_hashes')},indent=2));raise SystemExit(r['result']!='PREPARED')
