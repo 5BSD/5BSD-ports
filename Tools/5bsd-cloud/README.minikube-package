@@ -1,83 +1,61 @@
 Minikube candidate package qualification
 ========================================
-build-minikube-package.py builds only explicit candidate PORTREVISION 22 in a
-fresh /usr/obj work directory. It never installs packages or starts a VM. Candidate
-22 now has a terminal normal build/test/stage/check-plist/package PASS at
-/usr/obj/5BSD-kubernetes-upstream/evidence/minikube22-package-20261122/build/result.json.
-All three selected packages passed with no skips. Current port inputs, test log,
-executable and package hashes were independently rechecked on2026-11-23. Package
-SHA256:55814467d6b7a8a0e87a25afadd250d3577ae8ac718805db42d0a3ce9683f678.
-Packaged revision22 startup dry-run also passes using the actual FreeBSD default
-firmware and a fresh isolated2CPU/2GiB/12GiB builtin-network profile; evidence:
-/usr/obj/5BSD-kubernetes-upstream/evidence/minikube22-dryrun-r1-20261123.
-This created no machine or kubeconfig and did not boot QEMU. Builtin mode reports
-service/tunnel unsupported. Live qualification remains open; revision21 historical
-VM observations do not qualify this binary.
 
-The port requires go-bindata for generated assets. Supply an existing verified
-staged executable under /usr/obj and its independently verified SHA256; no host
-installation is performed. Historical operator-go-bindata-build-r2 provides such
-an artifact, subject to identity verification before use. The runner checks its
-hash before/after each step along with all port inputs, the builder, go.mk and
-bsd.port.mk. Missing dependency prerequisites fail; NO_DEPENDS prevents automatic
-host dependency installation. Normal ports checksum/extract/patch behavior remains.
+build-minikube-package.py qualifies explicit Minikube PORTREVISION 23 in a
+fresh /usr/obj work directory. It does not install packages or start a VM.
+Revision 23 completed checksum, patch, build, test, stage, check-plist and
+package checks in
+/usr/obj/5BSD-kubernetes-upstream/minikube23-package-r1/result.json. The
+package SHA256 is d5d080d160f784386ac2c159d1e78d8088a0b34de4ca257d3df6300538b0a306;
+its extracted binary matched the staged binary. The selected QEMU and driver
+Go packages passed, including the PID, state and QMP tests. This does not prove
+live QEMU startup, Kubernetes operation or upstream conformance.
 
-After review and build authorization, use the maintained external queue (replace
-paths/digest with reviewed inputs; work and queue directories must be new):
+The previous revision 22 package and startup dry run are historical evidence:
+evidence/minikube22-package-20261122/build/result.json and
+minikube22-dryrun-r1-20261123. They do not qualify revision 23.
 
-  python3.12 run-heavy-build.py --work /usr/obj/.../minikube-queue-r1 \
+Use a new isolated ports checkout under /usr/obj, and pin every selected port
+and Mk input through run-heavy-build.py. Supply a verified go-bindata
+executable under /usr/obj and its SHA256. The runner uses all logical CPUs,
+NO_DEPENDS and normal ports checksum, patch, build, test, stage, check-plist
+and package targets. It does not install host dependencies.
+
+An explicit --offline-input directory and --offline-inventory file under
+/usr/obj are required, along with --offline-inventory-sha256. The seed must
+contain the distinfo-matching Minikube .mod and .zip and a complete Go module
+proxy cache in go/sysutils_minikube/pkg/mod/cache/download. The inventory maps
+each regular file's relative path to its SHA256; symlinks and changes are
+rejected. Seed inputs are checked and copied into private build work, then
+checked again throughout the build. The runner uses a local file Go proxy,
+GO_GOSUMDB=off and FETCH_CMD=/usr/bin/false, preventing configured proxy and
+ports fetch network fallback. These settings are not an OS network sandbox.
+A pinned cache provides repeatability; it is not independent upstream proof.
+
+Example queue invocation (replace paths and verified digests; all work and
+queue directories must be new). Add repeated --input arguments for every port
+and Mk file, the offline inventory, builder and bindata before the -- marker:
+
+  python3.12 run-heavy-build.py --work /usr/obj/.../minikube-queue \
     --timeout 7200 --input /absolute/path/build-minikube-package.py \
-    --input /usr/obj/.../go-bindata -- \
+    --input /usr/obj/.../inventory.json --input /usr/obj/.../go-bindata -- \
     python3.12 /absolute/path/build-minikube-package.py \
-    --ports /usr/obj/5BSD-ports-kubernetes \
-    --work /usr/obj/5BSD-kubernetes-upstream/minikube-candidate22-r1 \
-    --expected-portrevision 22 --go-bindata /usr/obj/.../go-bindata \
-    --go-bindata-sha256 VERIFIED_SHA256
+    --ports /usr/obj/.../ports --work /usr/obj/.../minikube-build \
+    --expected-portrevision 23 --go-bindata /usr/obj/.../go-bindata \
+    --go-bindata-sha256 VERIFIED_SHA256 --offline-input /usr/obj/.../seed \
+    --offline-inventory /usr/obj/.../inventory.json \
+    --offline-inventory-sha256 VERIFIED_INVENTORY_SHA256
 
-Also include every selected minikube port input plus Mk/Uses/go.mk and
-Mk/bsd.port.mk as queue --input arguments to freeze them while waiting. The queue
-checks /usr/src independently; it does not infer ports inputs from command argv.
-Do not run timed guest tests concurrently with this compilation.
+The queue timeout bounds the wait for the build lock, not the build runtime.
+Avoid concurrent timed guest tests. The full ./pkg/drivers/qemu,
+./pkg/minikube/driver and ./pkg/minikube/registry/drvs/qemu2 suites run with
+Go JSON and -count=1. The oracle requires all previously named network and
+firmware tests plus TestPIDFileRunning, TestGetStateInjected,
+TestGetStateQMPUnix and TestQMPUnix; missing tests, failures and skips fail.
+The runner records input hashes, step logs and statuses, then checks the
+staged executable and package payload hashes. Run its offline checks with
+python3.12 -B test-minikube-package-builder.py.
 
-The runner discovers all logical CPUs via hw.ncpu and sets MAKE_JOBS_NUMBER,
-GOMAXPROCS and test -p accordingly. Every make step runs at nice20. The normal
-port build generates bindata before tests. Ports do-test uses the maintained
-SETENVI/WRK_ENV/MAKE_ENV/GO_ENV and GOPROXY=off; no hand-written Go environment
-or vendor regeneration outside the normal ports extract target is substituted.
-Exact expanded test commands and Go environment are retained. Stage, check-plist
-and package use the same work tree and normal port targets.
-
-Full ./pkg/drivers/qemu, ./pkg/minikube/driver and
-./pkg/minikube/registry/drvs/qemu2 run with Go JSON and -count=1.
-The oracle requires package start/completion, at least one test per package,
-all started tests completed, no skips/failures and these exact QEMU tests:
-  TestBuiltinNetworkArgumentsLoopback
-  TestSocketVMNetNetworkArgumentsUnchanged
-  TestUnknownNetworkArgumentsRejected
-  TestQEMUFirmwareCustomPath
-  TestFreeBSDFirmwareArchitectures
-  TestQEMUFirmwareNativeDefault
-  TestQEMUFirmwareStatus
-Thus an earlier failed package cannot hide behind the shell loop's last exit0.
-This is not the complete upstream minikube test suite.
-
-result.json records RUNNING, then PASS or FAIL; command logs and exit statuses
-survive failure. PASS requires one package and identical SHA256 for its extracted
-/usr/local/bin/minikube payload and staged executable. No live listener, fresh
-profile, workload or lifecycle qualification is claimed (live_qualified=false).
-No automatic retry or overwrite of a previous work directory is supported.
-
-Offline: python3.12 -B test-minikube-package-builder.py
-These parser tests do not compile Go or execute make. Live follow-up must verify
-actual QEMU listener addresses on fresh/restarted owned profiles and supported
-Service behavior; do not infer this from argument-generation tests alone.
-
-Build-bsd review: this auxiliary port runner preserves existing ports targets and
-changes no base build inputs, staging, signing, verification or publication
-contract. /usr/src/usr.sbin/bsd-build/build-bsd.c needs no change for this batch.
-
-Revision 22 fixes FreeBSD firmware discovery: amd64 uses edk2-x86_64-code.fd
-and arm64 edk2-aarch64-code.fd under LOCALBASE/share/qemu. The port binds
-LOCALBASE with its existing Go linker flags. Explicit --qemu-firmware-path
-remains authoritative; other OS defaults are unchanged. Status tests use file
-fixtures and do not execute QEMU or validate firmware contents.
+The base build-bsd frontend and its staging, signing and publication policy
+are unaffected: this is an auxiliary ports package and test runner. No bundle
+signing, verified boot or protection against compromised root is claimed.

@@ -18,7 +18,7 @@ QEMU_PACKAGE = "k8s.io/minikube/pkg/drivers/qemu"
 QEMU_REGISTRY_PACKAGE = "k8s.io/minikube/pkg/minikube/registry/drvs/qemu2"
 DRIVER_PACKAGE = "k8s.io/minikube/pkg/minikube/driver"
 REQUIRED = {
-    QEMU_PACKAGE: {"TestBuiltinNetworkArgumentsLoopback", "TestSocketVMNetNetworkArgumentsUnchanged", "TestUnknownNetworkArgumentsRejected"},
+    QEMU_PACKAGE: {"TestBuiltinNetworkArgumentsLoopback", "TestSocketVMNetNetworkArgumentsUnchanged", "TestUnknownNetworkArgumentsRejected", "TestPIDFileRunning", "TestQMPUnix", "TestGetStateQMPUnix", "TestGetStateInjected"},
     DRIVER_PACKAGE: set(),
     QEMU_REGISTRY_PACKAGE: {"TestQEMUFirmwareCustomPath", "TestFreeBSDFirmwareArchitectures", "TestQEMUFirmwareNativeDefault", "TestQEMUFirmwareStatus"},
 }
@@ -35,6 +35,45 @@ def inputs(port):
     return {str(p.relative_to(port)): sha(p) for p in sorted(paths)}
 
 
+def offline_inventory(root):
+    if root.is_symlink() or not root.is_dir(): raise ValueError('offline inputs must be a real directory')
+    result = {}
+    for p in sorted(root.rglob('*')):
+        if p.is_symlink(): raise ValueError('offline inputs cannot contain symlinks: '+str(p))
+        if p.is_file(): result[str(p.relative_to(root))] = sha(p)
+        elif not p.is_dir(): raise ValueError('unsupported offline input: '+str(p))
+    if not result: raise ValueError('offline inputs empty')
+    return result
+
+
+def validate_offline(root):
+    inv = offline_inventory(root)
+    prefix = 'go/sysutils_minikube/minikube-v1.37.0/'
+    required = {'v1.37.0.mod': '044f7efc8fbb113df28249c013f2eeb668d6bb66ba5af093a20a0401e5bc6665',
+                'v1.37.0.zip': 'ee1a796fbf50005b506877b53f3789361c444d4a45402206feb1a8eef90c8b21'}
+    for name,digest in required.items():
+        if inv.get(prefix+name) != digest: raise ValueError('offline distribution mismatch: '+name)
+    if not any(k.startswith('go/sysutils_minikube/pkg/mod/cache/download/') and k.endswith('.zip') for k in inv):
+        raise ValueError('offline module proxy cache missing')
+    return inv
+
+
+def verify_offline_manifest(root, manifest, expected_sha256):
+    if manifest.is_symlink() or not manifest.is_file() or sha(manifest) != expected_sha256:
+        raise ValueError('offline manifest digest mismatch')
+    expected = json.loads(manifest.read_text())
+    actual = validate_offline(root)
+    if not isinstance(expected, dict) or expected != actual:
+        raise ValueError('offline input differs from pinned manifest')
+    return actual
+
+
+def offline_make_args(distdir):
+    proxy = distdir/'go/sysutils_minikube/pkg/mod/cache/download'
+    return ['DISTDIR='+str(distdir), 'GO_GOPROXY=file://'+str(proxy),
+            'GO_GOSUMDB=off', 'FETCH_CMD=/usr/bin/false']
+
+
 def port_revision(port):
     values = re.findall(r'^PORTREVISION\s*=\s*([0-9]+)\s*$', (port/'Makefile').read_text(), re.MULTILINE)
     if len(values) != 1: raise ValueError('one literal PORTREVISION required')
@@ -43,8 +82,8 @@ def port_revision(port):
 
 def validate_candidate_revision(port, expected):
     revision = port_revision(port)
-    if revision != expected or revision != 22:
-        raise ValueError('minikube package qualification requires explicit candidate PORTREVISION 22')
+    if revision != expected or revision != 23:
+        raise ValueError('minikube package qualification requires explicit candidate PORTREVISION 23')
     return revision
 
 
@@ -83,13 +122,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ports', type=Path, required=True)
     parser.add_argument('--work', type=Path, required=True)
+    parser.add_argument('--offline-input', type=Path, required=True, help='Pinned complete distfiles and Go download proxy seed under /usr/obj')
+    parser.add_argument('--offline-inventory', type=Path, required=True)
+    parser.add_argument('--offline-inventory-sha256', required=True)
     parser.add_argument('--expected-portrevision', type=int, required=True, help='Explicit reviewed candidate revision; never a deployment default')
     parser.add_argument('--go-bindata', type=Path, required=True, help='Existing verified staged asset generator under /usr/obj')
     parser.add_argument('--go-bindata-sha256', required=True)
     args = parser.parse_args()
-    ports, work = args.ports.resolve(), args.work.resolve()
-    if not all(p.is_relative_to('/usr/obj') for p in (ports, work)):
+    if args.offline_input.is_symlink(): parser.error('offline input cannot be a symlink')
+    ports, work, offline = args.ports.resolve(), args.work.resolve(), args.offline_input.resolve()
+    if not all(p.is_relative_to('/usr/obj') for p in (ports, work, offline)):
         parser.error('ports and work must be under /usr/obj')
+    if offline.is_relative_to(work) or work.is_relative_to(offline): parser.error('offline inputs and work must be separate')
     port = ports/'sysutils/minikube'
     if work.exists() or not (port/'Makefile').is_file():
         parser.error('existing minikube port and new work directory required')
@@ -98,16 +142,23 @@ def main():
     bindata = args.go_bindata.resolve()
     if not bindata.is_relative_to('/usr/obj') or not bindata.is_file() or not os.access(bindata, os.X_OK) or sha(bindata) != args.go_bindata_sha256:
         parser.error('verified executable go-bindata under /usr/obj required')
+    inventory = args.offline_inventory
+    if inventory.is_symlink() or not inventory.resolve().is_relative_to('/usr/obj') or not re.fullmatch(r'[0-9a-f]{64}', args.offline_inventory_sha256): parser.error('pinned offline inventory under /usr/obj required')
+    inventory = inventory.resolve()
+    try: offline_before = verify_offline_manifest(offline, inventory, args.offline_inventory_sha256)
+    except ValueError as error: parser.error(str(error))
     before = inputs(port)
     builder_hash = sha(Path(__file__))
-    framework = {str(path): sha(path) for path in (ports/'Mk/Uses/go.mk', ports/'Mk/bsd.port.mk')}
+    framework = offline_inventory(ports/'Mk')
     framework[str(bindata)] = args.go_bindata_sha256
     cpus = int(subprocess.check_output(['sysctl', '-n', 'hw.ncpu']))
     os.umask(0o077)
     work.mkdir()
     shutil.copyfile(__file__, work/'builder.py')
+    distdir = work/'distfiles'
     report = {'result': 'RUNNING', 'scope': 'Fresh minikube package and complete QEMU and driver Go package tests; no VM or Kubernetes conformance',
               'port_inputs': before, 'builder_sha256': builder_hash, 'framework_sha256': framework,
+              'offline_input': str(offline), 'offline_inventory_path': str(inventory), 'offline_inventory_sha256': args.offline_inventory_sha256, 'offline_inventory': offline_before,
               'go_bindata': {'path': str(bindata), 'sha256': args.go_bindata_sha256},
               'portrevision': revision, 'expected_portrevision': args.expected_portrevision,
               'required_tests': {pkg: sorted(names) for pkg, names in REQUIRED.items()}, 'live_qualified': False,
@@ -120,13 +171,18 @@ def main():
     base = ['make', '-C', str(port), 'WRKDIRPREFIX='+str(work/'workdirs'),
             'DEFAULT_VERSIONS=go=1.26', 'NO_DEPENDS=yes', 'BATCH=yes',
             'PORT_DBDIR='+str(work/'options'), 'MAKE_JOBS_NUMBER='+str(cpus),
-            'GO_BINDATA='+str(bindata),
+            'GO_BINDATA='+str(bindata), *offline_make_args(distdir),
             'GO_TESTTARGET=./pkg/drivers/qemu ./pkg/minikube/driver ./pkg/minikube/registry/drvs/qemu2',
             'GO_TESTFLAGS=-json -buildvcs=false -mod=vendor -count=1 -p='+str(cpus)]
     save()
     try:
+        shutil.copytree(offline, distdir, symlinks=False)
+        if offline_inventory(distdir) != offline_before or verify_offline_manifest(offline, inventory, args.offline_inventory_sha256) != offline_before:
+            raise RuntimeError('offline input changed while copying')
+        report['offline_copy'] = 'PASS'
+        save()
         for target in ('checksum', 'patch', 'build', 'test', 'stage', 'check-plist', 'package'):
-            if inputs(port) != before or sha(Path(__file__)) != builder_hash or any(sha(Path(path)) != digest for path,digest in framework.items()):
+            if verify_offline_manifest(offline, inventory, args.offline_inventory_sha256) != offline_before or inputs(port) != before or sha(Path(__file__)) != builder_hash or offline_inventory(ports/'Mk') != {k: v for k, v in framework.items() if k != str(bindata)} or sha(bindata) != args.go_bindata_sha256:
                 raise RuntimeError('port inputs changed during qualification')
             if target == 'test':
                 for label, query in [('test-command', ['-n', 'do-test']), ('go-environment', ['-V', 'GO_CMD', '-V', 'GO_ENV', '-V', 'GO_WRKSRC', '-V', 'GO_TESTFLAGS', '-V', 'GO_TESTTARGET'])]:
@@ -145,7 +201,7 @@ def main():
             (work/(target+'-exit-status')).write_text(str(completed.returncode)+'\n')
             if completed.returncode:
                 raise RuntimeError(target+' exited '+str(completed.returncode))
-            if inputs(port) != before or sha(Path(__file__)) != builder_hash or any(sha(Path(path)) != digest for path,digest in framework.items()):
+            if verify_offline_manifest(offline, inventory, args.offline_inventory_sha256) != offline_before or inputs(port) != before or sha(Path(__file__)) != builder_hash or offline_inventory(ports/'Mk') != {k: v for k, v in framework.items() if k != str(bindata)} or sha(bindata) != args.go_bindata_sha256:
                 raise RuntimeError('qualification inputs changed during step')
             if target == 'test':
                 report['tests'] = {'required': {pkg: sorted(names) for pkg, names in REQUIRED.items()},
@@ -153,7 +209,7 @@ def main():
                                    'log_sha256': sha(work/'test.log')}
             report[target] = 'PASS'
             save()
-        if inputs(port) != before or sha(Path(__file__)) != builder_hash or any(sha(Path(path)) != digest for path,digest in framework.items()):
+        if verify_offline_manifest(offline, inventory, args.offline_inventory_sha256) != offline_before or inputs(port) != before or sha(Path(__file__)) != builder_hash or offline_inventory(ports/'Mk') != {k: v for k, v in framework.items() if k != str(bindata)} or sha(bindata) != args.go_bindata_sha256:
             raise RuntimeError('port inputs changed during qualification')
         wrkdir = work/'workdirs'/str(port).lstrip('/')/'work'
         packages = list((wrkdir/'pkg').glob('*.pkg'))
@@ -172,7 +228,7 @@ def main():
         payload_hash = hashlib.sha256(payload.stdout).hexdigest()
         if payload_hash != binary_hash:
             raise RuntimeError('package binary differs from staged binary')
-        if inputs(port) != before or sha(Path(__file__)) != builder_hash or any(sha(Path(path)) != digest for path,digest in framework.items()):
+        if verify_offline_manifest(offline, inventory, args.offline_inventory_sha256) != offline_before or inputs(port) != before or sha(Path(__file__)) != builder_hash or offline_inventory(ports/'Mk') != {k: v for k, v in framework.items() if k != str(bindata)} or sha(bindata) != args.go_bindata_sha256:
             raise RuntimeError('qualification inputs changed before publication of result')
         report.update(result='PASS', package_path=str(package), package_sha256=sha(package),
                       binary_path=str(binary), binary_sha256=binary_hash,

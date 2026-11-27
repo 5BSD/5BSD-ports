@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 import unittest
 
 spec = importlib.util.spec_from_file_location('builder', Path(__file__).with_name('build-minikube-package.py'))
@@ -83,13 +84,42 @@ class Evidence(unittest.TestCase):
     def test_explicit_candidate_revision(self):
         with tempfile.TemporaryDirectory() as directory:
             port = Path(directory)
-            for actual, requested in ((22,22),(21,22),(22,21),(21,21)):
+            for actual, requested in ((23,23),(22,23),(23,22),(22,22)):
                 (port/'Makefile').write_text('PORTREVISION=\t'+str(actual)+'\n')
-                if actual == requested == 22: self.assertEqual(m.validate_candidate_revision(port,requested),22)
+                if actual == requested == 23: self.assertEqual(m.validate_candidate_revision(port,requested),23)
                 else:
                     with self.assertRaises(ValueError): m.validate_candidate_revision(port,requested)
             for contents in ('', 'PORTREVISION=${REV}\n', 'PORTREVISION=22\nPORTREVISION=21\n'):
                 (port/'Makefile').write_text(contents)
-                with self.assertRaises(ValueError): m.validate_candidate_revision(port,22)
+                with self.assertRaises(ValueError): m.validate_candidate_revision(port,23)
+
+    def test_pinned_offline_inventory_and_tampering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); manifest=root/'inventory.json'; manifest.write_text(json.dumps({'path':'expected'}))
+            digest=m.sha(manifest)
+            with patch.object(m, 'validate_offline', return_value={'path':'expected'}):
+                self.assertEqual(m.verify_offline_manifest(root,manifest,digest),{'path':'expected'})
+                with self.assertRaises(ValueError):m.verify_offline_manifest(root,manifest,'0'*64)
+            with patch.object(m, 'validate_offline', return_value={'path':'changed'}):
+                with self.assertRaises(ValueError):m.verify_offline_manifest(root,manifest,digest)
+            with patch.object(m, 'validate_offline', return_value={'path':'expected'}):
+                manifest.write_text('{}')
+                with self.assertRaises(ValueError):m.verify_offline_manifest(root,manifest,digest)
+
+    def test_offline_make_args_have_no_network_fallback(self):
+        args=m.offline_make_args(Path('/usr/obj/proof/distfiles'))
+        self.assertEqual(args, ['DISTDIR=/usr/obj/proof/distfiles', 'GO_GOPROXY=file:///usr/obj/proof/distfiles/go/sysutils_minikube/pkg/mod/cache/download', 'GO_GOSUMDB=off', 'FETCH_CMD=/usr/bin/false'])
+
+    def test_offline_inventory_rejects_symlink_and_detects_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); f=root/'file'; f.write_text('one')
+            before=m.offline_inventory(root); f.write_text('two')
+            self.assertNotEqual(m.offline_inventory(root),before)
+            (root/'link').symlink_to(f)
+            with self.assertRaises(ValueError): m.offline_inventory(root)
+
+    def test_missing_offline_archive_or_proxy_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError): m.validate_offline(Path(directory))
 
 if __name__ == '__main__': unittest.main(verbosity=2)
