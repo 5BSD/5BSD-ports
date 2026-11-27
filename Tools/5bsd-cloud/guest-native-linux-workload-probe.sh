@@ -2,8 +2,13 @@ set -eu
 check_dns() {
  name="$1"; expected="$2"; attempt=0
  while :; do
-  nslookup -type=A "$name" > /scratch/dns 2>&1 || :
-  if awk -v expected="$expected" '$1 ~ /^Address/ && $NF == expected {ok=1} END {exit !ok}' /scratch/dns; then cat /scratch/dns; break; fi
+  dns_output="${DNS_OUTPUT:-/scratch/dns}"
+  if nslookup -type=A "$name" > "$dns_output" 2>&1 && awk -v name="$name" -v expected="$expected" '
+   BEGIN {name=tolower(name); sub(/\.$/, "", name)}
+   $1 == "Name:" {answer=tolower($2); sub(/\.$/, "", answer); matching=(answer==name)}
+   matching && $1 ~ /^Address/ && $NF == expected {ok=1}
+   END {exit !ok}
+  ' "$dns_output"; then cat "$dns_output"; break; fi
   attempt=$((attempt+1)); test "$attempt" -lt 20; sleep 2
  done
 }
