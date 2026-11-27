@@ -1,0 +1,17 @@
+[
+{ type: install
+  message: <<EOM
+This is an experimental native CSI registration service. Its default rc
+configuration expects a separately supplied csi_driver_host_path service and
+its hostpath.csi.k8s.io socket at /var/lib/kubelet/plugins/hostpath.csi.k8s.io.
+Set the driver's node ID to the exact Kubernetes node name before enabling the
+driver and registrar. The rc REQUIRE line orders enabled services; it does not
+install the driver or verify that its socket is ready. The sample host-path
+driver is not a production storage backend.
+
+A dynamic provisioner is a separate, optional component. These packages have
+not established guest registration, mounting, PVC persistence, or production
+storage support. Qualify those behaviors before relying on this setup.
+EOM
+}
+]

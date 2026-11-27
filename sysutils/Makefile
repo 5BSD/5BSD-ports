@@ -268,6 +268,8 @@
     SUBDIR += cronic
     SUBDIR += cronolog
     SUBDIR += cronolog-devel
+    SUBDIR += csi-external-provisioner
+    SUBDIR += csi-node-driver-registrar
     SUBDIR += ctop
     SUBDIR += currtime
     SUBDIR += cw
