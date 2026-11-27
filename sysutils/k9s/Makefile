@@ -1,7 +1,7 @@
 PORTNAME=	k9s
 DISTVERSIONPREFIX=	v
 DISTVERSION=	0.51.0
-PORTREVISION=	6
+PORTREVISION=	7
 CATEGORIES=	sysutils
 
 MAINTAINER=	gogolok@gmail.com
@@ -13,6 +13,8 @@ LICENSE_FILE=	${WRKSRC}/LICENSE
 
 ONLY_FOR_ARCHS=	aarch64 amd64
 ONLY_FOR_ARCHS_REASON=	module modernc.org/sqlite only supported on aarch64 and amd64
+
+RUN_DEPENDS=	kubectl>=0:sysutils/kubectl
 
 USES=		go:modules
 GO_MODULE=	github.com/derailed/k9s
