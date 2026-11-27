@@ -1,6 +1,14 @@
 --- pkg/kubelet/cadvisor/cadvisor_freebsd.go.orig
 +++ pkg/kubelet/cadvisor/cadvisor_freebsd.go
-@@ -89,7 +89,13 @@
+@@ -28,6 +28,7 @@
+ 	"bytes"
+ 	"context"
+ 	"fmt"
++	"math"
+ 	"os"
+ 	"strconv"
+ 	"strings"
+@@ -89,7 +90,13 @@
  }
  
  func (cc *cadvisorClient) VersionInfo() (*cadvisorapi.VersionInfo, error) {
@@ -15,7 +23,7 @@
  }
  
  func (cc *cadvisorClient) SubcontainerInfo(name string, req *cadvisorapi.ContainerInfoRequest) (map[string]*cadvisorapi.ContainerInfo, error) {
-@@ -102,6 +108,14 @@
+@@ -102,6 +109,14 @@
  		return nil, err
  	}
  
@@ -30,7 +38,7 @@
  	memTotal, _, err := getMemInfo()
  	if err != nil {
  		return nil, err
-@@ -117,13 +131,18 @@
+@@ -117,13 +132,18 @@
  		return nil, err
  	}
  
@@ -52,7 +60,7 @@
  }
  
  func (cc *cadvisorClient) ImagesFsInfo(context.Context) (cadvisorapiv2.FsInfo, error) {
-@@ -153,14 +172,27 @@
+@@ -153,14 +173,36 @@
  		return cadvisorapiv2.FsInfo{}, err
  	}
  
@@ -70,7 +78,16 @@
 +			return cadvisorapiv2.FsInfo{}, fmt.Errorf("invalid available filesystem blocks")
 +		}
 +	}
++	// A filesystem may omit inode accounting or return inconsistent values.
++	// Preserve byte statistics in that case and leave inode counts unknown.
++	var inodes, inodesFree *uint64
++	if stat.Files > 0 && stat.Files <= math.MaxInt64 && stat.Ffree >= 0 && uint64(stat.Ffree) <= stat.Files {
++		total, free := stat.Files, uint64(stat.Ffree)
++		inodes, inodesFree = &total, &free
++	}
  	return cadvisorapiv2.FsInfo{
++		Inodes:     inodes,
++		InodesFree: inodesFree,
 +		Timestamp:  sampleTime,
  		Device:     toString(stat.Mntfromname[:]),
  		Mountpoint: toString(stat.Mntonname[:]),
@@ -81,11 +98,10 @@
 -		InodesFree: nil,
 +		Available:  available * stat.Bsize,
 +		Usage:      (stat.Blocks - stat.Bfree) * stat.Bsize,
--	}, nil
-+	}, nil
+ 	}, nil
  }
  
-@@ -191,6 +223,9 @@
+@@ -191,6 +233,9 @@
  		return nil, err
  	}
  	cpu, err := getCPUTime()
@@ -95,7 +111,7 @@
  
  	physmem, err := unix.SysctlUint64("hw.physmem")
  	if err != nil {
-@@ -210,7 +245,7 @@
+@@ -210,7 +255,7 @@
  	if val, ok := entries["pcpu"]; ok {
  		stats.CpuInst = &cadvisorapiv2.CpuInstStats{
  			Usage: cadvisorapiv2.CpuInstUsage{
@@ -104,7 +120,7 @@
  			},
  		}
  	}
-@@ -256,40 +291,16 @@
+@@ -256,40 +301,16 @@
  }
  
  func getCPUTime() (*cputime, error) {
@@ -119,7 +135,8 @@
  	if err != nil {
  		return nil, err
  	}
--
++	return decodeCPUTime(clockb, cpb, strconv.IntSize/8)
+ 
 -	var cpufreq float64
 -	if clock.stathz > 0 {
 -		cpufreq = float64(clock.stathz)
@@ -142,12 +159,10 @@
 -	}
 -
 -	return cpu, nil
-+	return decodeCPUTime(clockb, cpb, strconv.IntSize/8)
-+
  }
  
  func getRacct(filter string) (map[string]uint64, error) {
-@@ -304,7 +315,7 @@
+@@ -304,7 +325,7 @@
  		uintptr(unsafe.Pointer(&buf[0])),
  		uintptr(len(buf)), 0, 0)
  	if errno != 0 {
