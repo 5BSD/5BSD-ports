@@ -31,7 +31,7 @@ class ProvenanceTests(unittest.TestCase):
     def test_existing_work_rejected_before_build(self):
         # /usr/obj itself is guaranteed to exist; guard must precede mkdir/make.
         argv = ['builder', '--ports', '/usr/obj', '--database', '/usr/obj',
-                '--work', '/usr/obj', '--candidate-record', '/usr/obj/unused-record',
+                '--work', '/usr/obj', '--distdir', '/usr/obj', '--candidate-record', '/usr/obj/unused-record',
                 '--candidate-record-sha256', '0' * 64]
         with patch.object(sys, 'argv', argv), patch.object(builder.subprocess, 'run') as run, patch.object(builder.subprocess, 'check_output') as output, contextlib.redirect_stderr(io.StringIO()) as errors:
             with self.assertRaises(SystemExit) as error: builder.main()
@@ -41,7 +41,7 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_outside_object_root_rejected(self):
         argv = ['builder', '--ports', '/tmp', '--database', '/usr/obj',
-                '--work', '/usr/obj/new-uncreated-test', '--candidate-record',
+                '--work', '/usr/obj/new-uncreated-test', '--distdir', '/usr/obj', '--candidate-record',
                 '/usr/obj/unused-record', '--candidate-record-sha256', '0' * 64]
         with patch.object(sys, 'argv', argv), patch.object(builder.subprocess, 'run') as run, contextlib.redirect_stderr(io.StringIO()) as errors:
             with self.assertRaises(SystemExit) as error: builder.main()

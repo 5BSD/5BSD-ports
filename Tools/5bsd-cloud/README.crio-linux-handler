@@ -1,8 +1,8 @@
 CRI-O dedicated Linux handler qualification
 ===========================================
-Revision15 source is promoted; native compilation, Go/Ginkgo execution and guest
-qualification are pending. Do not advertise explicit Linux Pod OS support yet:
-kubelet admission/capability integration is a separate feature batch.
+This document describes the dedicated handler and its qualification workflow.
+Do not advertise full Linux Pod OS support: kubelet admission and capability
+integration and disposable-guest qualification remain separate requirements.
 
 The explicit nondefault required_image_os="linux" runtime handler selects and
 checks native-architecture Linux OCI metadata for workload pulls, image status,
@@ -14,18 +14,27 @@ Checkpoint and image-volume paths are rejected for this dedicated handler.
 Ordinary mixed/native configuration retains its prior behavior. OCI metadata
 validation is not ELF attestation or protection against a compromised host root.
 
-The maintained builder requires both --candidate-record and an independently
-reviewed --candidate-record-sha256. The reviewed record is:
+The revision 15 review record below is historical evidence; it does not qualify
+a new build with the current builder or port inputs:
 /usr/obj/5BSD-kubernetes-upstream/crio-linux-handler-source-r7/build-support/review-record.json
 SHA256 a94ac9f04ea52e5bd30a83972cd0af8e581e09fa0c3658bd15b5af60f7c49c75
-It pins110 port inputs,10022 full source entries, builder helpers and go.mk.
-Source files, module/vendor inputs and workspace presence are checked around
-native tiers. Five sequential tiers require named Go execution and33 specific
-Ginkgo specs, including ordinary runtime regressions. Raw Go, stderr and Ginkgo
-report hashes are retained. Existing resource regression gates remain required.
+It recorded 110 port inputs, 10022 source entries, helper identities and go.mk,
+with five tiers of named Go tests and 33 Ginkgo specs. Its helper hashes and
+record schema predate the present build-input checks.
+
+For each new candidate, create and independently review a fresh record bound
+to the exact port revision, port and full-source inputs, workspace presence,
+current helper hashes, full framework and templates, distfiles, private package
+database and its graph receipt. Pass its external SHA256 with --candidate-record
+and --candidate-record-sha256. Source identity is checked around named Go and
+Ginkgo tiers; their raw reports and stderr are retained. Existing resource
+regression gates remain required. A passing build does not establish guest or
+cluster behavior.
 
 Use build-crio-package.py within run-heavy-build.py for the whole transaction,
-with a new /usr/obj work directory and reviewed private package database. Keep
+with a new /usr/obj work directory and reviewed private package database. Supply
+--distdir with a private, reviewed distfile directory under /usr/obj; the builder
+disables network fetching and verifies the recorded distfile hashes. Keep
 all logical CPUs and nice20. Pin the builder, full-source gate, dependency helper
 and external record as queue inputs. Never substitute a partial/stub Go module.
 Deployment of revision15 or handler-bearing patches additionally requires the

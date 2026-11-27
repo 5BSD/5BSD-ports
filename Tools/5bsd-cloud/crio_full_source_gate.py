@@ -48,15 +48,39 @@ def verify_ginkgo(path,required):
  if not isinstance(reports,list) or not reports or any(not r.get('SuiteSucceeded') for r in reports):raise ValueError('Ginkgo suite failure')
  specs=[s for r in reports for s in r.get('SpecReports',[])]
  for hierarchy,leaf in required:
-  rows=[s for s in specs if hierarchy in s.get('ContainerHierarchyTexts',[]) and s.get('LeafNodeText')==leaf]
+  rows=[s for s in specs if hierarchy in (s.get('ContainerHierarchyTexts') or []) and s.get('LeafNodeText')==leaf]
   if len(rows)!=1 or rows[0].get('State')!='passed':raise ValueError('missing executed Ginkgo PASS: '+hierarchy+' / '+leaf)
 
-def qualify(source,work,env,cpus,record_path,expected_hash):
+def verify_revision(record, expected_revision):
+ if type(expected_revision) is not int or expected_revision < 0 or type(record.get('revision')) is not int or record['revision'] != expected_revision:
+  raise ValueError('candidate revision does not match port revision')
+ if record.get('status') != 'SOURCE_ONLY_NOT_COMPILED_NOT_RUN':raise ValueError('unexpected candidate status')
+
+def verify_tiers(tiers):
+ if not isinstance(tiers,list) or not tiers:raise ValueError('nonempty qualification tiers required')
+ names=set()
+ for tier in tiers:
+  if not isinstance(tier,dict):raise ValueError('invalid qualification tier')
+  name=tier.get('name')
+  if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*',name) or name in names:raise ValueError('invalid or duplicate tier name')
+  names.add(name)
+  for key in ('package','target','run'):
+   if not isinstance(tier.get(key),str) or not tier[key].strip():raise ValueError('invalid tier '+key)
+  tests=tier.get('required_tests')
+  if not isinstance(tests,list) or not tests or any(not isinstance(x,str) or not x.strip() for x in tests) or len(set(tests))!=len(tests):raise ValueError('named Go tests required')
+  if 'ginkgo' in tier:
+   specs=tier['ginkgo']
+   if not isinstance(specs,list) or not specs or any(not isinstance(x,list) or len(x)!=2 or any(not isinstance(y,str) or not y.strip() for y in x) for x in specs):raise ValueError('named Ginkgo specs required')
+   if len({tuple(x) for x in specs})!=len(specs) or not isinstance(tier.get('focus'),str) or not tier['focus'].strip():raise ValueError('invalid Ginkgo qualification tier')
+
+def qualify(source,work,env,cpus,record_path,expected_hash,expected_revision):
  record_path=Path(record_path)
  if sha(record_path)!=expected_hash:raise ValueError('review record hash mismatch')
  record=json.loads(record_path.read_text())
- if record['revision']!=15 or record['status']!='SOURCE_ONLY_NOT_COMPILED_NOT_RUN':raise ValueError('unexpected candidate record')
+ verify_revision(record,expected_revision)
  source=Path(source);work=Path(work)
+ verify_source(source,record)
+ verify_tiers(record.get('tiers'))
  commands=[]
  test_env=dict(env,CGO_ENABLED='1',GOOS='freebsd',GOTOOLCHAIN='local',GOPROXY='off',GOSUMDB='off',GOWORK='off',GOMAXPROCS=str(cpus),GOCACHE=str(work/'go-cache'),GOTMPDIR=str(work/'go-tmp'))
  for key in ('GOCACHE','GOTMPDIR'):Path(test_env[key]).mkdir(exist_ok=True)
