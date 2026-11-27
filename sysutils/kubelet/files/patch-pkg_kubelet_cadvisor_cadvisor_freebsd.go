@@ -52,36 +52,40 @@
  }
  
  func (cc *cadvisorClient) ImagesFsInfo(context.Context) (cadvisorapiv2.FsInfo, error) {
-@@ -153,15 +172,25 @@
+@@ -153,14 +172,27 @@
  		return cadvisorapiv2.FsInfo{}, err
  	}
  
-+	return fsInfoFromStatfs(&stat), nil
++	return fsInfoFromStatfs(&stat, time.Now())
 +}
 +
-+func fsInfoFromStatfs(stat *unix.Statfs_t) cadvisorapiv2.FsInfo {
-+	// Bavail excludes reserved blocks and can be negative. Bfree includes
-+	// reserved blocks, so only it measures how much space is actually used.
-+	var available uint64
++func fsInfoFromStatfs(stat *unix.Statfs_t, sampleTime time.Time) (cadvisorapiv2.FsInfo, error) {
++	if stat.Bsize == 0 || stat.Bfree > stat.Blocks || stat.Blocks > ^uint64(0)/stat.Bsize {
++		return cadvisorapiv2.FsInfo{}, fmt.Errorf("invalid filesystem block counts")
++	}
++	available := uint64(0)
 +	if stat.Bavail > 0 {
-+		available = uint64(stat.Bavail) * stat.Bsize
++		available = uint64(stat.Bavail)
++		if available > stat.Blocks || available > ^uint64(0)/stat.Bsize {
++			return cadvisorapiv2.FsInfo{}, fmt.Errorf("invalid available filesystem blocks")
++		}
 +	}
  	return cadvisorapiv2.FsInfo{
++		Timestamp:  sampleTime,
  		Device:     toString(stat.Mntfromname[:]),
  		Mountpoint: toString(stat.Mntonname[:]),
  		Capacity:   stat.Blocks * stat.Bsize,
 -		Available:  uint64(stat.Bavail) * stat.Bsize,
 -		Usage:      (stat.Blocks - uint64(stat.Bavail)) * stat.Bsize,
-+		Available:  available,
+-		Inodes:     nil,
+-		InodesFree: nil,
++		Available:  available * stat.Bsize,
 +		Usage:      (stat.Blocks - stat.Bfree) * stat.Bsize,
- 		Inodes:     nil,
- 		InodesFree: nil,
 -	}, nil
-+	}
++	}, nil
  }
  
- func (cu *cadvisorClient) GetRequestedContainersInfo(containerName string, options cadvisorapiv2.RequestOptions) (map[string]*cadvisorapi.ContainerInfo, error) {
-@@ -191,6 +220,9 @@
+@@ -191,6 +223,9 @@
  		return nil, err
  	}
  	cpu, err := getCPUTime()
@@ -91,7 +95,7 @@
  
  	physmem, err := unix.SysctlUint64("hw.physmem")
  	if err != nil {
-@@ -210,7 +242,7 @@
+@@ -210,7 +245,7 @@
  	if val, ok := entries["pcpu"]; ok {
  		stats.CpuInst = &cadvisorapiv2.CpuInstStats{
  			Usage: cadvisorapiv2.CpuInstUsage{
@@ -100,7 +104,7 @@
  			},
  		}
  	}
-@@ -256,40 +288,16 @@
+@@ -256,40 +291,16 @@
  }
  
  func getCPUTime() (*cputime, error) {
@@ -143,7 +147,7 @@
  }
  
  func getRacct(filter string) (map[string]uint64, error) {
-@@ -304,7 +312,7 @@
+@@ -304,7 +315,7 @@
  		uintptr(unsafe.Pointer(&buf[0])),
  		uintptr(len(buf)), 0, 0)
  	if errno != 0 {

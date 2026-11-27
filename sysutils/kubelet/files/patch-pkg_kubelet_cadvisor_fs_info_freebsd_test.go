@@ -1,6 +1,6 @@
 --- pkg/kubelet/cadvisor/fs_info_freebsd_test.go.orig
 +++ pkg/kubelet/cadvisor/fs_info_freebsd_test.go
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,44 @@
 +//go:build freebsd
 +
 +package cadvisor
@@ -8,6 +8,7 @@
 +import (
 +	"golang.org/x/sys/unix"
 +	"testing"
++	"time"
 +)
 +
 +func TestFreeBSDFilesystemReservedSpace(t *testing.T) {
@@ -27,7 +28,14 @@
 +			stat := unix.Statfs_t{Blocks: 100, Bsize: 4096, Bfree: tc.free, Bavail: tc.available}
 +			copy(stat.Mntfromname[:], "test-device")
 +			copy(stat.Mntonname[:], "/test-mount")
-+			got := fsInfoFromStatfs(&stat)
++			sample := time.Unix(1700000000, 0)
++			got, err := fsInfoFromStatfs(&stat, sample)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if !got.Timestamp.Equal(sample) {
++				t.Fatalf("unexpected sample time: %s", got.Timestamp)
++			}
 +			if got.Capacity != 409600 || got.Usage != tc.wantUsed || got.Available != tc.wantAvailable {
 +				t.Fatalf("capacity/used/available = %d/%d/%d; want %d/%d/%d", got.Capacity, got.Usage, got.Available, 409600, tc.wantUsed, tc.wantAvailable)
 +			}
