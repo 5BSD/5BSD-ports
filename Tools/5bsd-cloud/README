@@ -1168,7 +1168,10 @@ What is verified (QEMU TCG guests only; no hardware)
   No machine or kubeconfig was created. Builtin QEMU mode reports service/tunnel
   commands unsupported. No revision22 VM qualification has completed; fresh boot,
   loopback listener checks, workload and restart remain required.
-  Revision21 has never started a cluster.
+  Revision21 has never started a cluster. Revision23 is in the maintained
+  Kubernetes ports branch (6626c088b4); its build, tests, stage, plist and
+  package checks passed. It has no guest result, and its historical offline
+  module seed has not been independently verified upstream.
 - k9s revision 6 builds/packages; operator-k9s-live-r3 records its read-only
   terminal node view against stock Linux v1.36.1, then normal exit and tunnel
   cleanup. On 2026-11-22 all recorded port input hashes, binary/package hashes
