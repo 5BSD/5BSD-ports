@@ -23,9 +23,10 @@ def port_path(root, name):
   current=current/part
   st=current.lstat()
   require(stat.S_ISDIR(st.st_mode) and not current.is_symlink(),'unsafe port directory')
- for component in ('Makefile','files'):
-  item=current/component
-  if os.path.lexists(item):require(not item.is_symlink(),'unsafe port input')
+ makefile=current/'Makefile'
+ require(stat.S_ISREG(makefile.lstat().st_mode),'Makefile must be a regular file')
+ files=current/'files'
+ if os.path.lexists(files):require(not files.is_symlink() and files.is_dir(),'unsafe port input')
  return current
 
 def valid(path):
@@ -43,7 +44,9 @@ try:
   for portname in row['ports']:
    port=port_path(ports,portname);scratch=work/'sources'/portname;scratch.mkdir(parents=True)
    makefile=(port/'Makefile').read_text()
-   require(re.search(r'^GH_TAGNAME=\s*'+row['fork_commit']+r'$',makefile,re.M),'port source pin changed after preview')
+   fork=row['fork_commit']
+   require(isinstance(fork,str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})',fork) is not None,'invalid full fork object ID')
+   require(re.search(r'^GH_TAGNAME=[ \t]*'+re.escape(fork)+r'[ \t]*$',makefile,re.M),'port source pin changed after preview')
    patches=sorted((port/'files').glob('patch-*'));paths=set()
    for patch in patches:require(not patch.is_symlink() and patch.is_file(),'unsafe patch input')
    for patch in patches:

@@ -3,16 +3,16 @@ D=pathlib.Path(__file__).parent
 class Tests(unittest.TestCase):
  def run_case(self,optimized,kind):
   with tempfile.TemporaryDirectory() as td:
-   root=pathlib.Path(td); repo=root/'repo';repo.mkdir();subprocess.run(['git','init','-q',str(repo)],check=True)
+   root=pathlib.Path(td); repo=root/'repo';repo.mkdir();subprocess.run(['git','init','-q']+(['--object-format=sha256'] if kind=='sha256' else [])+[str(repo)],check=True)
    (repo/'sample').write_text('old\n')
    env={**os.environ,'GIT_AUTHOR_NAME':'Test','GIT_AUTHOR_EMAIL':'t@example.invalid','GIT_COMMITTER_NAME':'Test','GIT_COMMITTER_EMAIL':'t@example.invalid'}
    subprocess.run(['git','-C',str(repo),'add','sample'],check=True,env=env);subprocess.run(['git','-C',str(repo),'commit','-qm','test'],check=True,env=env)
-   tree=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD^{tree}'],text=True).strip()
-   ports=root/'ports';port=ports/'sysutils/demo';(port/'files').mkdir(parents=True);(port/'Makefile').write_text('GH_TAGNAME= deadbeef\n')
+   tree=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD^{tree}'],text=True).strip();commit=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip()
+   ports=root/'ports';port=ports/'sysutils/demo';(port/'files').mkdir(parents=True);(port/'Makefile').write_text('GH_TAGNAME= '+commit+'\n')
    if kind=='bad_path': patch='--- ../../escape\n+++ ../../escape\n@@ -1 +1 @@\n-old\n+new\n'
-   else:patch='--- sample\n+++ sample\n@@ -1 +1 @@\n-'+('old' if kind in ('good','duplicate') else 'wrong')+'\n+new\n'
+   else:patch='--- sample\n+++ sample\n@@ -1 +1 @@\n-'+('old' if kind in ('good','duplicate','sha256') else 'wrong')+'\n+new\n'
    (port/'files/patch-test').write_text(patch)
-   report={'result':'PASS','forks':{'x':{'merge_preview':{'result':'TEXTUALLY_CLEAN','repository':str(repo/'.git'),'tree':tree},'ports':['sysutils/demo'],'fork_commit':'deadbeef'}}}
+   report={'result':'PASS','forks':{'x':{'merge_preview':{'result':'TEXTUALLY_CLEAN','repository':str(repo/'.git'),'tree':tree},'ports':['sysutils/demo'],'fork_commit':('.*' if kind=='regex' else ('a'*40 if kind=='different' else commit))}}}
    if kind=='duplicate':
     import shutil
     shutil.copytree(port,ports/'other/demo');report['forks']['x']['ports'].append('other/demo')
@@ -40,6 +40,20 @@ class Tests(unittest.TestCase):
  def test_same_basename_ports_are_independent(self):
   for opt in (False,True):
    code,out=self.run_case(opt,'duplicate');self.assertEqual(code,0);self.assertEqual(set(out['ports']),{'sysutils/demo','other/demo'})
+ def test_invalid_and_mismatched_commit_fail(self):
+  for kind in ('regex','different'):
+   for opt in (False,True):
+    code,out=self.run_case(opt,kind);self.assertNotEqual(code,0);self.assertEqual(out['result'],'FAIL')
+ def test_sha256_git_repository(self):
+  for opt in (False,True):
+   code,out=self.run_case(opt,'sha256');self.assertEqual(code,0);self.assertEqual(out['result'],'PASS')
+ def test_fifo_makefile_rejected_without_read(self):
+  source=ast.parse((D/'check-candidate-port-patches.py').read_text())
+  funcs=[x for x in source.body if isinstance(x,ast.FunctionDef) and x.name in ('require','port_path')]
+  ns={'os':os,'re':re,'stat':stat};exec(compile(ast.Module(body=funcs,type_ignores=[]),'<candidate>','exec'),ns)
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);(root/'sysutils'/'demo'/'files').mkdir(parents=True);os.mkfifo(root/'sysutils'/'demo'/'Makefile')
+   with self.assertRaisesRegex(ValueError,'regular file'):ns['port_path'](root,'sysutils/demo')
  def test_valid_patch_passes(self):
   for opt in (False,True):
    code,out=self.run_case(opt,'good');self.assertEqual(code,0);self.assertEqual(out['result'],'PASS')
