@@ -1,0 +1,20 @@
+[
+{ type: install
+  message: <<EOM
+This is an experimental native host CSI deployment. The host-path driver is
+an upstream sample, not a production storage backend. Do not run it inside a
+jail: the supported candidate topology uses host mounts, avoiding container
+Bidirectional propagation. Enable services only on the selected worker.
+Set csi_driver_host_path_nodeid to the exact Kubernetes node name, then enable
+csi_driver_host_path and csi_node_driver_registrar. This service pair assumes
+the default kubelet root /var/lib/kubelet and driver hostpath.csi.k8s.io.
+This package does not install or enable a dynamic provisioner. A separate
+csi-external-provisioner port is experimental and requires cluster-specific
+configuration and qualification. Initial qualification uses real CSI
+CreateVolume and a static PV bound to that volume ID and node. Blocks and
+explicit mount flags are refused; expansion is disabled by the rc defaults.
+Compilation and guest registration/mount/PVC persistence must be qualified
+before treating this candidate as working storage support.
+EOM
+}
+]

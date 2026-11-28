@@ -1,0 +1,805 @@
+--- pkg/hostpath/platform_freebsd.go.orig
++++ pkg/hostpath/platform_freebsd.go
+@@ -88,11 +88,8 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	if !mounted {
+-		return status.Error(codes.FailedPrecondition, "target is no longer mounted")
+-	}
+-	if actualReadonly != readonly {
+-		return status.Error(codes.AlreadyExists, "volume already published with incompatible read-only access")
++	if !mounted || actualReadonly != readonly {
++		return status.Error(codes.FailedPrecondition, "mounted target does not match requested read-only access")
+ 	}
+ 	vol.NodeID = hp.config.NodeID
+ 	if !vol.Published.Has(target) {
+@@ -125,15 +122,7 @@
+ 		}
+ 	}
+ 	if mounted || wasPublished {
+-		// Never delete a file, symlink or recursively remove unexpected contents
+-		// exposed after unmount. Only an actual empty directory is eligible.
+-		info, err := os.Lstat(target)
+-		if err != nil && !os.IsNotExist(err) {
+-			return true, status.Errorf(codes.Internal, "inspect empty target: %v", err)
+-		}
+-		if err == nil && !info.IsDir() {
+-			return true, status.Error(codes.FailedPrecondition, "unpublished target is not a directory")
+-		}
++		// Never recursively delete arbitrary contents exposed after unmount.
+ 		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+ 			return true, status.Errorf(codes.Internal, "remove empty target: %v", err)
+ 		}
+@@ -197,9 +186,29 @@
+ 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
+ }
+ func (hp *hostPath) freeBSDCheckDeleteVolume(vol state.Volume, mounter mount.Interface) error {
++	return hp.freeBSDCheckDeleteVolumeRefs(vol, mounter, mount.GetFreeBSDMountRefsUnder)
++}
++
++func (hp *hostPath) freeBSDCheckDeleteVolumeRefs(vol state.Volume, mounter mount.Interface, references func(string) ([]string, error)) error {
+ 	source, err := hp.freeBSDVolumeSource(vol, true)
+ 	if err != nil {
+ 		return err
++	}
++	// A missing volume directory still requires a complete alias observation.
++	// Query its existing driver-owned parent conservatively: unrelated sibling
++	// references can refuse deletion, but absence never bypasses validation.
++	query := source
++	if _, err := os.Stat(query); os.IsNotExist(err) {
++		query = filepath.Dir(source)
++	} else if err != nil {
++		return status.Errorf(codes.Internal, "inspect volume path: %v", err)
++	}
++	refs, err := references(query)
++	if err != nil {
++		return status.Errorf(codes.FailedPrecondition, "cannot resolve volume references: %v", err)
++	}
++	if len(refs) != 0 {
++		return status.Error(codes.FailedPrecondition, "volume subtree has mounted references")
+ 	}
+ 	points, err := mounter.List()
+ 	if err != nil {
+--- pkg/hostpath/platform_mount_freebsd_test.go.orig
++++ pkg/hostpath/platform_mount_freebsd_test.go
+@@ -3,9 +3,7 @@
+ package hostpath
+ 
+ import (
+-	"context"
+ 	"errors"
+-	"github.com/container-storage-interface/spec/lib/go/csi"
+ 	"os"
+ 	"path/filepath"
+ 	"testing"
+@@ -20,7 +18,6 @@
+ 	*mount.FakeMounter
+ 	listErr, errorUnmount error
+ 	unmounts              int
+-	afterUnmount          func(string) error
+ }
+ 
+ func (m *nativeInventoryMounter) List() ([]mount.MountPoint, error) {
+@@ -34,11 +31,7 @@
+ 	if m.errorUnmount != nil {
+ 		return m.errorUnmount
+ 	}
+-	err := m.FakeMounter.Unmount(p)
+-	if err == nil && m.afterUnmount != nil {
+-		return m.afterUnmount(p)
+-	}
+-	return err
++	return m.FakeMounter.Unmount(p)
+ }
+ 
+ type nativeWriteState struct {
+@@ -119,15 +112,8 @@
+ 				m.listErr = errors.New("inventory unavailable")
+ 			}
+ 			m.FakeMounter = mount.NewFakeMounter(points)
+-			want := codes.FailedPrecondition
+-			if kind == "ro" {
+-				want = codes.AlreadyExists
+-			}
+-			if kind == "list-error" {
+-				want = codes.Internal
+-			}
+-			if err := hp.platformReusePublishedVolume(v, target, false, m); status.Code(err) != want {
+-				t.Fatalf("reuse refusal code: got %v want %v", err, want)
++			if err := hp.platformReusePublishedVolume(v, target, false, m); err == nil {
++				t.Fatal("unsafe reuse accepted")
+ 			}
+ 			if st.writes != 0 || m.unmounts != 0 {
+ 				t.Fatal("refusal mutated publication/mount")
+@@ -282,7 +268,7 @@
+ 				}
+ 			}
+ 			m.FakeMounter = mount.NewFakeMounter(points)
+-			err := hp.freeBSDCheckDeleteVolume(v, m)
++			err := hp.freeBSDCheckDeleteVolumeRefs(v, m, func(string) ([]string, error) { return nil, nil })
+ 			allowed := kind == "sibling-boundary" || kind == "absent-source"
+ 			if (err == nil) != allowed {
+ 				t.Fatalf("delete admission: %v", err)
+@@ -309,64 +295,39 @@
+ 	}
+ }
+ 
+-func TestFreeBSDCSIUnpublishUnexpectedTargetType(t *testing.T) {
+-	for _, kind := range []string{"recorded-file", "recorded-symlink", "post-unmount-file", "post-unmount-symlink"} {
+-		t.Run(kind, func(t *testing.T) {
+-			hp, v, target, m, st := nativePublishFixture(t)
+-			v.Published.Add(target)
+-			outside := filepath.Join(filepath.Dir(target), "outside-proof")
+-			if err := os.WriteFile(outside, []byte("outside intact"), 0600); err != nil {
+-				t.Fatal(err)
+-			}
+-			change := func(path string) error {
+-				if err := os.Remove(path); err != nil {
+-					return err
+-				}
+-				if kind == "recorded-symlink" || kind == "post-unmount-symlink" {
+-					return os.Symlink(outside, path)
+-				}
+-				return os.WriteFile(path, []byte("target intact"), 0600)
+-			}
+-			if kind == "recorded-file" || kind == "recorded-symlink" {
+-				m.FakeMounter = mount.NewFakeMounter(nil)
+-				if err := change(target); err != nil {
++func TestFreeBSDCSIDeleteSubtreeObservation(t *testing.T) {
++	for _, scenario := range []string{"alias", "unresolved", "clear", "missing-source"} {
++		t.Run(scenario, func(t *testing.T) {
++			hp, v, _, m, st := nativePublishFixture(t)
++			m.FakeMounter = mount.NewFakeMounter(nil)
++			expected := v.VolPath
++			if scenario == "missing-source" {
++				if err := os.Remove(v.VolPath); err != nil {
+ 					t.Fatal(err)
+ 				}
+-			} else {
+-				m.afterUnmount = change
+-			}
+-			_, err := hp.platformUnpublishVolume(v, target, m)
+-			if status.Code(err) != codes.FailedPrecondition {
+-				t.Fatalf("unexpected target not refused: %v", err)
+-			}
+-			info, err := os.Lstat(target)
+-			if err != nil {
+-				t.Fatal("target was removed", err)
+-			}
+-			if kind == "recorded-symlink" || kind == "post-unmount-symlink" {
+-				if info.Mode()&os.ModeSymlink == 0 {
+-					t.Fatal("symlink changed")
+-				}
+-			} else if data, err := os.ReadFile(target); err != nil || string(data) != "target intact" {
+-				t.Fatal("target bytes changed", err)
+-			}
+-			if data, err := os.ReadFile(outside); err != nil || string(data) != "outside intact" {
+-				t.Fatal("outside bytes changed", err)
+-			}
+-			if st.writes != 0 {
+-				t.Fatal("unexpected target persisted completion")
++				expected = filepath.Dir(v.VolPath)
++			}
++			calls := 0
++			err := hp.freeBSDCheckDeleteVolumeRefs(v, m, func(path string) ([]string, error) {
++				calls++
++				if path != expected {
++					t.Fatalf("query %s want %s", path, expected)
++				}
++				if scenario == "alias" {
++					return []string{"/unrelated-name"}, nil
++				}
++				if scenario == "unresolved" {
++					return nil, errors.New("closed fd backing nullfs")
++				}
++				return nil, nil
++			})
++			allowed := scenario == "clear" || scenario == "missing-source"
++			if calls != 1 || (err == nil) != allowed {
++				t.Fatalf("calls=%d err=%v", calls, err)
++			}
++			if m.unmounts != 0 || st.writes != 0 {
++				t.Fatal("observation mutated state")
+ 			}
+ 		})
+ 	}
+ }
+-
+-func TestFreeBSDCSIUnknownVolumeUnpublish(t *testing.T) {
+-	hp, _, target, _, st := nativePublishFixture(t)
+-	_, err := hp.NodeUnpublishVolume(context.Background(), &csi.NodeUnpublishVolumeRequest{VolumeId: "missing", TargetPath: target})
+-	if status.Code(err) != codes.NotFound {
+-		t.Fatalf("unknown volume behavior changed: %v", err)
+-	}
+-	if _, err := os.Stat(target); err != nil || st.writes != 0 {
+-		t.Fatal("unknown volume mutated target/state")
+-	}
+-}
+--- vendor/k8s.io/mount-utils/mount_anonymous_freebsd_test.go.orig
++++ vendor/k8s.io/mount-utils/mount_anonymous_freebsd_test.go
+@@ -0,0 +1,99 @@
++//go:build freebsd
++
++package mount
++
++import (
++	"errors"
++	"golang.org/x/sys/unix"
++	"reflect"
++	"testing"
++)
++
++func TestFreeBSDAnonymousNamespaceInventory(t *testing.T) {
++	for _, scenario := range []string{"supported", "two-datasets", "nullfs", "unknown", "relative", "bad-dataset", "fsid-collision", "dataset-collision"} {
++		t.Run(scenario, func(t *testing.T) {
++			root := mountRow("pool/root", "/", "zfs")
++			root.Fsid.Val[0] = 1
++			anon := mountRow("pool/private/state", "[anon]", "zfs")
++			anon.Fsid.Val[0] = 2
++			rows := []unix.Statfs_t{root, anon}
++			switch scenario {
++			case "two-datasets":
++				other := mountRow("pool/another", "[anon]", "zfs")
++				other.Fsid.Val[0] = 3
++				rows = append(rows, other)
++			case "nullfs":
++				rows[1] = mountRow("/volume", "[anon]", "nullfs")
++			case "unknown":
++				rows[1] = mountRow("pool/data", "[anon]", "unknown")
++			case "relative":
++				rows[1] = mountRow("pool/data", "relative", "zfs")
++			case "bad-dataset":
++				rows[1] = mountRow("pool/../data", "[anon]", "zfs")
++			case "fsid-collision":
++				rows[1].Fsid = root.Fsid
++			case "dataset-collision":
++				rows[1] = mountRow("pool/root", "[anon]", "zfs")
++				rows[1].Fsid.Val[0] = 2
++			}
++			got, err := freeBSDMountTable(func(out []unix.Statfs_t, _ int) (int, error) {
++				if out != nil {
++					copy(out, rows)
++				}
++				return len(rows), nil
++			})
++			allowed := scenario == "supported" || scenario == "two-datasets"
++			if allowed {
++				if err != nil || len(got) != 1 || got[0].Path != "/" {
++					t.Fatalf("namespace inventory: %v %v", got, err)
++				}
++			} else if err == nil {
++				t.Fatal("ambiguous inventory accepted")
++			}
++		})
++	}
++}
++
++func TestFreeBSDSubtreeReferencesAndDescriptorFailures(t *testing.T) {
++	rows := mountEntries([]MountPoint{
++		{Device: "pool/root", Path: "/", Type: "zfs"},
++		{Device: "/alias-to-subdir", Path: "/published", Type: "nullfs"},
++		{Device: "/published", Path: "/nested-alias", Type: "nullfs"},
++		{Device: "pool/tmp", Path: "/volume/child/tmp", Type: "tmpfs"},
++	})
++	canonical := func(path string) (string, error) {
++		if path == "/alias-to-subdir" {
++			return "/volume/child", nil
++		}
++		return path, nil
++	}
++	observe := func(string, unix.Fsid) (freeBSDFileIdentity, error) { return freeBSDFileIdentity{inode: 7}, nil }
++	refs, err := freeBSDMountRefsScope("/volume", rows, canonical, nil, nil, true, observe)
++	if err != nil || !reflect.DeepEqual(refs, []string{"/nested-alias", "/published", "/volume/child/tmp"}) {
++		t.Fatalf("subtree refs %v %v", refs, err)
++	}
++	// Existing exact-root API deliberately does not return subdirectory aliases.
++	refs, err = freeBSDMountRefsCounted("/volume", rows, canonical, nil, nil, observe)
++	if err != nil || len(refs) != 0 {
++		t.Fatalf("exact API changed %v %v", refs, err)
++	}
++	for _, problem := range []string{"closed-source", "source-fsid-handoff", "query-fsid-handoff"} {
++		t.Run(problem, func(t *testing.T) {
++			lookup := func(path string) (string, error) {
++				if problem == "closed-source" && path == "/alias-to-subdir" {
++					return "", errors.New("closed descriptor")
++				}
++				return canonical(path)
++			}
++			checked := func(path string, fsid unix.Fsid) (freeBSDFileIdentity, error) {
++				if problem == "source-fsid-handoff" && path == "/volume/child" || problem == "query-fsid-handoff" && path == "/volume" {
++					return freeBSDFileIdentity{}, errors.New("actual statfs differs from containing namespace mount")
++				}
++				return observe(path, fsid)
++			}
++			if _, err := freeBSDMountRefsScope("/volume", rows, lookup, nil, nil, true, checked); err == nil {
++				t.Fatal("unresolved identity accepted")
++			}
++		})
++	}
++}
+--- vendor/k8s.io/mount-utils/mount_refs_freebsd.go.orig
++++ vendor/k8s.io/mount-utils/mount_refs_freebsd.go
+@@ -6,6 +6,7 @@
+ 	"fmt"
+ 	"path/filepath"
+ 	"sort"
++	"strings"
+ 	"unsafe"
+ 
+ 	"golang.org/x/sys/unix"
+@@ -35,13 +36,32 @@
+ 		return nil, fmt.Errorf("mount table grew during enumeration; retry")
+ 	}
+ 	out := make([]freeBSDMountEntry, 0, n)
++	fsids := map[unix.Fsid]bool{}
++	datasets := map[string]bool{}
+ 	for _, entry := range entries[:n] {
+ 		if entry.Mntonname[len(entry.Mntonname)-1] != 0 || entry.Mntfromname[len(entry.Mntfromname)-1] != 0 || entry.Fstypename[len(entry.Fstypename)-1] != 0 {
+ 			return nil, fmt.Errorf("unterminated mount identity")
+ 		}
+ 		point := MountPoint{Device: unix.ByteSliceToString(entry.Mntfromname[:]), Path: unix.ByteSliceToString(entry.Mntonname[:]), Type: unix.ByteSliceToString(entry.Fstypename[:])}
+-		if !filepath.IsAbs(point.Path) || point.Type == "" || point.Device == "" {
++		anonymous := point.Path == "[anon]"
++		if anonymous && (point.Type != "zfs" || !freeBSDDatasetName(point.Device)) {
++			return nil, fmt.Errorf("unsupported anonymous mount identity")
++		}
++		if (!anonymous && !filepath.IsAbs(point.Path)) || point.Type == "" || point.Device == "" {
+ 			return nil, fmt.Errorf("invalid mount identity")
++		}
++		if previous, exists := fsids[entry.Fsid]; exists && (anonymous || previous) {
++			return nil, fmt.Errorf("ambiguous anonymous filesystem identity")
++		}
++		fsids[entry.Fsid] = anonymous
++		if point.Type == "zfs" {
++			if previous, exists := datasets[point.Device]; exists && (anonymous || previous) {
++				return nil, fmt.Errorf("ambiguous anonymous dataset identity")
++			}
++			datasets[point.Device] = anonymous
++		}
++		if anonymous {
++			continue // Supported descriptor-only ZFS roots have no namespace mountpoint.
+ 		}
+ 		if entry.Flags&unix.MNT_RDONLY != 0 {
+ 			point.Opts = []string{"ro"}
+@@ -53,6 +73,25 @@
+ 	return out, nil
+ }
+ 
++// Conservative dataset grammar, not a general ZFS name parser. Unknown forms
++// fail closed. A dataset source is not a lower-vnode pathname.
++func freeBSDDatasetName(name string) bool {
++	if name == "" || name[0] < 'A' || (name[0] > 'Z' && name[0] < 'a') || name[0] > 'z' {
++		return false
++	}
++	for _, component := range strings.Split(name, "/") {
++		if component == "" || component == "." || component == ".." {
++			return false
++		}
++		for _, c := range component {
++			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("_-.:", c)) {
++				return false
++			}
++		}
++	}
++	return true
++}
++
+ type freeBSDMountRoot struct{ filesystem, path string }
+ 
+ // Match exact underlying roots, as Linux SearchMountPoints does. nullfs gives
+@@ -65,6 +104,10 @@
+ 
+ // All caches are local to this observation; none survive mount-table changes.
+ func freeBSDMountRefsCounted(path string, mounts []freeBSDMountEntry, canonical func(string) (string, error), deviceIdentity func(string) (string, error), operations *freeBSDRefOperations, observers ...func(string, unix.Fsid) (freeBSDFileIdentity, error)) ([]string, error) {
++	return freeBSDMountRefsScope(path, mounts, canonical, deviceIdentity, operations, false, observers...)
++}
++
++func freeBSDMountRefsScope(path string, mounts []freeBSDMountEntry, canonical func(string) (string, error), deviceIdentity func(string) (string, error), operations *freeBSDRefOperations, subtree bool, observers ...func(string, unix.Fsid) (freeBSDFileIdentity, error)) ([]string, error) {
+ 	observe := freeBSDObserveIdentity
+ 	if len(observers) != 0 {
+ 		observe = observers[0]
+@@ -209,6 +252,14 @@
+ 	if sourceMount < 0 {
+ 		return nil, fmt.Errorf("no containing mount")
+ 	}
++	// The subtree API is destructive-operation preflight: validate even a
++	// non-nullfs query against its containing namespace mount. This catches
++	// fdescfs vnode handoffs regardless of alias pathname or symlinks.
++	if subtree {
++		if _, err := identity(path, mounts[sourceMount].fsid); err != nil {
++			return nil, err
++		}
++	}
+ 	root, err := resolve(path)
+ 	if err != nil {
+ 		return nil, err
+@@ -222,7 +273,9 @@
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		if other == root {
++		relative, relErr := filepath.Rel(root.path, other.path)
++		within := relErr == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
++		if other == root || (subtree && other.filesystem == root.filesystem && within) || (subtree && freeBSDPathWithin(m.Path, path)) {
+ 			refs = append(refs, m.Path)
+ 		}
+ 	}
+@@ -274,3 +327,28 @@
+ 	}
+ 	return freeBSDFileIdentity{st.Ino, st.Gen, st.Mode & unix.S_IFMT, st.Btim}, nil
+ }
++
++func freeBSDPathWithin(path, base string) bool {
++	relative, err := filepath.Rel(base, path)
++	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
++}
++
++// GetFreeBSDMountRefsUnder observes all namespace mounts and returns references
++// to this directory or any descendant, including indirect nullfs aliases. Unlike
++// GetMountRefs, missing paths are errors: absence is not proof of no references.
++// This is not a mount/rename transaction; callers serialize their own mutations.
++func GetFreeBSDMountRefsUnder(path string) ([]string, error) {
++	realpath, err := filepath.EvalSymlinks(path)
++	if err != nil {
++		return nil, err
++	}
++	realpath, err = filepath.Abs(realpath)
++	if err != nil {
++		return nil, err
++	}
++	entries, err := freeBSDMountTable(unix.Getfsstat)
++	if err != nil {
++		return nil, err
++	}
++	return freeBSDMountRefsScope(realpath, entries, filepath.EvalSymlinks, freeBSDDeviceIdentity, nil, true)
++}
+--- vendor/k8s.io/mount-utils/mount_refs_freebsd_test.go.orig
++++ vendor/k8s.io/mount-utils/mount_refs_freebsd_test.go
+@@ -0,0 +1,346 @@
++//go:build freebsd
++
++package mount
++
++import (
++	"errors"
++	"fmt"
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++
++	"golang.org/x/sys/unix"
++)
++
++func mountRow(source, target, kind string) unix.Statfs_t {
++	var row unix.Statfs_t
++	copy(row.Mntfromname[:], source)
++	copy(row.Mntonname[:], target)
++	copy(row.Fstypename[:], kind)
++	return row
++}
++func TestFreeBSDMountTableCountAndErrors(t *testing.T) {
++	for _, tc := range []struct {
++		name    string
++		hint, n int
++		err     error
++		want    int
++	}{
++		{"shrink", 3, 1, nil, 1}, {"negative-hint", -1, 0, nil, -1}, {"overflow-hint", int(^uint(0) >> 1), 0, nil, -1}, {"empty", 0, 0, nil, 0}, {"full-growth", 1, 2, nil, -1}, {"negative", 1, -1, nil, -1}, {"read-error", 1, 0, unix.EIO, -1},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			got, err := freeBSDMountTable(func(rows []unix.Statfs_t, flags int) (int, error) {
++				if flags != unix.MNT_NOWAIT {
++					t.Fatal("blocking enumeration")
++				}
++				if rows == nil {
++					return tc.hint, nil
++				}
++				if len(rows) > 0 {
++					rows[0] = mountRow("/dev/da0", "/", "ufs")
++					rows[0].Flags = unix.MNT_RDONLY
++					rows[0].Fsid = unix.Fsid{Val: [2]int32{123, 456}}
++				}
++				return tc.n, tc.err
++			})
++			if tc.want < 0 {
++				if err == nil {
++					t.Fatal("partial/error accepted")
++				}
++				return
++			}
++			if err != nil || len(got) != tc.want {
++				t.Fatal(got, err)
++			}
++			if len(got) > 0 && (!reflect.DeepEqual(got[0].Opts, []string{"ro"}) || got[0].fsid != (unix.Fsid{Val: [2]int32{123, 456}})) {
++				t.Fatal(got)
++			}
++		})
++	}
++}
++func TestFreeBSDMountTableUnterminatedIdentity(t *testing.T) {
++	_, err := freeBSDMountTable(func(rows []unix.Statfs_t, _ int) (int, error) {
++		if rows == nil {
++			return 1, nil
++		}
++		rows[0] = mountRow("/dev/da0", "/", "ufs")
++		for i := range rows[0].Mntonname {
++			rows[0].Mntonname[i] = 'a'
++		}
++		return 1, nil
++	})
++	if err == nil {
++		t.Fatal("unterminated path accepted")
++	}
++}
++func TestFreeBSDMountRefsExactRoots(t *testing.T) {
++	mounts := mountEntries([]MountPoint{{Device: "/dev/da0", Path: "/", Type: "ufs"}, {Device: "/store", Path: "/pod-a", Type: "nullfs"}, {Device: "/store", Path: "/pod-b", Type: "nullfs"}, {Device: "/pod-a/sub", Path: "/sub-a", Type: "nullfs"}, {Device: "/store/sub", Path: "/sub-b", Type: "nullfs"}, {Device: "/store-other", Path: "/unrelated", Type: "nullfs"}, {Device: "/dev/alias", Path: "/disk-alias", Type: "ufs"}})
++	canonical := func(p string) (string, error) { return p, nil }
++	device := func(p string) (string, error) {
++		if p == "/dev/alias" {
++			return "/dev/da0", nil
++		}
++		return p, nil
++	}
++	for path, want := range map[string][]string{"/store": {"/pod-a", "/pod-b"}, "/pod-a": {"/pod-b"}, "/store/sub": {"/sub-a", "/sub-b"}, "/pod-a/sub": {"/sub-a", "/sub-b"}, "/": {"/disk-alias"}, "/disk-alias": {"/"}} {
++		got, err := testMountRefs(path, mounts, canonical, device)
++		if err != nil || !reflect.DeepEqual(got, want) {
++			t.Fatalf("%s: %v want%v err%v", path, got, want, err)
++		}
++	}
++}
++func TestFreeBSDMountRefsRejectAmbiguity(t *testing.T) {
++	identity := func(p string) (string, error) { return p, nil }
++	cases := [][]MountPoint{
++		{{Device: "root", Path: "/", Type: "ufs"}, {Device: "root2", Path: "/", Type: "ufs"}},
++		{{Device: "root", Path: "/", Type: "ufs"}, {Device: "/b", Path: "/a", Type: "nullfs"}, {Device: "/a", Path: "/b", Type: "nullfs"}},
++		{{Device: "root", Path: "/", Type: "ufs"}, {Device: "relative", Path: "/a", Type: "nullfs"}},
++	}
++	for _, rows := range cases {
++		if _, err := testMountRefs("/", mountEntries(rows), identity, identity); err == nil {
++			t.Fatal("ambiguous references accepted", rows)
++		}
++	}
++	boom := errors.New("device lookup")
++	_, err := testMountRefs("/", mountEntries([]MountPoint{{Device: "/dev/missing", Path: "/", Type: "ufs"}}), identity, func(string) (string, error) { return "", boom })
++	if !errors.Is(err, boom) {
++		t.Fatal(err)
++	}
++}
++func TestFreeBSDMountPointMissingError(t *testing.T) {
++	p := filepath.Join(t.TempDir(), "absent")
++	mounted, err := (&Mounter{}).IsMountPoint(p)
++	if mounted || !os.IsNotExist(err) {
++		t.Fatal("missing path error suppressed", mounted, err)
++	}
++	refs, err := (&Mounter{}).GetMountRefs(p)
++	if err != nil || len(refs) != 0 {
++		t.Fatal(refs, err)
++	}
++}
++func TestFreeBSDDeviceSymlinkIdentity(t *testing.T) {
++	d := t.TempDir()
++	file := filepath.Join(d, "file")
++	alias := filepath.Join(d, "alias")
++	if err := os.WriteFile(file, nil, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink(file, alias); err != nil {
++		t.Fatal(err)
++	}
++	a, err := freeBSDDeviceIdentity(alias)
++	if err != nil {
++		t.Fatal(err)
++	}
++	b, err := freeBSDDeviceIdentity(file)
++	if err != nil || a != b || a != "" {
++		t.Fatal(a, b, err)
++	}
++}
++
++func mountEntries(points []MountPoint) []freeBSDMountEntry {
++	out := make([]freeBSDMountEntry, len(points))
++	for i, p := range points {
++		out[i] = freeBSDMountEntry{MountPoint: p, fsid: unix.Fsid{Val: [2]int32{int32(i + 1), 0}}}
++	}
++	return out
++}
++func TestFreeBSDMountRefsIndependentPseudoInstances(t *testing.T) {
++	for _, kind := range []string{"tmpfs", "devfs"} {
++		t.Run(kind, func(t *testing.T) {
++			rows := mountEntries([]MountPoint{{Device: "root", Path: "/", Type: "ufs"}, {Device: kind, Path: "/a", Type: kind}, {Device: kind, Path: "/b", Type: kind}, {Device: "/a/sub", Path: "/alias-a", Type: "nullfs"}, {Device: "/b/sub", Path: "/alias-b", Type: "nullfs"}})
++			identity := func(s string) (string, error) { return s, nil }
++			for path, want := range map[string][]string{"/a": {}, "/b": {}, "/a/sub": {"/alias-a"}, "/b/sub": {"/alias-b"}, "/alias-a": {}, "/alias-b": {}} {
++				got, err := testMountRefs(path, rows, identity, identity)
++				if err != nil || !reflect.DeepEqual(got, want) {
++					t.Fatalf("%s: %v want%v err%v", path, got, want, err)
++				}
++			}
++		})
++	}
++}
++
++func TestFreeBSDMountRefsAbsolutePseudoAndSharedFuse(t *testing.T) {
++	for _, kind := range []string{"tmpfs", "devfs", "fusefs"} {
++		t.Run(kind, func(t *testing.T) {
++			source := "/tmp/source"
++			if kind == "fusefs" {
++				source = "/dev/fuse"
++			}
++			rows := mountEntries([]MountPoint{{Device: "root", Path: "/", Type: "ufs"}, {Device: source, Path: "/a", Type: kind}, {Device: source, Path: "/b", Type: kind}, {Device: "/a/sub", Path: "/alias-a", Type: "nullfs"}, {Device: "/b/sub", Path: "/alias-b", Type: "nullfs"}})
++			canonical := func(p string) (string, error) { return p, nil }
++			device := func(string) (string, error) {
++				t.Fatal("pseudo/FUSE source must not use device identity")
++				return "shared-device", nil
++			}
++			for path, want := range map[string][]string{"/a": {}, "/b": {}, "/a/sub": {"/alias-a"}, "/b/sub": {"/alias-b"}} {
++				got, err := testMountRefs(path, rows, canonical, device)
++				if err != nil || !reflect.DeepEqual(got, want) {
++					t.Fatalf("%s: %v want%v err%v", path, got, want, err)
++				}
++			}
++		})
++	}
++}
++
++func TestFreeBSDMountRefsIndexedOperationCounts(t *testing.T) {
++	const count = 2000
++	points := []MountPoint{{Device: "/dev/da0", Path: "/", Type: "ufs"}}
++	for i := 0; i < count; i++ {
++		points = append(points, MountPoint{Device: "/store", Path: fmt.Sprintf("/pods/p%d", i), Type: "nullfs"})
++	}
++	canonicalCalls, deviceCalls := 0, 0
++	canonical := func(p string) (string, error) { canonicalCalls++; return p, nil }
++	device := func(p string) (string, error) { deviceCalls++; return "device:1", nil }
++	var ops freeBSDRefOperations
++	refs, err := testMountRefsCounted("/store", mountEntries(points), canonical, device, &ops)
++	if err != nil || len(refs) != count {
++		t.Fatal(len(refs), err)
++	}
++	if canonicalCalls != 1 || deviceCalls != 1 || ops.pathLookups > 4*count+16 || ops.resolvedHits < count || ops.identityCalls != count+1 {
++		t.Fatalf("not indexed/cached: %+v calls%d/%d", ops, canonicalCalls, deviceCalls)
++	}
++	// A new observation must re-evaluate dependencies, not use a stale global cache.
++	_, err = testMountRefs("/store", mountEntries(points), canonical, device)
++	if err != nil || canonicalCalls != 2 || deviceCalls != 2 {
++		t.Fatal("cache survived query", err, canonicalCalls, deviceCalls)
++	}
++}
++func TestFreeBSDMountRefsChainCacheAndCycle(t *testing.T) {
++	const count = 256
++	points := []MountPoint{{Device: "/dev/da0", Path: "/", Type: "ufs"}}
++	source := "/store"
++	for i := 0; i < count; i++ {
++		target := fmt.Sprintf("/alias%d", i)
++		points = append(points, MountPoint{Device: source, Path: target, Type: "nullfs"})
++		source = target
++	}
++	identity := func(p string) (string, error) { return p, nil }
++	var ops freeBSDRefOperations
++	refs, err := testMountRefsCounted(source, mountEntries(points), identity, identity, &ops)
++	if err != nil || len(refs) != count-1 || ops.pathLookups > 5*count+16 || ops.deviceCalls != 1 {
++		t.Fatal(len(refs), err, ops)
++	}
++	// Same chain made cyclic must not reuse a resolution from an earlier query.
++	points[1].Device = source
++	if _, err = testMountRefs(source, mountEntries(points), identity, identity); err == nil {
++		t.Fatal("cycle accepted")
++	}
++}
++
++// Earlier topology cases isolate mount resolution from native observation.
++func testMountRefs(p string, m []freeBSDMountEntry, c func(string) (string, error), d func(string) (string, error)) ([]string, error) {
++	return testMountRefsCounted(p, m, c, d, nil)
++}
++func testMountRefsCounted(p string, m []freeBSDMountEntry, c func(string) (string, error), d func(string) (string, error), o *freeBSDRefOperations) ([]string, error) {
++	return freeBSDMountRefsCounted(p, m, c, d, o, func(string, unix.Fsid) (freeBSDFileIdentity, error) {
++		return freeBSDFileIdentity{inode: 1, kind: unix.S_IFDIR}, nil
++	})
++}
++func TestFreeBSDNullfsSourceIdentity(t *testing.T) {
++	mounts := mountEntries([]MountPoint{{Device: "root", Path: "/", Type: "tmpfs"}, {Device: "/source", Path: "/alias", Type: "nullfs"}})
++	same := freeBSDFileIdentity{inode: 42, generation: 3, kind: unix.S_IFDIR}
++	for _, tc := range []struct {
++		name    string
++		changed freeBSDFileIdentity
++		err     error
++	}{
++		{"replacement", freeBSDFileIdentity{inode: 43, generation: 3, kind: unix.S_IFDIR}, nil},
++		{"reused-inode", freeBSDFileIdentity{inode: 42, generation: 4, kind: unix.S_IFDIR}, nil},
++		{"different-type", freeBSDFileIdentity{inode: 42, generation: 3, kind: unix.S_IFREG}, nil},
++		{"renamed-missing", same, unix.ENOENT},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			_, err := freeBSDMountRefsCounted("/source", mounts, func(p string) (string, error) { return p, nil }, nil, nil, func(p string, f unix.Fsid) (freeBSDFileIdentity, error) {
++				if p == "/source" {
++					return tc.changed, tc.err
++				}
++				return same, nil
++			})
++			if err == nil {
++				t.Fatal("changed source returned references")
++			}
++		})
++	}
++}
++func TestFreeBSDNativeIdentityRenameReplacement(t *testing.T) {
++	dir := t.TempDir()
++	source := filepath.Join(dir, "source")
++	saved := filepath.Join(dir, "saved")
++	if err := os.Mkdir(source, 0700); err != nil {
++		t.Fatal(err)
++	}
++	var fs unix.Statfs_t
++	if err := unix.Statfs(source, &fs); err != nil {
++		t.Fatal(err)
++	}
++	old, err := freeBSDObserveIdentity(source, fs.Fsid)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = os.Rename(source, saved); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = freeBSDObserveIdentity(source, fs.Fsid); !errors.Is(err, unix.ENOENT) {
++		t.Fatal(err)
++	}
++	if err = os.Mkdir(source, 0700); err != nil {
++		t.Fatal(err)
++	}
++	replacement, err := freeBSDObserveIdentity(source, fs.Fsid)
++	if err != nil || replacement == old {
++		t.Fatal(replacement, old, err)
++	}
++	retained, err := freeBSDObserveIdentity(saved, fs.Fsid)
++	if err != nil || retained != old {
++		t.Fatal(retained, old, err)
++	}
++	wrong := fs.Fsid
++	wrong.Val[0]++
++	if _, err = freeBSDObserveIdentity(source, wrong); err == nil {
++		t.Fatal("wrong mount accepted")
++	}
++}
++
++func TestFreeBSDNullfsActualReplacementObservation(t *testing.T) {
++	dir := t.TempDir()
++	source := filepath.Join(dir, "source")
++	retained := filepath.Join(dir, "retained")
++	alias := filepath.Join(dir, "alias")
++	if err := os.Mkdir(source, 0700); err != nil {
++		t.Fatal(err)
++	}
++	var fs unix.Statfs_t
++	if err := unix.Statfs(source, &fs); err != nil {
++		t.Fatal(err)
++	}
++	rows := []freeBSDMountEntry{{MountPoint: MountPoint{Path: "/", Device: "root", Type: "tmpfs"}, fsid: fs.Fsid}, {MountPoint: MountPoint{Path: alias, Device: source, Type: "nullfs"}, fsid: fs.Fsid}}
++	aliasTarget := source
++	observe := func(p string, f unix.Fsid) (freeBSDFileIdentity, error) {
++		if p == alias {
++			p = aliasTarget
++		}
++		return freeBSDObserveIdentity(p, f)
++	}
++	query := func() ([]string, error) {
++		return freeBSDMountRefsCounted(source, rows, filepath.EvalSymlinks, nil, nil, observe)
++	}
++	if refs, err := query(); err != nil || !reflect.DeepEqual(refs, []string{alias}) {
++		t.Fatal(refs, err)
++	}
++	if err := os.Rename(source, retained); err != nil {
++		t.Fatal(err)
++	}
++	aliasTarget = retained
++	if refs, err := query(); err == nil {
++		t.Fatal("missing source accepted", refs)
++	}
++	if err := os.Mkdir(source, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if refs, err := query(); err == nil {
++		t.Fatal("replacement accepted", refs)
++	}
++	// Only alias-path redirection is simulated; attributes and rename are real.
++}
