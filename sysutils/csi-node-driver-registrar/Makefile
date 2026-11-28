@@ -1,7 +1,7 @@
 PORTNAME=	csi-node-driver-registrar
 DISTVERSIONPREFIX=	v
 DISTVERSION=	2.18.0
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@5bsd.org

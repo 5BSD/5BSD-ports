@@ -1,0 +1,43 @@
+--- pkg/hostpath/platform_freebsd.go
++++ pkg/hostpath/platform_freebsd.go
+@@ -89,8 +89,11 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	if !mounted || actualReadonly != readonly {
++	if !mounted {
+ 		return status.Error(codes.FailedPrecondition, "mounted target does not match requested read-only access")
++	}
++	if actualReadonly != readonly {
++		return status.Error(codes.AlreadyExists, "volume is already published at target with incompatible read-only access")
+ 	}
+ 	vol.NodeID = hp.config.NodeID
+ 	if !vol.Published.Has(target) {
+--- pkg/hostpath/platform_mount_freebsd_test.go
++++ pkg/hostpath/platform_mount_freebsd_test.go
+@@ -87,7 +87,7 @@
+ 	return hp, v, target, m, st
+ }
+ func TestFreeBSDCSIPublishedTargetIdentity(t *testing.T) {
+-	for _, kind := range []string{"source", "type", "ro", "missing-options", "unknown-option", "ambiguous-options", "duplicate", "missing", "list-error"} {
++	for _, kind := range []string{"source", "type", "ro", "rw-request-ro", "missing-options", "unknown-option", "ambiguous-options", "duplicate", "missing", "list-error"} {
+ 		t.Run(kind, func(t *testing.T) {
+ 			hp, v, target, m, st := nativePublishFixture(t)
+ 			points, _ := m.List()
+@@ -112,8 +112,14 @@
+ 				m.listErr = errors.New("inventory unavailable")
+ 			}
+ 			m.FakeMounter = mount.NewFakeMounter(points)
+-			if err := hp.platformReusePublishedVolume(v, target, false, m); err == nil {
+-				t.Fatal("unsafe reuse accepted")
++			want := codes.FailedPrecondition
++			if kind == "ro" || kind == "rw-request-ro" {
++				want = codes.AlreadyExists
++			} else if kind == "list-error" {
++				want = codes.Internal
++			}
++			if err := hp.platformReusePublishedVolume(v, target, kind == "rw-request-ro", m); status.Code(err) != want {
++				t.Fatalf("unsafe reuse: got %v, want %v", err, want)
+ 			}
+ 			if st.writes != 0 || m.unmounts != 0 {
+ 				t.Fatal("refusal mutated publication/mount")

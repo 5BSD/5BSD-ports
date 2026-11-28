@@ -268,6 +268,7 @@
     SUBDIR += cronic
     SUBDIR += cronolog
     SUBDIR += cronolog-devel
+    SUBDIR += csi-driver-host-path
     SUBDIR += csi-external-provisioner
     SUBDIR += csi-node-driver-registrar
     SUBDIR += ctop

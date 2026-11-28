@@ -1,0 +1,40 @@
+#!/bin/sh
+# PROVIDE: csi_driver_host_path
+# REQUIRE: DAEMON
+# KEYWORD: shutdown
+. /etc/rc.subr
+name="csi_driver_host_path"
+rcvar="csi_driver_host_path_enable"
+load_rc_config "$name"
+: ${csi_driver_host_path_enable:="NO"}
+: ${csi_driver_host_path_log:="/var/log/csi_driver_host_path.log"}
+command="/usr/sbin/daemon"
+procname="%%PREFIX%%/bin/csi-driver-host-path"
+pidfile="/var/run/${name}.pid"
+csi_driver_host_path_args="${csi_driver_host_path_flags}"
+csi_driver_host_path_flags=""
+start_precmd="csi_driver_host_path_prestart"
+csi_driver_host_path_prestart()
+{
+ # Kubernetes node names are DNS1123 subdomains (253 bytes, 63 per label).
+ if ! printf '%s\n' "${csi_driver_host_path_nodeid}" | LC_ALL=C awk '
+ BEGIN { good=0 }
+ NR == 1 && length($0) > 0 && length($0) <= 253 {
+   n=split($0,a,"."); good=1
+   for (i=1;i<=n;i++)
+     if (length(a[i])==0 || length(a[i])>63 || a[i] !~ /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/) good=0
+ }
+ NR > 1 { good=0 }
+ END { exit !good }'; then
+  warn "csi_driver_host_path_nodeid must be a valid Kubernetes node name"
+  return 1
+ fi
+ install -d -m 0750 /var/db/csi-hostpath /var/lib/kubelet/plugins/hostpath.csi.k8s.io
+}
+# rc.subr evaluates command_args; quote scalar settings as individual words.
+csi_quote()
+{
+ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+command_args="-f -H -o $(csi_quote "${csi_driver_host_path_log}") -p ${pidfile} ${procname} --drivername=hostpath.csi.k8s.io --endpoint=unix:///var/lib/kubelet/plugins/hostpath.csi.k8s.io/csi.sock --nodeid=$(csi_quote "${csi_driver_host_path_nodeid}") --statedir=/var/db/csi-hostpath --enable-topology=true --check-volume-lifecycle=true --enable-volume-expansion=false --enable-list-snapshots=false ${csi_driver_host_path_args}"
+run_rc_command "$1"
