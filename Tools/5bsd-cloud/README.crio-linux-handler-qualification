@@ -4,17 +4,18 @@ No Go probe was compiled; no SSH, service, mount, image pull or guest mutation
 has been performed by this batch. Python offline tests use injected transport
 responses. They do not demonstrate a functioning runtime or accepted workload.
 
-The package remains the separately queued/promoted CRI-O15 candidate, with its
-r7 full-source record. This harness does not change queued source, builder or
-port inputs. The separate Status capability producer/consumer is owned by the
-UDP agent and is not a prerequisite or an asserted result here. Passing these
-scenarios would not make explicit Linux Pod OS admission work in kubelet.
+The CRI-O15/r7 package and full-source record described below are historical
+evidence for this source-only harness; they do not qualify current port inputs.
+The CRI-O revision 22 package subsequently passed its own full-source and
+package qualification. That build does not qualify this handler harness or
+establish guest, Linux Pod OS admission, or cluster behavior. Use a fresh,
+reviewed record and matching package for any new run.
 
 Concrete prerequisites
 ----------------------
 - Verified completed CRI-O package build/deploy provenance, matching current
-  port inputs and the external r7 record. Deploy separately with maintained
-  tools only after parent review. This runner never installs packages.
+  port inputs and a fresh externally pinned record. Deploy separately with
+  maintained tools only after review. This runner never installs packages.
 - An idle disposable two-vCPU standalone guest: exact hostname, hostuuid,
   kern.version, boottime and native arch; MAC enforcement1 and lab marker;
   no kubelet/critest, no pods/containers/jails. All checks happen again around
