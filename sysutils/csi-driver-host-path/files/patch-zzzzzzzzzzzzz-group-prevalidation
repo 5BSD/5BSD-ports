@@ -1,0 +1,125 @@
+--- pkg/hostpath/groupcontrollerserver.go
++++ pkg/hostpath/groupcontrollerserver.go
+@@ -116,19 +116,25 @@
+ 
+ 	snapshots := make([]*csi.Snapshot, len(req.GetSourceVolumeIds()))
+ 
+-	// TODO: defer a cleanup function to remove snapshots in case of a failure
+-
++	// Resolve every source and its options before creating the first artifact.
++	// This does not provide crash recovery or a cross-process ownership fence.
++	volumes := make([]state.Volume, len(req.GetSourceVolumeIds()))
++	options := make([][]string, len(volumes))
+ 	for i, volumeID := range req.GetSourceVolumeIds() {
+-		hostPathVolume, err := hp.state.GetVolumeByID(volumeID)
++		volume, err := hp.state.GetVolumeByID(volumeID)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-
+-		opts, err := optionsFromParameters(hostPathVolume, req.Parameters)
++		opts, err := optionsFromParameters(volume, req.Parameters)
+ 		if err != nil {
+ 			return nil, status.Errorf(codes.InvalidArgument, "invalid volume group snapshot class parameters: %s", err.Error())
+ 		}
+-
++		volumes[i], options[i] = volume, opts
++	}
++
++	// TODO: defer a cleanup function to remove snapshots in case of a failure
++	for i, volumeID := range req.GetSourceVolumeIds() {
++		hostPathVolume, opts := volumes[i], options[i]
+ 		snapshotID := uuid.NewUUID().String()
+ 		file := hp.getSnapshotPath(snapshotID)
+ 
+--- /dev/null
++++ pkg/hostpath/group_prevalidation_test.go
+@@ -0,0 +1,88 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestGroupSnapshotMissingLaterSourceDoesNotCreateArtifact(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	dir := filepath.Join(root, "existing")
++	if err = os.Mkdir(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err = os.WriteFile(filepath.Join(dir, "data"), []byte("original"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "existing", VolPath: dir, VolAccessType: state.MountAccess}); err != nil {
++		t.Fatal(err)
++	}
++	_, err = hp.CreateVolumeGroupSnapshot(context.Background(), &csi.CreateVolumeGroupSnapshotRequest{Name: "group", SourceVolumeIds: []string{"existing", "missing"}})
++	if status.Code(err) != codes.NotFound {
++		t.Fatalf("expected missing source, got %v", err)
++	}
++	artifacts, err := filepath.Glob(filepath.Join(root, "*.snap"))
++	if err != nil || len(artifacts) != 0 {
++		t.Fatalf("unexpected snapshot artifacts %v: %v", artifacts, err)
++	}
++	snapshots := hp.state.GetSnapshots()
++	if len(snapshots) != 0 {
++		t.Fatalf("unexpected snapshot records %v", snapshots)
++	}
++	groups := hp.state.GetGroupSnapshots()
++	if len(groups) != 0 {
++		t.Fatalf("unexpected group records %v", groups)
++	}
++	data, err := os.ReadFile(filepath.Join(dir, "data"))
++	if err != nil || string(data) != "original" {
++		t.Fatalf("source changed: %q, %v", data, err)
++	}
++}
++
++func TestGroupSnapshotInvalidLaterOptionsDoesNotCreateArtifact(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	block := filepath.Join(root, "block")
++	if err = os.WriteFile(block, []byte("block data"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	dir := filepath.Join(root, "filesystem")
++	if err = os.Mkdir(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "block", VolPath: block, VolAccessType: state.BlockAccess}); err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "filesystem", VolPath: dir, VolAccessType: state.MountAccess}); err != nil {
++		t.Fatal(err)
++	}
++	_, err = hp.CreateVolumeGroupSnapshot(context.Background(), &csi.CreateVolumeGroupSnapshotRequest{Name: "group", SourceVolumeIds: []string{"block", "filesystem"}, Parameters: map[string]string{"ignoreFailedRead": "invalid"}})
++	if status.Code(err) != codes.InvalidArgument {
++		t.Fatalf("expected invalid option, got %v", err)
++	}
++	artifacts, err := filepath.Glob(filepath.Join(root, "*.snap"))
++	if err != nil || len(artifacts) != 0 {
++		t.Fatalf("unexpected artifacts %v: %v", artifacts, err)
++	}
++	snapshots := hp.state.GetSnapshots()
++	if len(snapshots) != 0 {
++		t.Fatalf("unexpected records %v", snapshots)
++	}
++	data, err := os.ReadFile(block)
++	if err != nil || string(data) != "block data" {
++		t.Fatalf("source changed: %q, %v", data, err)
++	}
++}
