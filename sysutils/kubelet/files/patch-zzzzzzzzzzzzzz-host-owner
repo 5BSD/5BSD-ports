@@ -1,0 +1,148 @@
+--- pkg/volume/util/hostutil/hostutil_freebsd.go
++++ pkg/volume/util/hostutil/hostutil_freebsd.go
+@@ -24,6 +24,7 @@
+ 	"path"
+ 	"path/filepath"
+ 	"strings"
++	"syscall"
+ 
+ 	"k8s.io/klog/v2"
+ 	"k8s.io/mount-utils"
+@@ -101,11 +102,17 @@
+ 	return filepath.EvalSymlinks(pathname)
+ }
+ 
+-// GetOwner returns the integer ID for the user and group of the given path
+-// Note that on windows, it always returns 0. We actually don't set Group on
+-// windows platform, see SetVolumeOwnership implementation.
++// GetOwner reports the owner of the target, following symbolic links.
+ func (hu *HostUtil) GetOwner(pathname string) (int64, int64, error) {
+-	return -1, -1, nil
++	info, err := os.Stat(pathname)
++	if err != nil {
++		return -1, -1, err
++	}
++	st, ok := info.Sys().(*syscall.Stat_t)
++	if !ok || st == nil {
++		return -1, -1, fmt.Errorf("stat %q returned unexpected file metadata", pathname)
++	}
++	return int64(st.Uid), int64(st.Gid), nil
+ }
+ 
+ // GetSELinuxSupport returns a boolean indicating support for SELinux.
+--- /dev/null
++++ pkg/volume/util/hostutil/owner_freebsd_test.go
+@@ -0,0 +1,113 @@
++//go:build freebsd
++
++package hostutil
++
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"syscall"
++	"testing"
++)
++
++func TestFreeBSDGetOwner(t *testing.T) {
++	root := t.TempDir()
++	path := filepath.Join(root, "target")
++	if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	info, err := os.Stat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	st, ok := info.Sys().(*syscall.Stat_t)
++	if !ok {
++		t.Fatal("unexpected native stat")
++	}
++	hu := NewHostUtil()
++	for _, name := range []string{path, filepath.Join(root, "link")} {
++		if name != path {
++			if err := os.Symlink(path, name); err != nil {
++				t.Fatal(err)
++			}
++		}
++		uid, gid, err := hu.GetOwner(name)
++		if err != nil || uid != int64(st.Uid) || gid != int64(st.Gid) {
++			t.Fatalf("GetOwner(%q)=(%d,%d,%v); want (%d,%d)", name, uid, gid, err, st.Uid, st.Gid)
++		}
++	}
++}
++func TestFreeBSDGetOwnerErrors(t *testing.T) {
++	hu := NewHostUtil()
++	root := t.TempDir()
++	for _, name := range []string{filepath.Join(root, "missing"), filepath.Join(root, "dangling")} {
++		if filepath.Base(name) == "dangling" {
++			if err := os.Symlink(filepath.Join(root, "absent"), name); err != nil {
++				t.Fatal(err)
++			}
++		}
++		uid, gid, err := hu.GetOwner(name)
++		if err == nil || !os.IsNotExist(err) || uid != -1 || gid != -1 {
++			t.Fatalf("GetOwner(%q)=(%d,%d,%v)", name, uid, gid, err)
++		}
++	}
++}
++
++// This verifies a real target/link distinction and detects swapped UID/GID.
++func TestFreeBSDGetOwnerDistinctLinkAndTarget(t *testing.T) {
++	root := t.TempDir()
++	target, link := filepath.Join(root, "target"), filepath.Join(root, "link")
++	if err := os.WriteFile(target, []byte("x"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink(target, link); err != nil {
++		t.Fatal(err)
++	}
++	li, err := os.Lstat(link)
++	if err != nil {
++		t.Fatal(err)
++	}
++	lst := li.Sys().(*syscall.Stat_t)
++	groupOutput, err := exec.Command("/usr/bin/id", "-G").Output()
++	if err != nil {
++		t.Fatalf("id -G: %v", err)
++	}
++	var groups []int
++	for _, word := range strings.Fields(string(groupOutput)) {
++		group, err := strconv.Atoi(word)
++		if err != nil {
++			t.Fatal(err)
++		}
++		groups = append(groups, group)
++	}
++	chosen := -1
++	for _, group := range groups {
++		if group != int(lst.Gid) && group != os.Getuid() {
++			chosen = group
++			break
++		}
++	}
++	if chosen < 0 && os.Geteuid() == 0 {
++		chosen = 1
++	}
++	if chosen < 0 {
++		t.Skip("no distinct supplementary group")
++	}
++	if err := os.Chown(target, -1, chosen); err != nil {
++		t.Skipf("cannot set supplementary group: %v", err)
++	}
++	info, err := os.Stat(target)
++	if err != nil {
++		t.Fatal(err)
++	}
++	st := info.Sys().(*syscall.Stat_t)
++	if st.Gid == lst.Gid || int(st.Gid) == int(st.Uid) {
++		t.Fatal("test did not create distinct ownership")
++	}
++	uid, gid, err := NewHostUtil().GetOwner(link)
++	if err != nil || uid != int64(st.Uid) || gid != int64(st.Gid) {
++		t.Fatalf("GetOwner(link)=(%d,%d,%v), want target (%d,%d), link gid %d", uid, gid, err, st.Uid, st.Gid, lst.Gid)
++	}
++}
