@@ -1,7 +1,7 @@
 PORTNAME=	kubectl
 PORTVERSION=	1.37.1
 DISTVERSIONPREFIX=	v
-PORTREVISION=	3
+PORTREVISION=	4
 CATEGORIES=	sysutils
 
 MAINTAINER=	danilo@FreeBSD.org
@@ -11,7 +11,7 @@ WWW=		https://github.com/kubernetes/kubectl
 LICENSE=	APACHE20
 
 USES=		cpe go:modules
-CPE_VENDOR=	jenkins
+CPE_VENDOR=	kubernetes
 CPE_PRODUCT=	kubernetes
 
 USE_GITHUB=	yes
