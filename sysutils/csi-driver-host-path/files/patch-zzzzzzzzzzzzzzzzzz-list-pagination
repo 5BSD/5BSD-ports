@@ -1,0 +1,409 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -18,12 +18,13 @@
+ 
+ import (
+ 	"fmt"
+-	"math"
+ 	"os"
+ 	"sort"
+ 	"strconv"
+ 
+ 	"context"
++	"encoding/base64"
++	"strings"
+ 
+ 	"github.com/pborman/uuid"
+ 	"google.golang.org/grpc/codes"
+@@ -442,53 +443,46 @@
+ 		Entries: []*csi.ListVolumesResponse_Entry{},
+ 	}
+ 
+-	var (
+-		startIdx, volumesLength, maxLength int64
+-		hpVolume                           state.Volume
+-	)
+-
+-	// Lock before acting on global state. A production-quality
+-	// driver might use more fine-grained locking.
+-	hp.mutex.Lock()
+-	defer hp.mutex.Unlock()
+-
+-	// Sort by volume ID.
++	if req.GetMaxEntries() < 0 {
++		return nil, status.Error(codes.InvalidArgument, "negative max_entries")
++	}
++	hp.mutex.Lock()
++	defer hp.mutex.Unlock()
+ 	volumes := hp.state.GetVolumes()
+-	sort.Slice(volumes, func(i, j int) bool {
+-		return volumes[i].VolID < volumes[j].VolID
+-	})
+-
+-	if req.StartingToken == "" {
+-		req.StartingToken = "1"
+-	}
+-
+-	startIdx, err := strconv.ParseInt(req.StartingToken, 10, 32)
+-	if err != nil {
+-		return nil, status.Error(codes.Aborted, "The type of startingToken should be integer")
+-	}
+-
+-	volumesLength = int64(len(volumes))
+-	maxLength = int64(req.MaxEntries)
+-
+-	if maxLength > volumesLength || maxLength <= 0 {
+-		maxLength = volumesLength
+-	}
+-
+-	for index := startIdx - 1; index < volumesLength && index < maxLength; index++ {
+-		hpVolume = volumes[index]
+-		nodes, err := controllerPublishedNodes(hpVolume)
++	sort.Slice(volumes, func(i, j int) bool { return volumes[i].VolID < volumes[j].VolID })
++	start := int64(0)
++	if req.GetStartingToken() != "" {
++		token := req.GetStartingToken()
++		if strings.HasPrefix(token, "id:") {
++			id, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, "id:"))
++			if err != nil || len(id) == 0 {
++				return nil, status.Error(codes.Aborted, "invalid starting token")
++			}
++			start = int64(sort.Search(len(volumes), func(i int) bool { return volumes[i].VolID > string(id) }))
++		} else {
++			v, err := strconv.ParseInt(token, 10, 64)
++			if err != nil || v < 1 || v > int64(len(volumes))+1 {
++				return nil, status.Error(codes.Aborted, "invalid starting token")
++			}
++			start = v - 1
++		}
++	}
++	end := int64(len(volumes))
++	if req.GetMaxEntries() > 0 && int64(req.GetMaxEntries()) < end-start {
++		end = start + int64(req.GetMaxEntries())
++	}
++	for _, volume := range volumes[start:end] {
++		nodes, err := controllerPublishedNodes(volume)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+ 		volumeRes.Entries = append(volumeRes.Entries, &csi.ListVolumesResponse_Entry{
+-			Volume: &csi.Volume{
+-				VolumeId:      hpVolume.VolID,
+-				CapacityBytes: hpVolume.VolSize,
+-			},
+-			Status: &csi.ListVolumesResponse_VolumeStatus{
+-				PublishedNodeIds: nodes,
+-			},
++			Volume: &csi.Volume{VolumeId: volume.VolID, CapacityBytes: volume.VolSize},
++			Status: &csi.ListVolumesResponse_VolumeStatus{PublishedNodeIds: nodes},
+ 		})
++	}
++	if end < int64(len(volumes)) {
++		volumeRes.NextToken = "id:" + base64.RawURLEncoding.EncodeToString([]byte(volumes[end-1].VolID))
+ 	}
+ 
+ 	klog.V(5).Infof("Volumes are: %+v", volumeRes)
+@@ -710,104 +704,53 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	// case 1: SnapshotId is not empty, return snapshots that match the snapshot id,
+-	// none if not found.
+-	if len(req.GetSnapshotId()) != 0 {
+-		snapshotID := req.SnapshotId
+-		if snapshot, err := hp.state.GetSnapshotByID(snapshotID); err == nil {
+-			return convertSnapshot(snapshot), nil
+-		}
+-		return &csi.ListSnapshotsResponse{}, nil
+-	}
+-
+-	// case 2: SourceVolumeId is not empty, return snapshots that match the source volume id,
+-	// none if not found.
+-	if len(req.GetSourceVolumeId()) != 0 {
+-		for _, snapshot := range hp.state.GetSnapshots() {
+-			if snapshot.VolID == req.SourceVolumeId {
+-				return convertSnapshot(snapshot), nil
++	if req.GetMaxEntries() < 0 {
++		return nil, status.Error(codes.InvalidArgument, "negative max_entries")
++	}
++	snapshots := hp.state.GetSnapshots()
++	sort.Slice(snapshots, func(i, j int) bool { return snapshots[i].Id < snapshots[j].Id })
++	filtered := snapshots[:0]
++	for _, snapshot := range snapshots {
++		if req.GetSnapshotId() != "" && snapshot.Id != req.GetSnapshotId() {
++			continue
++		}
++		if req.GetSourceVolumeId() != "" && snapshot.VolID != req.GetSourceVolumeId() {
++			continue
++		}
++		filtered = append(filtered, snapshot)
++	}
++	start := int64(0)
++	if req.GetStartingToken() != "" {
++		token := req.GetStartingToken()
++		if strings.HasPrefix(token, "id:") {
++			id, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, "id:"))
++			if err != nil || len(id) == 0 {
++				return nil, status.Error(codes.Aborted, "invalid starting token")
+ 			}
+-		}
+-		return &csi.ListSnapshotsResponse{}, nil
+-	}
+-
+-	var snapshots []*csi.Snapshot
+-	// case 3: no parameter is set, so we return all the snapshots.
+-	hpSnapshots := hp.state.GetSnapshots()
+-	sort.Slice(hpSnapshots, func(i, j int) bool {
+-		return hpSnapshots[i].Id < hpSnapshots[j].Id
+-	})
+-
+-	for _, snap := range hpSnapshots {
+-		snapshot := &csi.Snapshot{
+-			SnapshotId:      snap.Id,
+-			SourceVolumeId:  snap.VolID,
+-			CreationTime:    snap.CreationTime,
+-			SizeBytes:       snap.SizeBytes,
+-			ReadyToUse:      snap.ReadyToUse,
+-			GroupSnapshotId: snap.GroupSnapshotID,
+-		}
+-		snapshots = append(snapshots, snapshot)
+-	}
+-
+-	var (
+-		ulenSnapshots = int32(len(snapshots))
+-		maxEntries    = req.MaxEntries
+-		startingToken int32
+-		maxToken      = uint32(math.MaxUint32)
+-	)
+-
+-	if v := req.StartingToken; v != "" {
+-		i, err := strconv.ParseUint(v, 10, 32)
+-		if err != nil {
+-			return nil, status.Errorf(
+-				codes.Aborted,
+-				"startingToken=%d !< int32=%d",
+-				startingToken, maxToken)
+-		}
+-		startingToken = int32(i)
+-	}
+-
+-	if startingToken > ulenSnapshots {
+-		return nil, status.Errorf(
+-			codes.Aborted,
+-			"startingToken=%d > len(snapshots)=%d",
+-			startingToken, ulenSnapshots)
+-	}
+-
+-	// Discern the number of remaining entries.
+-	rem := ulenSnapshots - startingToken
+-
+-	// If maxEntries is 0 or greater than the number of remaining entries then
+-	// set maxEntries to the number of remaining entries.
+-	if maxEntries == 0 || maxEntries > rem {
+-		maxEntries = rem
+-	}
+-
+-	var (
+-		i       int
+-		j       = startingToken
+-		entries = make(
+-			[]*csi.ListSnapshotsResponse_Entry,
+-			maxEntries)
+-	)
+-
+-	for i = 0; i < len(entries); i++ {
+-		entries[i] = &csi.ListSnapshotsResponse_Entry{
+-			Snapshot: snapshots[j],
+-		}
+-		j++
+-	}
+-
+-	var nextToken string
+-	if j < ulenSnapshots {
+-		nextToken = fmt.Sprintf("%d", j)
+-	}
+-
+-	return &csi.ListSnapshotsResponse{
+-		Entries:   entries,
+-		NextToken: nextToken,
+-	}, nil
++			start = int64(sort.Search(len(filtered), func(i int) bool { return filtered[i].Id > string(id) }))
++		} else {
++			v, err := strconv.ParseInt(token, 10, 64)
++			if err != nil || v < 0 || v > int64(len(filtered)) {
++				return nil, status.Error(codes.Aborted, "invalid starting token")
++			}
++			start = v
++		}
++	}
++	end := int64(len(filtered))
++	if req.GetMaxEntries() > 0 && int64(req.GetMaxEntries()) < end-start {
++		end = start + int64(req.GetMaxEntries())
++	}
++	response := &csi.ListSnapshotsResponse{}
++	for _, snapshot := range filtered[start:end] {
++		response.Entries = append(response.Entries, &csi.ListSnapshotsResponse_Entry{Snapshot: &csi.Snapshot{
++			SnapshotId: snapshot.Id, SourceVolumeId: snapshot.VolID, CreationTime: snapshot.CreationTime,
++			SizeBytes: snapshot.SizeBytes, ReadyToUse: snapshot.ReadyToUse, GroupSnapshotId: snapshot.GroupSnapshotID,
++		}})
++	}
++	if end < int64(len(filtered)) {
++		response.NextToken = "id:" + base64.RawURLEncoding.EncodeToString([]byte(filtered[end-1].Id))
++	}
++	return response, nil
+ }
+ 
+ func (hp *hostPath) GetSnapshot(ctx context.Context, req *csi.GetSnapshotRequest) (*csi.GetSnapshotResponse, error) {
+--- /dev/null
++++ pkg/hostpath/list_pagination_test.go
+@@ -0,0 +1,150 @@
++package hostpath
++
++import (
++	"context"
++	"testing"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++)
++
++func TestListVolumePaginationAndBounds(t *testing.T) {
++	hp := newTestHostPath(t)
++	for _, id := range []string{"a", "b", "c"} {
++		if err := hp.state.UpdateVolume(state.Volume{VolID: id, VolName: id}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	token := ""
++	var ids []string
++	for {
++		r, err := hp.ListVolumes(context.Background(), &csi.ListVolumesRequest{MaxEntries: 1, StartingToken: token})
++		if err != nil {
++			t.Fatal(err)
++		}
++		for _, e := range r.Entries {
++			ids = append(ids, e.Volume.VolumeId)
++		}
++		if r.NextToken == "" {
++			break
++		}
++		token = r.NextToken
++		if len(ids) > 3 {
++			t.Fatal("loop")
++		}
++	}
++	if len(ids) != 3 || ids[0] != "a" || ids[1] != "b" || ids[2] != "c" {
++		t.Fatalf("bad pages: %v", ids)
++	}
++	for _, token := range []string{"0", "-1", "4294967295", "bogus"} {
++		_, err := hp.ListVolumes(context.Background(), &csi.ListVolumesRequest{StartingToken: token})
++		if status.Code(err) != codes.Aborted {
++			t.Fatalf("token %q: %v", token, err)
++		}
++	}
++	_, err := hp.ListVolumes(context.Background(), &csi.ListVolumesRequest{MaxEntries: -1})
++	if status.Code(err) != codes.InvalidArgument {
++		t.Fatal(err)
++	}
++}
++func TestListSnapshotFilteredPaginationAndBounds(t *testing.T) {
++	hp := newTestHostPath(t)
++	for _, v := range []state.Snapshot{{Id: "a", Name: "a", VolID: "v"}, {Id: "b", Name: "b", VolID: "v"}, {Id: "c", Name: "c", VolID: "other"}} {
++		if err := hp.state.UpdateSnapshot(v); err != nil {
++			t.Fatal(err)
++		}
++	}
++	token := ""
++	var ids []string
++	for {
++		r, err := hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{SourceVolumeId: "v", MaxEntries: 1, StartingToken: token})
++		if err != nil {
++			t.Fatal(err)
++		}
++		for _, e := range r.Entries {
++			ids = append(ids, e.Snapshot.SnapshotId)
++		}
++		if r.NextToken == "" {
++			break
++		}
++		token = r.NextToken
++		if len(ids) > 2 {
++			t.Fatal("loop")
++		}
++	}
++	if len(ids) != 2 || ids[0] != "a" || ids[1] != "b" {
++		t.Fatalf("bad pages: %v", ids)
++	}
++	for _, token := range []string{"-1", "4294967295", "bogus"} {
++		_, err := hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{StartingToken: token})
++		if status.Code(err) != codes.Aborted {
++			t.Fatalf("token %q: %v", token, err)
++		}
++	}
++	_, err := hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{MaxEntries: -1})
++	if status.Code(err) != codes.InvalidArgument {
++		t.Fatal(err)
++	}
++}
++
++func TestListCursorSurvivesEarlierChanges(t *testing.T) {
++	for _, change := range []string{"delete", "insert"} {
++		t.Run(change, func(t *testing.T) {
++			hp := newTestHostPath(t)
++			ctx := context.Background()
++			for _, id := range []string{"b", "c", "d"} {
++				if err := hp.state.UpdateVolume(state.Volume{VolID: id, VolName: id}); err != nil {
++					t.Fatal(err)
++				}
++				if err := hp.state.UpdateSnapshot(state.Snapshot{Id: id, Name: id, VolID: "v"}); err != nil {
++					t.Fatal(err)
++				}
++			}
++			v, err := hp.ListVolumes(ctx, &csi.ListVolumesRequest{MaxEntries: 1})
++			if err != nil {
++				t.Fatal(err)
++			}
++			s, err := hp.ListSnapshots(ctx, &csi.ListSnapshotsRequest{MaxEntries: 1})
++			if err != nil {
++				t.Fatal(err)
++			}
++			if change == "delete" {
++				if err := hp.state.DeleteVolume("b"); err != nil {
++					t.Fatal(err)
++				}
++				if err := hp.state.DeleteSnapshot("b"); err != nil {
++					t.Fatal(err)
++				}
++			} else {
++				if err := hp.state.UpdateVolume(state.Volume{VolID: "a", VolName: "a"}); err != nil {
++					t.Fatal(err)
++				}
++				if err := hp.state.UpdateSnapshot(state.Snapshot{Id: "a", Name: "a", VolID: "v"}); err != nil {
++					t.Fatal(err)
++				}
++			}
++			v, err = hp.ListVolumes(ctx, &csi.ListVolumesRequest{MaxEntries: 1, StartingToken: v.NextToken})
++			if err != nil || len(v.GetEntries()) != 1 || v.Entries[0].Volume.VolumeId != "c" {
++				t.Errorf("volume %v %v", v, err)
++			}
++			s, err = hp.ListSnapshots(ctx, &csi.ListSnapshotsRequest{MaxEntries: 1, StartingToken: s.NextToken})
++			if err != nil || len(s.GetEntries()) != 1 || s.Entries[0].Snapshot.SnapshotId != "c" {
++				t.Errorf("snapshot %v %v", s, err)
++			}
++			r, err := hp.ListSnapshots(ctx, &csi.ListSnapshotsRequest{SnapshotId: "c", SourceVolumeId: "wrong"})
++			if err != nil || len(r.Entries) != 0 {
++				t.Fatalf("conflicting filters %v %v", r, err)
++			}
++			r, err = hp.ListSnapshots(ctx, &csi.ListSnapshotsRequest{SourceVolumeId: "v"})
++			expected := 4
++			if change == "delete" {
++				expected = 2
++			}
++			if err != nil || len(r.Entries) != expected || r.NextToken != "" {
++				t.Fatalf("unlimited %v %v", r, err)
++			}
++		})
++	}
++}
