@@ -1,0 +1,89 @@
+"""Verify that a worker base stage is bound to a stable build-bsd receipt."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+
+
+SCHEMA = 'org.5bsd.build-source-provenance.v1'
+
+
+def _hash_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def stage_tree_digest(stage):
+    """Match build-bsd source-provenance.py's deterministic stage digest."""
+    stage = os.path.realpath(stage)
+    entries = []
+    for root, dirs, files in os.walk(stage, topdown=True, followlinks=False):
+        dirs.sort()
+        files.sort()
+        for name in list(dirs):
+            if os.path.islink(os.path.join(root, name)):
+                dirs.remove(name)
+                files.append(name)
+        for name in dirs + files:
+            path = os.path.join(root, name)
+            rel = os.fsencode(os.path.relpath(path, stage))
+            info = os.lstat(path)
+            entry = {'path_b64': base64.b64encode(rel).decode('ascii'),
+                     'mode': stat.S_IMODE(info.st_mode)}
+            if stat.S_ISREG(info.st_mode):
+                entry.update(type='file', size=info.st_size, sha256=_hash_file(path))
+            elif stat.S_ISDIR(info.st_mode):
+                entry['type'] = 'directory'
+            elif stat.S_ISLNK(info.st_mode):
+                target = os.fsencode(os.readlink(path))
+                entry.update(type='symlink', target_b64=base64.b64encode(target).decode('ascii'),
+                             sha256=hashlib.sha256(target).hexdigest())
+            else:
+                entry.update(type='special', rdev=info.st_rdev)
+            entries.append(entry)
+    entries.sort(key=lambda item: item['path_b64'])
+    payload = json.dumps(entries, sort_keys=True, separators=(',', ':')).encode()
+    return {'root': stage, 'entries': len(entries),
+            'sha256': hashlib.sha256(payload).hexdigest()}
+
+
+def verify_staged_source(source_root, receipt_path):
+    """Require the exact, unchanged stage recorded by build-bsd.
+
+    This verifies binding and integrity, not signer identity: callers must
+    still preserve the receipt as qualification evidence.
+    """
+    stage_input = Path(source_root).absolute()
+    stage = stage_input.resolve(strict=True)
+    if stage != stage_input or not stage.is_relative_to('/usr/obj'):
+        raise ValueError('staged source root must be a real directory under /usr/obj')
+    if not stage.is_dir():
+        raise ValueError('staged source root must be a directory')
+    receipt_input = Path(receipt_path).absolute()
+    if receipt_input.is_symlink():
+        raise ValueError('source provenance receipt must not be a symlink')
+    receipt_file = receipt_input.resolve(strict=True)
+    if not receipt_file.is_relative_to('/usr/obj') or not receipt_file.is_file():
+        raise ValueError('source provenance receipt must be a regular file under /usr/obj')
+    receipt = json.loads(receipt_file.read_text())
+    if receipt.get('schema') != SCHEMA or receipt.get('record') != 'source-state':
+        raise ValueError('recognized build-bsd source provenance receipt required')
+    if receipt.get('source_tree_stable') is not True:
+        raise ValueError('source tree was not stable during build')
+    expected = receipt.get('stage_tree')
+    if not isinstance(expected, dict) or expected.get('root') != str(stage):
+        raise ValueError('source provenance receipt names a different stage')
+    actual = stage_tree_digest(stage)
+    if expected.get('sha256') != actual['sha256'] or expected.get('entries') != actual['entries']:
+        raise ValueError('staged base does not match source provenance digest')
+    return {'receipt': str(receipt_file), 'receipt_sha256': _hash_file(receipt_file),
+            'source_root': receipt.get('source_root'),
+            'git_commit': receipt.get('git_commit'),
+            'git_branch': receipt.get('git_branch'),
+            'worktree': receipt.get('worktree'),
+            'stage_tree': actual}
