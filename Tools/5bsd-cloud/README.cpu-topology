@@ -1,9 +1,9 @@
-FreeBSD physical CPU topology reporting — package-qualified, live check pending
-=============================================================================
+FreeBSD physical CPU topology and static CPU placement — candidate, live check pending
+====================================================================================
 
-Current maintained status (2026-11-30)
---------------------------------------
-The maintained kubelet port is PORTREVISION 21. The current source passed the
+Previously qualified baseline (2026-11-30)
+------------------------------------------
+PORTREVISION 21 passed the maintained kubelet package builder. The source passed the
 maintained package builder at
 `/usr/obj/5BSD-kubernetes-upstream/kubelet-current-integration-r1/result.json`.
 The run used all 16 logical CPUs and passed checksum, patch, uncached complete
@@ -16,18 +16,55 @@ package is
 the staged binary SHA256 is
 `cafbb229abe2ddcee6d428fe8d1deb5873e28b13a949bc1cd09bb7ef31d138fb`.
 
-This qualifies the maintained source/package and its offline Go tests only.
+This qualifies the revision-21 source/package and its offline Go tests only.
 No live kubelet has read topology from linsysfs in this run, and no guest or
 cluster test was performed. It does not enable static CPU manager, reserve
 CPUs, provide hard memory limits or implement CPU bandwidth. The package was
 not installed on the host.
 
-The maintained kubelet patches add optional physical CPU/NUMA reporting and
-reject inactive CPU/memory/topology policies. They do NOT enable static CPU
-manager, reserve CPUs, provide hard memory limits or implement CPU bandwidth.
+The revision-21 kubelet patches add optional physical CPU/NUMA reporting and
+reject inactive CPU/memory/topology policies. The revision-22 candidate below
+adds static integer CPU placement and has passed its package qualification;
+live kubelet/jail placement is still untested. Neither revision provides hard
+memory limits or general CPU bandwidth control.
 Older revision-7 candidate and installed-revision statements below are
-historical. The current integration port is revision 21; installed host state
-was not changed by this package build.
+historical. The host was not changed by the revision-21 package build.
+
+Revision-22 static CPU candidate (2026-11-30)
+--------------------------------------------
+The maintained integration branch now has an uncommitted PORTREVISION 22
+candidate. It constructs the real upstream CPU and topology managers, starts CPU
+manager checkpoint/reconciliation, exposes allocated and allocatable CPU sets,
+and passes the static allocation through kubelet's CRI lifecycle as
+`Linux.Resources.CpusetCpus`. The device-plugin socket now follows kubelet's
+configured root directory, with the upstream default retained when the root is
+empty. This is needed both for non-default roots and for rootless manager tests.
+
+The focused two-CPU test passes through container-manager construction, static
+CPU-manager startup, Guaranteed-pod admission, CPU-set reporting, CRI cpuset
+handoff, and a second allocation attempt. It verifies manager-to-CRI wiring only;
+it does not start ocijail, inspect a live jail affinity, test reconciliation or
+restart recovery, or prove CPU quota/shares or hard memory enforcement. The
+The maintained builder requires this named test and both policy/affinity tests.
+The revision-22 package qualification passed on 2026-11-30 from a fresh work
+directory, using all 16 logical CPUs. It passed checksum and patch, the complete
+cAdvisor package tests, the three named policy/affinity tests, stage, plist,
+package creation, and staged/package binary hash comparison. The evidence is
+`/usr/obj/5BSD-kubernetes-upstream/kubelet-current-integration-r5/result.json`;
+the package is `/usr/obj/5BSD-kubernetes-upstream/kubelet-current-integration-r5/workdirs/usr/obj/5BSD-ports-k8s-integration-r2/sysutils/kubelet/work/pkg/kubelet-1.36.1.g20260724_22.pkg`
+(SHA256 `6df7d18ec915e37febeff8fd4c24de3ac795d3d06f5344c3cc3c8ef8e24e2082`),
+and its staged binary SHA256 is
+`e35df7615e5952af833c3f1aaa2ba11be7346d27f0b210652ae8c34721a6df62`. The
+builder's shell-safe Go test selection is covered by five offline verifier
+tests. This remains package-level evidence: it does not test a live ocijail
+affinity, exclusive allocation/reconciliation after restart, CPU quota/shares,
+or hard memory enforcement. The package was not installed on the host.
+
+The focused tests passed, as did every package in an uncached
+`go test ./pkg/kubelet/cm/...` run except two concurrent device-manager tests
+(`TestNewEndpoint` and `TestRun`) that saw temporary directories disappear.
+Both tests passed in an isolated retry. Record the subtree run as not fully green;
+the transient failure has not been reproduced serially.
 
 Inputs and validation
 ---------------------
@@ -68,14 +105,13 @@ empty instead of inventing one socket. A successful snapshot supplies measured
 core/socket/domain relationships and must match logical capacity. The unavailable
 reason is logged at V(2), including the required mount for mount-type failures.
 
-CPU manager accepts only empty/none policy and no options; topology accepts only
-empty/none, empty/container scope and no options; memory accepts empty/None and
-no reserved-memory entries. These spellings match upstream defaults. Explicit
-ReservedSystemCPUs is rejected because real reported topology otherwise allows
-upstream validation to accept a reservation the fake CPU manager cannot enforce.
-Unknown/static configurations fail before MachineInfo/device initialization.
-Default none remains usable with unavailable topology. This does not alter the
-existing resource-enforcement limitations described in README.cpu-manager-audit.
+Candidate revision 22 accepts CPU policy none or static, no static policy
+options, explicit ReservedSystemCPUs only with static, topology policy none and
+container scope, and memory policy None without reservations. Other inactive
+options still fail closed. Default none remains usable with unavailable
+topology. Static placement remains a candidate pending package/runtime
+qualification and does not change the resource-enforcement limits in
+README.cpu-manager-audit.
 
 Cost and caching
 ----------------
@@ -96,9 +132,10 @@ Qualification and maintained builder
 -------------------------------------
 build-kubelet-package.py uses installed dependencies, fresh /usr/obj workdirs,
 all logical CPUs and nice20. Run only under external lockf -k
-/usr/obj/5BSD-heavy-build.lock once timed guest tests are complete. It runs
-checksum/patch, the complete pkg/kubelet/cadvisor Go package, exactly
-TestFreeBSDResourcePolicies in pkg/kubelet/cm, then stage/plist/package checks.
+/usr/obj/5BSD-heavy-build.lock once timed guest tests are complete. For
+revision 22 it runs checksum/patch, the complete pkg/kubelet/cadvisor Go package,
+the named FreeBSD policy/CRI affinity/static placement tests in pkg/kubelet/cm,
+then stage/plist/package checks.
 Actual JSON run+PASS events are mandatory for every new test, with terminal
 package PASS and no skipped/failed/unfinished tests. It verifies port+builder
 input hashes throughout and staged/package binary equality. An explicit

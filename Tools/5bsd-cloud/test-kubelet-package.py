@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 
@@ -20,6 +21,18 @@ def event(action, test=None, package=PACKAGE):
 
 
 class Evidence(unittest.TestCase):
+    def test_policy_test_regex_survives_the_ports_shell(self):
+        self.assertEqual(shlex.split(builder.policy_test_flag()),
+                         ['-run='+builder.POLICY_TEST_PATTERN])
+
+    def test_static_cpu_placement_is_a_required_package_gate(self):
+        required = {
+            'TestFreeBSDResourcePolicies',
+            'TestSetFreeBSDCPUAffinity',
+            'TestFreeBSDStaticCPUAdmissionToJailAffinity',
+        }
+        self.assertTrue(required.issubset(builder.POLICY_TESTS))
+
     def test_real_named_completion(self):
         log = '\n'.join(['make preamble', event('run', 'TestA'), event('pass', 'TestA'), event('pass')])
         self.assertEqual(builder.verify_go_tests(log, PACKAGE, {'TestA'}), ['TestA'])

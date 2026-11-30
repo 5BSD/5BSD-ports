@@ -18,7 +18,16 @@ CADVISOR_TESTS = {
     'TestFreeBSDTopologyObservationAndCapacity', 'TestFreeBSDTopologyMountIdentity',
     'TestFreeBSDTopologyBoundedRead', 'TestFreeBSDTopologyPhysicalReadGate',
 }
-POLICY_TESTS = {'TestFreeBSDResourcePolicies'}
+POLICY_TESTS = {
+    'TestFreeBSDResourcePolicies', 'TestSetFreeBSDCPUAffinity',
+    'TestFreeBSDStaticCPUAdmissionToJailAffinity',
+}
+POLICY_TEST_PATTERN = '(TestFreeBSDResourcePolicies|TestSetFreeBSDCPUAffinity|TestFreeBSDStaticCPUAdmissionToJailAffinity)'
+
+
+def policy_test_flag():
+    """Escape regex metacharacters that the ports recipe leaves unquoted."""
+    return r'-run=\(TestFreeBSDResourcePolicies\|TestSetFreeBSDCPUAffinity\|TestFreeBSDStaticCPUAdmissionToJailAffinity\)'
 
 
 def sha(path):
@@ -88,7 +97,7 @@ def main():
     os.umask(0o077)
     work.mkdir()
     shutil.copyfile(__file__, work/'builder.py')
-    report = {'result': 'RUNNING', 'scope': 'Kubelet package; complete cadvisor package and selected FreeBSD policy tests; no live topology, exclusive allocation or conformance proof',
+    report = {'result': 'RUNNING', 'scope': 'Kubelet package; complete cadvisor package and FreeBSD static CPU policy/CRI-affinity tests; no live exclusive allocation, fractional CPU quota or conformance proof',
               'port_inputs': before, 'builder_sha256': builder_hash,
               'portrevision': revision, 'expected_portrevision': args.expected_portrevision,
               'logical_cpus': cpus, 'commands': [], 'tests': {}}
@@ -117,7 +126,7 @@ def main():
             if package:
                 flags = '-json -buildvcs=false -mod=vendor -count=1 -p='+str(cpus)
                 if label == 'test-cm-policy':
-                    flags += ' -run=^TestFreeBSDResourcePolicies$'
+                    flags += ' '+policy_test_flag()
                 extra = ['GO_TESTTARGET='+package, 'GO_TESTFLAGS='+flags]
             command = ['nice', '-n', '20', *base, *extra, target]
             report['commands'].append(command)
