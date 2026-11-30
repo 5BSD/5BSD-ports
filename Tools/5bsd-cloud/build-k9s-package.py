@@ -25,7 +25,7 @@ REQUIRED_TESTS = {
     MODULE+'/internal/model1': {'TestTableDataComputeSortCol', 'TestRowsUpsert',
                                 'TestParallelRender'},
 }
-QUALIFIED_PORTREVISION = 7
+QUALIFIED_PORTREVISION = 8
 
 
 def sha(path):
@@ -66,7 +66,7 @@ def port_revision(port):
 def validate_candidate_revision(port, expected):
     actual = port_revision(port)
     if expected != QUALIFIED_PORTREVISION or actual != expected:
-        raise ValueError('k9s qualification requires the explicitly selected reviewed PORTREVISION 7')
+        raise ValueError('k9s qualification requires the explicitly selected reviewed PORTREVISION 8')
     return actual
 
 

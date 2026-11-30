@@ -69,13 +69,13 @@ class K9sQualificationEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unexpected package'):
             builder.verify_go_tests(self.log(events))
 
-    def test_explicit_revision_7_is_required(self):
+    def test_explicit_revision_8_is_required(self):
         with tempfile.TemporaryDirectory() as directory:
             port = Path(directory)
-            for actual, expected in ((7, 7), (6, 7), (7, 6), (8, 8)):
+            for actual, expected in ((8, 8), (7, 8), (8, 7), (9, 9)):
                 (port/'Makefile').write_text('PORTREVISION=\t'+str(actual)+'\n')
-                if actual == expected == 7:
-                    self.assertEqual(builder.validate_candidate_revision(port, expected), 7)
+                if actual == expected == 8:
+                    self.assertEqual(builder.validate_candidate_revision(port, expected), 8)
                 else:
                     with self.assertRaises(ValueError):
                         builder.validate_candidate_revision(port, expected)
