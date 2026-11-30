@@ -1,5 +1,17 @@
-Kube-proxy revision 13 candidate (2026-11-30)
-================================================
+Current maintained state (2026-11-30)
+======================================
+The maintained kube-proxy port is PORTREVISION 14 on integration commit
+c6ea26e140. Its native DIOCUDPSTATECOND bridge is opt-in through
+`FIVEBSD_PF_UDP_CLEANUP=1`; it requires single-stack IPv4 and
+`DetectLocalMode=NodeCIDR`, and remains disabled by default pending guest and
+live-cluster proof. The matching K1 kernel stage and revision-14 package gate
+are built, but that kernel has not booted and no live state deletion has been
+qualified. The detailed current evidence and acceptance gate are in
+`README.udp-invalidation-design` and `README.kube-proxy-package`. Sections below
+that name older revisions are historical candidate records.
+
+Historical kube-proxy revision 13 candidate (2026-11-30)
+========================================================
 PORTREVISION 13 carries an opt-in PF conditional UDP cleanup bridge. The default
 remains the existing fail-closed cleanup behavior; enabling the bridge requires
 FIVEBSD_PF_UDP_CLEANUP=1 and a durable root-controlled journal directory. The
