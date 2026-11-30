@@ -36,6 +36,8 @@ P1_TESTS = {
 }
 PF_PACKAGE = "k8s.io/kubernetes/pkg/proxy/pf"
 CURRENT_PORTREVISION = 13
+DEFAULT_PF_INCLUDE_ROOT = Path('/usr/obj/usr/src/amd64.amd64/tmp/usr/include')
+PF_SOURCE_HEADER = Path('/usr/src/contrib/openbsd-pf/sys/net/pfvar.h')
 
 
 def sha(path):
@@ -176,13 +178,30 @@ def validate_current_revision(port, expected):
     return revision
 
 
+def validate_pf_include_root(root, source_header=PF_SOURCE_HEADER):
+    """Require the staged buildworld PF ABI, without changing host headers."""
+    root = Path(root).resolve(strict=True)
+    source_header = Path(source_header).resolve(strict=True)
+    if not root.is_relative_to('/usr/obj'):
+        raise ValueError('PF include root must be under /usr/obj')
+    header = root/'net/pfvar.h'
+    if not header.is_file():
+        raise ValueError('staged PF header is missing')
+    staged = header.read_text()
+    if 'DIOCUDPSTATECOND' not in staged or 'struct pfioc_udp_cond' not in staged:
+        raise ValueError('staged PF header lacks the conditional UDP ABI')
+    if sha(header) != sha(source_header):
+        raise ValueError('staged PF header does not match current /usr/src ABI')
+    return root, header
+
+
 def build_current(args):
-    # Normal ports path. Historical7/8 retain their original reproduction gates.
+    # Normal ports path using buildworld's staged PF ABI; never install host headers.
     if args.native_candidate_config or args.native_config_sha256 or any(
             getattr(args, n.replace('-', '_')+'_review') or
             getattr(args, n.replace('-', '_')+'_review_sha256')
             for n in ('pf-cgo','pf-nocgo','app')):
-        raise ValueError('revision'+str(CURRENT_PORTREVISION)+' uses installed native headers and normal ports, not legacy native review arguments')
+        raise ValueError('revision'+str(CURRENT_PORTREVISION)+' uses staged native headers and normal ports, not legacy native review arguments')
     ports, work = args.ports.resolve(), args.work.resolve()
     if not all(p.is_relative_to('/usr/obj') for p in (ports, work)):
         raise ValueError('ports and work must be under /usr/obj')
@@ -190,17 +209,20 @@ def build_current(args):
     if work.exists():
         raise ValueError('fresh work directory required')
     validate_current_revision(port, args.expected_portrevision)
+    include_root, pf_header = validate_pf_include_root(args.pf_include_root)
     before = inputs(port)
     pinned = {str(p):sha(p) for p in (Path(__file__).resolve(),ports/'Mk/Uses/go.mk',
-                                     ports/'Mk/bsd.port.mk',Path('/usr/include/net/pfvar.h'))}
+                                     ports/'Mk/bsd.port.mk',pf_header,PF_SOURCE_HEADER)}
     cpus = int(subprocess.check_output(['sysctl','-n','hw.ncpu'],text=True))
     if cpus < 1: raise ValueError('invalid logical CPU count')
     os.umask(0o077); work.mkdir()
     report = {'result':'RUNNING','portrevision':CURRENT_PORTREVISION,'expected_portrevision':CURRENT_PORTREVISION,
               'port_inputs':before,'builder_sha256':sha(Path(__file__)),
               'inputs_sha256':pinned,'logical_cpus':cpus,'commands':[],
+              'pf_include_root':str(include_root),
+              'pf_header_sha256':sha(pf_header),
               'tests':{},'state_invalidation_verified':False,
-              'scope':'normal native ports PF/app tests and package; no live PF/conformance proof'}
+              'scope':'normal native ports built against current staged PF headers; PF/app tests and package; no live PF/conformance proof'}
     def save(): (work/'result.json').write_text(json.dumps(report,indent=2)+'\n')
     def guard():
         if inputs(port)!=before or any(sha(Path(p))!=h for p,h in pinned.items()):
@@ -220,7 +242,7 @@ def build_current(args):
     try:
         goenv=subprocess.check_output([*base,'-V','GO_ENV'],env=env,text=True).strip()
         base+=['GO_ENV='+goenv+' GOENV=off GOTOOLCHAIN=local GOMAXPROCS='+str(cpus)+
-               ' GOCACHE='+str(work/'go-cache')+' GOSUMDB=off']
+               ' CGO_CFLAGS=-I'+str(include_root)+' GOCACHE='+str(work/'go-cache')+' GOSUMDB=off']
         (work/'resolved-GO_ENV.txt').write_text(goenv+'\n')
         for target in ('checksum','patch'):
             execute(['nice','-n','20',*base,target],target);report[target]='PASS';save()
@@ -255,6 +277,8 @@ def main():
     parser.add_argument('--ports', type=Path, required=True)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--expected-portrevision', type=int, required=True, help='Explicit reviewed candidate revision; never a deployment default')
+    parser.add_argument('--pf-include-root', type=Path, default=DEFAULT_PF_INCLUDE_ROOT,
+                        help='matching buildworld staged include root under /usr/obj; never uses installed host PF headers')
     parser.add_argument('--native-candidate-config',type=Path,help='Explicit matched-stage native bridge qualification; revision8 only')
     parser.add_argument('--native-config-sha256')
     for name in ('pf-cgo','pf-nocgo','app'):

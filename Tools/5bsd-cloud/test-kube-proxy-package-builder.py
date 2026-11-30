@@ -64,6 +64,23 @@ class Evidence(unittest.TestCase):
     with self.assertRaises(ValueError):m.port_revision(port)
 
 class CurrentRevision(unittest.TestCase):
+ def test_staged_pf_header_must_match_current_source(self):
+  with tempfile.TemporaryDirectory(dir='/usr/obj') as directory:
+   root=Path(directory);header=root/'net/pfvar.h';header.parent.mkdir()
+   source=root/'source-pfvar.h'
+   abi='struct pfioc_udp_cond { int ticket; };\n#define DIOCUDPSTATECOND 42\n'
+   source.write_text(abi);header.write_text(abi)
+   self.assertEqual(m.validate_pf_include_root(root,source),(root,header))
+   header.write_text(abi+'/* stale staged header */\n')
+   with self.assertRaisesRegex(ValueError,'does not match'):
+    m.validate_pf_include_root(root,source)
+   header.write_text('struct pfvar {};\n')
+   with self.assertRaisesRegex(ValueError,'lacks'):
+    m.validate_pf_include_root(root,source)
+ def test_installed_header_path_is_rejected(self):
+  with self.assertRaisesRegex(ValueError,'under /usr/obj'):
+   m.validate_pf_include_root('/usr/include',m.PF_SOURCE_HEADER)
+
  def test_native_udp_cleanup_has_no_legacy_id_kill(self):
   ports=Path(__file__).resolve().parents[2]
   source=(ports/'sysutils/kube-proxy/files/patch-pkg_proxy_pf_udp_service_cleanup_freebsd.go').read_text()
