@@ -1,0 +1,48 @@
+cri-tools revision6 package qualification
+================================
+
+build-cri-tools-package.py uses normal ports checksum, patch, test, stage,
+check-plist and package targets in a fresh /usr/obj work directory. It does not
+install packages or change guests. Existing build dependencies are reused
+(NO_DEPENDS=yes); this is not a fresh dependency-build qualification. Submit via
+the maintained heavy-build queue; the builder does not create another lock layer.
+
+Example after review/promotion (do not run concurrently with timed guest work):
+  python3.12 -B Tools/5bsd-cloud/build-cri-tools-package.py \
+    --ports /usr/obj/5BSD-ports-kubernetes \
+    --work /usr/obj/5BSD-kubernetes-upstream/cri-tools-revision6-build-r1 \
+    --reference-source /usr/obj/5BSD-kubernetes-upstream/cri-tools-revision5-build-r1/workdirs/usr/obj/5BSD-ports-kubernetes/sysutils/cri-tools/work/cri-tools-88d8ad9d40f82726fda53c2d271e6172b4c619c9 \
+    --reviewed /usr/obj/5BSD-kubernetes-upstream/cri-groups-policy-source-r1 \
+    --prior-inventory /usr/obj/5BSD-kubernetes-upstream/cri-tools-revision5-checks-r1/native-selection.json
+
+Qualification gates:
+* Exact revision6 package identity and fresh patched pkg/validate Go source map:
+  reviewed revision5 files with exactly the two reviewed source replacements.
+  Reviewed preparation originals and replacement hashes are validated first.
+* Full normal port pkg/validate test target, JSON output: all three parser tests
+  and all seven named logical-line subtests run/pass once, package pass once,
+  no failures or skips. No focused -run filter.
+* Native compiled dry inventory equals the complete prior67 names plus exactly
+  the two supplemental-group names; all five unchanged benchmark names skipped.
+  Dry registration does not execute the runtime assertions.
+* Both staged crictl and critest bytes match their package payloads.
+* Linux/amd64 critest and validate.test cross-compilation with the port-reported
+  compiler and ports WRK_ENV/MAKE_ENV/GO_ENV, explicit Linux target, no execution.
+  Linux117 is an expectation for the later guest inventory, not a measured count.
+
+Every command uses nice20; parallel compilation uses hw.ncpu. Commands, log
+hashes, port/framework/reviewed input hashes, compiler identity/tool hashes,
+source maps, package payload hashes and artifact hashes are retained on failure.
+No host-install, guest-runtime or full-conformance PASS is produced.
+
+Offline checker tests exercise false-PASS cases: missing parser subtests/package
+pass, duplicate/skipped/failed tests, wrong package, malformed JSON, same-count
+wrong inventory names, duplicate registration, unexpected skips, non-dry input,
+source symlinks and environment quoting. They do not run make builds, Go or SSH.
+13 offline tests pass, including mixed source/inventory provenance and changed
+evidence rejection. Actual archived input preflight passes; candidate6
+Go/package work remains unrun.
+
+The normal ports targets remain authoritative. Base build-bsd frontend/backend,
+staging/signing/publication and verified-boot policy are unaffected; no edit to
+those base build interfaces is required for this ports qualification helper.

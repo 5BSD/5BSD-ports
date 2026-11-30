@@ -1,0 +1,221 @@
+--- internal/lib/container_server.go
++++ internal/lib/container_server.go
+@@ -8,6 +8,7 @@
+ 	"math/rand"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
+ 	"strings"
+ 	"sync"
+ 	"time"
+@@ -285,17 +286,28 @@
+ 		return nil, err
+ 	}
+ 
+-	podLinuxOverhead := types.LinuxContainerResources{}
++	var podLinuxOverhead *types.LinuxContainerResources
+ 	if v, found := v2.GetAnnotationValue(m.Annotations, v2.PodLinuxOverhead); found {
+ 		if err := json.Unmarshal([]byte(v), &podLinuxOverhead); err != nil {
+ 			return nil, fmt.Errorf("error unmarshalling %s annotation: %w", v2.PodLinuxOverhead, err)
+ 		}
+ 	}
+ 
+-	podLinuxResources := types.LinuxContainerResources{}
++	var podLinuxResources *types.LinuxContainerResources
+ 	if v, found := v2.GetAnnotationValue(m.Annotations, v2.PodLinuxResources); found {
+ 		if err := json.Unmarshal([]byte(v), &podLinuxResources); err != nil {
+ 			return nil, fmt.Errorf("error unmarshalling %s annotation: %w", v2.PodLinuxResources, err)
++		}
++	}
++
++	// Preserve upstream Linux recovery behavior; FreeBSD needs presence to
++	// distinguish unavailable metadata from an explicit empty object.
++	if runtime.GOOS != "freebsd" {
++		if podLinuxOverhead == nil {
++			podLinuxOverhead = &types.LinuxContainerResources{}
++		}
++		if podLinuxResources == nil {
++			podLinuxResources = &types.LinuxContainerResources{}
+ 		}
+ 	}
+ 
+@@ -312,8 +324,8 @@
+ 
+ 	usernsMode, _ := v2.GetAnnotationValue(m.Annotations, v2.UsernsMode)
+ 	sbox.SetUsernsMode(usernsMode)
+-	sbox.SetPodLinuxOverhead(&podLinuxOverhead)
+-	sbox.SetPodLinuxResources(&podLinuxResources)
++	sbox.SetPodLinuxOverhead(podLinuxOverhead)
++	sbox.SetPodLinuxResources(podLinuxResources)
+ 	sbox.SetHostnamePath(m.Annotations[annotations.HostnamePath])
+ 	sbox.SetNamespaceOptions(&nsOpts)
+ 	sbox.SetSeccompProfilePath(spp)
+--- internal/lib/container_server_test.go
++++ internal/lib/container_server_test.go
+@@ -3,8 +3,10 @@
+ import (
+ 	"bytes"
+ 	"context"
++	"encoding/json"
+ 	"fmt"
+ 	"os"
++	"runtime"
+ 	"time"
+ 
+ 	. "github.com/onsi/ginkgo/v2"
+@@ -153,6 +155,56 @@
+ 	})
+ 
+ 	t.Describe("LoadSandbox", func() {
++		for _, tc := range []struct {
++			name, key, value string
++			wantNil          bool
++		}{
++			{name: "missing resource annotations remain unknown", wantNil: true},
++			{name: "null resource annotations remain nil", key: "v2", value: "null", wantNil: true},
++			{name: "explicit empty resource objects remain present", key: "v2", value: "{}"},
++			{name: "legacy null resources remain nil", key: "v1", value: "null", wantNil: true},
++			{name: "legacy empty resources remain present", key: "v1", value: "{}"},
++			{name: "v2 null overrides legacy object", key: "both", value: "null", wantNil: true},
++			{name: "v2 object overrides legacy null", key: "both", value: "{}"},
++		} {
++			It(tc.name, func() {
++				createDummyState()
++				var doc map[string]interface{}
++				Expect(json.Unmarshal(testManifest, &doc)).To(Succeed())
++				ann := doc["annotations"].(map[string]interface{})
++				delete(ann, "io.kubernetes.cri-o.PodLinuxResources")
++				delete(ann, "io.kubernetes.cri-o.PodLinuxOverhead")
++				if tc.key == "v2" {
++					ann["pod-linux-resources.crio.io"] = tc.value
++					ann["pod-linux-overhead.crio.io"] = tc.value
++				} else if tc.key == "both" {
++					legacy := "{}"
++					if tc.value == "{}" {
++						legacy = "null"
++					}
++					ann["pod-linux-resources.crio.io"] = tc.value
++					ann["pod-linux-overhead.crio.io"] = tc.value
++					ann["io.kubernetes.cri-o.PodLinuxResources"] = legacy
++					ann["io.kubernetes.cri-o.PodLinuxOverhead"] = legacy
++				} else if tc.key == "v1" {
++					ann["io.kubernetes.cri-o.PodLinuxResources"] = tc.value
++					ann["io.kubernetes.cri-o.PodLinuxOverhead"] = tc.value
++				}
++				manifest, err := json.Marshal(doc)
++				Expect(err).NotTo(HaveOccurred())
++				mockDirs(manifest)
++				sb, err := sut.LoadSandbox(context.Background(), "id")
++				Expect(err).NotTo(HaveOccurred())
++				if tc.wantNil && runtime.GOOS == "freebsd" {
++					Expect(sb.PodLinuxResources()).To(BeNil())
++					Expect(sb.PodLinuxOverhead()).To(BeNil())
++				} else {
++					Expect(sb.PodLinuxResources()).NotTo(BeNil())
++					Expect(sb.PodLinuxOverhead()).NotTo(BeNil())
++				}
++			})
++		}
++
+ 		It("should succeed", func() {
+ 			// Given
+ 			createDummyState()
+--- server/sandbox_resource_update_freebsd.go
++++ server/sandbox_resource_update_freebsd.go
+@@ -26,6 +26,17 @@
+ 	return proto.Clone(r).(*types.LinuxContainerResources)
+ }
+ 
++// nil is known only when the persisted annotation explicitly represents null.
++// An absent, malformed or contradictory annotation cannot prove zero overhead.
++func knownNilPodResource(annotations map[string]string, key string) bool {
++	value, found := v2.GetAnnotationValue(annotations, key)
++	if !found {
++		return false
++	}
++	var decoded *types.LinuxContainerResources
++	return json.Unmarshal([]byte(value), &decoded) == nil && decoded == nil
++}
++
+ func (s *Server) applyPlatformPodResourceUpdate(ctx context.Context, sb *sandbox.Sandbox, req *types.UpdatePodSandboxResourcesRequest) error {
+ 	if req.GetResources() == nil && req.GetOverhead() == nil {
+ 		return nil
+@@ -51,9 +62,15 @@
+ 		// merge is serialized with resource application, not done before the lock.
+ 		if resources == nil {
+ 			resources = sb.PodLinuxResources()
++			if resources == nil && !knownNilPodResource(c.Spec().Annotations, v2.PodLinuxResources) {
++				return nil, fmt.Errorf("cannot update pod overhead: acknowledged pod resources unavailable")
++			}
+ 		}
+ 		if overhead == nil {
+ 			overhead = sb.PodLinuxOverhead()
++			if overhead == nil && !knownNilPodResource(c.Spec().Annotations, v2.PodLinuxOverhead) {
++				return nil, fmt.Errorf("cannot update pod resources: acknowledged pod overhead unavailable")
++			}
+ 		}
+ 		cpu, err := freeBSDPodCPU(resources, overhead)
+ 		if err != nil {
+--- server/sandbox_cpu_update_freebsd_test.go
++++ server/sandbox_cpu_update_freebsd_test.go
+@@ -23,7 +23,7 @@
+ 		serverConfig.InternalWipe = false
+ 		serverConfig.AutoReloadRegistries = false
+ 		setupSUT()
+-		testContainer.SetSpec(&specs.Spec{Linux: &specs.Linux{Resources: &specs.LinuxResources{CPU: &specs.LinuxCPU{}}}})
++		testContainer.SetSpec(&specs.Spec{Annotations: map[string]string{"pod-linux-overhead.crio.io": "null"}, Linux: &specs.Linux{Resources: &specs.LinuxResources{CPU: &specs.LinuxCPU{}}}})
+ 		testContainer.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
+ 		addContainerAndSandbox()
+ 		sut.Runtime().SetImagePolicyTestRuntime(testContainer, ociRuntimeMock)
+@@ -61,7 +61,7 @@
+ 	})
+ 	It("preserves an acknowledged positive memory limit while changing CPU", func() {
+ 		spec := testContainer.Spec()
+-		spec.Annotations = map[string]string{"io.5bsd.resources.rss.max": "67108864"}
++		spec.Annotations = map[string]string{"io.5bsd.resources.rss.max": "67108864", "pod-linux-overhead.crio.io": "null"}
+ 		testContainer.SetSpec(&spec)
+ 		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}, nil)
+ 		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
+@@ -87,6 +87,42 @@
+ 		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(1024)))
+ 	})
+ 
++	It("refuses overhead-only updates when pod resources are unknown", func() {
++		// No expected runtime call: the mock rejects any call automatically.
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000}})
++		Expect(err).To(MatchError(ContainSubstring("acknowledged pod resources unavailable")))
++		Expect(response).To(BeNil())
++		Expect(testSandbox.PodLinuxResources()).To(BeNil())
++		Expect(testSandbox.PodLinuxOverhead()).To(BeNil())
++		Expect(testContainer.Spec().Linux.Resources.CPU.Shares).To(BeNil())
++	})
++
++	It("refuses resources-only updates when overhead metadata is unknown", func() {
++		spec := testContainer.Spec()
++		spec.Annotations = nil
++		testContainer.SetSpec(&spec)
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 1024}})
++		Expect(err).To(MatchError(ContainSubstring("acknowledged pod overhead unavailable")))
++		Expect(response).To(BeNil())
++		Expect(testSandbox.PodLinuxResources()).To(BeNil())
++	})
++
++	It("accepts overhead update for explicitly null known pod resources", func() {
++		spec := testContainer.Spec()
++		spec.Annotations["pod-linux-resources.crio.io"] = "null"
++		testContainer.SetSpec(&spec)
++		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).Return(nil)
++		_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 102}})
++		Expect(err).NotTo(HaveOccurred())
++	})
++	It("rejects contradictory overhead annotation instead of treating it as nil", func() {
++		spec := testContainer.Spec()
++		spec.Annotations["pod-linux-overhead.crio.io"] = `{}`
++		testContainer.SetSpec(&spec)
++		_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 1024}})
++		Expect(err).To(MatchError(ContainSubstring("acknowledged pod overhead unavailable")))
++	})
++
+ 	It("refuses changed memory before calling runtime instead of dropping it", func() {
+ 		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}})
+ 		Expect(err).To(MatchError(ContainSubstring("RSS limit resize")))

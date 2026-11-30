@@ -1,0 +1,455 @@
+--- ocijail/hook.cpp.orig
++++ ocijail/hook.cpp
+@@ -1,172 +1,100 @@
+-#include <sys/wait.h>
+-#include <unistd.h>
+-
+ #include "ocijail/hook.h"
+-
++#include <climits>
++#include <cstring>
++#include "ocijail/hook_exec.h"
+ extern "C" char** environ;
+-
+ using nlohmann::json;
+ 
+ namespace ocijail {
+-
+-hook::hook(const json& hook_config) {
+-    // We can assume that validate_hooks has ensured that this is well-formed
+-    path_ = hook_config["path"];
+-
+-    if (hook_config.contains("args")) {
+-        auto& config_args = hook_config["args"];
+-        args_ = std::vector<std::string>();
+-        for (auto& arg : config_args) {
+-            args_->push_back(arg.get<std::string>());
++namespace {
++void validate_hook(const json& value) {
++    if (!value.is_object() || !value.contains("path") ||
++        !value["path"].is_string())
++        malformed_config("hook.path must be an absolute string");
++    const auto path = value["path"].get<std::string>();
++    if (path.empty() || path[0] != '/' || path.find('\0') != std::string::npos)
++        malformed_config("hook.path must be an absolute string without NUL");
++    for (const auto* key : {"args", "env"}) {
++        if (!value.contains(key))
++            continue;
++        if (!value[key].is_array())
++            malformed_config(std::string("hook.") + key + " must be an array");
++        for (const auto& item : value[key]) {
++            if (!item.is_string() ||
++                item.get<std::string>().find('\0') != std::string::npos)
++                malformed_config(std::string("hook.") + key +
++                                 " elements must be strings without NUL");
+         }
+     }
+-
+-    if (hook_config.contains("env")) {
+-        auto& config_env = hook_config["env"];
+-        env_ = std::vector<std::string>();
+-        for (auto& arg : config_env) {
+-            env_->push_back(arg.get<std::string>());
+-        }
+-    }
+-
+-    if (hook_config.contains("timeout")) {
+-        auto& config_timeout = hook_config["timeout"];
+-        if (!config_timeout.is_number()) {
+-            malformed_config("process.env must be a number");
+-        }
+-        timeout_ = config_timeout;
++    if (value.contains("timeout")) {
++        const auto& timeout = value["timeout"];
++        if (!timeout.is_number_integer() || timeout <= 0 || timeout > INT_MAX)
++            malformed_config(
++                "hook.timeout must be a positive integer representable in "
++                "seconds");
+     }
+ }
++}  // namespace
+ 
+-void hook::validate_hooks(main_app& app,
+-                          const nlohmann::json& hooks,
+-                          const char* phase) {
+-    if (hooks.is_null() || !hooks.contains(phase)) {
++hook::hook(const json& config) {
++    validate_hook(config);
++    path_ = config["path"].get<std::string>();
++    if (config.contains("args"))
++        args_ = config["args"].get<std::vector<std::string>>();
++    if (config.contains("env"))
++        env_ = config["env"].get<std::vector<std::string>>();
++    if (config.contains("timeout"))
++        timeout_ = config["timeout"].get<int>();
++}
++
++void hook::validate_hooks(main_app&, const json& hooks, const char* phase) {
++    if (hooks.is_null() || !hooks.contains(phase))
+         return;
+-    }
+-    auto& a = hooks[phase];
+-    if (!a.is_array()) {
++    if (!hooks[phase].is_array())
+         malformed_config("hook lists must be arrays");
+-    }
+-    for (auto& hook : a) {
+-        if (!hook.contains("path")) {
+-            malformed_config("hook must have a path property");
+-        }
+-        if (hook.contains("args")) {
+-            auto& args = hook["args"];
+-            if (!args.is_array()) {
+-                malformed_config("hook.args must be an array");
+-            }
+-            for (auto& s : args) {
+-                if (!s.is_string()) {
+-                    malformed_config("hook.args elements must be strings");
+-                }
+-            }
+-        }
+-        if (hook.contains("env")) {
+-            auto& env = hook["env"];
+-            if (!env.is_array()) {
+-                malformed_config("hook.env must be an array");
+-            }
+-            for (auto& s : env) {
+-                if (!s.is_string()) {
+-                    malformed_config("hook.env elements must be strings");
+-                }
+-            }
+-        }
+-        if (hook.contains("timeout") && !hook["timeout"].is_number()) {
+-            malformed_config("hook.timeout must be a number");
++    for (const auto& value : hooks[phase])
++        validate_hook(value);
++}
++
++void hook::run_hooks(main_app& app,
++                     const json& hooks,
++                     const char* phase,
++                     const runtime_state& state) {
++    if (hooks.is_null() || !hooks.contains(phase))
++        return;
++    const bool warning = std::string_view(phase) == "poststart" ||
++                         std::string_view(phase) == "poststop";
++    for (const auto& config : hooks[phase]) {
++        try {
++            const int result = hook(config).run(app, state);
++            if (result != 0)
++                throw std::runtime_error("hook exited with status " +
++                                         std::to_string(result));
++        } catch (const std::exception& error) {
++            const auto message =
++                std::string(phase) + " hook failed: " + error.what();
++            if (!warning)
++                throw std::runtime_error(message);
++            app.log() << "warning: " << message;
+         }
+     }
+ }
+ 
+-void hook::run_hooks(main_app& app,
+-                     const nlohmann::json& hooks,
+-                     const char* phase,
+-                     const runtime_state& state) {
+-    if (hooks.is_null() || !hooks.contains(phase)) {
+-        return;
+-    }
+-
+-    for (auto& hook_config : hooks[phase]) {
+-        hook(hook_config).run(app, state);
+-    }
++int hook::run(main_app&, const runtime_state& state) {
++    std::vector<char*> argv, env;
++    if (args_) {
++        for (auto& arg : *args_)
++            argv.push_back(arg.data());
++    } else
++        argv.push_back(path_.data());
++    argv.push_back(nullptr);
++    if (env_)
++        for (auto& value : *env_)
++            env.push_back(value.data());
++    env.push_back(nullptr);
++    std::stringstream input;
++    input << state.report();
++    return hook_detail::execute(
++        path_, argv, env_ ? env.data() : environ, input.str(), timeout_);
+ }
+-
+-int hook::run(main_app& app, const runtime_state& state) {
+-    std::vector<char*> argv;
+-    std::vector<char*> envv;
+-    if (env_) {
+-        for (auto& s : *env_) {
+-            envv.push_back(const_cast<char*>(s.c_str()));
+-        }
+-        envv.push_back(nullptr);
+-    }
+-
+-    argv.push_back(const_cast<char*>(path_.c_str()));
+-    if (args_) {
+-        for (auto& s : *args_) {
+-            argv.push_back(const_cast<char*>(s.c_str()));
+-        }
+-    }
+-    argv.push_back(nullptr);
+-
+-    int stdin[2];
+-    if (::pipe(stdin) < 0) {
+-        throw std::system_error{errno,
+-                                std::system_category(),
+-                                "error creating pipe for executing hook"};
+-    }
+-
+-    std::stringstream ss;
+-    ss << state.report();
+-    auto pid = ::fork();
+-    if (pid) {
+-        // Parent process - write the state json
+-        auto s = ss.str();
+-        auto len = s.size();
+-        auto p = s.data();
+-        while (len > 0) {
+-            auto n = ::write(stdin[1], p, len);
+-            if (n < 0) {
+-                throw std::system_error{errno,
+-                                        std::system_category(),
+-                                        "error writing state to hook"};
+-            }
+-            len -= n;
+-            p += n;
+-        }
+-        if (::close(stdin[0]) < 0 || ::close(stdin[1]) < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "error closing hook stdin pipe"};
+-        }
+-        int status;
+-        // TODO: timeout
+-        auto res = ::waitpid(pid, &status, 0);
+-        if (res < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "error waiting for hook"};
+-        }
+-        int ret =
+-            WIFEXITED(status) ? WEXITSTATUS(status) : 127 + WTERMSIG(status);
+-        return ret;
+-    } else {
+-        // Child process - setup descriptors and go
+-        ::dup2(stdin[0], 0);
+-        ::close(stdin[1]);
+-        ::close_range(3, INT_MAX, CLOSE_RANGE_CLOEXEC);
+-        // Don't override environment unless it was in the config
+-        char** envp;
+-        if (env_) {
+-            envp = &envv[0];
+-        } else {
+-            envp = environ;
+-        }
+-        // The path should be absolute - no PATH lookup is needed
+-        ::execve(argv[0], &argv[0], envp);
+-        throw std::system_error{
+-            errno, std::system_category(), "error executing hook" + path_};
+-    }
+-}
+-
+ }  // namespace ocijail
+--- ocijail/create.cpp.orig
++++ ocijail/create.cpp
+@@ -540,6 +540,7 @@
+             }
+             state["pid"] = pid;
+             state.save();
++            hook::run_hooks(app_, config_hooks, "prestart", state);
+             hook::run_hooks(app_, config_hooks, "createRuntime", state);
+             if (::fstat(lk.fd_, &original_lock) < 0)
+                 throw std::system_error(errno, std::system_category(),
+--- ocijail/start.cpp.orig
++++ ocijail/start.cpp
+@@ -41,7 +41,6 @@
+     state.save();
+ 
+     auto& config_hooks = state["config"]["hooks"];
+-    hook::run_hooks(app_, config_hooks, "prestart", state);
+ 
+     auto start_wait = state.get_state_dir() / "start_wait";
+     auto fd = ::open(start_wait.c_str(), O_RDWR);
+--- /dev/null
++++ ocijail/hook_exec.h
+@@ -0,0 +1,165 @@
++#pragma once
++#include <fcntl.h>
++#include <sys/event.h>
++#include <sys/socket.h>
++#include <sys/wait.h>
++#include <unistd.h>
++#include <chrono>
++#include <cstdio>
++#include <cstring>
++#include <optional>
++#include <stdexcept>
++#include <string>
++#include <vector>
++#include "ocijail/waitable_children.h"
++
++namespace ocijail {
++namespace hook_detail {
++struct fd_owner {
++    int fd{-1};
++    ~fd_owner() { close(); }
++    void close() {
++        if (fd >= 0)
++            ::close(fd);
++        fd = -1;
++    }
++};
++inline void syscall_error(const char* message) {
++    throw std::system_error(errno, std::system_category(), message);
++}
++// Owns only its direct fork child, never an arbitrary saved PID. Hook-created
++// descendants are not contained by this executor; hooks are trusted runtime
++// code.
++inline int execute(const std::string& path,
++                   std::vector<char*>& argv,
++                   char** env,
++                   const std::string& input,
++                   std::optional<int> timeout,
++                   pid_t (*fork_call)() = ::fork) {
++    using clock = std::chrono::steady_clock;
++    const auto start = clock::now();
++    const auto deadline = timeout ? start + std::chrono::seconds(*timeout)
++                                  : clock::time_point::max();
++    int sockets[2];
++    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) < 0)
++        syscall_error("creating hook stdin socket");
++    fd_owner parent{sockets[0]}, child{sockets[1]}, queue{::kqueue()};
++    if (queue.fd < 0)
++        syscall_error("creating hook event queue");
++    if (::fcntl(queue.fd, F_SETFD, FD_CLOEXEC) < 0 ||
++        ::fcntl(parent.fd, F_SETFL, O_NONBLOCK) < 0)
++        syscall_error("setting hook descriptor flags");
++    waitable_children guard;
++    pid_t pid = fork_call();
++    if (pid < 0)
++        syscall_error("forking hook");
++    if (pid == 0) {
++        parent.close();
++        queue.close();
++        if (child.fd != STDIN_FILENO) {
++            if (::dup2(child.fd, STDIN_FILENO) < 0)
++                _exit(126);
++            child.close();
++        } else if (::fcntl(STDIN_FILENO, F_SETFD, 0) < 0)
++            _exit(126);
++        if (::close_range(3, ~0U, CLOSE_RANGE_CLOEXEC) < 0)
++            _exit(126);
++        ::execve(path.c_str(), argv.data(), env);
++        ::dprintf(STDERR_FILENO,
++                  "executing hook %s: %s\n",
++                  path.c_str(),
++                  ::strerror(errno));
++        _exit(127);
++    }
++    child.close();
++    try {
++        struct kevent event;
++        EV_SET(&event,
++               pid,
++               EVFILT_PROC,
++               EV_ADD | EV_ONESHOT,
++               NOTE_EXIT,
++               0,
++               nullptr);
++        if (::kevent(queue.fd, &event, 1, nullptr, 0, nullptr) < 0 &&
++            errno != ESRCH)
++            syscall_error("watching hook exit");
++        EV_SET(&event, parent.fd, EVFILT_WRITE, EV_ADD, 0, 0, nullptr);
++        if (::kevent(queue.fd, &event, 1, nullptr, 0, nullptr) < 0)
++            syscall_error("watching hook stdin");
++        size_t offset = 0;
++        for (;;) {
++            int status;
++            pid_t got;
++            do {
++                got = ::waitpid(pid, &status, WNOHANG);
++            } while (got < 0 && errno == EINTR);
++            if (got < 0) {
++                if (errno == ECHILD)
++                    pid = -1;  // No authority to signal a non-child.
++                syscall_error("waiting for hook");
++            }
++            if (got == pid) {
++                pid = -1;
++                guard.restore();
++                return WIFEXITED(status) ? WEXITSTATUS(status)
++                                         : 128 + WTERMSIG(status);
++            }
++            if (timeout && clock::now() >= deadline)
++                throw std::runtime_error("hook timeout");
++            if (parent.fd >= 0) {
++                if (offset < input.size()) {
++                    const auto n = ::send(parent.fd,
++                                          input.data() + offset,
++                                          input.size() - offset,
++                                          MSG_NOSIGNAL);
++                    if (n > 0)
++                        offset += static_cast<size_t>(n);
++                    else if (n < 0 && errno == EPIPE)
++                        parent.close();
++                    else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
++                             errno != EINTR)
++                        syscall_error("writing hook state");
++                    else if (n == 0)
++                        throw std::runtime_error("zero hook stdin write");
++                }
++                if (offset == input.size())
++                    parent.close();
++            }
++            struct timespec remaining, *wait = nullptr;
++            if (timeout) {
++                auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                              deadline - clock::now())
++                              .count();
++                if (ns <= 0)
++                    continue;
++                remaining = {ns / 1000000000, ns % 1000000000};
++                wait = &remaining;
++            }
++            const int n = ::kevent(queue.fd, nullptr, 0, &event, 1, wait);
++            if (n < 0 && errno != EINTR)
++                syscall_error("waiting for hook event");
++            if (n > 0 && (event.flags & EV_ERROR)) {
++                errno = static_cast<int>(event.data);
++                syscall_error("hook event error");
++            }
++        }
++    } catch (...) {
++        // No global/async reaper exists in the CLI. Until this wait succeeds,
++        // our direct child retains its PID even if it has already exited.
++        if (pid > 0) {
++            if (::kill(pid, SIGKILL) < 0 && errno != ESRCH)
++                syscall_error("stopping failed hook");
++            int status;
++            pid_t got;
++            do {
++                got = ::waitpid(pid, &status, 0);
++            } while (got < 0 && errno == EINTR);
++            if (got != pid)
++                syscall_error("reaping failed hook");
++        }
++        throw;
++    }
++}
++}  // namespace hook_detail
++}  // namespace ocijail
+--- ocijail/BUILD.orig
++++ ocijail/BUILD
+@@ -17,6 +17,7 @@
+         "features.h",
+         "hook.cpp",
+         "hook.h",
++        "hook_exec.h",
+         "jail.cpp",
+         "jail.h",
+         "kill.cpp",

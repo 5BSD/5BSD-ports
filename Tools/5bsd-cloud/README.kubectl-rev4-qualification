@@ -1,0 +1,76 @@
+# kubectl rev4 qualification runner
+
+The maintained runner and its tests are `Tools/5bsd-cloud/qualify-kubectl-rev4.py` and `Tools/5bsd-cloud/test-qualify-kubectl-rev4.py` in the custom ports checkout. Maintained-tree qualification completed on 2026-11-30; results and remaining limits are recorded below.
+
+`qualify-kubectl-rev4.py` rejects any source other than kubectl 1.37.1 rev4 and
+pins the current Makefile, distinfo, description, combined maintained patch,
+Go ports framework, and queue helper hashes. It also verifies that the maintained
+combined patch adds exactly the reviewed regression test bytes. Test source and
+source fix are pinned to the earlier reviewed input hashes. This addresses the
+rev1 runner's stale rev2 assertion.
+
+The runner separates two work trees. Its regression tree checks out pristine
+distfile source (`checksum`, `extract` only), injects the reviewed test, requires
+one exact expected timeout failure, applies the reviewed source fix, then runs
+the entire `remotecommand` package normally and with `-race`. JSON test events
+must show both regression tests passed, every started test terminal, no skips or
+failures, and package PASS. The package tree independently runs maintained
+`checksum`, `patch`, `stage`, `check-plist`, and `package`, then records package
+and staged binary hashes. `PACKAGES` is explicitly set to the run-private
+`<work>/packages` directory, so publication cannot fall back to the ports
+checkout. The runner extracts `/usr/local/bin/kubectl` from the built package and
+requires byte-for-byte equality with the staged binary. No install, live cluster test, kubectl operational qualification, or reproduction of the original UDP incident is performed. This evidence establishes the isolated client regression behavior and successful rev4 package construction only; it does not qualify a Linux or 5BSD Kubernetes cluster.
+
+Only after both the current world build and its matching kernel build have
+completed, queue the runner using the maintained helper and a new queue path. Do
+not let this Go/package qualification compete with either system build. The helper
+snapshots all listed inputs before waiting:
+
+```sh
+python3.12 -B /usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/run-heavy-build.py \
+  --work /usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-queue-r2 \
+  --timeout 7200 \
+  --input /usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/qualify-kubectl-rev4.py \
+  --input /usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/test-qualify-kubectl-rev4.py \
+  --input /usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-qualification-inputs-r1/patch-websocket.go \
+  --input /usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-qualification-inputs-r1/websocket_close_deadline_test.go \
+  --input /usr/obj/5BSD-ports-kubernetes/sysutils/kubectl/Makefile \
+  --input /usr/obj/5BSD-ports-kubernetes/sysutils/kubectl/distinfo \
+  --input /usr/obj/5BSD-ports-kubernetes/sysutils/kubectl/pkg-descr \
+  --input /usr/obj/5BSD-ports-kubernetes/sysutils/kubectl/files/patch-websocket-close-deadline \
+  --input /usr/obj/5BSD-ports-kubernetes/Mk/Uses/go.mk \
+  --input /usr/obj/5BSD-ports-kubernetes/Mk/bsd.port.mk \
+  --input /usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/run-heavy-build.py \
+  -- /usr/local/bin/python3.12 -B \
+  /usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/qualify-kubectl-rev4.py \
+  --ports /usr/obj/5BSD-ports-kubernetes \
+  --draft /usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-qualification-inputs-r1 \
+  --work /usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-qualification-r2
+```
+
+Qualification result (2026-11-30): the pristine rev2 regression failed with the
+expected expired-write-deadline behavior. After the fix, all 34 started
+`remotecommand` tests passed normally and with `-race`. The maintained rev4
+`checksum test stage check-plist package` run passed with Go 1.26. The package
+SHA256 is `e596964527c19967430aa28b792f5bd05a4ee31947d801bbefb4ab455deecb2d`;
+the staged binary SHA256 is
+`2c96d5ab624520ab3363b146f4040a5293830e662fed1d6a47655d3b4a3b18cf`. The
+ports-default Go 1.27 was unavailable, so the successful package run explicitly
+selected installed Go 1.26. The saved kubeconfig API endpoint refused all three
+read-only calls (`localhost:8080` had no listener); no fresh live-cluster check
+is claimed. No package was installed.
+
+The exact current rev4 input hashes embedded in the runner are:
+
+- `sysutils/kubectl/Makefile`: `b491fdc0edb055351419b5a435e415e047659bffe0e9dcf276218a82a3074c26`
+- `sysutils/kubectl/distinfo`: `c15178c1866f86bb047b219e24d34c70a63355c58abd58aa6ea90c3d035456ed`
+- `sysutils/kubectl/pkg-descr`: `7e235dd34c75ac0bc3d881e13e5d43d5fb29562b115fa5599467cf96fd48d30f`
+- `sysutils/kubectl/files/patch-websocket-close-deadline`: `11d145e248c0373995a1316c6a73d8b6ce5dc59afc8f472a127b2f73da1fae61`
+- `Mk/Uses/go.mk`: `4d58460cfbd21aad9f31da0021dc4dd97cb14b7763a8463c7f3eaf786a6fc36c`
+- `Mk/bsd.port.mk`: `4f26d781a4515eb71db0de934999bf7e5d05b8ebdee9003a4f510b1ba2599c9c`
+- `Tools/5bsd-cloud/run-heavy-build.py`: `d6f48121999e553d5e5eb93014b026c745204dad61c615cef9d937091ba25f7e`
+
+Lightweight verifier unit tests: `python3.12 -B /usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/test-qualify-kubectl-rev4.py`
+(10 passed). They validate evidence parsing and mocked package-artifact gates
+only; the Go regression and package results above come from the separate captured
+qualification run.

@@ -1,0 +1,71 @@
+Kube-proxy package qualification
+
+Status: NOT_BUILT. Seven offline Python tests pass; exact reviewed r2 source
+maps validate (PF cgo 98 required tests, PF nocgo 95, app 14). These counts
+are required future executions, not Go tests already passed. No compiler, PF ioctl, guest or installation qualification is implied.
+
+This maintained builder extends native-builder-source-r1, retaining its matched staged
+world receipts, compiler/header/library baseline hashes, real include/link
+trace archives, atomic concurrent archive publication, and package payload
+checks. pf_source_gate.py is copied unchanged and checked against the exact
+reviewed helper hash on every source check. No replacement algorithms,
+stubs, copied partial modules or temporary synthetic Go source are built.
+
+Native mode requires candidate PORTREVISION=8 and the existing paired
+--native-candidate-config / --native-config-sha256 arguments. Additionally:
+  --pf-cgo-review FILE --pf-cgo-review-sha256 SHA256
+  --pf-nocgo-review FILE --pf-nocgo-review-sha256 SHA256
+  --app-review FILE --app-review-sha256 SHA256
+are mandatory external review pins. The review tiers must respectively be
+freebsd-cgo, freebsd-nocgo and freebsd-app. Whole Go file maps, including
+platform-excluded files, must match each package exactly before tests/build
+and afterward. Files go.mod, go.sum and vendor/modules.txt must exist in the
+private complete ports extraction and remain unchanged. Optional go.work and
+go.work.sum are pinned too, including their absence; addition, mutation or
+removal fails the workspace identity gate. This records module
+identity; it does not claim every vendored file has a separate review record.
+
+Reviewed records are now archived unchanged under:
+/usr/obj/5BSD-kubernetes-upstream/pf-udp-port-candidate8-source-r1
+  pf-native-source.json
+    3536042f7caae26a5d88356574ebe62590e227a5b7d53e2e489e48998e8e93b1
+  pf-nocgo-source.json
+    4ec1c13f33081c4e47ca92448a6e0740a2ce6483db634f081fbd497d6b3b73a4
+  app-source.json
+    9bfe8dc8868e132590b9a93b148678a0293e321e13f47b404168783efce9210b
+Confirm actual archive layout before passing paths; hashes are authoritative.
+
+Each tier invokes explicit make do-test, bypassing the ports test cookie.
+Expanded clean-environment commands are retained before execution. Existing
+resolved GO_ENV and GO_BUILDFLAGS are preserved; all old CGO_ENABLED, GOOS,
+GOMAXPROCS assignments in GO_ENV are replaced with the selected values.
+PF executes with cgo=1 then cgo=0, app with cgo=1, all GOOS=freebsd. Package
+build stays cgo=1. The matched-stage wrapper/config hash/cache/GOTMPDIR pass
+through ports env -i rather than relying on inherited environment. No new
+Makefile sysroot variables are required. Test flags retain vendor mode,
+count=1, JSON and all logical CPUs; actual commands run nice 20.
+
+Each tier must exit zero and emit actual Go JSON run/pass events for every
+reviewed required test plus package completion. Missing tests, skips, wrong
+package, partial logs and package-only PASS fail. Source/helper/port/builder/
+framework drift fails qualification. Logs and expanded argv evidence are
+hashed in the result. Existing native trace validation verifies actual bridge
+compilation and selected staged K1 header; the additional inventory native
+fixture names must execute too, but this builder does not add a separate
+inventory-specific translation-unit trace predicate. None of these tests
+opens /dev/pf or qualifies kernel behaviour, live deletion, quiescence or
+Kubernetes conformance.
+
+Offline validation:
+  python3.12 test-integrated-gates.py
+Seven tests cover exact/extra source, missing/wrong-tier/hash reviews, malformed
+and missing test lists, legacy-mode rejection, review drift, actual env -i
+CGO0 normalization preserving private wrapper/cache inputs, and false-green
+Go JSON cases. Synthetic JSON here tests the parser only.
+
+Candidate7 non-native path remains available without review arguments;
+review arguments outside native mode are rejected. This ports qualification helper does not change base build inputs,
+publication, signing or verified boot contracts, so build-bsd.c and its base
+backend require no change for this application-tooling change. It must not install staged headers
+on the host. Future invocation needs a matched staged world and the existing
+safe external heavy-build queue; do not run while timed guest work is active.

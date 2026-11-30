@@ -1,0 +1,734 @@
+--- /dev/null
++++ pkg/kubelet/cm/helpers_resources_freebsd.go
+@@ -0,0 +1,114 @@
++//go:build freebsd
++
++/*
++Copyright 2016 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package cm
++
++import (
++	v1 "k8s.io/api/core/v1"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	resourcehelper "k8s.io/component-helpers/resource"
++	v1qos "k8s.io/kubernetes/pkg/apis/core/v1/helper/qos"
++	kubefeatures "k8s.io/kubernetes/pkg/features"
++	kubeletconfig "k8s.io/kubernetes/pkg/kubelet/apis/config"
++)
++
++// ResourceConfigForPod preserves the upstream Linux CPU/memory aggregate and
++// QoS calculation. A partially limited Burstable pod must not acquire a finite
++// parent limit merely because one container has a limit. Linux hugepage and
++// memory.low/min controls are not implemented by the FreeBSD jail runtime.
++func ResourceConfigForPod(allocatedPod *v1.Pod, enforceCPULimits bool, cpuPeriod uint64, enforceMemoryQoS bool, memoryReservationPolicy kubeletconfig.MemoryReservationPolicy) *ResourceConfig {
++	podLevelResourcesEnabled := utilfeature.DefaultFeatureGate.Enabled(kubefeatures.PodLevelResources)
++	// sum requests and limits.
++	reqs := resourcehelper.PodRequests(allocatedPod, resourcehelper.PodResourcesOptions{
++		// SkipPodLevelResources is set to false when PodLevelResources feature is enabled.
++		SkipPodLevelResources: !podLevelResourcesEnabled,
++		UseStatusResources:    false,
++	})
++	// track if limits were applied for each resource.
++	memoryLimitsDeclared := true
++	cpuLimitsDeclared := true
++
++	limits := resourcehelper.PodLimits(allocatedPod, resourcehelper.PodResourcesOptions{
++		// SkipPodLevelResources is set to false when PodLevelResources feature is enabled.
++		SkipPodLevelResources: !podLevelResourcesEnabled,
++		ContainerFn: func(res v1.ResourceList, containerType resourcehelper.ContainerType) {
++			if res.Cpu().IsZero() {
++				cpuLimitsDeclared = false
++			}
++			if res.Memory().IsZero() {
++				memoryLimitsDeclared = false
++			}
++		},
++	})
++
++	if podLevelResourcesEnabled && resourcehelper.IsPodLevelResourcesSet(allocatedPod) {
++		if !allocatedPod.Spec.Resources.Limits.Cpu().IsZero() {
++			cpuLimitsDeclared = true
++		}
++
++		if !allocatedPod.Spec.Resources.Limits.Memory().IsZero() {
++			memoryLimitsDeclared = true
++		}
++	}
++	cpuRequests := int64(0)
++	cpuLimits := int64(0)
++	memoryLimits := int64(0)
++	if request, found := reqs[v1.ResourceCPU]; found {
++		cpuRequests = request.MilliValue()
++	}
++	if limit, found := limits[v1.ResourceCPU]; found {
++		cpuLimits = limit.MilliValue()
++	}
++	if limit, found := limits[v1.ResourceMemory]; found {
++		memoryLimits = limit.Value()
++	}
++
++	// convert to CFS values
++	cpuShares := MilliCPUToShares(cpuRequests)
++	cpuQuota := MilliCPUToQuota(cpuLimits, int64(cpuPeriod))
++
++	// quota is not capped when cfs quota is disabled
++	if !enforceCPULimits {
++		cpuQuota = int64(-1)
++	}
++
++	// determine the qos class
++	qosClass := v1qos.GetPodQOS(allocatedPod)
++
++	// build the result
++	result := &ResourceConfig{}
++	if qosClass == v1.PodQOSGuaranteed {
++		result.CPUShares = &cpuShares
++		result.CPUQuota = &cpuQuota
++		result.CPUPeriod = &cpuPeriod
++		result.Memory = &memoryLimits
++	} else if qosClass == v1.PodQOSBurstable {
++		result.CPUShares = &cpuShares
++		if cpuLimitsDeclared {
++			result.CPUQuota = &cpuQuota
++			result.CPUPeriod = &cpuPeriod
++		}
++		if memoryLimitsDeclared {
++			result.Memory = &memoryLimits
++		}
++	} else {
++		shares := uint64(MinShares)
++		result.CPUShares = &shares
++	}
++	return result
++}
+--- /dev/null
++++ pkg/kubelet/cm/helpers_resources_unsupported.go
+@@ -0,0 +1,29 @@
++//go:build !linux && !freebsd
++
++/*
++Copyright 2016 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package cm
++
++import (
++	v1 "k8s.io/api/core/v1"
++	kubeletconfig "k8s.io/kubernetes/pkg/kubelet/apis/config"
++)
++
++// ResourceConfigForPod takes the input pod and outputs the cgroup resource config.
++func ResourceConfigForPod(pod *v1.Pod, enforceCPULimit bool, cpuPeriod uint64, enforceMemoryQoS bool, memoryReservationPolicy kubeletconfig.MemoryReservationPolicy) *ResourceConfig {
++	return nil
++}
+--- pkg/kubelet/cm/helpers_unsupported.go
++++ pkg/kubelet/cm/helpers_unsupported.go
+@@ -19,17 +19,10 @@
+ package cm
+ 
+ import (
+-	v1 "k8s.io/api/core/v1"
+ 	"k8s.io/apimachinery/pkg/api/resource"
+ 	"k8s.io/apimachinery/pkg/types"
+ 	"k8s.io/klog/v2"
+-	kubeletconfig "k8s.io/kubernetes/pkg/kubelet/apis/config"
+ )
+-
+-// ResourceConfigForPod takes the input pod and outputs the cgroup resource config.
+-func ResourceConfigForPod(pod *v1.Pod, enforceCPULimit bool, cpuPeriod uint64, enforceMemoryQoS bool, memoryReservationPolicy kubeletconfig.MemoryReservationPolicy) *ResourceConfig {
+-	return nil
+-}
+ 
+ // GetCgroupSubsystems returns information about the mounted cgroup subsystems
+ func GetCgroupSubsystems() (*CgroupSubsystems, error) {
+--- pkg/kubelet/kuberuntime/helpers_linux.go
++++ pkg/kubelet/kuberuntime/helpers_linux.go
+@@ -1,61 +0,0 @@
+-//go:build linux
+-
+-/*
+-Copyright 2018 The Kubernetes Authors.
+-
+-Licensed under the Apache License, Version 2.0 (the "License");
+-you may not use this file except in compliance with the License.
+-You may obtain a copy of the License at
+-
+-    http://www.apache.org/licenses/LICENSE-2.0
+-
+-Unless required by applicable law or agreed to in writing, software
+-distributed under the License is distributed on an "AS IS" BASIS,
+-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-See the License for the specific language governing permissions and
+-limitations under the License.
+-*/
+-
+-package kuberuntime
+-
+-import (
+-	v1 "k8s.io/api/core/v1"
+-	"k8s.io/kubernetes/pkg/kubelet/cm"
+-)
+-
+-func subtractOverheadFromResourceConfig(resCfg *cm.ResourceConfig, pod *v1.Pod) *cm.ResourceConfig {
+-	if resCfg == nil {
+-		return nil
+-	}
+-
+-	rc := *resCfg
+-
+-	if pod.Spec.Overhead != nil {
+-		if cpu, found := pod.Spec.Overhead[v1.ResourceCPU]; found {
+-			if rc.CPUPeriod != nil {
+-				cpuPeriod := int64(*rc.CPUPeriod)
+-				cpuQuota := *rc.CPUQuota - cm.MilliCPUToQuota(cpu.MilliValue(), cpuPeriod)
+-				rc.CPUQuota = &cpuQuota
+-			}
+-
+-			if rc.CPUShares != nil {
+-				totalCPUMilli := cm.SharesToMilliCPU(int64(*rc.CPUShares))
+-				cpuShares := cm.MilliCPUToShares(totalCPUMilli - cpu.MilliValue())
+-				rc.CPUShares = &cpuShares
+-			}
+-		}
+-
+-		if memory, found := pod.Spec.Overhead[v1.ResourceMemory]; found {
+-			if rc.Memory != nil {
+-				currMemory := *rc.Memory
+-
+-				if mem, ok := memory.AsInt64(); ok {
+-					currMemory -= mem
+-				}
+-
+-				rc.Memory = &currMemory
+-			}
+-		}
+-	}
+-	return &rc
+-}
+--- /dev/null
++++ pkg/kubelet/kuberuntime/helpers_resource.go
+@@ -0,0 +1,61 @@
++//go:build linux || freebsd
++
++/*
++Copyright 2018 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package kuberuntime
++
++import (
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/kubernetes/pkg/kubelet/cm"
++)
++
++func subtractOverheadFromResourceConfig(resCfg *cm.ResourceConfig, pod *v1.Pod) *cm.ResourceConfig {
++	if resCfg == nil {
++		return nil
++	}
++
++	rc := *resCfg
++
++	if pod.Spec.Overhead != nil {
++		if cpu, found := pod.Spec.Overhead[v1.ResourceCPU]; found {
++			if rc.CPUPeriod != nil {
++				cpuPeriod := int64(*rc.CPUPeriod)
++				cpuQuota := *rc.CPUQuota - cm.MilliCPUToQuota(cpu.MilliValue(), cpuPeriod)
++				rc.CPUQuota = &cpuQuota
++			}
++
++			if rc.CPUShares != nil {
++				totalCPUMilli := cm.SharesToMilliCPU(int64(*rc.CPUShares))
++				cpuShares := cm.MilliCPUToShares(totalCPUMilli - cpu.MilliValue())
++				rc.CPUShares = &cpuShares
++			}
++		}
++
++		if memory, found := pod.Spec.Overhead[v1.ResourceMemory]; found {
++			if rc.Memory != nil {
++				currMemory := *rc.Memory
++
++				if mem, ok := memory.AsInt64(); ok {
++					currMemory -= mem
++				}
++
++				rc.Memory = &currMemory
++			}
++		}
++	}
++	return &rc
++}
+--- pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
+@@ -38,25 +38,34 @@
+ 	}
+ 	config.Linux = &runtimeapi.LinuxContainerConfig{
+ 		SecurityContext: sc,
+-		Resources:       freeBSDContainerResources(container),
++		Resources:       m.generateFreeBSDContainerResources(pod, container),
+ 	}
+ 	return nil
+ }
+ 
+-// CRI uses its Linux resource envelope for the FreeBSD runtime. Preserve bytes
+-// from the container limit; runtime enforcement/accounting is platform-specific.
+-func freeBSDContainerResources(container *v1.Container) *runtimeapi.LinuxContainerResources {
+-	return &runtimeapi.LinuxContainerResources{MemoryLimitInBytes: container.Resources.Limits.Memory().Value()}
+-}
+-
+ // generateContainerResources generates platform specific container resources config for runtime
+ func (m *kubeGenericRuntimeManager) generateContainerResources(_ context.Context, pod *v1.Pod, container *v1.Container) *runtimeapi.ContainerResources {
+-	return &runtimeapi.ContainerResources{Linux: freeBSDContainerResources(container)}
++	return &runtimeapi.ContainerResources{Linux: m.generateFreeBSDContainerResources(pod, container)}
+ }
+ 
+ // generateUpdatePodSandboxResourcesRequest generates platform specific podsandox resources config for runtime
+ func (m *kubeGenericRuntimeManager) generateUpdatePodSandboxResourcesRequest(sandboxID string, pod *v1.Pod, podResources *cm.ResourceConfig) *runtimeapi.UpdatePodSandboxResourcesRequest {
+-	return nil
++	// CRI's scalar fields lose presence. Refuse unknown and partial observed
++	// aggregates, which may be old rollback values, rather than reset controls.
++	if podResources == nil || podResources.CPUShares == nil || podResources.CPUQuota == nil || podResources.CPUPeriod == nil || podResources.Memory == nil {
++		return nil
++	}
++	// Quantized aggregate shares cannot be split losslessly into workload and
++	// overhead; rejecting preserves old and new intents until a full design.
++	if !pod.Spec.Overhead.Cpu().IsZero() || !pod.Spec.Overhead.Memory().IsZero() {
++		return nil
++	}
++	resources := convertResourceConfigToLinuxContainerResources(podResources)
++	return &runtimeapi.UpdatePodSandboxResourcesRequest{
++		PodSandboxId: sandboxID,
++		Resources:    resources,
++		Overhead:     m.convertOverheadToLinuxResources(pod),
++	}
+ }
+ 
+ func toKubeContainerResources(statusResources *runtimeapi.ContainerResources) *kubecontainer.ContainerResources {
+--- /dev/null
++++ pkg/kubelet/kuberuntime/kuberuntime_cpu_freebsd.go
+@@ -0,0 +1,93 @@
++//go:build freebsd
++
++/*
++Copyright 2016 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package kuberuntime
++
++import (
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/api/resource"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	resourcehelper "k8s.io/component-helpers/resource"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	kubefeatures "k8s.io/kubernetes/pkg/features"
++	"k8s.io/kubernetes/pkg/kubelet/cm"
++	"time"
++)
++
++// Keep the standard CRI CPU envelope and upstream conversion helpers. The
++// runtime decides whether the requested native controls are supported; these
++// values do not advertise CFS or hard-memory semantics on FreeBSD.
++func (m *kubeGenericRuntimeManager) calculateFreeBSDResources(cpuRequest, cpuLimit, memoryLimit *resource.Quantity, disableCPUQuota bool) *runtimeapi.LinuxContainerResources {
++	resources := runtimeapi.LinuxContainerResources{}
++	var cpuShares int64
++
++	memLimit := memoryLimit.Value()
++
++	// If request is not specified, but limit is, we want request to default to limit.
++	// API server does this for new containers, but we repeat this logic in Kubelet
++	// for containers running on existing Kubernetes clusters.
++	if cpuRequest == nil && cpuLimit != nil {
++		cpuShares = int64(cm.MilliCPUToShares(cpuLimit.MilliValue()))
++	} else {
++		// if cpuRequest.Amount is nil, then MilliCPUToShares will return the minimal number
++		// of CPU shares.
++		cpuShares = int64(cm.MilliCPUToShares(cpuRequest.MilliValue()))
++	}
++	resources.CpuShares = cpuShares
++	if memLimit != 0 {
++		resources.MemoryLimitInBytes = memLimit
++	}
++
++	if m.cpuCFSQuota {
++		// if cpuLimit.Amount is nil, then the appropriate default value is returned
++		// to allow full usage of cpu resource.
++		cpuPeriod := int64(cm.QuotaPeriod)
++		if utilfeature.DefaultFeatureGate.Enabled(kubefeatures.CPUCFSQuotaPeriod) {
++			// kubeGenericRuntimeManager.cpuCFSQuotaPeriod is provided in time.Duration,
++			// but we need to convert it to number of microseconds which is used by kernel.
++			cpuPeriod = int64(m.cpuCFSQuotaPeriod.Duration / time.Microsecond)
++		}
++		cpuQuota := cm.MilliCPUToQuota(cpuLimit.MilliValue(), cpuPeriod)
++		resources.CpuQuota = cpuQuota
++		if disableCPUQuota {
++			resources.CpuQuota = int64(-1)
++		}
++		resources.CpuPeriod = cpuPeriod
++	}
++
++	return &resources
++}
++
++func (m *kubeGenericRuntimeManager) generateFreeBSDContainerResources(pod *v1.Pod, container *v1.Container) *runtimeapi.LinuxContainerResources {
++	var request *resource.Quantity
++	if _, exists := container.Resources.Requests[v1.ResourceCPU]; exists {
++		request = container.Resources.Requests.Cpu()
++	}
++	cpuLimit := container.Resources.Limits.Cpu()
++	memoryLimit := container.Resources.Limits.Memory()
++	if utilfeature.DefaultFeatureGate.Enabled(kubefeatures.PodLevelResources) && resourcehelper.IsPodLevelResourcesSet(pod) {
++		if cpuLimit.IsZero() {
++			cpuLimit = pod.Spec.Resources.Limits.Cpu()
++		}
++		if memoryLimit.IsZero() {
++			memoryLimit = pod.Spec.Resources.Limits.Memory()
++		}
++	}
++	disable := utilfeature.DefaultFeatureGate.Enabled(kubefeatures.DisableCPUQuotaWithExclusiveCPUs) && m.containerManager.ContainerHasExclusiveCPUs(pod, container)
++	return m.calculateFreeBSDResources(request, cpuLimit, memoryLimit, disable)
++}
+--- /dev/null
++++ pkg/kubelet/kuberuntime/kuberuntime_cpu_freebsd_test.go
+@@ -0,0 +1,157 @@
++//go:build freebsd
++
++package kuberuntime
++
++import (
++	"context"
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/api/resource"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	featuregatetesting "k8s.io/component-base/featuregate/testing"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/kubernetes/pkg/features"
++	"k8s.io/kubernetes/pkg/kubelet/cm"
++	"testing"
++	"time"
++)
++
++func TestFreeBSDCPUResourceEnvelope(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, false)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	for _, tc := range []struct {
++		name, request, limit string
++		shares, quota        int64
++	}{
++		{"best effort", "", "", 2, 0}, {"explicit zero", "0", "", 2, 0},
++		{"request", "250m", "", 256, 0}, {"limit default request", "", "500m", 512, 50000},
++		{"burstable", "250m", "1", 256, 100000}, {"guaranteed", "1", "1", 1024, 100000},
++		{"minimum", "1m", "1m", 2, 1000}, {"maximum", "300", "", 262144, 0},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			c := v1.Container{Resources: v1.ResourceRequirements{Requests: v1.ResourceList{}, Limits: v1.ResourceList{}}}
++			if tc.request != "" {
++				c.Resources.Requests[v1.ResourceCPU] = resource.MustParse(tc.request)
++			}
++			if tc.limit != "" {
++				c.Resources.Limits[v1.ResourceCPU] = resource.MustParse(tc.limit)
++			}
++			got := m.generateContainerResources(context.Background(), &v1.Pod{}, &c).Linux
++			if got.CpuShares != tc.shares || got.CpuQuota != tc.quota || got.CpuPeriod != 100000 {
++				t.Fatalf("actual container envelope %+v; want shares=%d quota=%d period=100000", got, tc.shares, tc.quota)
++			}
++		})
++	}
++}
++
++func TestFreeBSDSandboxCPUInitialAndUpdate(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PodLevelResources, false)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	c := func(cpu string) v1.Container {
++		return v1.Container{Resources: v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceCPU: resource.MustParse(cpu)}, Limits: v1.ResourceList{v1.ResourceCPU: resource.MustParse(cpu)}}}
++	}
++	pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{c("250m"), c("500m")}, InitContainers: []v1.Container{c("2")}, Overhead: v1.ResourceList{v1.ResourceCPU: resource.MustParse("100m")}}}
++	cfg := &runtimeapi.PodSandboxConfig{Linux: &runtimeapi.LinuxPodSandboxConfig{}}
++	if err := m.applySandboxResources(context.Background(), pod, cfg); err != nil {
++		t.Fatal(err)
++	}
++	if cfg.Linux.Resources.CpuShares != 2048 || cfg.Linux.Resources.CpuQuota != 200000 {
++		t.Fatalf("init max, not ordinary sum: %+v", cfg.Linux.Resources)
++	}
++	if cfg.Linux.Overhead.CpuShares != 102 || cfg.Linux.Overhead.CpuQuota != 10000 {
++		t.Fatalf("separate overhead: %+v", cfg.Linux.Overhead)
++	}
++	if m.generateUpdatePodSandboxResourcesRequest("sandbox", pod, nil) != nil {
++		t.Fatal("missing observed aggregate must fail closed")
++	}
++}
++
++func TestFreeBSDSandboxDoesNotCapUnlimitedSibling(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PodLevelResources, false)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{
++		{Resources: v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceCPU: resource.MustParse("250m")}, Limits: v1.ResourceList{v1.ResourceCPU: resource.MustParse("1"), v1.ResourceMemory: resource.MustParse("64Mi")}}},
++		{Resources: v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceCPU: resource.MustParse("250m")}}},
++	}, Overhead: v1.ResourceList{v1.ResourceMemory: resource.MustParse("1Mi")}}}
++	got := m.calculateSandboxResources(context.Background(), pod)
++	if got.CpuShares != 512 || got.CpuQuota != 0 || got.MemoryLimitInBytes != 0 {
++		t.Fatalf("unlimited sibling was capped: %+v", got)
++	}
++	overhead := m.convertOverheadToLinuxResources(pod)
++	if overhead.CpuShares != 0 || overhead.CpuQuota != 0 || overhead.CpuPeriod != 0 || overhead.MemoryLimitInBytes != 1048576 {
++		t.Fatalf("zero CPU overhead invented CPU entitlement: %+v", overhead)
++	}
++	if pod.Spec.Overhead.Memory().Value() != 1048576 {
++		t.Fatal("caller pod mutated")
++	}
++}
++
++func TestFreeBSDSandboxSidecarAndPodLevelResources(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PodLevelResources, true)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	makeContainer := func(cpu string) v1.Container {
++		return v1.Container{Resources: v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceCPU: resource.MustParse(cpu)}, Limits: v1.ResourceList{v1.ResourceCPU: resource.MustParse(cpu)}}}
++	}
++	sidecar := makeContainer("250m")
++	always := v1.ContainerRestartPolicyAlways
++	sidecar.RestartPolicy = &always
++	pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{makeContainer("500m")}, InitContainers: []v1.Container{sidecar, makeContainer("1")}}}
++	got := m.calculateSandboxResources(context.Background(), pod)
++	if got.CpuShares != 1280 || got.CpuQuota != 125000 {
++		t.Fatalf("restartable init accounting: %+v", got)
++	}
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, true)
++	m.cpuCFSQuotaPeriod = metav1.Duration{Duration: 200 * time.Millisecond}
++	custom := m.calculateSandboxResources(context.Background(), pod)
++	if custom.CpuShares != 1280 || custom.CpuQuota != 250000 || custom.CpuPeriod != 200000 {
++		t.Fatalf("custom period: %+v", custom)
++	}
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, false)
++	pod.Spec.Resources = &v1.ResourceRequirements{Requests: v1.ResourceList{v1.ResourceCPU: resource.MustParse("2")}, Limits: v1.ResourceList{v1.ResourceCPU: resource.MustParse("3"), v1.ResourceMemory: resource.MustParse("256Mi")}}
++	got = m.calculateSandboxResources(context.Background(), pod)
++	if got.CpuShares != 2048 || got.CpuQuota != 300000 || got.MemoryLimitInBytes != 268435456 {
++		t.Fatalf("pod-level override: %+v", got)
++	}
++}
++
++// Updates can carry the previous aggregate for rollback, even with the same pod.
++func TestFreeBSDSandboxUpdatePreservesAggregateOrRejectsOverhead(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, false)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{{}}}}
++	period := uint64(100000)
++	unlimited := int64(-1)
++	memory := int64(0)
++	oldShares := uint64(2)
++	newShares := uint64(262144)
++	old := &cm.ResourceConfig{CPUShares: &oldShares, CPUPeriod: &period, CPUQuota: &unlimited, Memory: &memory}
++	current := &cm.ResourceConfig{CPUShares: &newShares, CPUPeriod: &period, CPUQuota: &unlimited, Memory: &memory}
++	a := m.generateUpdatePodSandboxResourcesRequest("s", pod, old)
++	b := m.generateUpdatePodSandboxResourcesRequest("s", pod, current)
++	if a == nil || b == nil || a.Resources.CpuShares != 2 || b.Resources.CpuShares != 262144 || a.Resources.CpuQuota != -1 || b.Resources.CpuQuota != -1 {
++		t.Fatalf("lost aggregate/rollback: %+v %+v", a, b)
++	}
++	// The actual update entry point rejects before touching a runtime service.
++	for _, partial := range []*cm.ResourceConfig{nil, {CPUShares: &oldShares, CPUPeriod: &period, Memory: &memory}, {CPUQuota: &unlimited, CPUPeriod: &period, Memory: &memory}, {CPUShares: &oldShares, CPUQuota: &unlimited, Memory: &memory}, {CPUShares: &oldShares, CPUQuota: &unlimited, CPUPeriod: &period}} {
++		if err := m.updatePodSandboxResources(context.Background(), "s", pod, partial); err == nil {
++			t.Fatal("unknown aggregate acknowledged")
++		}
++	}
++
++	// A partial quota must not dereference a missing quota.
++	partial := &cm.ResourceConfig{CPUShares: &oldShares, CPUPeriod: &period}
++	if m.generateUpdatePodSandboxResourcesRequest("s", pod, partial) != nil {
++		t.Fatal("partial aggregate silently accepted")
++	}
++	pod.Spec.Overhead = v1.ResourceList{v1.ResourceCPU: resource.MustParse("100m")}
++	if m.generateUpdatePodSandboxResourcesRequest("s", pod, old) != nil || m.generateUpdatePodSandboxResourcesRequest("s", pod, partial) != nil {
++		t.Fatal("ambiguous overhead split accepted")
++	}
++}
+--- pkg/kubelet/kuberuntime/kuberuntime_manager.go
++++ pkg/kubelet/kuberuntime/kuberuntime_manager.go
+@@ -852,6 +852,13 @@
+ 		return resizeResult
+ 	}
+ 
++	// An unsupported platform manager must not be treated as a successful
++	// observation of the desired state, or dereferenced during resize ordering.
++	if currentPodMemoryConfig == nil || currentPodCPUConfig == nil {
++		resizeResult.Fail(kubecontainer.ErrResizePodInPlace, "pod parent resource observation is unavailable on this node")
++		return resizeResult
++	}
++
+ 	currentPodResources := podResources
+ 	currentPodResources = mergeResourceConfig(currentPodResources, currentPodMemoryConfig)
+ 	currentPodResources = mergeResourceConfig(currentPodResources, currentPodCPUConfig)
+--- pkg/kubelet/kuberuntime/kuberuntime_resources_freebsd_test.go
++++ pkg/kubelet/kuberuntime/kuberuntime_resources_freebsd_test.go
+@@ -4,10 +4,14 @@
+ 	"context"
+ 	v1 "k8s.io/api/core/v1"
+ 	"k8s.io/apimachinery/pkg/api/resource"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	featuregatetesting "k8s.io/component-base/featuregate/testing"
++	"k8s.io/kubernetes/pkg/features"
+ 	"testing"
+ )
+ 
+ func Test5BSDMemoryResourceTransport(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
+ 	for _, tc := range []struct {
+ 		name, limit, request string
+ 		want                 int64
+@@ -27,10 +31,10 @@
+ 			if tc.request != "" {
+ 				c.Resources.Requests[v1.ResourceMemory] = resource.MustParse(tc.request)
+ 			}
+-			if got := freeBSDContainerResources(c).MemoryLimitInBytes; got != tc.want {
++			m := &kubeGenericRuntimeManager{}
++			if got := m.generateFreeBSDContainerResources(&v1.Pod{}, c).MemoryLimitInBytes; got != tc.want {
+ 				t.Fatalf("create bytes %d, want %d", got, tc.want)
+ 			}
+-			m := &kubeGenericRuntimeManager{}
+ 			got := m.generateContainerResources(context.Background(), &v1.Pod{}, c)
+ 			if got.Linux == nil || got.Linux.MemoryLimitInBytes != tc.want {
+ 				t.Fatalf("update resources %v", got)
+--- /dev/null
++++ pkg/kubelet/kuberuntime/kuberuntime_sandbox_freebsd.go
+@@ -0,0 +1,78 @@
++//go:build freebsd
++
++/*
++Copyright 2021 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package kuberuntime
++
++import (
++	"context"
++
++	v1 "k8s.io/api/core/v1"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/kubernetes/pkg/features"
++
++	kubeletconfig "k8s.io/kubernetes/pkg/kubelet/apis/config"
++	"k8s.io/kubernetes/pkg/kubelet/cm"
++)
++
++func (m *kubeGenericRuntimeManager) convertOverheadToLinuxResources(pod *v1.Pod) *runtimeapi.LinuxContainerResources {
++	resources := &runtimeapi.LinuxContainerResources{}
++	if pod.Spec.Overhead != nil {
++		cpu := pod.Spec.Overhead.Cpu()
++		memory := pod.Spec.Overhead.Memory()
++
++		// For overhead, we do not differentiate between requests and limits. Treat this overhead
++		// as "guaranteed", with requests == limits
++		resources = m.calculateFreeBSDResources(cpu, cpu, memory, false)
++		// Unlike a runnable container, zero CPU overhead has no independent minimum
++		// weight. Preserve that absence in the standard optional CRI envelope.
++		if cpu.IsZero() {
++			resources.CpuShares = 0
++			resources.CpuQuota = 0
++			resources.CpuPeriod = 0
++		}
++
++	}
++
++	return resources
++}
++
++func (m *kubeGenericRuntimeManager) calculateSandboxResources(ctx context.Context, pod *v1.Pod) *runtimeapi.LinuxContainerResources {
++	// CRI carries overhead separately. Use the same QoS-aware aggregate as
++	// the pod parent controller, rather than summing only the declared limits.
++	withoutOverhead := pod.DeepCopy()
++	withoutOverhead.Spec.Overhead = nil
++	period := uint64(cm.QuotaPeriod)
++	if utilfeature.DefaultFeatureGate.Enabled(features.CPUCFSQuotaPeriod) {
++		period = uint64(m.cpuCFSQuotaPeriod.Duration.Microseconds())
++	}
++	disableQuota := utilfeature.DefaultFeatureGate.Enabled(features.DisableCPUQuotaWithExclusiveCPUs) && m.containerManager.PodHasExclusiveCPUs(pod)
++	aggregate := cm.ResourceConfigForPod(withoutOverhead, m.cpuCFSQuota && !disableQuota, period, false, kubeletconfig.NoneMemoryReservationPolicy)
++	return convertResourceConfigToLinuxContainerResources(aggregate)
++}
++
++func (m *kubeGenericRuntimeManager) applySandboxResources(ctx context.Context, pod *v1.Pod, config *runtimeapi.PodSandboxConfig) error {
++
++	if config.Linux == nil {
++		return nil
++	}
++	config.Linux.Resources = m.calculateSandboxResources(ctx, pod)
++	config.Linux.Overhead = m.convertOverheadToLinuxResources(pod)
++
++	return nil
++}
+--- pkg/kubelet/kuberuntime/kuberuntime_sandbox_unsupported.go
++++ pkg/kubelet/kuberuntime/kuberuntime_sandbox_unsupported.go
+@@ -1,4 +1,4 @@
+-//go:build !linux && !windows
++//go:build !linux && !windows && !freebsd
+ 
+ /*
+ Copyright 2021 The Kubernetes Authors.

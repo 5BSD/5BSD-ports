@@ -1,0 +1,84 @@
+OCI hook execution correction, maintained revision 9 (2026-11-22)
+
+Official v1.2.1 references:
+https://github.com/opencontainers/runtime-spec/blob/v1.2.1/config.md#posix-platform-hooks
+https://github.com/opencontainers/runtime-spec/blob/v1.2.1/runtime.md#lifecycle
+The config defines absolute path, execv argv semantics and positive integer
+seconds for timeout. Lifecycle distinguishes fatal early hooks from warning
+poststart/poststop hooks; prestart belongs to create before createRuntime.
+
+Changes:
+* hook.cpp validates object/path/NUL/arrays and integer positive timeouts,
+  executes path independently from supplied argv, preserves explicit empty
+  environment vs inherited environment and serializes state to stdin.
+* hook_exec.h owns CLOEXEC descriptors and its exact fork child. Nonblocking
+  socket stdin plus kqueue write/child-exit events use one monotonic deadline,
+  including blocked state delivery. No guessed polling interval. MSG_NOSIGNAL
+  handles closed hook stdin; child refusing to consume input can still exit0.
+  Timeout/error kills and reaps the direct child. This cannot force a kernel
+  uninterruptible sleep to end on a precise wall-clock bound. No timeout field
+  means the OCI-permitted indefinite wait. Timeout is limited to INT_MAX seconds.
+* phase wrapper throws for prestart/createRuntime/createContainer/startContainer;
+  poststart/poststop log and continue remaining hooks after exit/exec/timeout
+  errors. Explicit SIGCHLD guard from previous lifecycle batch handles inherited
+  ignore/NOCLDWAIT; no caller environment rejection.
+* prestart moved from start.cpp to guarded create.cpp setup, directly before
+  createRuntime. Early hook failure now reaches owned-child stop/reap and
+  resource cleanup introduced in the prior lifecycle patch.
+
+Review limitations (not full OCI lifecycle qualification):
+- Revision 10 adds exec acknowledgement and poststart ordering; see
+  README.ocijail-exec-ack. Live guest hook qualification remains pending.
+- createContainer currently chdirs to root but runs before jail attach. Its
+  required container context vs runtime path resolution remains unimplemented.
+- Early create-failure cleanup does not yet invoke poststop hooks.
+- Direct child cleanup does not contain hook-created grandchildren or hooks
+  that deliberately escape; hooks are trusted runtime programs. No new kernel
+  API or namespace-isolation claim.
+These are concrete integration obligations; this candidate does not label
+all hooks or OCI lifecycle complete.
+
+Tests compile actual hook.cpp/header and execute real fork/exec/socket/kqueue
+behavior. Only app logging and runtime_state.report are fixture boundaries.
+Cases cover custom argv0, missing args, explicit environment, JSON state,
+validation, all six phase policies, nonzero/signaled/failed-exec hooks, closed
+stdin, timeout waiting for exit, timeout blocked on4MiB stdin, fork EAGAIN with
+FD-count preservation, and inherited SIGCHLD ignore restoration. No jail or
+host configuration calls. First fixture failed because /bin/true is absent on
+FreeBSD; fixed to /usr/bin/true, not runtime workaround.
+
+Run: python3.12 run-tests.py --source . --json-include /path/to/nlohmann/include
+Build-bsd assessment: ports-only runtime helper; add hook_exec.h to upstream
+ocijail/BUILD. No base backend/security/publication/signing contract changes.
+Keep prior create-channel/shared-guard dependency and root-owned revision
+promotion coordinated. No live guest execution or heavy build performed.
+
+Maintained form:
+ files/patch-zzzzz-hook-execution applies AFTER revision8's scoped patch.
+ Tools/5bsd-cloud/test-ocijail-hooks.py
+ Tools/5bsd-cloud/ocijail-hook-test.cpp
+ Tools/5bsd-cloud/ocijail-hook-test-main.h
+ Tools/5bsd-cloud/ocijail-hook-order-test.cpp.in
+No copied production hook implementation in Tools. Runner compiles WRKSRC's
+hook.cpp and executor header, and separately extracts the actual parent-create
+setup block for success/prestart-failure/createRuntime-failure ordering and
+cleanup tests. App/state logging/report and jail cleanup edges are fixtures;
+real child execution/deadline/descriptor behavior is not stubbed. Additional
+static check only guards prestart absence in start.cpp; no exec-ack claim.
+
+Command:
+ python3.12 Tools/5bsd-cloud/test-ocijail-hooks.py --source WRKSRC --json-include NLOHMANN_INCLUDE --cxx c++
+
+Source copy is from fresh normal revision8 make-patch output under
+/usr/obj/5BSD-kubernetes-upstream/evidence/ocijail-scoped-source-20261122.
+All hunks applied without offsets/fuzz. BUILD delta adds hook_exec.h ONLY;
+prior lifecycle/resource/scoped headers remain unchanged. No portrevision,
+maintained files or queued build inputs modified.
+
+Timeout regression tests capture the exact child PID in the parent fork seam;
+no child-written marker or assumed scheduling time is used. A separate real
+nonblocking socket fill proves the 4MiB payload exceeds socket capacity before
+testing timeout cleanup. Successful actual hook.run coverage remains intact.
+The hang fixture arms a test-only 15-second alarm so an executor regression
+cannot leave its successfully execed fixture paused indefinitely. This is
+cleanup safety, not a performance assertion or runtime deadline guarantee.

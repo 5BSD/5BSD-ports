@@ -1,0 +1,14 @@
+{
+  "source_archive": "/usr/obj/5BSD-kubernetes-upstream/k8s-storage-successor-r3",
+  "manifest_sha256": "890755ea4b06de25474a4275c529e3a39298d778c50fac62a9ee03f74f093ecb",
+  "copied_files_sha256": {
+    "check-storage-recovery.py": "001ad2fd60e621850abc1caeec7d583fdbfede3ae44bb42fdf8d11b02d8f4440",
+    "storage_recovery_evidence.py": "087056d877ababb65e1c59c29e5b444b0762fdf0e20ccf20e270b8770f03e96b",
+    "test_storage_recovery.py": "3a2a6c8a7044027ed1b3fe8903840412010da4e6f23bbfe6b815a4839f5c0aeb",
+    "test_runner.py": "fef9913da450d0c43ce7df79bcbbc076dee66f41f126c20e0f64b8644263bc31",
+    "baseline-inputs.json": "60d452b95fb342c01d6fb78e4ad86037b1ba90309354bc63d600f7632f63967a",
+    "historical-id-evidence.json": "09a26450afe17696cb12092454d83d8ab4311cd559817768d1828a4522947746"
+  },
+  "scope": "ConfigMap and disk emptyDir; no PV/CSI or guest qualification",
+  "build_bsd": "No base input, staging, packaging or publication contract change"
+}

@@ -1,0 +1,944 @@
+--- /dev/null
++++ internal/factory/container/namespace_cpu_parent_freebsd_test.go
+@@ -0,0 +1,45 @@
++//go:build freebsd
++
++package container
++
++import (
++	"github.com/cri-o/cri-o/internal/config/nsmgr"
++	"github.com/cri-o/cri-o/internal/lib/namespace"
++	"github.com/cri-o/cri-o/pkg/config"
++	"testing"
++)
++
++type cpuParentSandbox struct {
++	SandboxIFace
++	paths []*namespace.ManagedNamespace
++}
++
++func (s cpuParentSandbox) ID() string                                    { return "pod-parent" }
++func (s cpuParentSandbox) NamespacePaths() []*namespace.ManagedNamespace { return s.paths }
++func TestFreeBSDCPUParentForHostAndVNET(t *testing.T) {
++	for _, network := range []string{"", "pod-parent", "foreign"} {
++		t.Run(network, func(t *testing.T) {
++			c, err := New()
++			if err != nil {
++				t.Fatal(err)
++			}
++			sb := cpuParentSandbox{}
++			if network != "" {
++				sb.paths = []*namespace.ManagedNamespace{namespace.NewManagedNamespace(network, nsmgr.NETNS)}
++			}
++			err = c.SpecAddNamespaces(sb, nil, &config.Config{})
++			if network == "foreign" {
++				if err == nil {
++					t.Fatal("foreign parent accepted")
++				}
++				return
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if c.Spec().Config.Annotations["org.freebsd.parentJail"] != "pod-parent" {
++				t.Fatal("workload escaped actual aggregate parent")
++			}
++		})
++	}
++}
+--- internal/factory/container/namespaces_freebsd.go
++++ internal/factory/container/namespaces_freebsd.go
+@@ -1,18 +1,24 @@
+ package container
+ 
+ import (
++	"fmt"
+ 	"github.com/cri-o/cri-o/internal/config/nsmgr"
+ 	oci "github.com/cri-o/cri-o/internal/oci"
+ 	"github.com/cri-o/cri-o/pkg/config"
+ )
+ 
+ func (c *container) SpecAddNamespaces(sb SandboxIFace, targetCtr *oci.Container, serverConfig *config.Config) error {
++	// Every workload is a descendant of the actual infra jail, including host
++	// networking (the infra jail then inherits host networking without a VNET).
++	c.Spec().AddAnnotation("org.freebsd.parentJail", sb.ID())
+ 	// Join the namespace paths for the pod sandbox container.
+ 	managedNamespaces := sb.NamespacePaths()
+ 
+ 	for _, ns := range managedNamespaces {
+ 		if ns.Type() == nsmgr.NETNS {
+-			c.Spec().AddAnnotation("org.freebsd.parentJail", ns.Path())
++			if ns.Path() != sb.ID() {
++				return fmt.Errorf("network jail does not match pod resource parent")
++			}
+ 		}
+ 	}
+ 
+--- internal/lib/sandbox/sandbox.go
++++ internal/lib/sandbox/sandbox.go
+@@ -31,6 +31,8 @@
+ 
+ // Sandbox contains data surrounding kubernetes sandboxes on the server.
+ type Sandbox struct {
++	resourceMu sync.RWMutex
++
+ 	criSandbox   *types.PodSandbox
+ 	portMappings []*hostport.PortMapping
+ 	namespace    string
+@@ -271,12 +273,35 @@
+ 
+ // PodLinuxOverhead returns the overheads associated with this sandbox.
+ func (s *Sandbox) PodLinuxOverhead() *types.LinuxContainerResources {
+-	return s.podLinuxOverhead
+-}
+-
+-// PodLinuxResources returns the sum of container resources for this sandbox.
++	s.resourceMu.RLock()
++	defer s.resourceMu.RUnlock()
++	if s.podLinuxOverhead == nil {
++		return nil
++	}
++	return proto.Clone(s.podLinuxOverhead).(*types.LinuxContainerResources)
++}
+ func (s *Sandbox) PodLinuxResources() *types.LinuxContainerResources {
+-	return s.podLinuxResources
++	s.resourceMu.RLock()
++	defer s.resourceMu.RUnlock()
++	if s.podLinuxResources == nil {
++		return nil
++	}
++	return proto.Clone(s.podLinuxResources).(*types.LinuxContainerResources)
++}
++
++// PublishPodResources is called only after the serialized native update and
++// joint OCI configuration save succeed. Never retain caller-owned protobufs.
++func (s *Sandbox) PublishPodResources(resources, overhead *types.LinuxContainerResources) {
++	s.resourceMu.Lock()
++	defer s.resourceMu.Unlock()
++	s.podLinuxResources = nil
++	s.podLinuxOverhead = nil
++	if resources != nil {
++		s.podLinuxResources = proto.Clone(resources).(*types.LinuxContainerResources)
++	}
++	if overhead != nil {
++		s.podLinuxOverhead = proto.Clone(overhead).(*types.LinuxContainerResources)
++	}
+ }
+ 
+ // AddContainer adds a container to the sandbox.
+--- internal/lib/sandbox/sandbox_freebsd.go
++++ internal/lib/sandbox/sandbox_freebsd.go
+@@ -3,8 +3,6 @@
+ import (
+ 	"context"
+ 	"fmt"
+-
+-	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ )
+ 
+ var requiredPlatformValidations = map[string]sandboxValidations{}
+@@ -65,5 +63,7 @@
+ // parent jail to own the namespaces. To start with, we only support pod mode
+ // for network but in future could add ipc.
+ func (s *Sandbox) NeedsInfra(serverDropsInfra bool) bool {
+-	return !serverDropsInfra || s.nsOpts.Network == types.NamespaceMode_POD
++	// The actual infra jail owns aggregate resources and is the workload parent.
++	// Host networking changes VNET selection, not this resource ancestry.
++	return true
+ }
+--- internal/lib/sandbox/sandbox_test.go
++++ internal/lib/sandbox/sandbox_test.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++	"runtime"
+ 	"time"
+ 
+ 	. "github.com/onsi/ginkgo/v2"
+@@ -337,7 +338,7 @@
+ 			testSandbox.SetNamespaceOptions(newNamespaceOption)
+ 
+ 			// Then
+-			Expect(testSandbox.NeedsInfra(manageNS)).To(BeFalse())
++			Expect(testSandbox.NeedsInfra(manageNS)).To(Equal(runtime.GOOS == "freebsd"))
+ 		})
+ 
+ 		It("should not need when managing NS and NS mode CONTAINER", func() {
+@@ -351,7 +352,7 @@
+ 			testSandbox.SetNamespaceOptions(newNamespaceOption)
+ 
+ 			// Then
+-			Expect(testSandbox.NeedsInfra(manageNS)).To(BeFalse())
++			Expect(testSandbox.NeedsInfra(manageNS)).To(Equal(runtime.GOOS == "freebsd"))
+ 		})
+ 
+ 		It("should need when namespace mode POD", func() {
+@@ -379,7 +380,7 @@
+ 			testSandbox.SetNamespaceOptions(newNamespaceOption)
+ 
+ 			// Then
+-			Expect(testSandbox.NeedsInfra(manageNS)).To(BeFalse())
++			Expect(testSandbox.NeedsInfra(manageNS)).To(Equal(runtime.GOOS == "freebsd"))
+ 		})
+ 	})
+ })
+--- internal/oci/resource_config_freebsd.go
++++ internal/oci/resource_config_freebsd.go
+@@ -8,20 +8,48 @@
+ 	"os"
+ 	"path/filepath"
+ 
++	specs "github.com/opencontainers/runtime-spec/specs-go"
+ 	"go.podman.io/storage/pkg/ioutils"
+ 	"k8s.io/utils/cpuset"
+ )
+ 
+-// persistCPUSetConfig updates only the supported CPU placement field. Preserve
+-// unknown OCI fields rather than round-tripping through a narrower Go spec.
+-// The caller holds the container operation lock across runtime update and save.
++// Preserve unknown OCI fields and publish only after the native runtime has
++// acknowledged its authoritative readback. Caller holds the resource/op locks.
+ func persistCPUSetConfig(path, cpus string) error {
+-	if cpus == "" {
++	return persistCPUConfig(path, &specs.LinuxCPU{Cpus: cpus})
++}
++
++func persistCPUConfig(path string, cpu *specs.LinuxCPU) error {
++	return persistCPUConfigAndAnnotations(path, cpu, nil)
++}
++
++func persistCPUConfigAndAnnotations(path string, cpu *specs.LinuxCPU, annotations map[string]string) error {
++	if cpu == nil {
+ 		return nil
+ 	}
+-	if _, err := cpuset.Parse(cpus); err != nil {
+-		return fmt.Errorf("invalid CPU set: %w", err)
++	fields := map[string]any{}
++	if cpu.Cpus != "" {
++		if _, err := cpuset.Parse(cpu.Cpus); err != nil {
++			return fmt.Errorf("invalid CPU set: %w", err)
++		}
++		fields["cpus"] = cpu.Cpus
+ 	}
++	if cpu.Shares != nil && *cpu.Shares != 0 {
++		if *cpu.Shares < 2 || *cpu.Shares > 262144 {
++			return fmt.Errorf("invalid CPU shares")
++		}
++		fields["shares"] = *cpu.Shares
++	}
++	if cpu.Quota != nil && *cpu.Quota != 0 {
++		fields["quota"] = *cpu.Quota
++	}
++	if cpu.Period != nil && *cpu.Period != 0 {
++		fields["period"] = *cpu.Period
++	}
++	if len(fields) == 0 && len(annotations) == 0 {
++		return nil
++	}
++
+ 	info, err := os.Lstat(path)
+ 	if err != nil {
+ 		return err
+@@ -44,7 +72,7 @@
+ 	update = func(object map[string]json.RawMessage, keys []string) error {
+ 		key := keys[0]
+ 		if len(keys) == 1 {
+-			object[key], err = json.Marshal(cpus)
++			object[key], err = json.Marshal(fields[key])
+ 			return err
+ 		}
+ 		child := map[string]json.RawMessage{}
+@@ -62,8 +90,28 @@
+ 		object[key], err = json.Marshal(child)
+ 		return err
+ 	}
+-	if err := update(root, []string{"linux", "resources", "cpu", "cpus"}); err != nil {
+-		return err
++	for key := range fields {
++		if err := update(root, []string{"linux", "resources", "cpu", key}); err != nil {
++			return err
++		}
++	}
++	if len(annotations) != 0 {
++		values := map[string]string{}
++		if raw, ok := root["annotations"]; ok {
++			if err := json.Unmarshal(raw, &values); err != nil {
++				return fmt.Errorf("invalid OCI annotations: %w", err)
++			}
++			if values == nil {
++				return fmt.Errorf("OCI annotations is null")
++			}
++		}
++		for key, value := range annotations {
++			values[key] = value
++		}
++		root["annotations"], err = json.Marshal(values)
++		if err != nil {
++			return err
++		}
+ 	}
+ 	data, err = json.Marshal(root)
+ 	if err != nil {
+--- /dev/null
++++ internal/oci/resource_cpu_config_freebsd_test.go
+@@ -0,0 +1,55 @@
++//go:build freebsd
++
++package oci
++
++import (
++	"encoding/json"
++	specs "github.com/opencontainers/runtime-spec/specs-go"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestPersistCPUQuotaWeightConfig(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "config.json")
++	before := []byte(`{"custom":{"keep":true},"linux":{"resources":{"cpu":{"shares":1024,"quota":50000,"period":100000,"cpus":"0","vendor":"keep"},"memory":{"limit":42}}}}`)
++	if err := os.WriteFile(path, before, 0600); err != nil {
++		t.Fatal(err)
++	}
++	shares := uint64(2)
++	quota := int64(-1)
++	period := uint64(200000)
++	if err := persistCPUConfig(path, &specs.LinuxCPU{Shares: &shares, Quota: &quota, Period: &period}); err != nil {
++		t.Fatal(err)
++	}
++	data, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var got map[string]any
++	if err = json.Unmarshal(data, &got); err != nil {
++		t.Fatal(err)
++	}
++	linux := got["linux"].(map[string]any)
++	res := linux["resources"].(map[string]any)
++	cpu := res["cpu"].(map[string]any)
++	if cpu["shares"] != float64(2) || cpu["quota"] != float64(-1) || cpu["period"] != float64(200000) || cpu["cpus"] != "0" || cpu["vendor"] != "keep" || res["memory"].(map[string]any)["limit"] != float64(42) || got["custom"].(map[string]any)["keep"] != true {
++		t.Fatalf("lost applied CPU or unrelated fields: %s", data)
++	}
++	zero := uint64(0)
++	if err := persistCPUConfig(path, &specs.LinuxCPU{Shares: &zero}); err != nil {
++		t.Fatal(err)
++	}
++	after, _ := os.ReadFile(path)
++	if string(after) != string(data) {
++		t.Fatal("zero update changed persisted intent")
++	}
++	bad := uint64(1)
++	if err := persistCPUConfig(path, &specs.LinuxCPU{Shares: &bad}); err == nil {
++		t.Fatal("invalid shares accepted")
++	}
++	after, _ = os.ReadFile(path)
++	if string(after) != string(data) {
++		t.Fatal("invalid update changed persisted file")
++	}
++}
+--- internal/oci/resource_persist_freebsd.go
++++ internal/oci/resource_persist_freebsd.go
+@@ -11,5 +11,5 @@
+ 	if resources == nil || resources.CPU == nil {
+ 		return nil
+ 	}
+-	return persistCPUSetConfig(filepath.Join(c.dir, "config.json"), resources.CPU.Cpus)
++	return persistCPUConfigAndAnnotations(filepath.Join(c.dir, "config.json"), resources.CPU, c.resourceUpdate.annotations)
+ }
+--- /dev/null
++++ internal/oci/resource_sandbox_freebsd.go
+@@ -0,0 +1,31 @@
++//go:build freebsd
++
++package oci
++
++import "maps"
++
++// ApplySandboxResourceState serializes physical update, the same-file CPU and
++// pod annotation save, then memory publication. apply must synchronously call
++// this container's runtime update and must not call NRI or recursively update.
++func (c *Container) ApplySandboxResourceState(prepare func() (map[string]string, error), apply func() error, publish func()) error {
++	var annotations map[string]string
++	return c.resourceUpdate.update(func() error {
++		var err error
++		annotations, err = prepare()
++		if err != nil {
++			return err
++		}
++		c.resourceUpdate.annotations = maps.Clone(annotations)
++		defer func() { c.resourceUpdate.annotations = nil }()
++		return apply()
++	}, func() {
++		publish()
++		spec := c.Spec()
++		spec.Annotations = maps.Clone(spec.Annotations)
++		if spec.Annotations == nil {
++			spec.Annotations = map[string]string{}
++		}
++		maps.Copy(spec.Annotations, annotations)
++		c.SetSpec(&spec)
++	})
++}
+--- /dev/null
++++ internal/oci/resource_sandbox_freebsd_test.go
+@@ -0,0 +1,67 @@
++//go:build freebsd
++
++package oci
++
++import (
++	"errors"
++	specs "github.com/opencontainers/runtime-spec/specs-go"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestSandboxCPUAndMetadataPublication(t *testing.T) {
++	for _, fail := range []string{"prepare", "runtime", "save", "none"} {
++		t.Run(fail, func(t *testing.T) {
++			dir := t.TempDir()
++			path := filepath.Join(dir, "config.json")
++			original := `{"annotations":{"user":"kept"},"linux":{"resources":{"cpu":{"shares":1024}}}}`
++			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
++				t.Fatal(err)
++			}
++			c := &Container{dir: dir}
++			c.SetSpec(&specs.Spec{Annotations: map[string]string{"user": "kept"}, Linux: &specs.Linux{Resources: &specs.LinuxResources{CPU: &specs.LinuxCPU{}}}})
++			shares := uint64(2)
++			res := &specs.LinuxResources{CPU: &specs.LinuxCPU{Shares: &shares}}
++			applied, published := false, false
++			sentinel := errors.New("injected failure")
++			err := c.ApplySandboxResourceState(func() (map[string]string, error) {
++				if fail == "prepare" {
++					return nil, sentinel
++				}
++				return map[string]string{"pod-resource": "new"}, nil
++			}, func() error {
++				if fail == "runtime" {
++					return sentinel
++				}
++				applied = true
++				if fail == "save" {
++					if err := os.Remove(path); err != nil {
++						t.Fatal(err)
++					}
++				}
++				return c.persistPlatformResourceUpdate(res)
++			}, func() { published = true })
++			if fail == "none" {
++				if err != nil || !applied || !published {
++					t.Fatalf("success: %v %v %v", err, applied, published)
++				}
++				data, _ := os.ReadFile(path)
++				if !strings.Contains(string(data), `"shares":2`) || !strings.Contains(string(data), `"pod-resource":"new"`) || !strings.Contains(string(data), `"user":"kept"`) {
++					t.Fatalf("joint save missing fields: %s", data)
++				}
++			} else {
++				if err == nil || published {
++					t.Fatalf("failure published: %v %v", err, published)
++				}
++				if _, ok := c.Spec().Annotations["pod-resource"]; ok {
++					t.Fatal("failed desired metadata published")
++				}
++			}
++			if len(c.resourceUpdate.annotations) != 0 {
++				t.Fatal("scoped metadata leaked into later normal update")
++			}
++		})
++	}
++}
+--- internal/oci/resource_update_guard_freebsd.go
++++ internal/oci/resource_update_guard_freebsd.go
+@@ -9,6 +9,8 @@
+ // Never hold it across NRI callbacks, which may request another resource update.
+ type resourceUpdateGuard struct {
+ 	mu sync.Mutex
++	// Scoped to an update holding mu; read only by its synchronous runtime call.
++	annotations map[string]string
+ }
+ 
+ func (g *resourceUpdateGuard) lock() func() {
+--- /dev/null
++++ server/sandbox_cpu_freebsd.go
+@@ -0,0 +1,88 @@
++//go:build freebsd
++
++package server
++
++import (
++	"fmt"
++	"github.com/opencontainers/runtime-tools/generate"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"math"
++)
++
++// The FreeBSD infra jail is also the parent of workload jails. Its CPU controls
++// therefore describe the pod aggregate, not merely the pause process. The latter
++// consumes this same aggregate entitlement; it has no separate child group.
++func freeBSDPodCPU(resources, overhead *types.LinuxContainerResources) (*types.LinuxContainerResources, error) {
++	for _, r := range []*types.LinuxContainerResources{resources, overhead} {
++		if r == nil {
++			continue
++		}
++		if err := validatePlatformResourceUpdate(r, nil); err != nil {
++			return nil, err
++		}
++		if r.CpusetMems != "" || r.CpusetCpus != "" {
++			return nil, fmt.Errorf("pod aggregate NUMA/cpuset enforcement is unsupported on FreeBSD")
++		}
++		if r.MemoryLimitInBytes < 0 {
++			return nil, fmt.Errorf("negative pod memory limit")
++		}
++		if r.CpuShares < 0 || (r.CpuShares != 0 && (r.CpuShares < 2 || r.CpuShares > 262144)) {
++			return nil, fmt.Errorf("invalid pod CPU shares")
++		}
++		if r.CpuQuota < -1 || r.CpuPeriod < 0 || r.CpuPeriod > 1000000 || (r.CpuPeriod > 0 && r.CpuPeriod < 1000) {
++			return nil, fmt.Errorf("invalid pod CPU quota/period")
++		}
++		if r.CpuQuota > 0 && r.CpuPeriod == 0 {
++			return nil, fmt.Errorf("finite pod quota requires explicit period")
++		}
++	}
++	shares := resources.GetCpuShares()
++	// A minimum clamp is applied after adding overhead, not once per empty
++	// component. Nil overhead contributes no fabricated minimum entitlement.
++	shares += overhead.GetCpuShares()
++	if shares < 2 {
++		shares = 2
++	}
++	if shares > 262144 {
++		shares = 262144
++	}
++	period := resources.GetCpuPeriod()
++	if period == 0 {
++		period = overhead.GetCpuPeriod()
++	}
++	if period == 0 {
++		period = 100000
++	}
++	if overhead.GetCpuPeriod() != 0 && overhead.GetCpuPeriod() != period {
++		return nil, fmt.Errorf("pod and overhead CPU periods differ")
++	}
++	quota := int64(-1)
++	if resources.GetCpuQuota() > 0 {
++		quota = resources.GetCpuQuota()
++		if overhead.GetCpuQuota() > 0 {
++			if quota > math.MaxInt64-overhead.GetCpuQuota() {
++				return nil, fmt.Errorf("pod aggregate CPU quota overflow")
++			}
++			quota += overhead.GetCpuQuota()
++		}
++	}
++	memory := resources.GetMemoryLimitInBytes()
++	if memory > 0 {
++		if memory > math.MaxInt64-overhead.GetMemoryLimitInBytes() {
++			return nil, fmt.Errorf("pod memory aggregate overflow")
++		}
++		memory += overhead.GetMemoryLimitInBytes()
++	}
++	return &types.LinuxContainerResources{CpuShares: shares, CpuQuota: quota, CpuPeriod: period, MemoryLimitInBytes: memory}, nil
++}
++
++// Called by runPodSandbox after preflight composition, before runtime creation.
++func applyFreeBSDPodCPU(g *generate.Generator, cpu *types.LinuxContainerResources) error {
++	if err := applyPlatformResourceLimits(g, &types.ContainerConfig{Linux: &types.LinuxContainerConfig{Resources: cpu}}); err != nil {
++		return err
++	}
++	g.SetLinuxResourcesCPUShares(uint64(cpu.CpuShares))
++	g.SetLinuxResourcesCPUQuota(cpu.CpuQuota)
++	g.SetLinuxResourcesCPUPeriod(uint64(cpu.CpuPeriod))
++	return nil
++}
+--- /dev/null
++++ server/sandbox_cpu_semantics_freebsd_test.go
+@@ -0,0 +1,65 @@
++//go:build freebsd
++
++package server
++
++import (
++	"github.com/opencontainers/runtime-tools/generate"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"math"
++	"testing"
++)
++
++func TestFreeBSDPodCPUComposition(t *testing.T) {
++	for _, tc := range []struct {
++		name                          string
++		r, h                          *types.LinuxContainerResources
++		shares, quota, period, memory int64
++		bad                           bool
++	}{
++		{name: "nil best effort", shares: 2, quota: -1, period: 100000},
++		{name: "explicit minimum", r: &types.LinuxContainerResources{CpuShares: 2}, shares: 2, quota: -1, period: 100000},
++		{name: "request is not quota", r: &types.LinuxContainerResources{CpuShares: 1024}, shares: 1024, quota: -1, period: 100000},
++		{name: "aggregate overhead", r: &types.LinuxContainerResources{CpuShares: 1024, CpuQuota: 100000, CpuPeriod: 100000, MemoryLimitInBytes: 100}, h: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000, MemoryLimitInBytes: 10}, shares: 1126, quota: 110000, period: 100000, memory: 110},
++		{name: "unlimited pod stays unlimited", r: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, h: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000, MemoryLimitInBytes: 10}, shares: 104, quota: -1, period: 100000},
++		{name: "weight saturation", r: &types.LinuxContainerResources{CpuShares: 262144}, h: &types.LinuxContainerResources{CpuShares: 262144}, shares: 262144, quota: -1, period: 100000},
++		{name: "mismatched periods", r: &types.LinuxContainerResources{CpuQuota: 10000, CpuPeriod: 100000}, h: &types.LinuxContainerResources{CpuQuota: 10000, CpuPeriod: 200000}, bad: true},
++		{name: "unknown quota period", r: &types.LinuxContainerResources{CpuQuota: 10000}, bad: true},
++		{name: "overflow", r: &types.LinuxContainerResources{CpuQuota: math.MaxInt64, CpuPeriod: 100000}, h: &types.LinuxContainerResources{CpuQuota: 1, CpuPeriod: 100000}, bad: true},
++		{name: "negative shares", r: &types.LinuxContainerResources{CpuShares: -1}, bad: true},
++		{name: "negative memory", r: &types.LinuxContainerResources{MemoryLimitInBytes: -1}, bad: true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			got, err := freeBSDPodCPU(tc.r, tc.h)
++			if tc.bad {
++				if err == nil {
++					t.Fatalf("accepted %+v", got)
++				}
++				return
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if got.CpuShares != tc.shares || got.CpuQuota != tc.quota || got.CpuPeriod != tc.period || got.MemoryLimitInBytes != tc.memory {
++				t.Fatalf("got %+v", got)
++			}
++		})
++	}
++}
++
++func TestFreeBSDPodCPUGenerator(t *testing.T) {
++	cpu, err := freeBSDPodCPU(&types.LinuxContainerResources{CpuShares: 1024, CpuQuota: 100000, CpuPeriod: 100000, MemoryLimitInBytes: 67108864}, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	g, err := generate.New("freebsd")
++	if err != nil {
++		t.Fatal(err)
++	}
++	g.AddAnnotation("io.5bsd.resources.rss.max", "1")
++	if err := applyFreeBSDPodCPU(&g, cpu); err != nil {
++		t.Fatal(err)
++	}
++	if *g.Config.Linux.Resources.CPU.Shares != 1024 || *g.Config.Linux.Resources.CPU.Quota != 100000 || *g.Config.Linux.Resources.CPU.Period != 100000 || g.Config.Annotations["io.5bsd.resources.rss.max"] != "67108864" {
++		t.Fatalf("incorrect parent generator %+v", g.Config)
++	}
++}
+--- /dev/null
++++ server/sandbox_cpu_update_freebsd_test.go
+@@ -0,0 +1,96 @@
++//go:build freebsd
++
++package server_test
++
++import (
++	"context"
++	"errors"
++	"github.com/cri-o/cri-o/internal/oci"
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++	specs "github.com/opencontainers/runtime-spec/specs-go"
++	"go.uber.org/mock/gomock"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++
++var _ = t.Describe("FreeBSD pod CPU ancestor updates", func() {
++	BeforeEach(func() {
++		beforeEach()
++		// Real server construction is retained, but never discover host plugins
++		// or repair/wipe host storage during this mocked runtime test.
++		serverConfig.NRI.Enabled = false
++		serverConfig.InternalRepair = false
++		serverConfig.InternalWipe = false
++		serverConfig.AutoReloadRegistries = false
++		setupSUT()
++		testContainer.SetSpec(&specs.Spec{Linux: &specs.Linux{Resources: &specs.LinuxResources{CPU: &specs.LinuxCPU{}}}})
++		testContainer.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
++		addContainerAndSandbox()
++		sut.Runtime().SetImagePolicyTestRuntime(testContainer, ociRuntimeMock)
++	})
++	AfterEach(func() {
++		if sut != nil {
++			Expect(sut.StopStreamServer()).To(Succeed())
++		}
++		afterEach()
++	})
++	It("dispatches the actual standard sandbox API to infra runtime and publishes only on success", func() {
++		req := &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 1024, CpuQuota: 100000, CpuPeriod: 100000}, Overhead: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000}}
++		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
++			Expect(*r.CPU.Shares).To(Equal(uint64(1126)))
++			Expect(*r.CPU.Quota).To(Equal(int64(110000)))
++			Expect(testSandbox.PodLinuxResources()).To(BeNil())
++			return nil
++		})
++		response, err := sut.UpdatePodSandboxResources(context.Background(), req)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(response).NotTo(BeNil())
++		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(1024)))
++		Expect(*testContainer.Spec().Linux.Resources.CPU.Quota).To(Equal(int64(110000)))
++		req.Resources.CpuShares = 2
++		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(1024)))
++	})
++	It("returns actual runtime failure without publishing desired pod resources", func() {
++		sentinel := errors.New("native resource transaction rejected")
++		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).Return(sentinel)
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2}})
++		Expect(err).To(MatchError(sentinel))
++		Expect(response).To(BeNil())
++		Expect(testSandbox.PodLinuxResources()).To(BeNil())
++		Expect(testContainer.Spec().Linux.Resources.CPU.Shares).To(BeNil())
++	})
++	It("preserves an acknowledged positive memory limit while changing CPU", func() {
++		spec := testContainer.Spec()
++		spec.Annotations = map[string]string{"io.5bsd.resources.rss.max": "67108864"}
++		testContainer.SetSpec(&spec)
++		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}, nil)
++		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
++			Expect(*r.CPU.Shares).To(Equal(uint64(512)))
++			Expect(r.Memory.Limit).To(BeNil())
++			return nil
++		})
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 512, MemoryLimitInBytes: 67108864}})
++		Expect(err).NotTo(HaveOccurred())
++		Expect(response).NotTo(BeNil())
++		Expect(testSandbox.PodLinuxResources().MemoryLimitInBytes).To(Equal(int64(67108864)))
++		Expect(testContainer.Spec().Annotations["io.5bsd.resources.rss.max"]).To(Equal("67108864"))
++	})
++	It("merges an omitted resource component from acknowledged metadata", func() {
++		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 1024, CpuQuota: 100000, CpuPeriod: 100000}, nil)
++		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
++			Expect(*r.CPU.Shares).To(Equal(uint64(1126)))
++			Expect(*r.CPU.Quota).To(Equal(int64(110000)))
++			return nil
++		})
++		_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000}})
++		Expect(err).NotTo(HaveOccurred())
++		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(1024)))
++	})
++
++	It("refuses changed memory before calling runtime instead of dropping it", func() {
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}})
++		Expect(err).To(MatchError(ContainSubstring("RSS limit resize")))
++		Expect(response).To(BeNil())
++		Expect(testSandbox.PodLinuxResources()).To(BeNil())
++	})
++})
+--- /dev/null
++++ server/sandbox_infra_affinity_freebsd_test.go
+@@ -0,0 +1,30 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++
++// No external services or runtime are initialized: both paths stop before
++// name reservation, networking, storage, or jail creation.
++func TestFreeBSDInfraCPUSetPreflight(t *testing.T) {
++	for _, tc := range []struct{ name, cpus, want string }{
++		{"unset", "", "metadata is nil"},
++		{"one cpu", "0", "infra_ctr_cpuset is unsupported on FreeBSD"},
++		{"multiple cpus", "0-1", "infra_ctr_cpuset is unsupported on FreeBSD"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			s := &Server{}
++			s.config.InfraCtrCPUSet = tc.cpus
++			response, err := s.runPodSandbox(context.Background(), &types.RunPodSandboxRequest{Config: &types.PodSandboxConfig{}})
++			if response != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
++				t.Fatalf("response=%v error=%v, expected error containing %q", response, err, tc.want)
++			}
++		})
++	}
++}
+--- /dev/null
++++ server/sandbox_resource_update_freebsd.go
+@@ -0,0 +1,104 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	"github.com/cri-o/cri-o/internal/oci"
++	v2 "github.com/cri-o/cri-o/pkg/annotations/v2"
++	specs "github.com/opencontainers/runtime-spec/specs-go"
++	"google.golang.org/protobuf/proto"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"strconv"
++)
++
++func validatePlatformPodResourceUpdate(resources, overhead *types.LinuxContainerResources) error {
++	_, err := freeBSDPodCPU(resources, overhead)
++	return err
++}
++func clonePodCPU(r *types.LinuxContainerResources) *types.LinuxContainerResources {
++	if r == nil {
++		return nil
++	}
++	return proto.Clone(r).(*types.LinuxContainerResources)
++}
++
++func (s *Server) applyPlatformPodResourceUpdate(ctx context.Context, sb *sandbox.Sandbox, req *types.UpdatePodSandboxResourcesRequest) error {
++	if req.GetResources() == nil && req.GetOverhead() == nil {
++		return nil
++	}
++	if err := s.requireFreeBSDPodCPURuntime(sb.RuntimeHandler()); err != nil {
++		return err
++	}
++	c := sb.InfraContainer()
++	if c == nil || c.Spoofed() {
++		return fmt.Errorf("pod has no actual infra jail for aggregate resources")
++	}
++	requested, requestedOverhead := clonePodCPU(req.GetResources()), clonePodCPU(req.GetOverhead())
++	var resources, overhead *types.LinuxContainerResources
++	var update *specs.LinuxResources
++	return c.ApplySandboxResourceState(func() (map[string]string, error) {
++		state := c.State()
++		if state.Status != oci.ContainerStateRunning && state.Status != oci.ContainerStateCreated {
++			return nil, fmt.Errorf("pod infra jail is not running or created")
++		}
++		resources = clonePodCPU(requested)
++		overhead = clonePodCPU(requestedOverhead)
++		// Optional missing components preserve the last acknowledged metadata. This
++		// merge is serialized with resource application, not done before the lock.
++		if resources == nil {
++			resources = sb.PodLinuxResources()
++		}
++		if overhead == nil {
++			overhead = sb.PodLinuxOverhead()
++		}
++		cpu, err := freeBSDPodCPU(resources, overhead)
++		if err != nil {
++			return nil, err
++		}
++		// The existing runtime has no memory resize transaction. An unchanged
++		// acknowledged RSS rule is preserved; a changed/unbacked limit is refused
++		// before touching CPU controls. Do not silently omit requested resize.
++		previous := int64(0)
++		if value, ok := c.Spec().Annotations["io.5bsd.resources.rss.max"]; ok {
++			var err error
++			previous, err = strconv.ParseInt(value, 10, 64)
++			if err != nil || previous <= 0 {
++				return nil, fmt.Errorf("invalid persisted pod RSS limit")
++			}
++		}
++		if cpu.MemoryLimitInBytes != previous {
++			return nil, fmt.Errorf("pod RSS limit resize is unsupported by the selected resource transaction")
++		}
++		update = toOCIResources(cpu)
++		update.Memory = &specs.LinuxMemory{}
++		r, err := json.Marshal(resources)
++		if err != nil {
++			return nil, err
++		}
++		h, err := json.Marshal(overhead)
++		if err != nil {
++			return nil, err
++		}
++		return map[string]string{v2.PodLinuxResources: string(r), v2.PodLinuxOverhead: string(h)}, nil
++	}, func() error {
++		return s.ContainerServer.Runtime().UpdateContainer(ctx, c, update)
++	}, func() {
++		s.UpdateContainerLinuxResources(c, update)
++		sb.PublishPodResources(resources, overhead)
++	})
++}
++
++func (s *Server) requireFreeBSDPodCPURuntime(handler string) error {
++	kind, err := s.ContainerServer.Runtime().RuntimeType(handler)
++	if err != nil {
++		return err
++	}
++	if kind != "" && kind != "oci" {
++		return fmt.Errorf("FreeBSD pod aggregate jail resources require OCI runtime type")
++	}
++	return nil
++}
+--- /dev/null
++++ server/sandbox_resource_update_other.go
+@@ -0,0 +1,14 @@
++//go:build !freebsd
++
++package server
++
++import (
++	"context"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++
++func validatePlatformPodResourceUpdate(_, _ *types.LinuxContainerResources) error { return nil }
++func (s *Server) applyPlatformPodResourceUpdate(_ context.Context, _ *sandbox.Sandbox, _ *types.UpdatePodSandboxResourcesRequest) error {
++	return nil
++}
+--- server/sandbox_run_freebsd.go
++++ server/sandbox_run_freebsd.go
+@@ -39,7 +39,17 @@
+ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequest) (resp *types.RunPodSandboxResponse, retErr error) {
+ 	ctx, span := log.StartSpan(ctx)
+ 	defer span.End()
++	// The infra jail is also the parent of the pod's workload jails. Applying
++	// infra_ctr_cpuset to its jail mask would restrict the whole pod, not just
++	// the pause process. Refuse until process-only affinity is supported.
++	if s.config.InfraCtrCPUSet != "" {
++		return nil, fmt.Errorf("infra_ctr_cpuset is unsupported on FreeBSD: infra jail is the pod CPU ancestor")
++	}
+ 	if err := validatePlatformSandboxSecurityContext(req.GetConfig()); err != nil {
++		return nil, err
++	}
++	podCPU, err := freeBSDPodCPU(req.GetConfig().GetLinux().GetResources(), req.GetConfig().GetLinux().GetOverhead())
++	if err != nil {
+ 		return nil, err
+ 	}
+ 	sbox := libsandbox.NewBuilder()
+@@ -117,6 +127,10 @@
+ 	// validate the runtime handler
+ 	runtimeHandler, err := s.runtimeHandler(req)
+ 	if err != nil {
++		return nil, err
++	}
++
++	if err := s.requireFreeBSDPodCPURuntime(runtimeHandler); err != nil {
+ 		return nil, err
+ 	}
+ 
+@@ -406,12 +420,8 @@
+ 	// so it doesn't get killed.
+ 	g.SetProcessOOMScoreAdj(PodInfraOOMAdj)
+ 
+-	g.SetLinuxResourcesCPUShares(PodInfraCPUshares)
+-
+-	// When infra-ctr-cpuset specified, set the infra container CPU set
+-	if s.config.InfraCtrCPUSet != "" {
+-		log.Debugf(ctx, "Set the infra container cpuset to %q", s.config.InfraCtrCPUSet)
+-		g.SetLinuxResourcesCPUCpus(s.config.InfraCtrCPUSet)
++	if err := applyFreeBSDPodCPU(g, podCPU); err != nil {
++		return nil, err
+ 	}
+ 
+ 	saveOptions := generate.ExportOptions{}
+--- server/sandbox_update_resources.go
++++ server/sandbox_update_resources.go
+@@ -20,10 +20,16 @@
+ 		return nil, status.Errorf(codes.NotFound, "could not find pod %q: %v", req.GetPodSandboxId(), err)
+ 	}
+ 
++	if err := validatePlatformPodResourceUpdate(req.GetResources(), req.GetOverhead()); err != nil {
++		return nil, err
++	}
+ 	err = s.nri.updatePodSandbox(ctx, sb, req.GetOverhead(), req.GetResources())
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 
++	if err := s.applyPlatformPodResourceUpdate(ctx, sb, req); err != nil {
++		return nil, err
++	}
+ 	return &types.UpdatePodSandboxResourcesResponse{}, nil
+ }

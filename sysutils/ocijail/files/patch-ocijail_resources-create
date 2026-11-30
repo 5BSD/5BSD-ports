@@ -1,0 +1,61 @@
+--- ocijail/create.cpp.orig
++++ ocijail/create.cpp
+@@ -16,6 +16,8 @@
+ #include "ocijail/jail.h"
+ #include "ocijail/mount.h"
+ #include "ocijail/process.h"
++#include "ocijail/resource.h"
++#include "ocijail/update_resources.h"
+ #include "ocijail/tty.h"
+ 
+ namespace fs = std::filesystem;
+@@ -404,6 +406,10 @@
+         jconf.set("host", jail::INHERIT);
+     }
+ 
++    const auto cpu_mask = create_cpu_mask(config);
++    const auto memory_limit = rss_limit(config);
++    const auto memory_rule = rss_rule(std::get<std::string>(jconf.at("name")), memory_limit);
++
+     // Unit tests for config validation stop here.
+     if (app_.get_test_mode() == test_mode::VALIDATION) {
+         return;
+@@ -470,6 +474,7 @@
+     }
+ 
+     auto j = jail::create(jconf);
++    if (!memory_rule.empty()) state["rss_rule"] = memory_rule;
+ 
+     // We record the container state including the bundle config. We
+     // need to create the start fifo before forking - this will be
+@@ -505,13 +510,15 @@
+ 
+         // Read back the child's status - this is our exit status. The
+         // child will have already written to stderr if necessary.
+-        char status;
++        char status = 1;
+         n = ::read(create_sock[0], &status, 1);
+         if (n < 0) {
+             throw std::system_error{
+                 errno, std::system_category(), "read from create socket"};
+         }
++        if (n != 1) status = 1;
+         if (status != 0) {
++            remove_rss_rule(memory_rule);
+             // If the create failed, we need to clean up: unmount the volumes and
+             // delete the state.
+             j.remove();
+@@ -549,6 +558,13 @@
+ 
+         char status = 0;
+         try {
++            // Place the jail before entering it or executing container hooks.
++            if (cpu_mask && ::cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL,
++                    j.jid(), sizeof(*cpu_mask), &*cpu_mask) < 0)
++                throw std::system_error(errno, std::system_category(),
++                                        "setting initial jail CPU affinity");
++            // Install before entering the jail; inability to enforce fails create.
++            add_rss_rule(memory_rule);
+             // Our part of create: execute any hooks, enter the jail and
+             // validate process args.
+ 

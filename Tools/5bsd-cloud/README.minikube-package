@@ -1,0 +1,61 @@
+Minikube candidate package qualification
+========================================
+
+build-minikube-package.py qualifies explicit Minikube PORTREVISION 23 in a
+fresh /usr/obj work directory. It does not install packages or start a VM.
+Revision 23 completed checksum, patch, build, test, stage, check-plist and
+package checks in
+/usr/obj/5BSD-kubernetes-upstream/minikube23-package-r1/result.json. The
+package SHA256 is d5d080d160f784386ac2c159d1e78d8088a0b34de4ca257d3df6300538b0a306;
+its extracted binary matched the staged binary. The selected QEMU and driver
+Go packages passed, including the PID, state and QMP tests. This does not prove
+live QEMU startup, Kubernetes operation or upstream conformance.
+
+The previous revision 22 package and startup dry run are historical evidence:
+evidence/minikube22-package-20261122/build/result.json and
+minikube22-dryrun-r1-20261123. They do not qualify revision 23.
+
+Use a new isolated ports checkout under /usr/obj, and pin every selected port
+and Mk input through run-heavy-build.py. Supply a verified go-bindata
+executable under /usr/obj and its SHA256. The runner uses all logical CPUs,
+NO_DEPENDS and normal ports checksum, patch, build, test, stage, check-plist
+and package targets. It does not install host dependencies.
+
+An explicit --offline-input directory and --offline-inventory file under
+/usr/obj are required, along with --offline-inventory-sha256. The seed must
+contain the distinfo-matching Minikube .mod and .zip and a complete Go module
+proxy cache in go/sysutils_minikube/pkg/mod/cache/download. The inventory maps
+each regular file's relative path to its SHA256; symlinks and changes are
+rejected. Seed inputs are checked and copied into private build work, then
+checked again throughout the build. The runner uses a local file Go proxy,
+GO_GOSUMDB=off and FETCH_CMD=/usr/bin/false, preventing configured proxy and
+ports fetch network fallback. These settings are not an OS network sandbox.
+A pinned cache provides repeatability; it is not independent upstream proof.
+
+Example queue invocation (replace paths and verified digests; all work and
+queue directories must be new). Add repeated --input arguments for every port
+and Mk file, the offline inventory, builder and bindata before the -- marker:
+
+  python3.12 run-heavy-build.py --work /usr/obj/.../minikube-queue \
+    --timeout 7200 --input /absolute/path/build-minikube-package.py \
+    --input /usr/obj/.../inventory.json --input /usr/obj/.../go-bindata -- \
+    python3.12 /absolute/path/build-minikube-package.py \
+    --ports /usr/obj/.../ports --work /usr/obj/.../minikube-build \
+    --expected-portrevision 23 --go-bindata /usr/obj/.../go-bindata \
+    --go-bindata-sha256 VERIFIED_SHA256 --offline-input /usr/obj/.../seed \
+    --offline-inventory /usr/obj/.../inventory.json \
+    --offline-inventory-sha256 VERIFIED_INVENTORY_SHA256
+
+The queue timeout bounds the wait for the build lock, not the build runtime.
+Avoid concurrent timed guest tests. The full ./pkg/drivers/qemu,
+./pkg/minikube/driver and ./pkg/minikube/registry/drvs/qemu2 suites run with
+Go JSON and -count=1. The oracle requires all previously named network and
+firmware tests plus TestPIDFileRunning, TestGetStateInjected,
+TestGetStateQMPUnix and TestQMPUnix; missing tests, failures and skips fail.
+The runner records input hashes, step logs and statuses, then checks the
+staged executable and package payload hashes. Run its offline checks with
+python3.12 -B test-minikube-package-builder.py.
+
+The base build-bsd frontend and its staging, signing and publication policy
+are unaffected: this is an auxiliary ports package and test runner. No bundle
+signing, verified boot or protection against compromised root is claimed.

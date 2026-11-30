@@ -1,0 +1,88 @@
+[
+  {
+    "name": "kubernetes",
+    "url": "https://github.com/kubernetes/kubernetes.git",
+    "baseline": "v1.36.1",
+    "pinned_baseline_commit": "756939600b9a7180fc2df6550a4585b638875e67",
+    "ports": [
+      "sysutils/kubelet",
+      "sysutils/kubeadm",
+      "sysutils/kube-proxy",
+      "sysutils/kubernetes-control-plane",
+      "sysutils/kubernetes-pause"
+    ]
+  },
+  {
+    "name": "cri-tools",
+    "url": "https://github.com/kubernetes-sigs/cri-tools.git",
+    "baseline": "v1.36.0",
+    "pinned_baseline_commit": "88d8ad9d40f82726fda53c2d271e6172b4c619c9",
+    "ports": [
+      "sysutils/cri-tools"
+    ]
+  },
+  {
+    "name": "cri-o",
+    "url": "https://github.com/cri-o/cri-o.git",
+    "baseline": "v1.37.0",
+    "ports": [
+      "sysutils/cri-o"
+    ],
+    "note": "Official release series of the prototype branch; this does not assert that the fork is an unchanged release."
+  },
+  {
+    "name": "etcd",
+    "url": "https://github.com/etcd-io/etcd.git",
+    "baseline": "v3.6.16",
+    "ports": [
+      "devel/etcd36"
+    ],
+    "pinned_baseline_commit": "0b065e61c679ea81f6862bb24c9815f7fc673966"
+  },
+  {
+    "name": "conmon",
+    "url": "https://github.com/containers/conmon.git",
+    "baseline": "v2.2.1",
+    "ports": [
+      "sysutils/conmon"
+    ],
+    "note": "Shared CRI-O/Podman monitor; qualify FreeBSD timeout child reaping when updating.",
+    "pinned_baseline_commit": "c8cc2c4db27531bd4e084ce7857f73cd21ee639d"
+  },
+  {
+    "name": "minikube",
+    "url": "https://github.com/kubernetes/minikube.git",
+    "baseline": "v1.37.0",
+    "pinned_baseline_commit": "65318f4cfff9c12cc87ec9eb8f4cdd57b25047f3",
+    "ports": [
+      "sysutils/minikube"
+    ]
+  },
+  {
+    "name": "k9s",
+    "url": "https://github.com/derailed/k9s.git",
+    "baseline": "v0.51.0",
+    "pinned_baseline_commit": "558caafe7ba067467de46b320cc22ef11fef9c34",
+    "ports": [
+      "sysutils/k9s"
+    ]
+  },
+  {
+    "name": "kubectl",
+    "url": "https://github.com/kubernetes/kubernetes.git",
+    "baseline": "v1.37.1",
+    "pinned_baseline_commit": "f78e722310e50bcaca9276be22276d9e91d91308",
+    "ports": [
+      "sysutils/kubectl"
+    ]
+  },
+  {
+    "name": "podman",
+    "url": "https://github.com/podman-container-tools/podman.git",
+    "baseline": "v5.8.9",
+    "ports": [
+      "sysutils/podman"
+    ],
+    "note": "Discovery only for the checksum-pinned v5.8.9 port. Remote tag observations do not establish equivalence to its distfile or qualify updates; no reviewed baseline commit is pinned."
+  }
+]

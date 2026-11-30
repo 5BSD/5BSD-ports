@@ -1,0 +1,6 @@
+PROG_CXX= ocijail
+SRCS= create.cpp delete.cpp exec.cpp features.cpp hook.cpp jail.cpp kill.cpp \
+      list.cpp main.cpp mount.cpp process.cpp start.cpp state.cpp tty.cpp update.cpp
+MAN=
+LDADD+= -lm
+.include <bsd.prog.mk>

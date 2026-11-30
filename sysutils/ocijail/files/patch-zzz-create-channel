@@ -1,0 +1,394 @@
+--- ocijail/create.cpp.orig
++++ ocijail/create.cpp
+@@ -13,6 +13,7 @@
+ #include <unordered_set>
+ 
+ #include "ocijail/create.h"
++#include "ocijail/create_channel.h"
+ #include "ocijail/hook.h"
+ #include "ocijail/jail.h"
+ #include "ocijail/mount.h"
+@@ -416,6 +417,9 @@
+         return;
+     }
+ 
++    // Allocate coordination descriptors before any state or mount side effects.
++    create_channel channel;
++
+     // Create a state object with initial fields from the config
+     state["root_path"] = root_path;
+     state["bundle"] = bundle_path_;
+@@ -483,73 +487,88 @@
+         throw;
+     }
+ 
+-    // Create the jail for our container. If we have a parent, attach
+-    // to that first.
+-    if (parent_jail) {
+-        auto pj = jail::find(*parent_jail);
+-        auto current_child_count = pj.get<uint32_t>("children.cur");
+-        auto max_child_count = pj.get<uint32_t>("children.max");
+-        if (current_child_count >= max_child_count) {
+-            pj.set("children.max", current_child_count + 1);
+-        }
+-    }
+-
+-    // Create a socket pair for coordinating create activities with
+-    // our child process.
+-    int create_sock[2];
+-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, create_sock) < 0) {
+-        throw std::system_error{
+-            errno, std::system_category(), "error creating socket pair"};
+-    }
+-
+-    auto j = jail::create(jconf);
+-    if (!memory_rule.empty()) state["rss_rule"] = memory_rule;
+-
+-    // We record the container state including the bundle config. We
+-    // need to create the start fifo before forking - this will be
+-    // used to pause the container until start is called.
++    std::optional<jail> owned_jail;
++    // Called only while the initial state lock is held. Retain state on any
++    // failed cleanup so delete can retry; never hide the original error.
++    auto cleanup_setup = [&] {
++        try {
++            if (owned_jail) owned_jail->remove();
++            if (config_mounts.is_array())
++                unmount_volumes(app_, state, root_path, config_mounts);
++            if (root_readonly) {
++                require_unmounted_tree(root_path, true);
++                if (::unmount(root_path.c_str(), MNT_FORCE) < 0)
++                    throw std::system_error(errno, std::system_category(),
++                                            "unmounting " + root_path.native());
++            }
++            state.remove_all();
++        } catch (const std::exception& e) {
++            app_.log() << "create setup cleanup incomplete; preserving state: "
++                       << e.what();
++        }
++    };
+     auto start_wait = state.get_state_dir() / "start_wait";
+-    if (mkfifo(start_wait.c_str(), 0600) < 0) {
+-        throw std::system_error{
+-            errno, std::system_category(), "error creating start fifo"};
+-    }
+-
+-    auto pid = ::fork();
++    pid_t pid;
++    try {
++        if (parent_jail) {
++            auto pj = jail::find(*parent_jail);
++            auto count = pj.get<uint32_t>("children.cur");
++            auto maximum = pj.get<uint32_t>("children.max");
++            if (count >= maximum) pj.set("children.max", count + 1);
++        }
++        owned_jail = jail::create(jconf);
++        state["jid"] = owned_jail->jid();
++        if (!memory_rule.empty()) state["rss_rule"] = memory_rule;
++        state.save();
++        if (mkfifo(start_wait.c_str(), 0600) < 0)
++            throw std::system_error(errno, std::system_category(),
++                                    "creating start fifo");
++        pid = channel.fork_child();
++    } catch (...) {
++        cleanup_setup();
++        throw;
++    }
++    auto& j = *owned_jail;
+     if (pid) {
+-        // Parent process - write to pid file if requested
+-        if (pid_file_) {
+-            std::ofstream{*pid_file_} << pid;
+-        }
+-        state["jid"] = j.jid();
+-        state["pid"] = pid;
+-        state.save();
+-
+-        hook::run_hooks(app_, config_hooks, "createRuntime", state);
+-
+         struct stat original_lock;
+-        if (::fstat(lk.fd_, &original_lock) < 0)
+-            throw std::system_error(errno, std::system_category(), "identifying create state lock");
+-        lk.unlock();
+-
+-        // Signal the child to execute any hooks and validate that the
+-        // container process can be found.
+-        char ch = 1;
+-        auto n = ::write(create_sock[0], &ch, 1);
+-        if (n < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "write to create socket"};
+-        }
+-
+-        // Read back the child's status - this is our exit status. The
+-        // child will have already written to stderr if necessary.
++        try {
++            if (pid_file_) {
++                std::ofstream output{*pid_file_};
++                output << pid;
++                output.close();
++                if (!output) throw std::runtime_error("writing container pid file");
++            }
++            state["pid"] = pid;
++            state.save();
++            hook::run_hooks(app_, config_hooks, "createRuntime", state);
++            if (::fstat(lk.fd_, &original_lock) < 0)
++                throw std::system_error(errno, std::system_category(),
++                                        "identifying create state lock");
++            lk.unlock();
++        } catch (...) {
++            // Child cannot enter the jail until our handshake succeeds.
++            channel.close();
++            try {
++                stop_create_child(pid);
++                cleanup_setup();
++            } catch (const std::exception& cleanup_error) {
++                app_.log() << "create child cleanup incomplete; preserving state: "
++                           << cleanup_error.what();
++            }
++            throw;
++        }
++
+         char status = 1;
+-        n = ::read(create_sock[0], &status, 1);
+-        if (n < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "read from create socket"};
+-        }
+-        if (n != 1) status = 1;
++        try {
++            channel.send(1);
++            status = channel.receive();
++            if (status != 0) status = 1;
++        } catch (const std::exception& e) {
++            app_.log() << "create handshake failed: " << e.what();
++        }
++        channel.close();
+         if (status != 0) {
++            stop_create_child(pid);
+             // Hooks run after releasing the initial lock. Reacquire the
+             // current generation before cleanup, without touching a successor.
+             auto cleanup_lock = state.lock();
+@@ -582,26 +601,18 @@
+         // Only the creator owns the state lock. Do not retain its descriptor
+         // while waiting for the creator, executing hooks, or entering the jail.
+         lk.close();
+-        // Perform the console-socket hand off if process.terminal is true.
+-        auto [stdin_fd, stdout_fd, stderr_fd] = proc.pre_start();
+-
+-        auto start_wait_fd = ::open(start_wait.c_str(), O_RDWR);
+-        if (start_wait_fd < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "open start fifo"};
+-        }
+-
+-        // Wait for our parent to signal us via the socket
+-        char ch;
+-        auto n = read(create_sock[1], &ch, 1);
+-        if (n < 0) {
+-            throw std::system_error{errno,
+-                                    std::system_category(),
+-                                    "error reading from create socket"};
+-        }
+-
++        int stdin_fd = -1, stdout_fd = -1, stderr_fd = -1;
++        int start_wait_fd = -1;
+         char status = 0;
+         try {
++            // EOF or malformed release must never execute container hooks.
++            if (channel.receive() != 1)
++                throw std::runtime_error("invalid create release byte");
++            std::tie(stdin_fd, stdout_fd, stderr_fd) = proc.pre_start();
++            start_wait_fd = ::open(start_wait.c_str(), O_RDWR | O_CLOEXEC);
++            if (start_wait_fd < 0)
++                throw std::system_error(errno, std::system_category(),
++                                        "open start fifo");
+             // Place the jail before entering it or executing container hooks.
+             if (cpu_mask && ::cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL,
+                     j.jid(), sizeof(*cpu_mask), &*cpu_mask) < 0)
+@@ -640,27 +651,27 @@
+             status = 1;
+         }
+ 
+-        n = write(create_sock[1], &status, 1);
+-        if (n < 0) {
+-            throw std::system_error{errno,
+-                                    std::system_category(),
+-                                    "error writing to create socket"};
+-        }
+-        ::close(create_sock[1]);
+-
+-        // If validate failed, don't wait for a start signal, just stop here.
++        try {
++            channel.send(status);
++        } catch (const std::exception& e) {
++            app_.log() << "reporting create status failed: " << e.what();
++            status = 1;
++        }
++        channel.close();
+         if (status != 0) {
++            if (start_wait_fd >= 0) ::close(start_wait_fd);
+             ::exit(status);
+         }
+ 
+-        // Finished coordinating with parent - now we wait until
+-        // signalled by start.
+-        n = ::read(start_wait_fd, &ch, 1);
+-        if (n < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "read from start fifo"};
+-        }
++        // A complete start token is required before running any start hooks.
++        char ch;
++        ssize_t n;
++        do { n = ::read(start_wait_fd, &ch, 1); } while (n < 0 && errno == EINTR);
++        const int error = errno;
+         ::close(start_wait_fd);
++        if (n < 0)
++            throw std::system_error(error, std::system_category(), "read from start fifo");
++        if (n != 1) throw std::runtime_error("EOF before container start");
+ 
+         // Run startContainer hooks inside the jail.
+         hook::run_hooks(app_, config_hooks, "startContainer", state);
+--- /dev/null
++++ ocijail/create_channel.h
+@@ -0,0 +1,97 @@
++#pragma once
++
++#include <sys/socket.h>
++#include <sys/wait.h>
++#include <signal.h>
++#include <unistd.h>
++#include <cerrno>
++#include <system_error>
++#include <stdexcept>
++#include <optional>
++#include "ocijail/waitable_children.h"
++
++namespace ocijail {
++
++// One byte in each direction. Both fork branches immediately discard the
++// peer endpoint, so an early exit is observable as EOF rather than a hang.
++class create_channel {
++public:
++    create_channel() {
++        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fd_) < 0)
++            throw std::system_error(errno, std::system_category(),
++                                    "creating create socket pair");
++    }
++    create_channel(const create_channel&) = delete;
++    create_channel& operator=(const create_channel&) = delete;
++    ~create_channel() { close(); }
++
++    pid_t fork_child(pid_t (*fork_call)() = ::fork) {
++        waitable_.emplace();
++        const auto pid = fork_call();
++        if (pid < 0) {
++            const int error = errno;
++            close();
++            throw std::system_error(error, std::system_category(),
++                                    "forking container process");
++        }
++        const int unused = pid == 0 ? 0 : 1;
++        ::close(fd_[unused]);
++        fd_[unused] = -1;
++        endpoint_ = pid == 0 ? 1 : 0;
++        return pid;
++    }
++    int fd() const { return fd_[endpoint_]; }
++    void close() noexcept {
++        for (auto& fd : fd_) {
++            if (fd >= 0) ::close(fd);
++            fd = -1;
++        }
++    }
++    void send(char value) {
++        ssize_t n;
++        do { n = ::send(fd(), &value, 1, MSG_NOSIGNAL); }
++        while (n < 0 && errno == EINTR);
++        if (n < 0)
++            throw std::system_error(errno, std::system_category(),
++                                    "sending create handshake");
++        if (n != 1) throw std::runtime_error("short create handshake send");
++    }
++    char receive() {
++        char value;
++        ssize_t n;
++        do { n = ::read(fd(), &value, 1); } while (n < 0 && errno == EINTR);
++        if (n < 0)
++            throw std::system_error(errno, std::system_category(),
++                                    "receiving create handshake");
++        if (n != 1) throw std::runtime_error("EOF before create handshake");
++        return value;
++    }
++private:
++    int fd_[2]{-1, -1};
++    int endpoint_{0};
++    std::optional<waitable_children> waitable_;
++};
++
++// Only the creator calls this with its own still-unreaped fork result.
++// No asynchronous reaper may run. An exited child retains its PID until wait,
++// so the WNOHANG check cannot turn into a recycled-PID signal race.
++inline void stop_create_child(pid_t& pid) {
++    if (pid <= 0) throw std::runtime_error("invalid owned create child");
++    int status;
++    pid_t result;
++    do { result = ::waitpid(pid, &status, WNOHANG); }
++    while (result < 0 && errno == EINTR);
++    if (result < 0)
++        throw std::system_error(errno, std::system_category(), "checking owned create child");
++    if (result == 0) {
++        if (::kill(pid, SIGKILL) < 0 && errno != ESRCH)
++            throw std::system_error(errno, std::system_category(), "stopping owned create child");
++        do { result = ::waitpid(pid, &status, 0); }
++        while (result < 0 && errno == EINTR);
++        if (result != pid)
++            throw std::system_error(errno, std::system_category(), "reaping owned create child");
++    }
++    pid = -1;
++}
++
++} // namespace ocijail
+--- /dev/null
++++ ocijail/waitable_children.h
+@@ -0,0 +1,39 @@
++#pragma once
++
++#include <signal.h>
++#include <cerrno>
++#include <system_error>
++
++namespace ocijail {
++
++// For the single-threaded runtime CLI, with no other child reaper. Keep alive
++// until the owned child is reaped (or this CLI exits). exec preserves SIG_IGN;
++// normalize it here without changing the invoking process's signal state.
++class waitable_children {
++public:
++    waitable_children() {
++        if (::sigaction(SIGCHLD, nullptr, &original_) < 0)
++            throw std::system_error(errno, std::system_category(), "querying SIGCHLD");
++        struct sigaction action{};
++        action.sa_handler = SIG_DFL;
++        ::sigemptyset(&action.sa_mask);
++        if (::sigaction(SIGCHLD, &action, nullptr) < 0)
++            throw std::system_error(errno, std::system_category(), "establishing waitable children");
++    }
++    waitable_children(const waitable_children&) = delete;
++    waitable_children& operator=(const waitable_children&) = delete;
++    ~waitable_children() {
++        if (active_) ::sigaction(SIGCHLD, &original_, nullptr);
++    }
++    void restore() {
++        if (!active_) return;
++        if (::sigaction(SIGCHLD, &original_, nullptr) < 0)
++            throw std::system_error(errno, std::system_category(), "restoring SIGCHLD");
++        active_ = false;
++    }
++private:
++    struct sigaction original_{};
++    bool active_{true};
++};
++
++} // namespace ocijail

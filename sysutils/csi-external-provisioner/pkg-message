@@ -1,0 +1,17 @@
+[
+{ type: install
+  message: <<EOM
+This is an experimental native CSI dynamic provisioner. The default rc
+configuration expects a separately supplied csi_driver_host_path service and
+its hostpath.csi.k8s.io socket at /var/lib/kubelet/plugins/hostpath.csi.k8s.io.
+The rc REQUIRE line orders enabled services; it does not install the driver or
+verify socket readiness. The sample host-path driver is not a production
+storage backend and does not enforce physical storage quotas.
+
+Before enabling the provisioner, configure its node ID to match the Kubernetes
+node name and provide a dedicated service-account kubeconfig. Review the
+installed examples and arrange token rotation. Guest registration, dynamic PVC
+provisioning, mounting, and persistence have not been qualified by this port.
+EOM
+}
+]

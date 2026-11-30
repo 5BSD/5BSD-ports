@@ -1,0 +1,117 @@
+FreeBSD physical CPU topology reporting — source batch, not qualified
+===================================================================
+
+The maintained kubelet patches add optional physical CPU/NUMA reporting and
+reject inactive CPU/memory/topology policies. They do NOT enable static CPU
+manager, reserve CPUs, provide hard memory limits or implement CPU bandwidth.
+The source candidate now has port revision 7. Installed/previously qualified
+kubelet remains revision 6; no candidate7 build has started or been installed.
+
+Inputs and validation
+---------------------
+Native discovery is currently amd64+cgo only. Other FreeBSD targets use an
+explicit unavailable result; this does not imply the entire upstream kubelet
+build works without cgo. The existing cadvisor implementation already uses cgo.
+The kernel physical CPU topology is read from the exact root-owned linsysfs
+mount /compat/linux/sys. Nothing is mounted automatically. Ancestor symlinks
+or group/world-writable/non-root-owned ancestors are rejected. statfs verifies
+filesystem type, exact mount point, mount owner and fsid; per-CPU directories
+must match, and Fstatfs verifies each opened O_NOFOLLOW leaf descriptor belongs
+to the same mount. Reads stop after 65537 bytes and reject values over 65536.
+These checks do not defend against compromised root or lock out concurrent
+mount changes by an administrator.
+
+Inputs are physical_package_id, core_id, thread_siblings_list and
+core_siblings_list from cpuN/topology; native kern.smp.cpus, vm.ndomains and
+cpuset_getaffinity provide root, process and NUMA-domain CPU masks. Scheduler
+cache-group XML is never treated as physical socket/core topology. CPU IDs are
+bounded to 0..4095, domains to 256; sparse IDs are retained. Every online CPU
+must have exactly one domain and physical entry; sibling equivalence, core and
+socket identities, complete membership and consistent counts are mandatory.
+Repeated physical core IDs in different sockets are retained. Memory-only NUMA
+domains are reported without invented memory/cache/distance values. Unknown
+package -1 is normalized only for the kernel's verified singleton UP sentinel.
+Offline siblings, malformed/missing values or restrictions fail conservatively.
+
+Two complete identical snapshots include mount identity; this detects ordinary
+changes during observation but does not establish an atomic hardware snapshot
+or prevent changes afterward. CPU_WHICH_PID returns the UNION of process-thread
+masks, not their intersection. Requiring that union equal the root CPU set does
+not prove every thread is unrestricted; this is informational topology reporting,
+not future strict placement or CPU-manager preflight qualification.
+
+MachineInfo retains existing measured logical/physical CPU counts and memory
+capacity if topology is unavailable. It leaves sockets unknown (0) and topology
+empty instead of inventing one socket. A successful snapshot supplies measured
+core/socket/domain relationships and must match logical capacity. The unavailable
+reason is logged at V(2), including the required mount for mount-type failures.
+
+CPU manager accepts only empty/none policy and no options; topology accepts only
+empty/none, empty/container scope and no options; memory accepts empty/None and
+no reserved-memory entries. These spellings match upstream defaults. Explicit
+ReservedSystemCPUs is rejected because real reported topology otherwise allows
+upstream validation to accept a reservation the fake CPU manager cannot enforce.
+Unknown/static configurations fail before MachineInfo/device initialization.
+Default none remains usable with unavailable topology. This does not alter the
+existing resource-enforcement limitations described in README.cpu-manager-audit.
+
+Cost and caching
+----------------
+The FreeBSD cadvisor MachineInfo method itself does not cache. Direct startup
+calls occur in cmd/kubelet/app/server.go:812, container_manager_freebsd.go:116
+and kubelet.go:676 (line numbers before this patch). Each successful invocation
+reads two snapshots, four physical files per CPU per snapshot, plus directory,
+filesystem, sysctl and affinity checks: up to 24 physical file reads per CPU
+across those three startup calls. Node status uses GetCachedMachineInfo, so it
+does not repeat this scan each status update. Other direct callers rescan. No
+latency/overhead measurements have been performed and no zero-cost claim is made.
+Each linsysfs physical-field read walks the kernel physical topology tree;
+reading all CPUs therefore has O(N squared) discovery cost. This is startup
+work, not per-packet/per-pod work; large-machine scalability is unmeasured and
+must be measured before claiming it. No cache was added for the two-core batch.
+
+Qualification and maintained builder
+-------------------------------------
+build-kubelet-package.py uses installed dependencies, fresh /usr/obj workdirs,
+all logical CPUs and nice20. Run only under external lockf -k
+/usr/obj/5BSD-heavy-build.lock once timed guest tests are complete. It runs
+checksum/patch, the complete pkg/kubelet/cadvisor Go package, exactly
+TestFreeBSDResourcePolicies in pkg/kubelet/cm, then stage/plist/package checks.
+Actual JSON run+PASS events are mandatory for every new test, with terminal
+package PASS and no skipped/failed/unfinished tests. It verifies port+builder
+input hashes throughout and staged/package binary equality. An explicit
+--expected-portrevision is required and must match the literal port value;
+a candidate revision6 build cannot be reported as promoted revision7.
+
+Go cases cover singleton UP, two cores, SMT, repeated core IDs across sockets,
+sparse IDs, memory-only domains, missing/inconsistent physical data, offline
+siblings, domain overlaps/holes, restricted process union, snapshot/mount/capacity
+changes, exact filesystem identity, bounded reads, malformed lists and policy
+refusal before startup. A platform-gated test covers unavailable non-amd64/nocgo
+providers. No Go compilation/tests or live guest actions have run for this batch.
+All patches applied in temporary source checks and gofmt parsed them. Three
+Python parser/revision tests pass (including nine false-green variants).
+
+Promotion of candidate7 still requires independent source review and
+actual maintained build+Go tests and two-vCPU guest checks with mount unavailable
+and with verified linsysfs available. Test none startup/workloads, measured
+MachineInfo topology, and explicit unsupported-policy/reservation rejection.
+Larger/SMT/NUMA guest or hardware fixtures are required for live claims there.
+Native Linux/5BSD workload ability and prior CRI14 results are not new evidence
+for this source batch. No kernel source, ABI, signing or base publication contract
+changes are introduced; build-bsd.c was reviewed and needs no edit for this batch.
+
+Early acquisition gate (2026-11-16 source follow-up)
+-------------------------------------------------
+The native reader now validates count, online/process-union masks and complete
+non-overlapping domain membership before opening any physical topology files.
+The final snapshot validator reuses the same rules. Rejected/restricted masks
+therefore avoid all four-per-CPU physical reads and their kernel tree scans.
+Physical entries are accumulated privately and published only after every read
+succeeds; read errors do not publish a partial map. The injected-reader test
+covers valid acquisition, restricted/count/domain/ID rejection with zero reads,
+and an error on the second physical read. The maintained builder requires its
+named PASS event too. No successful-path caching or trust checks were removed;
+this does not reduce the asymptotic cost of successful physical discovery.
+No timing claim is made, and successful acquisition adds a cheap mask check.
+This is still uncompiled source; no Go or live guest acceptance is implied.

@@ -1,0 +1,314 @@
+Stock Kubernetes E2E qualification
+=================================
+
+Run guest-stock-e2e.py as root on a marked disposable Linux lab client:
+
+  nice -n 20 python3 guest-stock-e2e.py \
+    --work /var/tmp/5bsd-e2e-configmap-new \
+    --binary /path/to/verified/v1.36.1/e2e.test
+
+The default kubeconfig is /etc/kubernetes/admin.conf on the control-plane
+VM. --kubeconfig accepts an existing private file on the test client. The
+runner does not copy credentials, change API TLS settings, or configure a
+new client. The Linux guest needs /etc/5bsd-cloud-disposable, kubectl and
+Python 3. Keep stock_e2e_evidence.py beside the runner when staging it. An
+existing lab client must already have authorized API access.
+
+The runner pins the official Linux v1.36.1 E2E binary by SHA256 and dry-runs
+exact selection of the requested cases. The default --suite configmap-env
+selects two ConfigMap environment-variable cases. --suite configmap-secret
+selects all eleven ConfigMap/Secret conformance cases from the pinned
+common/node/configmap.go and secrets.go files: six workload cases plus five
+API validation/lifecycle cases. The broader selection includes unusual
+environment prefixes, object updates, patch/list/delete and empty-key
+validation. --suite configmap-secret-volumes selects eleven volume-read
+cases (six ConfigMap and five Secret), including mappings, explicit file
+modes, non-root access and Secret fsGroup. Tests labelled LinuxOnly remain
+selected: these fixtures use Linux containers, and the upstream comments
+explain that Windows lacks the tested Unix permissions. A skipped selected
+case still fails acceptance. Immutable sources, multiple-volume, CSI and
+projected-volume variants remain separate coverage.
+--suite volume-updates selects three unchanged live-update cases: ConfigMap
+value replacement and optional ConfigMap/Secret create/update/delete. They
+create two ConfigMap pods (one and three containers) and one three-container
+Secret pod. The official tests verify initial and changed contents through
+container logs; the runner separately requires each pod to have been Running
+with every container Ready, with stable container IDs and zero observed
+restarts. Final cleanup may terminate these intentionally long-running
+containers, so Succeeded is not required for this suite. The other suites
+retain their Succeeded requirement. All suites require upstream test success,
+correct worker placement, image identities, taint restoration and cleanup.
+The test bodies, fixtures and assertions are unchanged. Neither selection
+is Kubernetes conformance certification or full feature acceptance.
+
+The --suite security-nonewprivs selection contains the three stock
+AllowPrivilegeEscalation cases: false, true and unset for UID 1000. It
+requires three Succeeded alpine-nnp-* pods in security-context-test-*
+namespaces. Upstream tests assert the effective UID; the runner also checks
+placement, image identity for native overrides, taint restoration and cleanup.
+Use --native-nonewprivs-digest sha256:<manifest> only with this suite after
+publishing the verified native fixture as 5bsd/nonewprivs:1.4. This uses the
+same standard repository override as native agnhost. The two native fixture
+options are mutually exclusive. Definition checks match the three names in
+the recorded official binary inventory and preserve all four previous suites;
+stock-e2e-nonewprivs-client-dryrun-r1 verified the exact selection with the
+official binary on the idle Linux client, without credentials or workloads.
+The ten evidence-helper tests pass. Native execution subsequently passed all
+three cases in stock-e2e-candidate-native-nonewprivs-r2, with verified native
+image identities, restored taints and no remaining test namespaces. This is
+selected security coverage, not general native Kubernetes conformance.
+
+The --suite security-run-as-user selection contains the two stock runAsUser
+cases for UID 0 and UID 65534, using the original upstream BusyBox fixture.
+The upstream command checks id -u and requires pod success. The runner also
+requires exactly two Succeeded busybox-user-* pods on the selected worker,
+image identity evidence, restored taints and namespace cleanup. Native fixture
+overrides are not accepted for this suite. The official binary selected exactly
+these two cases in stock-e2e-run-as-user-client-dryrun-r1 without credentials
+or workloads. Existing suite blocks and all ten evidence-helper tests remain
+unchanged/passing. stock-e2e-candidate-linux-run-as-user-r1 subsequently passed
+both cases on the 5BSD worker using upstream Linux BusyBox, with zero observed
+restarts, restored taints and no remaining test namespaces. Evidence archive
+SHA256: 5ae4695c06ea2b73d4774c17b6452d4d5ce8ecf26a7d5b7e1d2b9336d88be36d.
+
+Preflight requires exactly two Ready nodes: a Linux control plane with its
+control-plane NoSchedule taint, and a FreeBSD worker (5bsd-pf-worker by
+default) whose only taint is 5bsd.io/os=freebsd:NoSchedule. The API must pass
+/readyz twice consecutively, five seconds apart, within a 180-second
+preflight budget. Failed responses reset the healthy streak; each probe is
+bounded by the remaining budget (at most 45 seconds). Every response or
+timeout is retained in readyz-before-N stdout/stderr files and result.json.
+Persistent failure stops the run before taint changes or workload creation.
+This startup gate does not change upstream assertions or test timeouts, and
+preflight failures do not count as executed or passing test cases.
+The runner temporarily removes only the worker's lab taint, using
+UID and original-taint preconditions, so stock tests can schedule without
+manifest edits. It restores the taint even after test failure, checks the
+node UID, and preserves unrelated concurrent changes. A restoration failure
+fails the run and requires follow-up; never restart just because SSH times
+out without inspecting the persistent guest results and active processes.
+
+Every selected test must pass. For the completion-based suites, recorded
+pod watch events must prove exactly
+two pods for configmap-env, six for configmap-secret (three per namespace
+family), or eleven for configmap-secret-volumes (six ConfigMap, five Secret),
+reached Succeeded on the requested
+worker with nonempty image IDs. The five API-only cases do not count as
+worker workload coverage. New test namespaces in every selected family must
+disappear. Namespace deletion is asynchronous: the observer polls for up to 120 seconds (individual API calls
+have their own bounded timeout), retaining every response, and fails if
+namespaces remain. It does not remove finalizers or force-delete resources.
+
+Keep result.json, report.json, selection.json, pod-watch.json and command/API
+logs together. A successful upstream report alone is insufficient when
+worker placement, taint restoration or cleanup checks fail. Retain failed
+attempts separately from reruns. Other skipped upstream cases are outside
+this selection and are not counted as coverage.
+
+Low process priority is useful on these two-vCPU TCG guests, where E2E
+startup competes with the control plane. It does not change assertions or
+justify waiving control-plane readiness failures. Record activity and
+resource pressure when investigating timeouts.
+
+Customer clusters can retain a worker OS taint and use ordinary workload
+tolerations and node selectors. The temporary taint change here is a lab
+technique for running unchanged upstream tests; no customer API-server,
+scheduler or controller-manager fork is involved.
+
+Build frontend review: this lab runner changes no base build inputs,
+security policy, staging, packaging, signing or publication contracts.
+No build-bsd or maintained backend change is required.
+
+Recorded qualification: stock-e2e-configmap-r4 under
+/usr/obj/5BSD-kubernetes-upstream passed both cases, worker placement, taint
+restoration and namespace cleanup (three observations). This run used the
+existing worker's CRI-O 8/kernel #44. r3 retains its original immediate
+cleanup-observation failure even though its two upstream cases passed.
+
+Expanded qualification: stock-e2e-configmap-secret-r1 passed all eleven
+cases in 94.938791833 seconds. Six Linux BusyBox pods reached Succeeded on
+the FreeBSD worker (three ConfigMap and three Secret); all selected test
+namespaces disappeared after three cleanup observations and the lab taint
+was restored. The prior two cases are included in this eleven-case total.
+No native-image, projected-volume, resource-limit or full-conformance claim
+is implied by this selection. No cluster binary or guest kernel changed.
+
+Volume qualification: stock-e2e-configmap-secret-volumes-r1 passed eleven
+unchanged cases in 506.863870197 seconds, including the first agnhost image
+pull. All eleven pods reached Succeeded on the 5BSD worker (six ConfigMap,
+five Secret); image IDs were recorded. Explicit modes, mapped paths,
+non-root reads and Secret fsGroup passed. Namespace cleanup (three
+observations) and taint restoration passed. The upstream suite's other
+7568 skipped specs were outside selection and are not counted. Combined
+with configmap-secret, this is 22 distinct stock E2E cases, 17 of which
+create worker workloads. The Linux scheduler restarted during this run;
+that instability remains recorded despite test success. No guest binary
+or kernel was changed.
+
+Update qualification: stock-e2e-volume-updates-r1 passed all three cases in
+383.532057679 seconds. Seven container IDs across three pods stayed stable
+with zero observed restarts; every container was observed Ready on the
+5BSD worker. The stock assertions verified changed file contents, including
+optional-source creation/deletion. Cleanup and taint restoration passed
+(four namespace observations). The Secret pod later reported Failed because
+its containers exited 143 during namespace teardown, after that upstream
+case passed; the timeline audit is retained. This lifecycle is intentional
+for the update fixtures and does not relax completion-based test checks.
+
+The evidence helper has ten focused unit tests, including transient and
+persistent readiness failures, deadline expiry, and unexpected probe errors. Replaying the earlier
+2-, 6- and 11-pod successful runs through it also passed. Combined with the
+environment/API and volume-read suites, there are 25 distinct passing stock
+E2E cases, 20 of which create worker workloads. These remain Linux fixtures
+on the joined 5BSD worker; native-fixture and full-conformance coverage are
+separate.
+
+Native fixture qualification uses --native-agnhost-digest sha256:<manifest>
+with configmap-secret-volumes or volume-updates. The runner writes the
+standard KUBE_TEST_REPO_LIST YAML override for promoterE2eRegistry, pointing
+to 127.0.0.1:5000/5bsd. Publish the verified native image as
+5bsd/agnhost:2.63.0 and verify the worker registry tunnel before running.
+The stock test binary and assertions remain unchanged; this substitutes
+the native fixture and is recorded explicitly. Every observed workload
+container image ID must match the supplied manifest digest. Ambient
+KUBE_TEST_REPO and KUBE_TEST_REPO_LIST are removed for every run, so an
+inherited shell setting cannot silently change the fixture selection.
+
+The loopback HTTP registry is confined to the disposable guest's existing
+authenticated SSH tunnel. Historical publisher guest_reference fields use
+an older subnet and do not prove reachability from the selected worker.
+This lab fixture override changes no base build, signing, or publication
+contract; no build-bsd backend change is required.
+
+Native volume qualification: stock-e2e-native-volumes-r1 passed all eleven
+selected cases in 421.215014426 seconds, using the standard image repository
+override above. Eleven native agnhost pods reached Succeeded on the joined
+5BSD worker, with the expected manifest digest in every container status.
+Taint restoration and namespace cleanup passed (three observations). The
+initial ConfigMap cache timeout recovered; control-plane CPU pressure and
+controller/scheduler restarts remain recorded, not resolved by this pass.
+The official E2E binary, test bodies and assertions were unchanged. These
+are native-fixture repetitions of eleven existing cases, not eleven new
+distinct tests: total distinct coverage remains 25, with eleven now also
+qualified using the native fixture. Joined worker CRI-O/kernel unchanged.
+
+Native update qualification: stock-e2e-native-updates-r2 passed all three
+selected cases in 330.101462139 seconds. Seven stable container identities
+on three pods were observed Ready on the joined worker with zero restarts,
+and every image ID matched the native manifest. Taint restoration and
+namespace cleanup passed (three observations). The Secret containers
+exited 143 at 12:22:41Z, after their case ended successfully at
+12:22:36.546928359Z and namespace teardown began; the timeline audit is
+retained. No assertion, test deadline or lifecycle gate was relaxed.
+
+The first native update attempt (r1) failed the control-plane etcd readiness
+check before workload execution or taint mutation. Read-only follow-up
+observed restored readiness twice, both nodes Ready, roughly 2 GiB available
+memory, high CPU pressure and slow etcd operations. The unchanged retry
+passed; this does not prove a sole cause or resolve control-plane instability.
+There remain 25 distinct passing cases, now 14 with both native and Linux
+fixture coverage. The joined worker remains on CRI-O 8/kernel #44.
+
+Slow-TCG leadership configuration (opt-in lab accommodation)
+----------------------------------------------------------
+candidate-controller-diagnostics-r1 captured a controller-manager lease
+update deadline and loss of leadership during the candidate volume suite.
+One case then failed before volume assertions while waiting for its default
+ServiceAccount. Preserve that result; it is not a successful volume test.
+
+The guest-linux-leader-timing.py helper prepares, and only with --apply
+installs, standard upstream leader-election flags in the marked Linux lab:
+lease duration 60s, renew deadline 40s, retry period 5s. This allows longer
+API scheduling delays and also lengthens failover. It is not a production
+recommendation, Kubernetes fork, or change to upstream E2E deadlines.
+The helper requires a terminal --completed-run result with restored taint
+and confirms namespace removal and the OS taint through fresh local API reads.
+It refuses an active e2e.test or the original test runner. A later successful
+cleanup observation does not overwrite the failed run or its cleanup deadline.
+Use a new --work directory under /var/tmp; manifest backups and hashes remain
+in that guest. It refuses existing custom timing rather than overwriting it.
+After applying, require observe-control-plane-stability.py to pass before
+running more workloads, then repeat the failed unchanged suite. A successful
+configuration write alone is not evidence that instability is fixed.
+The test-linux-leader-timing.py tests exercise exact flag-only changes
+and rejection of missing, disabled, duplicated and already-customized inputs.
+This optional disposable-Linux-lab configuration does not change 5BSD base
+build inputs, security enforcement, packaging or publication contracts;
+no build-bsd frontend/backend change is required. It is not applied by the
+normal bootstrap and is not a customer-cluster requirement.
+
+Candidate native volume repetition, stock-e2e-candidate-native-volumes-r3:
+11 selected, 10 passed, 1 failed in 544.549 seconds. The failing ConfigMap
+mapping/non-root case stopped in BeforeEach waiting for the namespace default
+ServiceAccount. Controller-manager logs captured API lease-update timeout
+and lost leadership. Cleanup restored the worker OS taint but exceeded its
+120-second namespace observation deadline with configmap-3678 still present.
+The overall result remains FAIL. Evidence archive SHA256:
+56a755b1b7f07644004a3c823fc59d349f4a862931af15c426d2236b3b87131e.
+A later cleanup readback or lab configuration change must be recorded
+separately, never substituted into this run's result.
+
+The explicit --allow-terminating-cleanup recovery option permits controller
+repair when the completed test has left namespaces already Terminating and
+fresh API reads confirm each has no pods. It does not remove namespaces or
+finalizers, and records cleanup as still pending. This addresses the circular
+case where the failing controller must recover before deletion can finish.
+Require fresh namespace absence before another workload run. Active test
+processes, a running test runner, live test pods and non-deleting namespaces
+still block configuration changes.
+
+candidate-leader-timing-plan-r1 refused while configmap-3678 still existed.
+Fresh diagnostics confirmed it was Terminating with no pods. The explicit
+recovery plan r2 then passed, and candidate-leader-timing-apply-r1 installed
+only the three leadership flags in both controller-manager and scheduler
+manifests. Original manifests and before/after hashes remain in the guest.
+The test namespace was still pending at application time; stability and
+post-recovery cleanup are separate required checks. No finalizers, test
+assertions, test deadlines, 5BSD kernel or customer cluster were changed.
+All five helper tests pass, including rejection of live namespaces or pods.
+
+Post-application readback in candidate-leader-recovery-readback-r1 found no
+remaining ConfigMap/Secret test namespaces. Both replacement controller and
+scheduler pods were Ready with the intended flags and zero restarts. The
+original failed suite and cleanup timeout remain unchanged. Stability r1
+observed controller container creation; r2 passed one observation of both
+leaders but then failed API readyz on etcd. Sustained stability is not proven,
+and workload repetition remains gated. The maintained stability observer now
+checks both leaders for readiness, unchanged identity/restarts and advancing
+leases; its four assessor tests pass. This read-only test-tool change has no
+base build or publication impact.
+
+Read-only-root-filesystem coverage
+---------------------------------
+
+--suite security-readonly-rootfs selects the two official BusyBox write tests:
+readOnlyRootFilesystem=true must fail the write, while false must succeed.
+The test bodies, commands and images are unchanged. Supplemental evidence
+requires exactly one container per pod, the explicit true/false settings,
+the original touch command, correct worker/image identity, stable container
+IDs and no restarts. The readonly case must terminate with exit 1/Error and
+phase Failed; the writable control must terminate with exit 0/Completed and
+phase Succeeded. Startup failure, OOM or crash does not satisfy this gate.
+Both settings must be observed, and normal taint/namespace cleanup applies.
+
+stock-e2e-readonly-definition-r1 matches exactly two official-binary names
+and passes all sixteen evidence-helper tests. The first live attempt,
+stock-e2e-candidate-linux-readonly-r1, failed its 180-second API readiness
+preflight: connection refusal, TLS handshake and response timeouts. It never
+removed the worker taint or executed test cases. Preserve this as a failed
+qualification attempt, not a readonly-container failure or pass. Archive:
+8f1edc700c305c7687d047b3ab455450cee05e9719fd20b9b80e476338651e53.
+No base/runtime policy, build-bsd staging or publication behavior changes.
+
+The repeat stock-e2e-candidate-linux-readonly-r2 passes both unchanged official
+cases on the joined kernel-45/CRI-O-9/kubelet-6 worker. The original Linux
+BusyBox image is sha256:0ffbe172f8d245c83f285c6992b452c53d085661e03ddfd3b484332026e6c8bb.
+The readonly container exits 1/Error for the original touch command; the
+writable control exits 0/Completed. Both have one container ID and zero
+restarts, and are placed on 5bsd-pf-worker. The OS taint is restored and both
+test namespaces are gone. The collected report, result and command hashes
+match the guest files; the local evidence reader independently accepts the
+lifecycle observations. Archive SHA256:
+7b41c558957c27509f7c14a193b24200a9065496f47bdc9120c2b710182db5cb.
+This proves these two Linux-container root-filesystem cases, not native-image
+coverage, arbitrary mount isolation, or full Kubernetes conformance.

@@ -1,0 +1,43 @@
+--- server/sandbox_run_freebsd.go
++++ server/sandbox_run_freebsd.go
+@@ -45,6 +45,14 @@
+ 	if s.config.InfraCtrCPUSet != "" {
+ 		return nil, fmt.Errorf("infra_ctr_cpuset is unsupported on FreeBSD: infra jail is the pod CPU ancestor")
+ 	}
++	if len(req.GetConfig().GetLinux().GetSysctls()) != 0 {
++		return nil, fmt.Errorf("pod sysctls are unsupported on FreeBSD")
++	}
++	for _, value := range s.config.DefaultSysctls {
++		if value != "" {
++			return nil, fmt.Errorf("configured default sysctls are unsupported on FreeBSD")
++		}
++	}
+ 	if err := validatePlatformSandboxSecurityContext(req.GetConfig()); err != nil {
+ 		return nil, err
+ 	}
+--- /dev/null
++++ server/sysctl_guard_freebsd_test.go
+@@ -0,0 +1,23 @@
++//go:build freebsd
++package server
++import (
++ "context"
++ "strings"
++ "testing"
++ types "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++func TestFreeBSDSandboxSysctlPreflight(t *testing.T) {
++ for _,tc:=range []struct{name string; sysctls map[string]string; defaults []string; want string}{
++  {"none",nil,nil,"metadata is nil"},
++  {"empty request",map[string]string{},nil,"metadata is nil"},
++  {"empty legacy default",nil,[]string{""},"metadata is nil"},
++  {"requested",map[string]string{"net.ipv4.ip_forward":"1"},nil,"pod sysctls are unsupported on FreeBSD"},
++  {"empty value still requested",map[string]string{"kernel.shmmax":""},nil,"pod sysctls are unsupported on FreeBSD"},
++  {"configured",nil,[]string{"net.ipv4.ip_forward=1"},"configured default sysctls are unsupported on FreeBSD"},
++  {"invalid configured",nil,[]string{"bad"},"configured default sysctls are unsupported on FreeBSD"},
++ } {t.Run(tc.name,func(t *testing.T){s:=platformServer();s.config.DefaultSysctls=tc.defaults
++ req:=&types.RunPodSandboxRequest{Config:&types.PodSandboxConfig{Linux:&types.LinuxPodSandboxConfig{Sysctls:tc.sysctls}}}
++ resp,err:=s.RunPodSandbox(context.Background(),req)
++ if resp!=nil||err==nil||!strings.Contains(err.Error(),tc.want){t.Fatalf("response=%v error=%v want=%q",resp,err,tc.want)}
++ })}
++}

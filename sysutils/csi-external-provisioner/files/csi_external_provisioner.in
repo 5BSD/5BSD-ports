@@ -1,0 +1,45 @@
+#!/bin/sh
+# PROVIDE: csi_external_provisioner
+# REQUIRE: DAEMON csi_driver_host_path
+# KEYWORD: shutdown
+. /etc/rc.subr
+name="csi_external_provisioner"
+rcvar="csi_external_provisioner_enable"
+load_rc_config "$name"
+: ${csi_external_provisioner_enable:="NO"}
+: ${csi_external_provisioner_log:="/var/log/csi_external_provisioner.log"}
+command="/usr/sbin/daemon"
+procname="%%PREFIX%%/bin/csi-external-provisioner"
+pidfile="/var/run/${name}.pid"
+csi_external_provisioner_args="${csi_external_provisioner_flags}"
+csi_external_provisioner_flags=""
+start_precmd="csi_external_provisioner_prestart"
+required_vars="csi_external_provisioner_nodeid csi_external_provisioner_kubeconfig"
+required_files="${csi_external_provisioner_kubeconfig}"
+csi_external_provisioner_prestart()
+{
+ # Kubernetes node names are DNS1123 subdomains (253 bytes, 63 per label).
+ if ! printf '%s\n' "${csi_external_provisioner_nodeid}" | LC_ALL=C awk '
+ BEGIN { good=0 }
+ NR == 1 && length($0) > 0 && length($0) <= 253 {
+   n=split($0,a,"."); good=1
+   for (i=1;i<=n;i++)
+     if (length(a[i])==0 || length(a[i])>63 || a[i] !~ /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/) good=0
+ }
+ NR > 1 { good=0 }
+ END { exit !good }'; then
+  warn "csi_external_provisioner_nodeid must be a valid Kubernetes node name"
+  return 1
+ fi
+ # Upstream KUBECONFIG environment overrides the flag: do not inherit it.
+ unset KUBECONFIG
+ NODE_NAME="${csi_external_provisioner_nodeid}"
+ export NODE_NAME
+}
+# rc.subr evaluates command_args; quote scalar settings as individual words.
+csi_quote()
+{
+ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+command_args="-f -H -o $(csi_quote "${csi_external_provisioner_log}") -p ${pidfile} ${procname} --kubeconfig=$(csi_quote "${csi_external_provisioner_kubeconfig}") --csi-address=/var/lib/kubelet/plugins/hostpath.csi.k8s.io/csi.sock --node-deployment=true --node-deployment-immediate-binding=false --strict-topology=true --immediate-topology=false --leader-election=false --enable-capacity=false --snapshot-orphan-sweep-interval=0 ${csi_external_provisioner_args}"
+run_rc_command "$1"

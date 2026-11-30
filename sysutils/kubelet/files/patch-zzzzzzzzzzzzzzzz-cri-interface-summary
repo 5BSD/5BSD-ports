@@ -1,0 +1,67 @@
+--- pkg/kubelet/stats/cri_stats_provider_freebsd.go
++++ pkg/kubelet/stats/cri_stats_provider_freebsd.go
+@@ -82,12 +82,15 @@
+ 		return
+ 	}
+ 	criNetwork := criPodStat.Linux.Network
+-	iStats := statsapi.NetworkStats{
+-		Time:           metav1.NewTime(time.Unix(0, criNetwork.Timestamp)),
+-		InterfaceStats: criInterfaceToSummary(criNetwork.DefaultInterface),
+-		Interfaces:     make([]statsapi.InterfaceStats, 0, len(criNetwork.Interfaces)),
++	iStats := statsapi.NetworkStats{Time: metav1.NewTime(time.Unix(0, criNetwork.Timestamp))}
++	if criNetwork.DefaultInterface != nil {
++		iStats.InterfaceStats = criInterfaceToSummary(criNetwork.DefaultInterface)
++		iStats.Interfaces = append(iStats.Interfaces, iStats.InterfaceStats)
+ 	}
+ 	for _, iface := range criNetwork.Interfaces {
++		if iface == nil || (criNetwork.DefaultInterface != nil && iface.Name == criNetwork.DefaultInterface.Name) {
++			continue
++		}
+ 		iStats.Interfaces = append(iStats.Interfaces, criInterfaceToSummary(iface))
+ 	}
+ 	ps.Network = &iStats
+--- /dev/null
++++ pkg/kubelet/stats/cri_network_extra_freebsd_test.go
+@@ -0,0 +1,42 @@
++//go:build freebsd
++
++package stats
++
++import (
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++	"testing"
++)
++
++func TestCRINetworkDefaultAndAdditionalInterfaces(t *testing.T) {
++	n := &runtimeapi.NetworkUsage{Timestamp: 10, DefaultInterface: &runtimeapi.NetworkInterfaceUsage{Name: "v0", RxBytes: &runtimeapi.UInt64Value{Value: 5}, RxErrors: &runtimeapi.UInt64Value{Value: 6}, TxBytes: &runtimeapi.UInt64Value{Value: 7}, TxErrors: &runtimeapi.UInt64Value{Value: 9}}, Interfaces: []*runtimeapi.NetworkInterfaceUsage{{Name: "v1", RxBytes: &runtimeapi.UInt64Value{Value: 10}}}}
++	out := &statsapi.PodStats{}
++	addCRIPodNetworkStats(out, &runtimeapi.PodSandboxStats{Linux: &runtimeapi.LinuxPodSandboxStats{Network: n}})
++	if out.Network == nil || out.Network.Name != "v0" || *out.Network.RxBytes != 5 || *out.Network.RxErrors != 6 || *out.Network.TxBytes != 7 || *out.Network.TxErrors != 9 || len(out.Network.Interfaces) != 2 || out.Network.Interfaces[0].Name != "v0" || out.Network.Interfaces[1].Name != "v1" {
++		t.Fatalf("unexpected kubelet summary %+v", out.Network)
++	}
++}
++
++func TestCRINetworkMissingOrDuplicatedDefault(t *testing.T) {
++	for _, tt := range []struct {
++		name    string
++		network *runtimeapi.NetworkUsage
++		want    []string
++	}{
++		{"missing", &runtimeapi.NetworkUsage{Timestamp: 1, Interfaces: []*runtimeapi.NetworkInterfaceUsage{nil, {Name: "v1"}}}, []string{"v1"}},
++		{"duplicate", &runtimeapi.NetworkUsage{Timestamp: 1, DefaultInterface: &runtimeapi.NetworkInterfaceUsage{Name: "v0"}, Interfaces: []*runtimeapi.NetworkInterfaceUsage{{Name: "v0"}, {Name: "v1"}}}, []string{"v0", "v1"}},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			p := &statsapi.PodStats{}
++			addCRIPodNetworkStats(p, &runtimeapi.PodSandboxStats{Linux: &runtimeapi.LinuxPodSandboxStats{Network: tt.network}})
++			if len(p.Network.Interfaces) != len(tt.want) {
++				t.Fatalf("interfaces %+v", p.Network.Interfaces)
++			}
++			for i, n := range tt.want {
++				if p.Network.Interfaces[i].Name != n {
++					t.Fatalf("interfaces %+v", p.Network.Interfaces)
++				}
++			}
++		})
++	}
++}

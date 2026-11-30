@@ -1,0 +1,260 @@
+Explicit successor qualifier lineage, isolated revision1
+========================================================
+Implemented: post-build transition creation/validation; successor stage function
+with corrected effective-object-path preflight; prepare adapter calling the
+unchanged original qualifier prepare after mandatory format2 ELF checks.
+Not executed: real transition, staging, image assembly, guest preparation or boot.
+Original pinned qualifier, snapshots, receipts, logs and /usr/src remain unchanged.
+
+No historical rewrite or injected old tool identity
+--------------------------------------------------
+qualification_lineage.py loads predecessor bytes once, verifies their original
+snapshot digest, compiles those exact bytes with their REAL original __file__,
+and invokes its original source/build receipt validators and prepare function.
+No monkeypatch, falsified __file__, edited snapshot, or reconstructed build receipt
+is used. Original build receipts continue referring to their existing unchanged
+paths. A separate successor file changes only preflight and explicit stage lineage
+authorization. Without a transition its original exact-tool snapshot check stays.
+
+Transition creation requires an externally supplied reviewed successor SHA,
+completed distinct world/kernel proofs, matching config, original source state,
+original logs/status/step digests and all input hashes. It pins input bytes before
+validation and checks them afterward. New result says POST_BUILD_STAGE_PREPARE_ONLY;
+it does not claim compilation under the successor. Transition receipt SHA is an
+explicit input to later stage/prepare, not silently recomputed as authority.
+This is unsigned evidence chaining with caller-approved pins, not cryptographic
+protection against a hostile root or a substitute for signatures/verified boot.
+
+Staging keeps all original source/config/kernel gates and invokes the byte-identical
+maintained stage-matching-build.py using normal stage-packages-world/kernel.
+The only predecessor-tool exception is validated explicit transition input;
+its source snapshot stays original. Stage result includes transition identity,
+all transition input pins, successor/stager pins and original build proofs.
+Preflight checks expanded effective paths including actual .OBJDIR, not an input
+MAKEOBJDIRPREFIX that src.sys.obj.mk intentionally clears.
+
+Prepare validates transition and linked stage wrapper, then runs the reviewed
+format2 consumer with fixed arguments: BOTH world-debug-audit.json and
+kernel-debug-audit.json under the actual pinned stage_result parent. Requires
+format2 exact kinds, explicit maintained pair checker path/hash, pinned consumer
+and inventory producer, PASS/full_coverage_verified=true and exact two audit
+records. It pins checker/producer/pair-checker/audits before execution and verifies
+after original prepare; pins consumer result and files report too. Legacy option
+is never exposed. Actual pair checker is /usr/src/tools/build/bazel/elf-debug-check.py.
+The r5 consumer itself validates producer/checker roles and full inventories.
+
+Original prepare then retains its own checks for source/features, staged headers,
+ATF helpers, candidate/base/image hashes, kernel embedded version, guest identity,
+runtime prerequisites and stage proof chain. Added ELF gate covers ORIGINAL stage
+roots; it does not pretend to re-inventory assembled base/root. That copy remains
+covered by the existing assembly/base payload gate. New manifest retains original
+snapshot and adds successor lineage and full-inventory result evidence. Guest
+script generation uses original unchanged function. No execution is authorized
+merely by creating this manifest. Existing original verify remains available for
+original runtime checks; it does not newly recheck the ELF gate. A future integrated
+verify entry should recheck additive lineage if required at that later phase.
+
+Files/ownership and promotion
+----------------------------
+Install this bundle into a NEW maintained successor directory after review, e.g.
+/usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/successors/pf-stage-lineage-r1/.
+Keep these together: qualification_lineage.py, qualify-pf-conditional-lab.py,
+stage-matching-build.py. Do NOT overwrite the original receipt-referenced qualifier
+or stager. Do not change current queued tool/source inputs. Successor source is
+reviewable against the separately archived preflight fix; successor.patch records
+only the additional stage lineage diff. Original verifier is not copied/rewritten
+by this adapter; its actual path/hash remain transition inputs.
+
+Exact future commands (examples, NOT executed)
+---------------------------------------------
+Set S to the newly maintained successor directory above; W to the actual existing
+qualification root /usr/obj/5BSD-kubernetes-upstream/pf-k1-qualification-r1;
+E to maintained reviewed ELF r5 bundle location. Set SUCCESSOR_SHA to the reviewed
+hash of S/qualify-pf-conditional-lab.py listed in this artifact's manifest.
+Use actual existing source snapshot pathname in place of ORIGINAL_SNAPSHOT.
+
+python3.12 -B "$S/qualification_lineage.py" transition \
+ --snapshot ORIGINAL_SNAPSHOT \
+ --predecessor /usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/qualify-pf-conditional-lab.py \
+ --successor "$S/qualify-pf-conditional-lab.py" --successor-sha256 "$SUCCESSOR_SHA" \
+ --world "$W/world" --kernel "$W/kernel" --work "$W/successor-transition-r1"
+
+After independent review of that new result, pin its actual SHA as TRANSITION_SHA.
+Do not automatically proceed on FAIL or rewrite old proof hashes.
+
+python3.12 -B "$S/qualification_lineage.py" stage \
+ --transition "$W/successor-transition-r1/result.json" --transition-sha256 "$TRANSITION_SHA" \
+ --stage-work "$W/stage-r1" --work "$W/successor-stage-record-r1"
+
+After staging, producer audits, normal assembly/image preparation and prerequisite
+evidence have independently succeeded, use actual prepared paths below:
+
+python3.12 -B "$S/qualification_lineage.py" prepare \
+ --transition "$W/successor-transition-r1/result.json" --transition-sha256 "$TRANSITION_SHA" \
+ --stage-receipt "$W/successor-stage-record-r1/result.json" \
+ --base BASE_WORK --image IMAGE_WORK --candidate CANDIDATE_JSON \
+ --kernel-version KERNEL_VERSION_FILE --hostuuid REVIEWED_GUEST_UUID \
+ --prerequisites PREREQUISITES_JSON --feature rdom \
+ --elf-checker "$E/check-staged-elf-payload.py" \
+ --elf-checker-sha256 75f384111234573d4dbbbc995dd556e778f0daac9d74b72cae6bbe2bfe152fe3 \
+ --inventory-sha256 407f9fcf54eb3ec7cbb2f3e42f23a688b61da8594a1123ec19c52043179d0566 \
+ --pair-checker /usr/src/tools/build/bazel/elf-debug-check.py \
+ --pair-checker-sha256 6f8a627e78fcbd0d321d9f8a2785bdf96956a972bd7a9752e1da378542ac75f5 \
+ --elf-work "$W/elf-full-recheck-r1" --work "$W/successor-prepare-r1"
+
+All work paths must be new and under /usr/obj. --feature must match original
+snapshot exactly; omit for legacy non-rdom snapshot. No registry upload, guest
+operation, installation or reboot is in these commands. The live heavy queue
+must govern actual staging separately; adapter does not acquire or bypass it.
+
+Validation and limits
+---------------------
+47 existing/preflight qualifier tests PASS and14 new lineage tests PASS. New tests
+mock original build/source boundaries to focus on transition logic; the unchanged
+qualifier suite covers those original gates. Tests cover immutable original
+records, required reviewed successor pin, incomplete builds, missing pins,
+mutated tool/snapshot/log/config/status, receipt scope/digest/path changes,
+mid-validation drift, read-once tool loader, no execution on bad stage lineage,
+both ELF kinds/pair provenance, false full-coverage output, and post-prepare drift.
+ELF subprocess tests use synthetic outputs: actual full-stage ELF validation is
+still pending. No real stage or transition was attempted during tests.
+
+Digest checks stream large artifacts; JSON/script parsing is bounded128MiB.
+Guards are before/after consistency checks, not protection against a privileged
+attacker transiently swapping bytes. Paths must remain preserved and available.
+Successor stager bytes are identical to maintained current stager. No maintained
+build-bsd/frontend/backend change: this fixes qualification interpretation and
+preserves standard source/object roots and stage targets. No private build route.
+
+R2 complete successor verification (isolated, not promoted)
+----------------------------------------------------------
+Preserves r1. New verify mode requires externally pinned exact prepared manifest
+bytes AND original canonical manifest_sha256. It revalidates transition source/
+build/tool pins, stage receipt bytes and transition pin, staged result, exact
+world/kernel audit paths, full ELF gate receipt/files list/checker/producer/pair
+checker pins. It invokes the pinned consumer.verify default complete mode afresh,
+comparing returned audit identities and full current file inventory to the prior
+PASS receipt. No arbitrary recorded command executes: the command is checked
+against a reconstructed exact allowed invocation, then the pinned verifier API
+runs read-only. Any added/removed/changed staged item is a consumer failure.
+
+Then it invokes unchanged predecessor assert_stable, launch hash gate, and
+validate(manifest,evidence), same runtime verification function used by its CLI.
+Afterward all additive gates and source state are checked again. Runtime FAIL
+is retained. Only verified results gain elf_full_inventory_reverified=true and
+qualification_lineage_verified. Those flags describe additive evidence checks,
+not overall success independently of result. No guest action occurs.
+
+New preparation manifests add lineage_stage_receipt_path and explicit ELF gate
+bindings; r1 prepared manifests lacking these fields cannot use this final gate.
+Original source/build receipts and predecessor code are not rewritten. Existing
+SCOPE label remains POST_BUILD_STAGE_PREPARE_ONLY for transition authorization;
+verify consumes that lineage and does not authorize additional build operations.
+
+Future command after actual preparation/runtime evidence:
+ python3.12 -B S/qualification_lineage.py verify \
+  --manifest PREPARE_WORK/result.json --manifest-sha256 REVIEWED_EXACT_FILE_SHA \
+  --evidence COPIED_GUEST_EVIDENCE --work NEW_VERIFY_WORK
+All CLI evidence/work paths under /usr/obj, work fresh. The internal manifest
+hash is not a substitute for the external complete-file pin. Preserve the
+consumer/producer original paths; sibling inventory implementation remains
+required and pinned. Source/build inputs must still match at final verification.
+
+frontend.log is now streamed only for the adapter's completion extraction,
+with64KiB line chunks and at most2 retained relevant records; oversized noise
+lines cannot invent continuation records. The unchanged predecessor completion
+parser sees those records and rejects missing/ambiguous records as before.
+The unchanged predecessor build validator may itself read the full log; this
+change removes the adapter JSON/script128MiB cap, not that inherited memorycost.
+Full log content still receives a streaming SHA pin, including ignored noise.
+
+38 lineage test executions PASS (24 distinct,14 inherited rerun);47 unchanged
+qualifier tests PASS. New cases cover external/internal manifest pins, complete
+verify flow with repeated inventory rechecks, stage/tool/audit/report/transition/
+log drift, added-payload rejection, post-runtime drift, failed runtime retention,
+launch identity drift, streaming beyond mocked JSONlimit, oversized continuation
+and preserved ambiguouscompletion. Tests mock existing source/build/runtime
+boundaries; consumer's actual full inventory tests are separate r5 evidence.
+No real staging/ELF full audit/runtime validation executed. Producer r5 remains
+insufficient for discovered realworld alias/unsplit policies pending source review.
+
+Build-bsd review unchanged: no compilation, staging/backend target, signing or
+publication contract changes; normal workflow retained. Final verification
+closes missing additive qualification checks, not a new build frontend.
+
+R3 recovered world and immutable kernel frontend (SOURCE CANDIDATE)
+-----------------------------------------------------------------
+Original world FAILED at completion parser; preserve it verbatim. completion-
+validator.py is exact architecture reviewed parser-only tool SHA6475802f98b7323245b5bb4228979f90d3caf88ba5c1de65be42133da8488efb.
+recovered_build.py evaluates explicit original failure/attempt/exit/source/config/
+plan/provenance with separate reviewed self-rebuild policy. It requires exact old
+and current frontend hashes, original standalone frontend build source/log/command
+receipt, exact world compile/link/debug/strip lines and complete step hash, and
+four current output hashes. Other input drift fails. Source stability checked
+before/after, every input pinned before/after. This is trusted local completion,
+NOT proof of unchanged executable bytes or hostile-host execution attestation.
+
+Recovery result RECOVERED_WORLD_COMPLETION_NOT_BOOTED is never ordinary PASS.
+Fresh recovered directory copies source/config/exit/log evidence and binds
+original FAILED directory and policy/validator/helper paths/hashes. validate()
+re-evaluates all evidence and exact copied bytes; original files never rewritten.
+Actual-world-policy-review.json is prepared from read-only actual logs/hashes,
+NOT evaluated/accepted recovery. Its line numbers refer to build-run step log,
+which is four lines offset from aggregate world/frontend.log. Review beforeuse.
+
+Future maintained-style commands after archive and pin review (no execution here):
+ python3.12 -B S/recovered_build.py recover-world --original W/world \
+  --snapshot ORIGINAL_SNAPSHOT --validator S/completion-validator.py \
+  --validator-sha256 6475802f98b7323245b5bb4228979f90d3caf88ba5c1de65be42133da8488efb \
+  --policy S/actual-world-policy-review.json --policy-sha256 REVIEWED_POLICY_SHA \
+  --work W/world-recovered-r1
+ python3.12 -B S/recovered_build.py frontend-copy-receipt \
+  --recovery W/world-recovered-r1/result.json --recovery-sha256 RECOVERY_SHA \
+  --binary PRESERVED_WORLD_FRONTEND_COPY --work W/kernel-frontend-receipt-r1
+Copy must already exist, executable/nonwritable, distinct originalobject, /usr/obj,
+byteidentical to recovered currentworldfrontend. Receiptkind explicitly
+IMMUTABLE_FRONTEND_FROM_RECOVERED_WORLD, not fabricated standaloneobj/all.
+
+Successor qualify-pf-conditional-lab.py recognizes that explicit frontend receipt.
+Only kernel continuation may retain original SOURCE_SNAPSHOT/tool identity after
+verified recovery; ordinary world builds still require currenttool identity.
+Original snapshot source state remains authoritative. Kernel entry remains:
+ python3.12 -B S/qualify-pf-conditional-lab.py build-record --kind kernel \
+  --snapshot ORIGINAL_SNAPSHOT --frontend PRESERVED_WORLD_FRONTEND_COPY \
+  --frontend-receipt W/kernel-frontend-receipt-r1/result.json --work W/kernel-r1
+No directmake replacement, configoverride, missingreceipt bypass or actualrun.
+Kernel command remains normal build-bsd kernel --jobs auto withdevelopmentunsigned
+standardroots and explicitconfigs. Helperbytes pinned in kernel buildinputs.
+
+Transition CLI now accepts --validator S/completion-validator.py and
+--validator-sha256 SHA; both amended validator and recovery module are pinned.
+Recoveredworld dispatch is explicit; ordinary receipts use separately reviewed
+completionvalidator. Runtime/prepare remain pinned historicalpredecessor.
+Successor stage_record recognizes recoveredworld result via recoveryvalidation;
+unchanged maintained stager consumes copied worldsource/config evidence (its
+kernelproof remains ordinarycompletedkernel). Candidate check-matching-stage-inputs
+also explicitly revalidates recoveredkind instead of relabeling ordinaryPASS.
+All these files must promote/archive coherently; do not mix r2 adapter withr3.
+
+10 recovery/immutablecopy offline tests PASS;38lineage and47qualifierexecutionsPASS.
+Recovery tests use temporaryoriginal/config/log/output fixtures with original
+source/plan/completion boundaries mocked; no actualrecovery/staging/build wasrun.
+They cover exactoriginalpreservation, extra inputdrift, unreviewedoutputreplacement,
+nonzeroexit/wrongfailure/missingcommandroles, pinnedwrongcommandsemantics,
+recoveredcopydrift, missingoutput, kernelrecoveryrejection, immutablecopypermissions/
+hashdrift and failedrecoveryblockingcopyreceipt. Existing proof/source tests remain.
+Production worldcompletion validation and full integration need parentreview.
+No currentbase/queuedsource changes. Build-bsd backend unchanged; frontendcopy
+provenance and qualifier interpretation explicitly extended in this candidate.
+
+R4 independent review corrections; r3 preserved
+----------------------------------------------
+Externally pinned self-rebuild policy now binds exact original snapshot path+SHA,
+original build directory and original attemptSHA, before source equivalence tests.
+Snapshot result must be SOURCE_SNAPSHOT; equal source with changed feature/tool
+metadata cannot be substituted. Immutable frontend must have nlink1 and distinct
+device/inode from originalworld object. Byteidentity and nonwritable/executable
+checks remain. Parent preserved originalobject/output unchanged.11recovery tests
+PASS including snapshotmetadata drift and hardlinkedfrontend rejection;
+38lineage+47qualifier executionsPASS. Actual policy updated exact original paths/
+hashes read-only. No real recovery/materialization/kernel invocation performed.

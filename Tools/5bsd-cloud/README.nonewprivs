@@ -1,0 +1,391 @@
+NoNewPrivs CRI qualification
+===========================
+
+The security-nonewprivs suite in check-cri-sandbox-lab.py selects exactly
+two upstream CRI tests. With RunAsUser=1000, the fixed set-user-ID fixture
+must report effective UID 1000 when NoNewPrivs=true and UID 0 when false.
+The test bodies, assertions, one-minute deadline and four-second polling
+interval are unchanged. cri-tools revision 5 moves the existing context
+and image constant from the Linux file to the linux || freebsd shared file.
+
+The runner requires the upstream registry.k8s.io/e2e-test-images/nonewprivs:1.3
+fixture already cached, with Linux/amd64 config ID
+3e3d1785c0b6ea425c9206b489e187bd62b6dff42ec9451a7ad4c88b1886b86e.
+It rejects absent or mismatched fixtures before staging the binary or
+changing services. test-cri-nonewprivs-selection.py exercises those guards
+using the actual candidate binary's dry-run selection and stub SSH.
+Use --standalone-worker and --stage-test-binary for the dedicated empty
+CRI guest; the runner requires kubelet absent throughout and audits cleanup.
+
+Evidence under /usr/obj/5BSD-kubernetes-upstream:
+- cri-tools-revision5-build-r1: fresh checksum, patch, source equivalence,
+  compilation, staging, plist and package checks PASS.
+- cri-nonewprivs-registration-r1: all previous 65 functional cases retained;
+  exactly these two cases added. Registration alone is not runtime acceptance.
+- cri-nonewprivs-selection-r1/r2: missing, wrong and valid fixture guard checks PASS.
+- cri-full67-selection-r1 and cri-full67-fixture-guards-r1: exact full-suite
+  selection, generated safeguards and fixture rejection checks PASS.
+- cri-image-inventory-r6 and cri-image-inventory-revision5-remote-r1: reused
+  metadata was rebound after byte-identical constant/blob checks; fresh public
+  manifest identity checks PASS. The full suite checks the NoNewPrivs cached
+  identity and rejects overlap with its destructive image tests.
+- cri-nonewprivs-image-pull-r1: immutable manifest/config/layer hashes verified;
+  final fixture program is root-owned, mode 06755. Linux/amd64 manifest:
+  sha256:f6b1c4aef11b116c2a065ea60ed071a8f205444f1897bed9aa2e98a5d78cbdae.
+- cri-nonewprivs-cache-r1: guest cache identity matches.
+- cri-nonewprivs-linux-r1: both unchanged upstream cases PASS on the dedicated
+  two-vCPU 5BSD CRI guest with CRI-O revision 9 and MAC enforcement enabled.
+  No container, sandbox, jail, mount or storage-worker differences remained;
+  kubelet stayed absent and the privately staged candidate binary was removed.
+
+Candidate critest SHA256:
+212a9e4f5230c4b9d8c8bf405c16f3a44f917997a3af235b6bd54d1fac647300.
+The previous 65-case runs used revision 4. These separate two-case results
+are not a complete 67-case rerun. Linux cross-build, upstream formatting, Linux execution of all 122 registered
+(117 functional) cases in dry-run mode, and Linux log-parser regressions pass
+in cri-tools-revision5-checks-r1 and cri-tools-revision5-linux-execution-r1.
+The full 67-case run in crio9-full67-linux-r1 FAILED at the one-hour suite
+limit: 13 passed, 4 failed and 1 timed out; 49 selected functional cases did
+not run. Setup deadlines affected the nginx host-port case and all three
+multi-container cases. The host-network port-forward case was interrupted
+by the suite timeout. These are not five demonstrated networking defects.
+The structured report and archive were collected (archive SHA256
+1bc9ad8adf26c65cadd6f7815e7f47de7ee48e9d43fc5bffb49f655f0237186e).
+Cleanup also failed: four sandbox records, three jails, six mounts and an
+active storage-untar worker remained. The privately staged test binary was
+removed and kubelet remained absent. Do not reuse this guest for another
+suite until runtime operations and cleanup have been resolved and audited.
+Runtime logs and goroutine snapshots show delayed cancellation, recursive
+storage deletion, and a duplicate index-removal error. The latter has an
+localized fix in CRI-O revision 10. crio-cleanup-index-r2 demonstrates
+the canceled-create regression fails without the fix and all five removal
+cases pass with it, including preservation of storage errors. The first
+attempt lacked upstream test build tags; its failure is retained in r1.
+The creation delay is not diagnosed. See failure-timeline.json and cri-full67-runtime-stacks-r1/r2.
+The native 5BSD fixture is now built; runtime qualification remains pending.
+No customer control-plane change, runtime patch, kernel patch or host
+installation was needed for this test enablement. The unchanged upstream
+nnp.go source uses only fmt and os.Geteuid.
+
+Build frontend review: these test-tool and lab-harness changes do not alter
+base/hardware build inputs, staging, enforcement policy, signing or publication
+contracts. No build-bsd or maintained backend change is required.
+
+Storage-delay investigation (qualification remains incomplete):
+The full67 run also timed out creating the first HTTPD container in the
+multi-container network case, before network assertions. Snapshots in
+cri-full67-runtime-stacks-r2 and cri-full67-storage-child-r1/r2 show
+CreateContainer waiting for storage-untar; its CPU time advances and its
+main thread moves through UFS create/write operations. cri-full67-storage-io-r1
+observed 15-18 disk writes/s and 65-67 ms average write latency in two intervals.
+cri-full67-ufs-flags-r1 confirms soft updates disabled. These observations
+do not establish a sole cause or a fix. The active guest is unchanged.
+
+build-matching-base-image.py now accepts --ufs-softupdates enabled|disabled,
+with disabled preserving the existing default. It verifies the generated
+superblock with dumpfs before assembling the disk and records requested and
+observed settings. makefs-softupdates-audit-r1 verifies both flag values on
+tiny unmounted images. makefs-softupdates-readback-r1 exercises the actual
+verification block against both images: matching requests pass and both
+mismatches are rejected. A fresh-guest performance and CRI comparison remains
+pending. No async mount or write-cache safety relaxation is introduced.
+This disposable image setting consumes existing verified base staging and
+does not change base/hardware build, signing or publication contracts;
+no build-bsd backend change is required.
+
+The matching-base image builder also accepts --root-size-gib (8-128, default
+12). It records the initial size and reserves space for both the UFS image
+and assembled disk plus 3 GiB. The softupdates comparison image was built
+with 16 GiB from creation, avoiding online growth. Eight generated-command
+checks cover both filesystem settings at sizes 8, 12, 16 and 128; invalid
+sizes 7 and 129 are rejected before input access. Image construction passed in crio-softupdates-plan-r1; the image in
+crio-softupdates-base-image-r1 has not been booted or qualified.
+The existing guest and new image differ in cache/filesystem history; a later
+full-suite pass alone must not be described as isolated causal proof.
+
+Post-failure recovery completed in cri-full67-sandbox-recovery-r1. After
+recording the failed suite, an identity-guarded SIGTERM stopped its abandoned
+storage-untar child (cri-full67-unpack-recovery-r1). Normal CRI stop/remove
+then succeeded for all four recorded test sandboxes. The recovery audit
+found no sandbox, container, jail or storage worker; mounts and PF redirect
+rules matched the pre-test baseline. Archive SHA256:
+622c097a47dff8c0e0eced50ad000a3b08241d335977acf21b3dfadfe870ab78.
+No CRI-O restart or guest reboot was needed. This manual recovery does not
+change the original suite failure or qualify automatic cleanup behavior.
+The original post-test ListImages request timed out and left empty evidence;
+image retention is not yet verified and requires a fresh recovery inventory.
+
+Fresh image-retention audit after recovery: cri-full67-images-recovery-r1
+PASS found the same 12 baseline images and byte-identical inventory JSON.
+The original empty images-after.json remains preserved; this later audit
+does not turn the failed suite into a pass.
+
+Native fixture package: native-agnhost-port-r3 PASS checksum, stage, plist
+and package checks. k8s-agnhost revision 1 packages unchanged agnhost plus
+k8s-nnp built from the unchanged pinned upstream nonewprivs 1.4 source.
+Both package files are root:wheel mode 0555; no host set-ID file is installed.
+The OCI builder requires verified package payload evidence for the selected
+binary; only the fixture layer sets /usr/local/bin/nnp to root:root 06755.
+The legacy agnhost image manifest remains unchanged, and invalid selected
+binary evidence is rejected before output (native-fixture-proof-guards-r1).
+
+The native-nonewprivs-image-r1 image and private lab registry upload in
+native-nonewprivs-publish-r1 passed hash, freebsd/amd64, ownership and mode
+validation. Private tag: 5bsd/nonewprivs:1.4; manifest:
+sha256:e575baa342199cba6af70c5cd0f99ffa062ccc7afe3b445cb0b70042043f308a.
+This is neither a signed production image nor a native runtime test pass.
+Use the stock Kubernetes suite's standard repository override for native
+qualification; do not replace the fixed upstream Linux CRI fixture tag.
+
+CRI-O revision 10 qualification: crio-cleanup-package-r1 passed the maintained
+package build and verified packaged patched sources match the regression
+sources. crio-cleanup-deploy-r1 installed the verified binary only in the
+dedicated CRI guest. crio10-container-basic-r1 passed all 14 unchanged upstream
+container lifecycle cases; no sandbox, container, jail, mount or storage
+worker differences remained. Evidence archive SHA256:
+775deb7d9b7bdad7eaaecd704605282b9bf535dd34e0d4b05e7b5de97e3d0493.
+This does not qualify the full 67-case suite or prove deadline cancellation
+under slow storage is fixed. The joined worker still uses revision 9.
+These port-only changes do not alter base build inputs, staging, signing or
+publication contracts; no build-bsd frontend/backend changes are required.
+
+stock-e2e-nonewprivs-client-dryrun-r1 passed selection of exactly three
+unchanged official Kubernetes AllowPrivilegeEscalation cases on the idle
+Linux client. Only the public test binary was transferred; no cluster
+credentials or workloads were used. Native runtime qualification is pending.
+
+Native Kubernetes execution: stock-e2e-candidate-native-nonewprivs-r2 PASS
+ran all three selected unchanged official Kubernetes cases in 63.094 s.
+The native root-owned set-ID fixture produced the upstream expected effective
+UID for AllowPrivilegeEscalation false, true and unset. All three observed
+pods succeeded on 5bsd-pf-worker with the exact native manifest above and
+zero restarts. The OS taint was restored; namespace cleanup completed after
+19 observations within the existing deadline. Archive SHA256:
+ead096e0fbcf38cc040ac8fddc61dd1540d60a11c84310cdd92746fae1441a23.
+This qualifies those three cases on the joined revision-9 runtime and
+candidate kernel #45, not revision 10 or the complete security feature set.
+The Linux control plane and official test binary were unchanged; the fixture
+used the standard test repository override.
+
+crio10-package-set-r1 prepared the verified offline 20-package dependency
+set for the fresh storage-comparison guest, including CRI-O revision 10 and
+CRI tools revision 5. Kernel archive identity was verified separately in
+crio-softupdates-candidate-inputs-r1. Neither preparation is a guest boot or
+installation result.
+
+Fresh soft-updates guest: crio-softupdates-first-boot-r1 passed SSH identity,
+two-CPU and MAC-enforcement checks and read back UFS soft updates enabled.
+crio-softupdates-provision-r1 verified all 737 alternate kernel/module hashes
+and installed the offline 20-package set, including CRI-O revision 10.
+crio-softupdates-candidate-boot-r1 verified the one-shot kernel #45 boot and
+matching module path with enforcement still enabled. The original boot kernel
+is retained; no host installation or reboot occurred.
+crio-softupdates-runtime-start-r1 started CRI-O, and the maintained network
+helper configured bridge/host-local/portmap plus PF local delivery on the
+isolated 10.246.8.0/24 pod subnet. Registry loopback delivery returned HTTP
+success. These are configuration checks, not workload/network acceptance.
+Fixture caching and the full 67-case CRI run remain to be qualified on this
+guest. Its new filesystem/cache history prevents attributing any later speed
+change solely to soft updates. Existing base staging and maintained lab
+helpers were used; build-bsd build/publication contracts are unchanged.
+
+PF local-delivery checksum correction (2026-11-15): fixture caching exposed
+loopback TCP checksum failures with filter_local=1. Independent IPv4 and IPv6
+256 KiB loopback transfers reproduced eight bad checksums and eight retransmit
+timeouts per transfer; filter_local=0 or TCP TSO disabled avoided the failure.
+The candidate finalises pending checksums from scratch before local delivery,
+accounting for the lengthless pseudo-header seed left by the normal PF TSO
+output path. This is a base-kernel change, not a CRI-O or podman workaround.
+
+pf-local-checksum-kernel-r1 built and staged with maintained buildkernel and
+installkernel NO_ROOT targets; all 737 guest kernel/module file hashes matched.
+pf-local-checksum-boot-r1 verified candidate kernel #46 SHA256
+79164ee8aec6c80fdaa7d7d24705987c7955fc821e4225c795936a7a43554718,
+the matching module path and MAC enforcement. The default guest kernel and
+host installation were retained. Existing local-filter and PF sysctl-node
+source edits were retained and recorded in source-state.json/source-state.diff.
+
+pf-local-checksum-atf-baseline-r2 proved both maintained checksum cases fail
+on the old kernel with local filtering enabled. pf-local-checksum-atf-fixed-r2
+passed all four targeted cases: loopback_tcp4, loopback_tcp6, ipv4 and ipv6,
+with successful cleanup and no remaining jails. The latter two retain the
+existing enable/disable, denial and VNET-isolation checks. Full logs archive:
+6a72f28fb8687d51f45e2b9109d01ba037b4efef34d5a94fa2a8aaa948d9e0a6.
+These are targeted ATF invocations, not a broader PF or Kubernetes suite pass.
+The first candidate policy run reached its 100-second outer wrapper timeout
+and is preserved as incomplete; the repeat used a 300-second outer window
+with unchanged assertions and persistent per-case logs.
+
+crio-softupdates-local-filter-fixed-r1 repeats the original registry range
+read with local filtering enabled: 1 MiB, HTTP 206, zero new TCP bad checksums
+and retransmission timeouts (1.378 seconds, diagnostic timing only).
+pf-local-checksum-runtime-readback-r1 restarted unchanged CRI-O revision 10
+with filter_local=1, TCP TSO=1 and MAC enforcement=1. Fixture caching/full67
+qualification on this combination remain pending. The filesystem
+and cache history differ from earlier observations; no single-variable
+performance claim is made. These runtime/test changes do not change the
+build-bsd staging, signing or publication contracts.
+
+Linux lab control-plane investigation: candidate-apiserver-diagnostics-r2
+captures the fatal start-service-ip-repair-controllers post-start hook failure,
+not merely a failed liveness probe. The pinned upstream storage_core.go gives
+this initialization one minute; that binary and deadline remain unchanged.
+Read-only candidate-cpu-weights-r1 shows etcd requested 100m CPU, its pod
+cpu.weight was 4 versus API-server weight 10, and its cgroup had substantial
+CPU pressure with no quota throttling. Memory availability was ample in the
+separate pressure snapshot. These observations support investigating CPU
+contention but do not prove it is the sole cause of the restart loop.
+
+An explicit disposable-lab helper, guest-linux-etcd-cpu.py, plans/applies only
+100m -> 500m CPU request in the expected kubeadm etcd manifest. It requires
+the marked Linux two-vCPU control plane, rejects an active e2e.test and custom
+resource blocks, keeps private before/after copies outside the watched manifest
+directory, and binds atomic application to the inspected SHA256. It changes
+neither CPU limits, memory requests, binaries, data, probes nor test deadlines.
+Five transformation/rejection tests pass in test-linux-etcd-cpu.py.
+Use --work /var/tmp/5bsd-etcd-cpu-plan-* for a plan; apply using a fresh work
+directory, --apply and --expected-before-sha256 from that plan. This is an
+optional lab tuning tool, not a default bootstrap or customer requirement.
+
+candidate-etcd-cpu-apply-r1 records APPLIED_REQUIRES_STABILITY_CHECK, manifest
+SHA256 before c687b48e01a0f49a1813bb33e29cee1a141e4bef656bfbffa551d4a540371c1e,
+after 9161ea44520eb8a6b725f96eff36ebb1980b187edbdbe90eca69e63ea078bca1.
+Application is not evidence of recovery. Verify actual cgroup adoption and
+API/leadership stability before any new cluster E2E. The independent standalone
+CRI full67 run remains active. No base build inputs, security, staging,
+verification, signing or publication contracts change; build-bsd is unaffected.
+
+Resource-profile readback: candidate-cpu-weights-r2 still observed the old etcd
+process and pod weight 4 despite the changed manifest, so adoption was not
+claimed then. candidate-cpu-weights-r3 observed the new etcd process and pod
+weight 20. candidate-etcd-cpu-stability-r1 failed with Forbidden during API
+initialization. Read-only candidate-bootstrap-auth-r1 then found all readiness
+checks passing and the original admin role binding unchanged; no RBAC grants
+were added. candidate-etcd-cpu-stability-r2 passed three normal-admin checks
+with advancing controller/scheduler leases, unchanged holders, pod UIDs and
+restart counts across samples. Guest CPU pressure remained high. This is a
+bounded recovery observation after a resource change and associated restart,
+not sustained availability or proof that CPU weight alone caused recovery.
+
+Further recovery readback: candidate-cluster-recovery-inventory-r1 observes
+both nodes Ready and the existing linux-cp-probe, linux-probe and native-probe
+pods Running/Ready with their recorded UIDs. No stock-test namespaces remain.
+candidate-proxy-refresh-r3 refreshed only the worker's existing one-hour proxy
+credential; production automatic renewal remains unqualified.
+
+The same readback exposes empty 5BSD node BootID, KernelVersion and OSImage.
+The pinned FreeBSD cadvisor adapter returns an empty VersionInfo and omits
+MachineInfo.BootID. The kernel already supplies the read-only 16-byte
+kern.boot_id, and the guest supplies kern.osrelease and /etc/os-release.
+Kubelet revision 6 is prepared under kubelet-node-info-r1: consume these
+existing sources, parse OS metadata without executing it, and avoid zeroing
+valid resource capacity if optional boot-ID reading fails. No machine/system
+UUID is invented. Its four changed/new cadvisor patches apply to the exact
+upstream pin and reproduce the reviewed sources. Focused native helper tests
+are queued at the shared build lock; no unit, package or live-API pass is
+claimed yet. Full package and reboot-identity validation remain required.
+This is port-only metadata work, not a new base-kernel/build-bsd contract.
+
+Live CRI observation: crio10-full67-pf-fixed-activity-r1 records six samples
+of host sensors and identified QEMU CPU/disk counters; these do not prove
+readiness, and physical power is unavailable. crio10-full67-progress-r1 uses
+Ginkgo's source-verified SIGINFO progress handler on the exact test binary.
+It observed a streaming case creating its sandbox; a later read-only CRI-O
+snapshot (crio10-full67-runtime-stacks-r1) observed sandbox/container removal
+in the common storage library's directory cleanup path. These observations
+show changing work, not a diagnosed stall or a completed suite result.
+
+Node metadata evidence: candidate-node-metadata-baseline-r1 compares an API
+snapshot with the identified joined worker's kern.boot_id, kern.osrelease and
+/etc/os-release. Revision 5 reports all three API fields empty, so this is
+FAIL_METADATA, not a readiness failure. The raw snapshots and the validator
+used at collection time are retained. node-metadata-evidence-unit-r1 passes
+eight validator regressions and confirms the CLI rejects this real baseline.
+This proves the evidence gate detects the existing defect; it does not qualify
+revision 6, whose native Go helper tests remain queued behind the build lock.
+The prepared package build now also requires the complete cadvisor package's
+make test target, including TestFreeBSDNodeMetadataFromKernel, before packaging.
+
+Use node_metadata_evidence.py --node-snapshot NODE.json --kernel-snapshot
+KERNEL.json for comparison after collecting both through identified endpoints.
+The kernel snapshot has node_name, boot_id_hex (16 raw kern.boot_id bytes in
+lowercase hex), kernel_version and os_image. Add --previous-node-snapshot,
+--previous-kernel-snapshot and --transition kubelet-restart or guest-reboot
+for lifecycle comparison. Each snapshot must match its own kernel observation;
+a kubelet restart preserves boot ID, a guest reboot changes it, and both must
+preserve Kubernetes Node UID. The helper does not authenticate the collection
+endpoints or establish readiness. No base build, signing, staging, publication
+or security contract changes; build-bsd is unaffected.
+
+Joined-worker security qualification: stock-e2e-candidate-linux-run-as-user-r1
+passes both unchanged official Kubernetes runAsUser cases (UID 0 and 65534).
+The two Linux busybox containers ran on 5bsd-pf-worker and reached Succeeded
+with zero restarts. Both namespaces disappeared and the original OS taint was
+restored. Upstream reported 2 passed, 0 failed, 7,577 unselected cases; this is
+not full conformance. Guest evidence SHA256:
+5ae4695c06ea2b73d4774c17b6452d4d5ce8ecf26a7d5b7e1d2b9336d88be36d.
+The ordinary Linux control plane passed a fresh three-sample readiness and
+leadership gate in candidate-before-run-as-user-stability-r1. Its existing
+worker-scoped proxy credential was renewed before testing. The six activity
+samples in candidate-run-as-user-activity-r1 record host/VM CPU, sensors and
+disk counters; physical power is unavailable. These tests use the existing
+joined worker, not the separate PF-fixed/CRI-O revision-10 full67 candidate.
+
+PF/CRI candidate milestone: crio10-full67-pf-fixed-r1 passes all 67 selected
+functional CRI cases in one run, 16:24:24--17:16:35 UTC on 2026-11-15. All
+selected cases passed; five benchmarks were excluded. Initial image,
+container, sandbox, mount, jail and PF redirect inventories were restored,
+with no remaining storage workers. Guest archive SHA256:
+84ddee4057cce3ca0868c6a12b5a11bcab7d14ddb9f0ec48da9e5bd9bae9ed45.
+This uses CRI-O revision 10 and kernel 46 with PF local filtering enabled;
+it is the FreeBSD-compiled functional selection, not the larger Linux build's
+117 functional cases or full Kubernetes conformance.
+
+Dev kernel commit 2963c7e6cad records the local-delivery feature and checksum
+fix with its manual and standard test packaging. Runtime/manual source hashes
+match the tested candidate. pf-local-checksum-atf-fixed-r3 passes all six ATF
+cases, adding IPv4/IPv6 UDP with odd/even payload lengths, exact request/reply
+integrity and zero checksum/length/socket-drop counter deltas for filter_local
+0 and 1. Every cleanup exits zero and no jails remain. Archive SHA256:
+4850e5c23e23d991b47a65ca5bbfa0128e477f555623860f714b1fe0a3521320.
+This is not the complete PF suite. No host installation/reboot occurred and
+no build-bsd staging, signing or publication contract changed.
+
+stock-e2e-candidate-native-volumes-r4 now passes all eleven native-fixture
+ConfigMap/Secret volume-read cases. Every observed pod succeeded on the 5BSD
+worker with zero restarts, original taints restored and no test namespaces
+remaining. The official binary/assertions and native fixture are unchanged.
+Archive SHA256: 3d2e75ff5c375b29fc5c09f9d08a1ee63619e31b5d6b49e38ac2791962c27310.
+This closes the previous run's selected-case gap after control-plane recovery;
+it does not prove every storage feature or erase the earlier timeout.
+
+CRI-O commit 480a1e6ba4 records the exact 62 port inputs matching the qualified
+revision-10 package and runtime (crio10-port-commit-audit-r1). Only its category
+entry was staged; other pending Kubernetes ports remain separate. Native
+workload fixtures are cached and crio10-full67-native-pf-fixed-r1 has passed
+preflight and started, with unchanged upstream fixed Linux fixtures retained.
+Kubelet's six metadata helper tests now pass; its full package/cadvisor tests
+are queued. STATUS.kubernetes gives the consolidated scope and remaining work.
+
+Kubelet metadata package: kubelet-node-info-package-r1 passes checksum, patch,
+stage, the full cadvisor package test target (12 tests, no skips/failures),
+plist and package checks. TestFreeBSDNodeMetadataFromKernel compares the
+adapter directly against kernel metadata. Package SHA256:
+2f43d4573bd12ccd0a12dfbca32de6efe64ab757ba299c3ae5aa966016e28275;
+binary SHA256: 821728dc3c9b950447f8b1173bce8cc35ca4bbe22b0bfa4dd912858e717a3a5b.
+Commit bc29ae7f3d records the exact experimental kubelet port inputs and its
+category entry; other pending ports were not staged. Deployment plan
+kubelet-node-info-deploy-plan-r1 uses the maintained updater and retains its
+rollback path. No guest was changed; API/restart/reboot validation is pending.
+
+The readonly-rootfs E2E selection and stronger terminal-evidence gate pass
+six new helper regressions (16 total). Its first live attempt failed before
+cluster mutation because the API did not recover within readiness preflight.
+candidate-readonly-preflight-diagnostics-r1 records connection/TLS failures,
+98 percent guest CPU pressure, negligible memory pressure and about 2 GiB
+available memory. candidate-control-restarts-r1 records etcd receiving SIGTERM
+at 17:28:59 and the API service-IP repair startup hook failing at 17:32:20.
+The initiating etcd termination cause is not established by these captures;
+CPU contention is not treated as proof of causation or an excuse to pass.
+Host/QEMU activity samples are retained separately. No deadlines or API
+binaries were changed, and no immediate retry was launched.

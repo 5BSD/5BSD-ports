@@ -1,0 +1,65 @@
+--- internal/config/cgmgr/cgmgr_freebsd.go
++++ internal/config/cgmgr/cgmgr_freebsd.go
+@@ -1,17 +1,11 @@
+ package cgmgr
+ 
+ import (
+-	"bytes"
+ 	"errors"
+ 	"fmt"
+-	"strconv"
+-	"strings"
+-	"syscall"
+ 	"time"
+-	"unsafe"
+ 
+-	"github.com/sirupsen/logrus"
+-
++	"github.com/cri-o/cri-o/internal/config/racct"
+ 	"github.com/cri-o/cri-o/internal/lib/stats"
+ )
+ 
+@@ -36,34 +30,6 @@
+ }
+ 
+ type NullCgroupManager struct{}
+-
+-func getRacct(filter string) (map[string]uint64, error) {
+-	bp, err := syscall.ByteSliceFromString(filter)
+-	if err != nil {
+-		return nil, err
+-	}
+-	var buf [1024]byte
+-	_, _, errno := syscall.Syscall6(syscall.SYS_RCTL_GET_RACCT,
+-		uintptr(unsafe.Pointer(&bp[0])),
+-		uintptr(len(bp)),
+-		uintptr(unsafe.Pointer(&buf[0])),
+-		uintptr(len(buf)), 0, 0)
+-	if errno != 0 {
+-		return nil, fmt.Errorf("error calling rctl_get_racct with filter %s: %w", filter, errno)
+-	}
+-	len := bytes.IndexByte(buf[:], byte(0))
+-	entries := strings.Split(string(buf[:len]), ",")
+-	res := make(map[string]uint64)
+-	for _, entry := range entries {
+-		key, valstr, _ := strings.Cut(entry, "=")
+-		val, err := strconv.ParseUint(valstr, 10, 0)
+-		if err != nil {
+-			logrus.Warnf("unexpected rctl entry, ignoring: %s", entry)
+-		}
+-		res[key] = val
+-	}
+-	return res, nil
+-}
+ 
+ func InitializeCgroupManager(cgroupManager string) (CgroupManager, error) {
+ 	return nil, errors.New("not implemented yet")
+@@ -109,7 +75,7 @@
+ 		SystemNano: time.Now().UnixNano(),
+ 	}
+ 
+-	entries, err := getRacct("jail:" + sbParent)
++	entries, err := racct.Get("jail:" + sbParent)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("unable to read accounting for %s: %w", containerID, err)
+ 	}

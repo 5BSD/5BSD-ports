@@ -1,9 +1,21 @@
 [
 { type: install
   message: <<EOM
-To use Minikube you need to install emulators/virtualbox-ose or emulators/virtualbox-ose-nox11.
+This port enables the VirtualBox, QEMU (qemu2/qemu), and SSH drivers.
+Select the driver explicitly with --driver.
 
-Just VirtualBox is supported on FreeBSD (--vm-driver=virtualbox).
+For VirtualBox, install emulators/virtualbox-ose or
+emulators/virtualbox-ose-nox11. For QEMU, install emulators/qemu.
+FreeBSD firmware defaults to the QEMU port's share/qemu directory. Use
+--qemu-firmware-path to override it and --network=builtin for user networking.
+The QEMU driver runs a Linux guest; it does not create a native 5BSD node.
+
+QEMU support on 5BSD is experimental. The builtin/user network forwards
+SSH and Docker API ports only on 127.0.0.1. This takes effect when QEMU is
+started with this version; existing running VMs keep their current listeners.
+The builtin/user driver has no public-listener address setting. This change
+does not expose Kubernetes Services externally or add tunnel support.
+Full workload and fresh-start qualification is pending.
 EOM
 }
 ]

@@ -1,0 +1,163 @@
+--- server/container_create.go
++++ server/container_create.go
+@@ -407,6 +407,15 @@
+ 	if req.GetSandboxConfig().GetMetadata() == nil {
+ 		return nil, errors.New("sandbox config metadata is nil")
+ 	}
++	if runtime.GOOS == "freebsd" {
++		resources := req.GetConfig().GetLinux().GetResources()
++		if len(resources.GetHugepageLimits()) != 0 {
++			return nil, errors.New("hugepage resource limits are unsupported on FreeBSD")
++		}
++		if len(resources.GetUnified()) != 0 {
++			return nil, errors.New("unified cgroup resources are unsupported on FreeBSD")
++		}
++	}
+ 	if runtime.GOOS == "freebsd" && len(req.GetConfig().GetDevices()) != 0 {
+ 		return nil, errors.New("explicit device mappings are unsupported on FreeBSD")
+ 	}
+--- server/nri-api.go
++++ server/nri-api.go
+@@ -5,6 +5,7 @@
+ 	"encoding/json"
+ 	"fmt"
+ 	"maps"
++	"runtime"
+ 	"slices"
+ 
+ 	"github.com/containerd/nri/pkg/api"
+@@ -157,11 +158,7 @@
+ 					}
+ 				}
+ 
+-				if !node.CgroupHasHugetlb() {
+-					r.HugepageLimits = nil
+-				}
+-
+-				return nil
++				return checkNRIHugepages(r, runtime.GOOS, node.CgroupHasHugetlb())
+ 			},
+ 		),
+ 		nrigen.WithBlockIOResolver(
+@@ -985,4 +982,15 @@
+ 	}
+ 
+ 	return o
++}
++
++// checkNRIHugepages preserves existing non-FreeBSD adjustment behavior.
++func checkNRIHugepages(r *rspec.LinuxResources, goos string, hasHugetlb bool) error {
++	if goos == "freebsd" && len(r.HugepageLimits) != 0 {
++		return fmt.Errorf("hugepage resource limits are unsupported on FreeBSD")
++	}
++	if !hasHugetlb {
++		r.HugepageLimits = nil
++	}
++	return nil
+ }
+--- /dev/null
++++ server/resource_create_freebsd_test.go
+@@ -0,0 +1,53 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestFreeBSDCreateHugepageAndUnifiedGuard(t *testing.T) {
++	checkpoint := filepath.Join(t.TempDir(), "checkpoint.tar")
++	if err := os.WriteFile(checkpoint, []byte("fixture"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct {
++		name string
++		r    *types.LinuxContainerResources
++		want string
++	}{
++		{"hugepages", &types.LinuxContainerResources{HugepageLimits: []*types.HugepageLimit{{PageSize: "2MB", Limit: 2097152}}}, "hugepage resource limits are unsupported on FreeBSD"},
++		{"hugepage nil element", &types.LinuxContainerResources{HugepageLimits: []*types.HugepageLimit{nil}}, "hugepage resource limits are unsupported on FreeBSD"},
++		{"unified", &types.LinuxContainerResources{Unified: map[string]string{"memory.high": "1024"}}, "unified cgroup resources are unsupported on FreeBSD"},
++	} {
++		for _, image := range []string{"ordinary", checkpoint} {
++			t.Run(tc.name+"/"+filepath.Base(image), func(t *testing.T) {
++				s := &Server{}
++				s.config.EnableCriuSupport = true
++				req := &types.CreateContainerRequest{PodSandboxId: "", Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: image}, Linux: &types.LinuxContainerConfig{Resources: tc.r}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
++				resp, err := s.CreateContainer(context.Background(), req)
++				if resp != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
++					t.Fatalf("resp=%v err=%v want=%q", resp, err, tc.want)
++				}
++				if err := validatePlatformResourceUpdate(tc.r, nil); err == nil {
++					t.Fatal("resource update must also reject")
++				}
++			})
++		}
++	}
++}
++
++func TestFreeBSDCreateEmptyResourcesPassGuard(t *testing.T) {
++	for _, r := range []*types.LinuxContainerResources{nil, {}, {HugepageLimits: []*types.HugepageLimit{}, Unified: map[string]string{}}} {
++		req := &types.CreateContainerRequest{Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: "ordinary"}, Linux: &types.LinuxContainerConfig{Resources: r}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
++		_, err := (&Server{}).CreateContainer(context.Background(), req)
++		if err == nil || !strings.Contains(err.Error(), "PodSandboxId should not be empty") {
++			t.Fatalf("expected empty sandbox ID after resource guard: %v", err)
++		}
++	}
++}
+--- /dev/null
++++ server/nri_adjust_test.go
+@@ -0,0 +1,47 @@
++package server
++
++import (
++	nriapi "github.com/containerd/nri/pkg/api"
++	nrigen "github.com/containerd/nri/pkg/runtime-tools/generate"
++	rspec "github.com/opencontainers/runtime-spec/specs-go"
++	"github.com/opencontainers/runtime-tools/generate"
++	"strings"
++	"testing"
++)
++
++func TestNRIHugepageAdjustment(t *testing.T) {
++	for _, tc := range []struct {
++		name, goos                               string
++		enabled, requested, wantError, wantLimit bool
++	}{
++		{"freebsd requested", "freebsd", false, true, true, false},
++		{"freebsd empty", "freebsd", false, false, false, false},
++		{"linux supported", "linux", true, true, false, true},
++		{"linux unsupported", "linux", false, true, false, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			base, err := generate.New("linux")
++			if err != nil {
++				t.Fatal(err)
++			}
++			adjustment := &nriapi.ContainerAdjustment{Linux: &nriapi.LinuxContainerAdjustment{Resources: &nriapi.LinuxResources{}}}
++			if tc.requested {
++				adjustment.Linux.Resources.HugepageLimits = []*nriapi.HugepageLimit{{PageSize: "2MB", Limit: 2097152}}
++			}
++			gen := nrigen.SpecGenerator(&base, nrigen.WithResourceChecker(func(r *rspec.LinuxResources) error { return checkNRIHugepages(r, tc.goos, tc.enabled) }))
++			err = gen.Adjust(adjustment)
++			if tc.wantError {
++				if err == nil || !strings.Contains(err.Error(), "hugepage resource limits are unsupported on FreeBSD") {
++					t.Fatalf("wanted rejection, got %v", err)
++				}
++				return
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if got := len(base.Config.Linux.Resources.HugepageLimits) != 0; got != tc.wantLimit {
++				t.Fatalf("limit present=%t, want %t", got, tc.wantLimit)
++			}
++		})
++	}
++}

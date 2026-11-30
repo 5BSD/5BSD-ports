@@ -1,0 +1,27 @@
+#!/bin/sh
+# PROVIDE: kube_apiserver
+# REQUIRE: DAEMON etcd36
+# KEYWORD: shutdown
+. /etc/rc.subr
+name="kube_apiserver"
+rcvar="kube_apiserver_enable"
+load_rc_config "$name"
+: ${kube_apiserver_enable:="NO"}
+: ${kube_apiserver_log:="/var/log/kube-apiserver.log"}
+command="/usr/sbin/daemon"
+procname="/usr/sbin/daemon"
+pidfile="/var/run/${name}.supervisor.pid"
+# Stop the supervisor, so an intentional stop cannot respawn the component.
+# All component settings must be explicit; install does not create a cluster.
+component_args="${kube_apiserver_flags}"
+kube_apiserver_flags=""
+start_precmd="kube_component_prestart"
+kube_component_prestart()
+{
+    if [ -z "$component_args" ]; then
+        warn "Set kube_apiserver_flags with the cluster's certificates and configuration"
+        return 1
+    fi
+}
+command_args="-f -H -o ${kube_apiserver_log} -R 5 -P ${pidfile} -p /var/run/${name}.pid %%PREFIX%%/bin/kube-apiserver ${component_args}"
+run_rc_command "$1"

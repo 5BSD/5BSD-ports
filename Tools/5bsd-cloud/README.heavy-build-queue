@@ -1,0 +1,50 @@
+Heavy build queue: scheduling only
+=================================
+run-heavy-build.py polls the standard /usr/obj/5BSD-heavy-build.lock using fresh
+/usr/bin-or-sbin lockf -k -t 0 attempts. This avoids blocking on an inode that an
+existing lockf user without -k may unlink when it exits. It does not modify other
+lock owners, delete lock files, or use raw flock/LOCK_UN. Cooperative lock users
+must still use the same path; this does not defend against arbitrary unlinking
+by a privileged actor.
+
+Example (launch only when the build is authorized):
+  python3.12 run-heavy-build.py --work /usr/obj/.../queue-r1 --timeout 7200 \
+    --input /usr/obj/.../pipeline.py -- python3.12 /usr/obj/.../pipeline.py
+
+The work path must be new and under /usr/obj. For commands using a source
+checkout, pass --source with that actual checkout: its HEAD, tracked/index binary
+diffs and all nonignored untracked regular files are snapshotted at submission
+and compared after acquisition immediately before the command. Without --source
+no checkout is inspected; port jobs must not depend on unrelated /usr/src edits. The helper and resolved system lockf executable are hashed automatically;
+use --input for pipeline scripts, manifests and other command dependencies. The
+queue does not infer all inputs from arbitrary argv. No shell interprets argv.
+
+Each lock acquisition enters a wrapper that creates an exclusive marker carrying
+a unique queue token, attempt, PID and request digest BEFORE any command. Exit75
+without a marker means contention and may retry. Every entered outcome, including
+child exit75, source drift or missing child-result evidence, is terminal and is
+never retried. Marker creation failure returns74 and cannot be retried as contention.
+A success exit without a marker is also a failure. Logs and failed receipts remain.
+
+Waiting has a finite monotonic deadline and sleeps at most10 seconds (default10).
+The deadline limits waiting, not an already entered command's runtime. A timeout
+receipt means no command entered. Do not launch replacements merely because an
+observer timeout expires: inspect the process plus entered/command-started/child
+receipts first. Interrupted work is never automatically resumed; preserve evidence
+and establish child liveness before any manual retry.
+
+Receipt result PASS means the one command completed with exit0 plus matching entry
+and child receipts; it does not establish build artifact quality. Continue using
+the maintained build-bsd/build/stage verifiers. This scheduling helper changes no
+base build, signing, staging or publication contract, so no build-bsd change is
+needed. It never itself installs, publishes, boots or reboots anything.
+
+Offline tests use injected fake lock launchers and mocked commands; no real lock,
+build, guest or PF action occurs. Run python3.12 -B test-heavy-build.py.
+
+Optional real system-lock test: python3.12 -B test-heavy-build-real.py. It uses
+a private /tmp directory and lock, a default/no-k holder, then the real queue
+wrapper. It checks one contention then acquisition, one command execution and
+holder exit, retaining its receipt and log directory. It never uses the shared
+heavy-build lock or compiles. A 2026-11-16 run passed with two attempts and one
+execution; the lock inode changed after the no-k holder removed its entry.

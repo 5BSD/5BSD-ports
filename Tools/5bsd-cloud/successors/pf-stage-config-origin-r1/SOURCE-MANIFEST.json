@@ -1,0 +1,11 @@
+{
+  "archive": "/usr/obj/5BSD-kubernetes-upstream/pf-stage-config-origin-r1",
+  "manifest_sha256": "f29024ad86f808b8536b4c29e7bc92b60ef96ecc8f9b3a552abb3bac6c526a8b",
+  "files_sha256": {
+    "README": "abd80b39408be7f2aacfd391bf4e13948af13cf494682a02c588d74d8556009e",
+    "qualify-pf-conditional-lab.py": "303eb2277e602073462c5db8d39adb9c316592d3f234f54ea54b40bd5acea358",
+    "stage-matching-build.py": "b99a490c56047f5d991e30c8693948ae878ad615de8d615ece0dcd75b33c691c",
+    "test-pf-conditional-qualification.py": "df2278db2d5731191311753c5c1006aa807609a82d0fc358f1c48a692c8ac87a",
+    "test_config_origin.py": "49313b5ca9dd3a17f4496f7fdad34e3b16294197e98374f1caf26ac1ea5a447c"
+  }
+}

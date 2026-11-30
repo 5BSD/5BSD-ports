@@ -1,0 +1,65 @@
+--- pkg/hostpath/snapshotmetadata.go.orig
++++ pkg/hostpath/snapshotmetadata.go
+@@ -18,6 +18,7 @@
+ 
+ import (
+ 	"bytes"
++	"errors"
+ 	"io"
+ 	"os"
+ 
+@@ -75,17 +76,14 @@
+ }
+ 
+ func (cb *fileBlockReader) Close() error {
++	var baseErr, targetErr error
+ 	if cb.base != nil {
+-		if err := cb.base.Close(); err != nil {
+-			return err
+-		}
++		baseErr = cb.base.Close()
+ 	}
+ 	if cb.target != nil {
+-		if err := cb.target.Close(); err != nil {
+-			return err
+-		}
++		targetErr = cb.target.Close()
+ 	}
+-	return nil
++	return errors.Join(baseErr, targetErr)
+ }
+ 
+ func openFiles(basePath, targetPath string) (base, target *os.File, err error) {
+--- /dev/null
++++ pkg/hostpath/snapshot_close_review_test.go
+@@ -0,0 +1,30 @@
++package hostpath
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestSnapshotReaderClosesTargetWhenBaseCloseFails(t *testing.T) {
++	dir := t.TempDir()
++	base, err := os.Create(filepath.Join(dir, "base"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	target, err := os.Create(filepath.Join(dir, "target"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = base.Close(); err != nil {
++		t.Fatal(err)
++	}
++	reader := &fileBlockReader{base: base, target: target}
++	if err = reader.Close(); err == nil {
++		t.Fatal("expected base close error")
++	}
++	if _, err = target.Stat(); !errors.Is(err, os.ErrClosed) {
++		t.Fatalf("target descriptor left open or unexpected error: %v", err)
++	}
++}

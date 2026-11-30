@@ -263,9 +263,14 @@
     SUBDIR += crashme
     SUBDIR += crate
     SUBDIR += createrepo_c
+    SUBDIR += cri-o
+    SUBDIR += cri-tools
     SUBDIR += cronic
     SUBDIR += cronolog
     SUBDIR += cronolog-devel
+    SUBDIR += csi-driver-host-path
+    SUBDIR += csi-external-provisioner
+    SUBDIR += csi-node-driver-registrar
     SUBDIR += ctop
     SUBDIR += currtime
     SUBDIR += cw
@@ -619,6 +624,7 @@
     SUBDIR += jtransfer
     SUBDIR += jvmtop
     SUBDIR += k3b
+    SUBDIR += k8s-agnhost
     SUBDIR += k8temp
     SUBDIR += k9s
     SUBDIR += kapp
@@ -648,7 +654,12 @@
     SUBDIR += krename
     SUBDIR += kshutdown
     SUBDIR += ksystemlog
+    SUBDIR += kube-proxy
+    SUBDIR += kubeadm
     SUBDIR += kubectl
+    SUBDIR += kubelet
+    SUBDIR += kubernetes-control-plane
+    SUBDIR += kubernetes-pause
     SUBDIR += kubetail
     SUBDIR += kubie
     SUBDIR += kubo-go

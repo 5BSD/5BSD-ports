@@ -1,0 +1,450 @@
+--- pkg/hostpath/snapshotmetadataserver.go
++++ pkg/hostpath/snapshotmetadataserver.go
+@@ -39,6 +39,16 @@
+ 		return status.Error(codes.InvalidArgument, "SnapshotID missing in request")
+ 	}
+ 
++	// On FreeBSD, serialize state lookup and opening with driver deletion.
++	// Release before reading or sending; other platforms retain prior behavior.
++	unlock := hp.lockMetadataSnapshot()
++	locked := true
++	defer func() {
++		if locked {
++			unlock()
++		}
++	}()
++
+ 	// Load snapshots
+ 	source, err := hp.state.GetSnapshotByID(snapID)
+ 	if err != nil {
+@@ -69,6 +79,8 @@
+ 		hp.config.SnapshotMetadataBlockType,
+ 		maxResults,
+ 	)
++	unlock()
++	locked = false
+ 	if err != nil {
+ 		klog.Errorf("failed initialize file block reader: %v", err)
+ 		return status.Error(codes.Internal, "failed initialize file block reader")
+@@ -120,6 +132,16 @@
+ 		return status.Error(codes.InvalidArgument, "TargetSnapshotID missing in request")
+ 	}
+ 
++	// On FreeBSD, serialize state lookup and opening with driver deletion.
++	// Release before reading or sending; other platforms retain prior behavior.
++	unlock := hp.lockMetadataSnapshot()
++	locked := true
++	defer func() {
++		if locked {
++			unlock()
++		}
++	}()
++
+ 	// Load snapshots
+ 	source, err := hp.state.GetSnapshotByID(baseSnapID)
+ 	if err != nil {
+@@ -161,6 +183,8 @@
+ 		hp.config.SnapshotMetadataBlockType,
+ 		maxResults,
+ 	)
++	unlock()
++	locked = false
+ 	if err != nil {
+ 		klog.Errorf("failed initialize file block reader: %v", err)
+ 		return status.Error(codes.Internal, "failed initialize file block reader")
+--- pkg/hostpath/snapshotmetadata.go
++++ pkg/hostpath/snapshotmetadata.go
+@@ -87,14 +87,14 @@
+ }
+ 
+ func openFiles(basePath, targetPath string) (base, target *os.File, err error) {
+-	target, err = os.Open(targetPath)
++	target, err = openSnapshotRegular(targetPath)
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}
+ 	if basePath == "" {
+ 		return nil, target, nil
+ 	}
+-	base, err = os.Open(basePath)
++	base, err = openSnapshotRegular(basePath)
+ 	if err != nil {
+ 		target.Close()
+ 		return nil, nil, err
+--- /dev/null
++++ pkg/hostpath/snapshot_open_freebsd.go
+@@ -0,0 +1,29 @@
++//go:build freebsd
++
++package hostpath
++
++import (
++	"fmt"
++	"golang.org/x/sys/unix"
++	"os"
++)
++
++// Nonblocking rejects FIFO waits; neither ancestor identity nor slow filesystems are protected.
++func openSnapshotRegular(path string) (*os.File, error) {
++	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
++	if err != nil {
++		return nil, err
++	}
++	info, err := f.Stat()
++	if err != nil {
++		f.Close()
++		return nil, err
++	}
++	if !info.Mode().IsRegular() {
++		f.Close()
++		return nil, fmt.Errorf("snapshot is not a regular file")
++	}
++	return f, nil
++}
++
++func (hp *hostPath) lockMetadataSnapshot() func() { hp.mutex.Lock(); return hp.mutex.Unlock }
+--- /dev/null
++++ pkg/hostpath/snapshot_open_other.go
+@@ -0,0 +1,9 @@
++//go:build !freebsd
++
++package hostpath
++
++import "os"
++
++// Other platforms keep their pre-existing lookup and open behavior.
++func openSnapshotRegular(path string) (*os.File, error) { return os.Open(path) }
++func (hp *hostPath) lockMetadataSnapshot() func()       { return func() {} }
+--- /dev/null
++++ pkg/hostpath/metadata_lock_freebsd_test.go
+@@ -0,0 +1,330 @@
++//go:build freebsd
++
++package hostpath
++
++import (
++	"context"
++	"os"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"golang.org/x/sys/unix"
++	"google.golang.org/grpc"
++)
++
++type blockedAllocatedStream struct {
++	grpc.ServerStream
++	first   chan struct{}
++	release chan struct{}
++	count   int
++}
++
++func (*blockedAllocatedStream) Context() context.Context { return context.Background() }
++func (s *blockedAllocatedStream) Send(r *csi.GetMetadataAllocatedResponse) error {
++	s.count += len(r.GetBlockMetadata())
++	if s.count == 1 {
++		close(s.first)
++		<-s.release
++	}
++	return nil
++}
++func TestMetadataBlockedStreamDoesNotBlockDelete(t *testing.T) {
++	dir := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "test", Endpoint: "unix://test", StateDir: dir})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.BlockAccess, VolSize: 8192}); err != nil {
++		t.Fatal(err)
++	}
++	path := hp.getSnapshotPath("s")
++	data := make([]byte, 8192)
++	data[0] = 1
++	data[4096] = 1
++	if err := os.WriteFile(path, data, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := hp.state.UpdateSnapshot(state.Snapshot{Id: "s", Name: "s", VolID: "v", Path: path, SizeBytes: 8192, ReadyToUse: true}); err != nil {
++		t.Fatal(err)
++	}
++	stream := &blockedAllocatedStream{first: make(chan struct{}), release: make(chan struct{})}
++	streamDone := make(chan error, 1)
++	go func() {
++		streamDone <- hp.GetMetadataAllocated(&csi.GetMetadataAllocatedRequest{SnapshotId: "s", MaxResults: 1}, stream)
++	}()
++	select {
++	case <-stream.first:
++	case <-time.After(30 * time.Second):
++		t.Fatal("stream did not send first block")
++	}
++	deleteDone := make(chan error, 1)
++	go func() {
++		_, err := hp.DeleteSnapshot(context.Background(), &csi.DeleteSnapshotRequest{SnapshotId: "s"})
++		deleteDone <- err
++	}()
++	select {
++	case err := <-deleteDone:
++		if err != nil {
++			close(stream.release)
++			t.Fatal(err)
++		}
++	case <-time.After(30 * time.Second):
++		close(stream.release)
++		t.Fatal("delete blocked behind client stream")
++	}
++	if _, err := os.Stat(path); !os.IsNotExist(err) {
++		close(stream.release)
++		t.Fatalf("snapshot was not unlinked: %v", err)
++	}
++	close(stream.release)
++	select {
++	case err := <-streamDone:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-time.After(30 * time.Second):
++		t.Fatal("stream did not finish")
++	}
++	if stream.count != 2 {
++		t.Fatalf("open file did not retain second block after deletion: %d", stream.count)
++	}
++}
++
++type blockedDeltaStream struct {
++	grpc.ServerStream
++	first   chan struct{}
++	release chan struct{}
++	count   int
++}
++
++func (*blockedDeltaStream) Context() context.Context { return context.Background() }
++func (s *blockedDeltaStream) Send(r *csi.GetMetadataDeltaResponse) error {
++	s.count += len(r.GetBlockMetadata())
++	if s.count == 1 {
++		close(s.first)
++		<-s.release
++	}
++	return nil
++}
++func TestMetadataDeltaBlockedStreamSurvivesBothDeletes(t *testing.T) {
++	dir := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "test", Endpoint: "unix://test", StateDir: dir})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.BlockAccess, VolSize: 8192}); err != nil {
++		t.Fatal(err)
++	}
++	for _, id := range []string{"a", "b"} {
++		data := make([]byte, 8192)
++		if id == "b" {
++			data[0] = 1
++			data[4096] = 1
++		}
++		path := hp.getSnapshotPath(id)
++		if err = os.WriteFile(path, data, 0600); err != nil {
++			t.Fatal(err)
++		}
++		if err = hp.state.UpdateSnapshot(state.Snapshot{Id: id, Name: id, VolID: "v", Path: path, SizeBytes: 8192, ReadyToUse: true}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	stream := &blockedDeltaStream{first: make(chan struct{}), release: make(chan struct{})}
++	done := make(chan error, 1)
++	go func() {
++		done <- hp.GetMetadataDelta(&csi.GetMetadataDeltaRequest{BaseSnapshotId: "a", TargetSnapshotId: "b", MaxResults: 1}, stream)
++	}()
++	select {
++	case <-stream.first:
++	case <-time.After(30 * time.Second):
++		t.Fatal("first send timed out")
++	}
++	deleted := make(chan error, 1)
++	go func() {
++		for _, id := range []string{"a", "b"} {
++			if _, e := hp.DeleteSnapshot(context.Background(), &csi.DeleteSnapshotRequest{SnapshotId: id}); e != nil {
++				deleted <- e
++				return
++			}
++		}
++		deleted <- nil
++	}()
++	select {
++	case err := <-deleted:
++		if err != nil {
++			close(stream.release)
++			t.Fatal(err)
++		}
++	case <-time.After(30 * time.Second):
++		close(stream.release)
++		t.Fatal("delete blocked by stream")
++	}
++	close(stream.release)
++	select {
++	case err := <-done:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-time.After(30 * time.Second):
++		t.Fatal("stream failed to finish")
++	}
++	if stream.count != 2 {
++		t.Fatalf("second changed block after unlink: %d", stream.count)
++	}
++}
++
++func TestMetadataLookupErrorsReleaseLock(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "test", Endpoint: "unix://test", StateDir: t.TempDir()})
++	if err != nil {
++		t.Fatal(err)
++	}
++	stream := &blockedAllocatedStream{first: make(chan struct{}), release: make(chan struct{})}
++	if err = hp.GetMetadataAllocated(&csi.GetMetadataAllocatedRequest{SnapshotId: "missing"}, stream); err == nil {
++		t.Fatal("expected missing snapshot")
++	}
++	delta := &blockedDeltaStream{first: make(chan struct{}), release: make(chan struct{})}
++	if err = hp.GetMetadataDelta(&csi.GetMetadataDeltaRequest{BaseSnapshotId: "a", TargetSnapshotId: "b"}, delta); err == nil {
++		t.Fatal("expected missing snapshot")
++	}
++	done := make(chan struct{})
++	go func() { hp.mutex.Lock(); hp.mutex.Unlock(); close(done) }()
++	select {
++	case <-done:
++	case <-time.After(5 * time.Second):
++		t.Fatal("error left mutex locked")
++	}
++}
++
++type pausedLookupState struct {
++	state.State
++	once    sync.Once
++	entered chan struct{}
++	release chan struct{}
++}
++
++func (s *pausedLookupState) GetSnapshotByID(id string) (state.Snapshot, error) {
++	s.once.Do(func() { close(s.entered); <-s.release })
++	return s.State.GetSnapshotByID(id)
++}
++func TestMetadataLookupIsSerializedWithDeletion(t *testing.T) {
++	dir := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "test", Endpoint: "unix://test", StateDir: dir})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.BlockAccess, VolSize: 4096}); err != nil {
++		t.Fatal(err)
++	}
++	path := hp.getSnapshotPath("s")
++	data := make([]byte, 4096)
++	data[0] = 1
++	if err = os.WriteFile(path, data, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateSnapshot(state.Snapshot{Id: "s", VolID: "v", Path: path, ReadyToUse: true}); err != nil {
++		t.Fatal(err)
++	}
++	proxy := &pausedLookupState{State: hp.state, entered: make(chan struct{}), release: make(chan struct{})}
++	hp.state = proxy
++	stream := &blockedAllocatedStream{first: make(chan struct{}), release: make(chan struct{})}
++	done := make(chan error, 1)
++	go func() {
++		done <- hp.GetMetadataAllocated(&csi.GetMetadataAllocatedRequest{SnapshotId: "s", MaxResults: 1}, stream)
++	}()
++	select {
++	case <-proxy.entered:
++	case <-time.After(30 * time.Second):
++		t.Fatal("lookup did not enter")
++	}
++	if hp.mutex.TryLock() {
++		hp.mutex.Unlock()
++		close(proxy.release)
++		t.Fatal("lookup not protected by lifecycle mutex")
++	}
++	deleteDone := make(chan error, 1)
++	go func() {
++		_, e := hp.DeleteSnapshot(context.Background(), &csi.DeleteSnapshotRequest{SnapshotId: "s"})
++		deleteDone <- e
++	}()
++	close(proxy.release)
++	select {
++	case <-stream.first:
++	case <-time.After(30 * time.Second):
++		t.Fatal("stream did not reach send")
++	}
++	select {
++	case e := <-deleteDone:
++		if e != nil {
++			close(stream.release)
++			t.Fatal(e)
++		}
++	case <-time.After(30 * time.Second):
++		close(stream.release)
++		t.Fatal("delete held across send")
++	}
++	close(stream.release)
++	select {
++	case e := <-done:
++		if e != nil {
++			t.Fatal(e)
++		}
++	case <-time.After(30 * time.Second):
++		t.Fatal("stream did not complete")
++	}
++}
++
++func TestMetadataRejectsFIFOWithoutBlockingLifecycle(t *testing.T) {
++	dir := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "test", Endpoint: "unix://test", StateDir: dir})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.BlockAccess}); err != nil {
++		t.Fatal(err)
++	}
++	path := hp.getSnapshotPath("s")
++	if err = unix.Mkfifo(path, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateSnapshot(state.Snapshot{Id: "s", VolID: "v", Path: path, ReadyToUse: true}); err != nil {
++		t.Fatal(err)
++	}
++	stream := &blockedAllocatedStream{first: make(chan struct{}), release: make(chan struct{})}
++	done := make(chan error, 1)
++	go func() { done <- hp.GetMetadataAllocated(&csi.GetMetadataAllocatedRequest{SnapshotId: "s"}, stream) }()
++	select {
++	case e := <-done:
++		if e == nil {
++			t.Fatal("FIFO accepted")
++		}
++	case <-time.After(5 * time.Second):
++		t.Fatal("FIFO open blocked")
++	}
++	locked := make(chan struct{})
++	go func() { hp.mutex.Lock(); hp.mutex.Unlock(); close(locked) }()
++	select {
++	case <-locked:
++	case <-time.After(5 * time.Second):
++		t.Fatal("FIFO left lifecycle mutex locked")
++	}
++}
++func TestMetadataRejectsSymlinkAndDirectory(t *testing.T) {
++	dir := t.TempDir()
++	regular := dir + "/regular"
++	if err := os.WriteFile(regular, []byte("x"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	link := dir + "/link"
++	if err := os.Symlink(regular, link); err != nil {
++		t.Fatal(err)
++	}
++	for _, path := range []string{link, dir} {
++		if f, err := openSnapshotRegular(path); err == nil {
++			f.Close()
++			t.Fatalf("accepted %s", path)
++		}
++	}
++}

@@ -1,0 +1,66 @@
+Additive stage configuration-origin successor, isolated/offline only.
+
+Fixes proved stage-r1 loader relink: source bsd.prog.mk intentionally depends on
+configuration makefiles. Recovery copies at06:18 postdate05:54 loader, although
+bytes match original04:38 inputs. Uses original build paths, with original
+receipt/attempt/plan/configuration pins and exact bytes validated before staging.
+No source make dependency change, timestamp restoration or rebuild workaround.
+
+Two maintained successor files change. qualify-pf-conditional-lab.py now selects
+configuration origin from the already fully validated world receipt, independently
+checking original attempt command, plan step and both original/copied bytes/pins.
+Normal BUILD_PASS world continues using its own config paths. Recovered world
+uses original_build only if canonical/distinct and bound to the proof's pinned
+attempt/plan. A configuration-origin receipt and its inputs are recorded before
+make preflight and included in wrapper input guards.
+
+stage-matching-build.py requires explicit hashed successor qualifier and hashed
+configuration-origin receipt. It loads the exact qualified source and repeats
+its selector/environment binding before each maintained stage target and after
+both. Successful result binds configuration origin; wrapper checks it again.
+Selector is a configuration identity consumer, NOT a replacement completion,
+source-stability or recovered-world validator.
+
+Keep UNCHANGED maintained successors/pf-stage-lineage-r4/qualification_lineage.py
+and recovered_build.py as execution/validation entrypoints. Existing recovered
+proofs bind those original module paths and bytes. Do NOT copy/rewrite their
+validators or old recovered receipt to manufacture consistency. Existing r4
+lineage explicitly supports a separately hashed successor and pins its sibling
+stager. New transition binds both changed files before loading successor.
+The selector adds no unpinned imported helper; it resides in the pinned qualifier.
+No uncontrolled module replacement/monkeypatch is used.
+
+After reviewed promotion under a NEW maintained successor directory NEW, use
+unchanged OLD=/usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/successors/pf-stage-lineage-r4
+and Q=/usr/obj/5BSD-kubernetes-upstream/pf-k1-qualification-r1:
+
+python3.12 -B OLD/qualification_lineage.py transition --work Q/transition-config-origin-r1 \
+ --snapshot Q/snapshot/result.json \
+ --predecessor /usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/qualify-pf-conditional-lab.py \
+ --successor NEW/qualify-pf-conditional-lab.py --successor-sha256 REVIEWED_NEW_QUALIFIER_SHA \
+ --world Q/world-recovered-r1 --kernel Q/kernel-r1 \
+ --validator OLD/completion-validator.py --validator-sha256 PINNED_OLD_VALIDATOR_SHA
+
+python3.12 -B OLD/qualification_lineage.py stage --work Q/stage-record-config-origin-r1 \
+ --transition Q/transition-config-origin-r1/result.json --transition-sha256 NEW_TRANSITION_SHA \
+ --stage-work Q/stage-config-origin-r1
+
+These are placeholder templates, not commands executed here. Original transition-r1,
+stage-r1, stage-record-r1, snapshot and world/kernel/recovery receipts stay unchanged.
+Subsequent prepare/verify use the NEW transition and unchanged full-coverage gates.
+No install/reboot/publication or guest qualification is authorized by these records.
+
+Offline checks:47 existing qualifier tests PASS and12 new origin/stager checks PASS.
+One old test mocked incomplete world proof and failed at the new gate first;
+fixture now supplies the real proof shape so its existing make-resolution rejection
+still runs; initial failure retained. New tests cover normal origin, unchanged
+mtime, original/copied drift, missing pins, foreign same-byte origin, symlinks,
+rehashed wrong attempt/plan paths, consumed-proof mismatch, stager environment,
+later drift and explicit qualifier hash. Actual real-world selector read-only PASS
+is captured in actual-origin-readonly.json. Diagnosis includes original/recovered
+make -N evidence. No actual staging attempt occurred for this successor.
+
+Build-bsd/backend assessment: original target/config forwarding and no-rebuild
+checks remain correct and unchanged. This fixes lab recovery provenance consumers
+while continuing normal stage-packages-world/stage-packages-kernel. No new base
+ABI/build input, signing, verified-boot or publication claim.
