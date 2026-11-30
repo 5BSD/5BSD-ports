@@ -1,0 +1,135 @@
+--- staging/src/k8s.io/client-go/tools/remotecommand/websocket.go.orig
++++ staging/src/k8s.io/client-go/tools/remotecommand/websocket.go
+@@ -418,6 +418,11 @@
+ 	defer s.connWriteLock.Unlock()
+ 	if s.conn == nil {
+ 		return fmt.Errorf("Close() on already closed stream %d", s.id)
++	}
++	// A previous data write may have left a deadline that expired while stdin
++	// was idle. Refresh it under the shared writer lock before the close frame.
++	if err := s.conn.SetWriteDeadline(time.Now().Add(writeDeadline)); err != nil {
++		return err
+ 	}
+ 	// Communicate the CLOSE stream signal to the other websocket endpoint.
+ 	err := s.conn.WriteMessage(gwebsocket.BinaryMessage, []byte{remotecommand.StreamClose, s.id})
+--- staging/src/k8s.io/client-go/tools/remotecommand/websocket_close_deadline_test.go.orig
++++ staging/src/k8s.io/client-go/tools/remotecommand/websocket_close_deadline_test.go
+@@ -0,0 +1,118 @@
++package remotecommand
++
++import (
++	"bytes"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	gwebsocket "github.com/gorilla/websocket"
++	remotecommandconst "k8s.io/apimachinery/pkg/util/remotecommand"
++	"k8s.io/klog/v2/ktesting"
++)
++
++// A past deadline models an idle interval without a slow 60-second sleep.
++// The server must observe the stream close frame, not just a nil client error.
++func TestWebSocketStreamCloseRefreshesExpiredWriteDeadline(t *testing.T) {
++	logger, _ := ktesting.NewTestContext(t)
++	received := make(chan []byte, 3)
++	serverError := make(chan error, 1)
++	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		conn, err := (&gwebsocket.Upgrader{}).Upgrade(w, r, nil)
++		if err != nil {
++			serverError <- err
++			return
++		}
++		defer conn.Close()
++		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
++		for i := 0; i < 3; i++ {
++			kind, frame, err := conn.ReadMessage()
++			if err != nil {
++				serverError <- err
++				return
++			}
++			if kind != gwebsocket.BinaryMessage {
++				serverError <- fmt.Errorf("unexpected frame type %d", kind)
++				return
++			}
++			received <- frame
++		}
++	}))
++	defer server.Close()
++	conn, _, err := gwebsocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer conn.Close()
++	lock := &sync.Mutex{}
++	stdin := &stream{logger: logger, conn: conn, connWriteLock: lock, id: remotecommandconst.StreamStdIn}
++	other := &stream{logger: logger, conn: conn, connWriteLock: lock, id: remotecommandconst.StreamResize}
++	if _, err := stdin.Write([]byte("before-idle")); err != nil {
++		t.Fatal(err)
++	}
++	// No concurrent stream writer exists here. Expire the persistent data-frame
++	// deadline, exactly as elapsed idle time would, without poisoning the socket.
++	if err := conn.SetWriteDeadline(time.Now().Add(-time.Second)); err != nil {
++		t.Fatal(err)
++	}
++	if err := stdin.Close(); err != nil {
++		t.Fatalf("idle stream half-close: %v", err)
++	}
++	// Heartbeats have their own deadlines and are permitted concurrently by gorilla.
++	// A failed data-frame close would poison their writes too.
++	if err := conn.WriteControl(gwebsocket.PingMessage, nil, time.Now().Add(30*time.Second)); err != nil {
++		t.Fatalf("heartbeat after half-close: %v", err)
++	}
++	if _, err := other.Write([]byte("still-open")); err != nil {
++		t.Fatalf("other stream: %v", err)
++	}
++	for _, want := range [][]byte{
++		append([]byte{remotecommandconst.StreamStdIn}, []byte("before-idle")...),
++		{remotecommandconst.StreamClose, remotecommandconst.StreamStdIn},
++		append([]byte{remotecommandconst.StreamResize}, []byte("still-open")...),
++	} {
++		select {
++		case got := <-received:
++			if !bytes.Equal(got, want) {
++				t.Fatalf("frame %q; want %q", got, want)
++			}
++		case err := <-serverError:
++			t.Fatal(err)
++		case <-time.After(30 * time.Second):
++			t.Fatal("server frame acknowledgement deadline")
++		}
++	}
++	if err := stdin.Close(); err == nil {
++		t.Fatal("duplicate half-close succeeded")
++	}
++	if _, err := stdin.Write([]byte("closed")); err == nil {
++		t.Fatal("closed stream accepted data")
++	}
++}
++
++func TestWebSocketStreamClosePreservesWriteFailure(t *testing.T) {
++	logger, _ := ktesting.NewTestContext(t)
++	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		conn, err := (&gwebsocket.Upgrader{}).Upgrade(w, r, nil)
++		if err != nil {
++			return
++		}
++		defer conn.Close()
++		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
++		_, _, _ = conn.ReadMessage()
++	}))
++	defer server.Close()
++	conn, _, err := gwebsocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	_ = conn.Close()
++	s := &stream{logger: logger, conn: conn, connWriteLock: &sync.Mutex{}, id: remotecommandconst.StreamStdIn}
++	if err := s.Close(); err == nil {
++		t.Fatal("half-close on broken transport succeeded")
++	}
++}

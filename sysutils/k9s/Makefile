@@ -1,7 +1,7 @@
 PORTNAME=	k9s
 DISTVERSIONPREFIX=	v
 DISTVERSION=	0.51.0
-PORTREVISION=	7
+PORTREVISION=	8
 CATEGORIES=	sysutils
 
 MAINTAINER=	gogolok@gmail.com
@@ -23,5 +23,9 @@ GO_BUILDFLAGS=	-ldflags="-X github.com/derailed/k9s/cmd.version=${DISTVERSIONFUL
 		-X github.com/derailed/k9s/cmd.commit=558caafe7ba067467de46b320cc22ef11fef9c34"
 
 PLIST_FILES=	bin/${PORTNAME}
+
+# Bounded upstream coverage for port parsing, client context, and display model.
+GO_TESTTARGET= ./internal/port ./internal/client ./internal/model1
+GO_TESTFLAGS+= -count=1
 
 .include <bsd.port.mk>
