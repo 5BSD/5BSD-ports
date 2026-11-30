@@ -6,6 +6,15 @@ startup probe, or full topology qualification was performed by this batch.
 Candidate7 reporting does not implement static CPU allocation, CPU bandwidth,
 shares, or hard memory enforcement. Successful mapping is not placement safety.
 
+Revision-22 follow-up (2026-11-30): the current kubelet candidate now wires
+upstream static integer CPU allocation through the CRI cpuset handoff and has
+passed fresh package qualification. The older refusal matrix below is
+historical; the maintained checker no longer describes `cpuManagerPolicy:
+static` or `reservedSystemCPUs` as unsupported. No live kubelet-to-ocijail
+affinity, exclusive allocation/reconciliation recovery, CPU bandwidth, or hard
+memory enforcement has been qualified yet. The package qualification is
+recorded in README.cpu-topology.
+
 Maintained tools inspected
 -------------------------
 build-kubelet-package.py requires the selected cadvisor/CM policy tests and
