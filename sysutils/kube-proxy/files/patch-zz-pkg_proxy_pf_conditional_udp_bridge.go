@@ -1318,7 +1318,7 @@
 +}
 --- /dev/null
 +++ pkg/proxy/pf/udp_generation_journal_test.go
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,82 @@
 +package pf
 +
 +import (
@@ -1385,6 +1385,10 @@
 +func TestUDPGenerationJournalRejectsUnsafeJournal(t *testing.T) {
 +	path := filepath.Join(t.TempDir(), "bad.json")
 +	if err := os.WriteFile(path, []byte(`{"version":1,"anchors":{}}`), 0644); err != nil {
++		t.Fatal(err)
++	}
++	// The package builder runs under umask 077; explicitly create the unsafe mode.
++	if err := os.Chmod(path, 0644); err != nil {
 +		t.Fatal(err)
 +	}
 +	if _, err := openUDPGenerationJournal(path); err == nil {

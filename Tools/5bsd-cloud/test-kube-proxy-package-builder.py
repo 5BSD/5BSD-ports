@@ -2,6 +2,7 @@
 """Offline Go JSON qualification oracle tests: no builds or network."""
 import importlib.util
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -130,5 +131,15 @@ class CurrentRevision(unittest.TestCase):
   with self.assertRaises(ValueError):m.current_test_receipt(log([e for e in events if e.get('Test')!=missing]),m.PF_PACKAGE,required)
   events[2]['Action']='skip'
   with self.assertRaises(ValueError):m.current_test_receipt(log(events),m.PF_PACKAGE,required)
+
+ def test_conditional_journal_patch_hunk_count_is_complete(self):
+  ports=Path(__file__).resolve().parents[2]
+  lines=(ports/'sysutils/kube-proxy/files/patch-zz-pkg_proxy_pf_conditional_udp_bridge.go').read_text().splitlines()
+  target=lines.index('+++ pkg/proxy/pf/udp_generation_journal_test.go')
+  match=re.fullmatch(r'@@ -0,0 \+1,(\d+) @@',lines[target+1])
+  self.assertIsNotNone(match)
+  end=next(i for i in range(target+2,len(lines)) if lines[i].startswith('--- '))
+  added=sum(line.startswith('+') for line in lines[target+2:end])
+  self.assertEqual(int(match.group(1)),added)
 
 if __name__=='__main__':unittest.main(verbosity=2)
