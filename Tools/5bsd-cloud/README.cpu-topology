@@ -1,11 +1,33 @@
-FreeBSD physical CPU topology reporting — source batch, not qualified
-===================================================================
+FreeBSD physical CPU topology reporting — package-qualified, live check pending
+=============================================================================
+
+Current maintained status (2026-11-30)
+--------------------------------------
+The maintained kubelet port is PORTREVISION 21. The current source passed the
+maintained package builder at
+`/usr/obj/5BSD-kubernetes-upstream/kubelet-current-integration-r1/result.json`.
+The run used all 16 logical CPUs and passed checksum, patch, uncached complete
+`pkg/kubelet/cadvisor` tests, the named FreeBSD resource-policy tests, stage,
+plist, package, and staged/package binary hash comparison. The cAdvisor test
+log records 125 passing test events, including 53 topology-named events. The
+package is
+`/usr/obj/5BSD-kubernetes-upstream/kubelet-current-integration-r1/workdirs/usr/obj/5BSD-ports-k8s-integration-r2/sysutils/kubelet/work/pkg/kubelet-1.36.1.g20260724_21.pkg`
+(SHA256 `0fa84abc3086ccad679f2513f0bccf9b7c8322eea33248676982179a7b29859e`);
+the staged binary SHA256 is
+`cafbb229abe2ddcee6d428fe8d1deb5873e28b13a949bc1cd09bb7ef31d138fb`.
+
+This qualifies the maintained source/package and its offline Go tests only.
+No live kubelet has read topology from linsysfs in this run, and no guest or
+cluster test was performed. It does not enable static CPU manager, reserve
+CPUs, provide hard memory limits or implement CPU bandwidth. The package was
+not installed on the host.
 
 The maintained kubelet patches add optional physical CPU/NUMA reporting and
 reject inactive CPU/memory/topology policies. They do NOT enable static CPU
 manager, reserve CPUs, provide hard memory limits or implement CPU bandwidth.
-The source candidate now has port revision 7. Installed/previously qualified
-kubelet remains revision 6; no candidate7 build has started or been installed.
+Older revision-7 candidate and installed-revision statements below are
+historical. The current integration port is revision 21; installed host state
+was not changed by this package build.
 
 Inputs and validation
 ---------------------
@@ -81,25 +103,28 @@ Actual JSON run+PASS events are mandatory for every new test, with terminal
 package PASS and no skipped/failed/unfinished tests. It verifies port+builder
 input hashes throughout and staged/package binary equality. An explicit
 --expected-portrevision is required and must match the literal port value;
-a candidate revision6 build cannot be reported as promoted revision7.
+a package result applies only to the exact input hashes and revision recorded.
 
-Go cases cover singleton UP, two cores, SMT, repeated core IDs across sockets,
-sparse IDs, memory-only domains, missing/inconsistent physical data, offline
-siblings, domain overlaps/holes, restricted process union, snapshot/mount/capacity
-changes, exact filesystem identity, bounded reads, malformed lists and policy
-refusal before startup. A platform-gated test covers unavailable non-amd64/nocgo
-providers. No Go compilation/tests or live guest actions have run for this batch.
-All patches applied in temporary source checks and gofmt parsed them. Three
-Python parser/revision tests pass (including nine false-green variants).
+The revision-21 run passed 125 cAdvisor test events, including topology cases
+for singleton UP, two cores, SMT, repeated core IDs across sockets, sparse IDs,
+memory-only domains, missing/inconsistent physical data, offline siblings,
+domain overlaps/holes, restricted process union, snapshot/mount/capacity
+changes, exact filesystem identity, bounded reads, malformed lists and
+unavailable providers. The resource-policy package passed the named
+`TestFreeBSDResourcePolicies` test and its 13 reported subtest events. These are
+offline fixture and policy tests; they do not prove that a live guest's
+linsysfs mount reports its topology correctly or establish CPU scheduling,
+quota or memory enforcement.
 
-Promotion of candidate7 still requires independent source review and
-actual maintained build+Go tests and two-vCPU guest checks with mount unavailable
-and with verified linsysfs available. Test none startup/workloads, measured
-MachineInfo topology, and explicit unsupported-policy/reservation rejection.
+Runtime qualification still requires an isolated, identity-pinned two-vCPU
+guest. Test kubelet startup/workloads with the topology mount unavailable and
+with verified linsysfs available, measured MachineInfo topology, and explicit
+unsupported-policy/reservation rejection.
 Larger/SMT/NUMA guest or hardware fixtures are required for live claims there.
 Native Linux/5BSD workload ability and prior CRI14 results are not new evidence
-for this source batch. No kernel source, ABI, signing or base publication contract
-changes are introduced; build-bsd.c was reviewed and needs no edit for this batch.
+for this source batch. No kernel source, ABI, signing or base publication
+contract changes are introduced; build-bsd.c was reviewed and needs no edit for
+this batch.
 
 Early acquisition gate (2026-11-16 source follow-up)
 -------------------------------------------------
@@ -114,4 +139,5 @@ and an error on the second physical read. The maintained builder requires its
 named PASS event too. No successful-path caching or trust checks were removed;
 this does not reduce the asymptotic cost of successful physical discovery.
 No timing claim is made, and successful acquisition adds a cheap mask check.
-This is still uncompiled source; no Go or live guest acceptance is implied.
+The maintained revision-21 package run above compiled and passed these tests;
+the live guest acceptance described above remains outstanding.
