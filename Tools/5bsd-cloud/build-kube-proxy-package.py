@@ -195,6 +195,21 @@ def validate_pf_include_root(root, source_header=PF_SOURCE_HEADER):
     return root, header
 
 
+def current_go_environment(base, env, include_root):
+    """Resolve GO_ENV with the staged ABI include path first in CGO_CFLAGS."""
+    existing_cflags = subprocess.check_output(
+        [*base, '-V', 'CGO_CFLAGS'], env=env, text=True).strip()
+    cgo_flags = '-I' + str(include_root)
+    if existing_cflags:
+        cgo_flags += ' ' + existing_cflags
+    goenv = subprocess.check_output(
+        [*base, 'CGO_CFLAGS=' + cgo_flags, '-V', 'GO_ENV'],
+        env=env, text=True).strip()
+    if not goenv or 'CGO_CFLAGS=' not in goenv:
+        raise ValueError('ports GO_ENV does not contain CGO_CFLAGS')
+    return goenv, cgo_flags
+
+
 def build_current(args):
     # Normal ports path using buildworld's staged PF ABI; never install host headers.
     if args.native_candidate_config or args.native_config_sha256 or any(
@@ -240,10 +255,11 @@ def build_current(args):
         if rc: raise RuntimeError(label+' exited '+str(rc))
     save()
     try:
-        goenv=subprocess.check_output([*base,'-V','GO_ENV'],env=env,text=True).strip()
+        goenv,cgo_flags=current_go_environment(base,env,include_root)
         base+=['GO_ENV='+goenv+' GOENV=off GOTOOLCHAIN=local GOMAXPROCS='+str(cpus)+
-               ' CGO_CFLAGS=-I'+str(include_root)+' GOCACHE='+str(work/'go-cache')+' GOSUMDB=off']
+               ' GOCACHE='+str(work/'go-cache')+' GOSUMDB=off']
         (work/'resolved-GO_ENV.txt').write_text(goenv+'\n')
+        (work/'resolved-CGO_CFLAGS.txt').write_text(cgo_flags+'\n')
         for target in ('checksum','patch'):
             execute(['nice','-n','20',*base,target],target);report[target]='PASS';save()
         for name,package,target,required in (

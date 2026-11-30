@@ -64,6 +64,21 @@ class Evidence(unittest.TestCase):
     with self.assertRaises(ValueError):m.port_revision(port)
 
 class CurrentRevision(unittest.TestCase):
+ def test_go_environment_uses_staged_header_before_existing_includes(self):
+  base=['make','-C','/usr/ports/sysutils/kube-proxy']
+  with mock.patch.object(m.subprocess,'check_output',side_effect=[
+       '-I/usr/local/include -DPORT_CGO\n',
+       'CGO_ENABLED=1 CGO_CFLAGS="-I/usr/obj/stage/usr/include -I/usr/local/include -DPORT_CGO"\n']) as call:
+   goenv,cflags=m.current_go_environment(base,{'PATH':'/bin'},Path('/usr/obj/stage/usr/include'))
+  self.assertEqual(cflags,'-I/usr/obj/stage/usr/include -I/usr/local/include -DPORT_CGO')
+  self.assertLess(goenv.index('/usr/obj/stage/usr/include'),goenv.index('/usr/local/include'))
+  self.assertEqual(call.call_args_list[0].args[0][-2:],['-V','CGO_CFLAGS'])
+  self.assertEqual(call.call_args_list[1].args[0][-2:],['-V','GO_ENV'])
+  self.assertIn('CGO_CFLAGS=-I/usr/obj/stage/usr/include -I/usr/local/include -DPORT_CGO',call.call_args_list[1].args[0])
+ def test_go_environment_rejects_missing_cgo_flags(self):
+  with mock.patch.object(m.subprocess,'check_output',side_effect=['','GO_ENV=ok\n']):
+   with self.assertRaisesRegex(ValueError,'does not contain CGO_CFLAGS'):
+    m.current_go_environment(['make'],{'PATH':'/bin'},Path('/usr/obj/stage'))
  def test_staged_pf_header_must_match_current_source(self):
   with tempfile.TemporaryDirectory(dir='/usr/obj') as directory:
    root=Path(directory);header=root/'net/pfvar.h';header.parent.mkdir()
