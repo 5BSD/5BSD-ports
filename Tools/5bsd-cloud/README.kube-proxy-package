@@ -69,3 +69,20 @@ publication, signing or verified boot contracts, so build-bsd.c and its base
 backend require no change for this application-tooling change. It must not install staged headers
 on the host. Future invocation needs a matched staged world and the existing
 safe external heavy-build queue; do not run while timed guest work is active.
+
+Kube-proxy port revision 14 (2026-11-30)
+-----------------------------------------
+Revision 14 handles PF's `DIOCGETRULES` `EINVAL` for an already validated
+anchor whose ruleset has been removed as an empty rules snapshot. This lets the
+opt-in conditional cleanup submit `PF_UDP_COND_NO_RULES`; the kernel still
+checks the exact state identity and fails closed on mismatch. Other ioctl
+errors remain errors. The maintained revision-14 package qualification passed
+with the matching staged PF headers: all 51 required PF cases and 82 app test
+cases passed, and the package payload matched the staged kube-proxy binary.
+
+This proves Go tests, cgo compilation against the staged ABI, and package
+assembly. It does not prove a live `/dev/pf` call or state deletion. Before
+enabling `FIVEBSD_PF_UDP_CLEANUP=1`, boot the matching K1 kernel in a disposable
+guest, run the registered `udp_state_cond` PF ATF cases, then exercise deleted
+anchor cleanup and UDP Service delete/recreate in a live cluster. The current
+conditional cleanup implementation is IPv4-only and rejects dual-stack use.

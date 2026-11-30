@@ -287,7 +287,7 @@
 +}
 --- /dev/null
 +++ pkg/proxy/pf/udp_conditional_freebsd.go
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,226 @@
 +//go:build freebsd && cgo
 +
 +package pf
@@ -366,6 +366,7 @@
 +
 +import (
 +	"context"
++	"errors"
 +	"encoding/binary"
 +	"fmt"
 +	"syscall"
@@ -389,6 +390,10 @@
 +	}
 +	return &nativeUDPConditionalSession{fd: fd}, nil
 +}
++func missingUDPAnchorError(err error) bool {
++	return errors.Is(err, syscall.EINVAL)
++}
++
 +func (s *nativeUDPConditionalSession) GetRules(ctx context.Context, anchor string) (udpPFRuleSnapshot, error) {
 +	if err := ctx.Err(); err != nil {
 +		return udpPFRuleSnapshot{}, err
@@ -397,7 +402,14 @@
 +	defer C.free(unsafe.Pointer(ca))
 +	var ticket, count C.uint32_t
 +	if e := C.udp_cond_rules(s.fd, ca, &ticket, &count); e != 0 {
-+		return udpPFRuleSnapshot{}, syscall.Errno(e)
++		errno := syscall.Errno(e)
++		if missingUDPAnchorError(errno) {
++			// PF returns EINVAL from DIOCGETRULES for an anchor ruleset that
++			// no longer exists. Treat that as an empty snapshot so the
++			// conditional ioctl can use NO_RULES and verify stale state.
++			return udpPFRuleSnapshot{}, nil
++		}
++		return udpPFRuleSnapshot{}, errno
 +	}
 +	if count > 4096 {
 +		_ = C.udp_cond_end(s.fd, ticket)
@@ -794,7 +806,7 @@
 +}
 --- /dev/null
 +++ pkg/proxy/pf/udp_conditional_transaction_test.go
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,98 @@
 +package pf
 +
 +import (
@@ -802,8 +814,20 @@
 +	"errors"
 +	"net/netip"
 +	"reflect"
++	"syscall"
 +	"testing"
 +)
++
++func TestMissingUDPAnchorRecognizesOnlyDIOCGetRulesEINVAL(t *testing.T) {
++	for _, tc := range []struct {
++		err  error
++		want bool
++	}{{syscall.EINVAL, true}, {syscall.ENOENT, false}, {syscall.EPERM, false}} {
++		if got := missingUDPAnchorError(tc.err); got != tc.want {
++			t.Errorf("missingUDPAnchorError(%v)=%v, want %v", tc.err, got, tc.want)
++		}
++	}
++}
 +
 +type fakeConditionalOpener struct{ session *fakeConditionalSession }
 +

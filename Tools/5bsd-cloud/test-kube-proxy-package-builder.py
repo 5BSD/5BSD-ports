@@ -108,14 +108,14 @@ class CurrentRevision(unittest.TestCase):
  def test_exact_current_revision(self):
   with tempfile.TemporaryDirectory() as directory:
    port=Path(directory)
-   for actual,requested,accept in [(13,13,True),(12,13,False),(9,9,False),(13,12,False)]:
+   for actual,requested,accept in [(14,14,True),(13,14,False),(9,9,False),(14,13,False)]:
     (port/'Makefile').write_text('PORTREVISION='+str(actual)+'\n')
-    if accept:self.assertEqual(m.validate_current_revision(port,requested),13)
+    if accept:self.assertEqual(m.validate_current_revision(port,requested),14)
     else:
      with self.assertRaises(ValueError):m.validate_current_revision(port,requested)
  def test_current_cli_revision_routes_to_normal_port_builder(self):
   with mock.patch.object(m,'build_current',return_value=0) as build:
-   with mock.patch('sys.argv',['build-kube-proxy-package.py','--ports','/usr/obj/ports','--work','/usr/obj/work','--expected-portrevision','13']):
+   with mock.patch('sys.argv',['build-kube-proxy-package.py','--ports','/usr/obj/ports','--work','/usr/obj/work','--expected-portrevision','14']):
     self.assertEqual(m.main(),0)
    build.assert_called_once()
  def test_current_pf_receipt_requires_ipv6_and_dual_stack(self):
@@ -132,14 +132,17 @@ class CurrentRevision(unittest.TestCase):
   events[2]['Action']='skip'
   with self.assertRaises(ValueError):m.current_test_receipt(log(events),m.PF_PACKAGE,required)
 
- def test_conditional_journal_patch_hunk_count_is_complete(self):
+ def test_conditional_patch_new_file_hunk_counts_are_complete(self):
   ports=Path(__file__).resolve().parents[2]
   lines=(ports/'sysutils/kube-proxy/files/patch-zz-pkg_proxy_pf_conditional_udp_bridge.go').read_text().splitlines()
-  target=lines.index('+++ pkg/proxy/pf/udp_generation_journal_test.go')
-  match=re.fullmatch(r'@@ -0,0 \+1,(\d+) @@',lines[target+1])
-  self.assertIsNotNone(match)
-  end=next(i for i in range(target+2,len(lines)) if lines[i].startswith('--- '))
-  added=sum(line.startswith('+') for line in lines[target+2:end])
-  self.assertEqual(int(match.group(1)),added)
+  for target,line in enumerate(lines):
+   if not line.startswith('+++ pkg/'):
+    continue
+   match=re.fullmatch(r'@@ -0,0 \+1,(\d+) @@',lines[target+1])
+   if not match:
+    continue
+   end=next(i for i in range(target+2,len(lines)) if lines[i].startswith('--- '))
+   added=sum(item.startswith('+') for item in lines[target+2:end])
+   self.assertEqual(int(match.group(1)),added,line)
 
 if __name__=='__main__':unittest.main(verbosity=2)

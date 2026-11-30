@@ -35,7 +35,7 @@ P1_TESTS = {
     'TestUDPUnknownAndChangedAnchorRefused',
 }
 PF_PACKAGE = "k8s.io/kubernetes/pkg/proxy/pf"
-CURRENT_PORTREVISION = 13
+CURRENT_PORTREVISION = 14
 DEFAULT_PF_INCLUDE_ROOT = Path('/usr/obj/usr/src/amd64.amd64/tmp/usr/include')
 PF_SOURCE_HEADER = Path('/usr/src/contrib/openbsd-pf/sys/net/pfvar.h')
 
@@ -99,6 +99,7 @@ CURRENT_PF_TESTS = {
     'TestConditionalCleanupReconcileUsesDurableOwnerAndExactAnchor',
     'TestUDPServingIncludesEmptyCurrentService',
     'TestDeletedServiceHistoricalFrontendUsesNoRulesAndRetiredOwner',
+    'TestMissingUDPAnchorRecognizesOnlyDIOCGetRulesEINVAL',
     'TestUDPConditionalTransactionAEmptyBAndSameFDTicket',
     'TestUDPConditionalTransactionRejectsAmbiguousGenerationAndReleases',
     'TestUDPConditionalTransactionPropagatesTicketReleaseError',
