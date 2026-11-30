@@ -1,22 +1,36 @@
 Scoped UDP state invalidation — source implementation and remaining design
 =========================================================================
 
-Current status (2026-11-16)
+Current status (2026-11-29)
 --------------------------
-K1's additive DIOCUDPSTATECOND kernel ABI and regression sources are implemented.
-Syntax/source checks are separate evidence; the candidate kernel has NOT been
-linked or live-qualified. The authoritative current ABI, descriptor transaction
-fence and lock order are documented in:
+K1's additive DIOCUDPSTATECOND kernel ABI and regression sources are present in
+the frozen `/usr/src` source snapshot. The matching GENERIC kernel compiled
+successfully through maintained `build-bsd` (16 jobs), but is `BUILD_PASS_NOT_BOOTED`:
+it has not been staged, booted, or run through ATF in a guest. Stage attempt 130
+entered and stopped at receipt validation because the original world record is
+FAIL while the separately reviewed recovery record has the distinct status
+`RECOVERED_WORLD_COMPLETION_NOT_BOOTED`. Neither record was rewritten and no
+stage directory exists. The next qualification step is an explicit
+recovery-aware stage path that revalidates the recovery evaluator/policy and
+build lineage without synthesizing a normal build pass. Evidence is under
+`/usr/obj/5BSD-kubernetes-upstream/pf-k1-qualification-r2/`.
+
+The authoritative fixed ABI, descriptor transaction fence and lock order are
+documented in:
   /usr/src/tests/sys/netpfil/pf/openbsd/README.udp-state-cond
 with implementation in contrib/openbsd-pf/sys/net/{pfvar.h,pf_ioctl.c}.
 
-Proxy candidate 7 implements opt-in ownership labels, durable journal and
-conservative recovery in port patches. Its 17 new Go tests remain UNRUN; source
-formatting and package-evidence parser tests do not establish Go/runtime success.
-There is NO native deletion bridge or enabled state invalidation. Deployed proxy 6
-remains unchanged and the reproduced retained UDP mapping defect remains open.
-The candidate7 preparation and remaining integration plan appear later below.
-State absence alone is never reported as proof of invalidation.
+The current kube-proxy port candidate still lacks the K1 same-descriptor native
+deletion bridge and returns an error unconditionally on FreeBSD. Its current
+selector contains only state ID/creator and does not preserve the exact keys,
+interface, direction, retired RDR owner label, active generation label, anchor,
+or descriptor-owned GETRULES ticket required by the ABI. No legacy ID kill or
+broad flush is acceptable. The port remains fail-closed; stale UDP mappings
+remain unresolved and no native UDP state deletion is qualified. The older
+`pf-udp-integrated-source-r2` overlay is source-only, structurally incompatible
+with current patches, and still disables deletion. State absence alone is never
+reported as proof of invalidation. Candidate7 sections below are historical
+design notes unless explicitly marked current.
 
 Historical pre-implementation design background
 -----------------------------------------------
@@ -378,3 +392,17 @@ builder provenance means an older receipt cannot be silently revalidated against
 this changed builder; preserve original candidate6 receipts and verifier identity.
 Use fresh candidate7 evidence for later reviewed deployment. No base frontend,
 staging or publication contract changed.
+
+K1 source-check refresh (2026-11-29)
+-----------------------------------
+The maintained source contract tests passed 7/7, the offline fake-socket
+fixture tests passed 4/4, the ATF shell passed `sh -n`, and the C test helper
+passed both syntax checking and a `-Wall -Wextra -Werror` link against the
+maintained PF compatibility/include paths.
+Receipt: /usr/obj/5BSD-kubernetes-upstream/pf-k1-source-r1/result.json.
+These checks do not replace the queued kernel build, normal test target build,
+or execution of `udp_state_cond_test` against the candidate kernel.
+The host load is about 30 with multiple existing QEMU and heavy-build jobs, so
+no additional world/kernel build or guest was started. The Kubernetes PF
+port's next safe deletion path must consume this ABI on the same PF descriptor;
+until then native state deletion remains disabled/unqualified.

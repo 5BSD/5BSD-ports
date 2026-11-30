@@ -421,13 +421,35 @@ def check_plan(records, kind, jobs):
         raise ValueError('qualification requires amd64 target and architecture')
     if requests[0].get('build_profile') != 'development' or requests[0].get('signing') != 'unsigned':
         raise ValueError('expected unsigned development build profile')
-    if [r.get('name') for r in steps] != ['build' + kind]:
+    expected_names = ['source-provenance', 'build' + kind,
+                      'source-provenance-check']
+    if [r.get('name') for r in steps] != expected_names:
         raise ValueError('unexpected frontend build steps')
-    argv = steps[0]['argv']
+    capture = steps[0]['argv']
+    build = steps[1]['argv']
+    verify = steps[2]['argv']
+    if (capture[:5] != ['/usr/local/bin/python3.12',
+                        '/usr/src/usr.sbin/bsd-build/source-provenance.py',
+                        'capture', '--source', '/usr/src'] or
+        '--output' not in capture or '--dtrace' not in capture or
+        capture.index('--output') + 1 >= len(capture) or
+        capture.index('--dtrace') + 1 >= len(capture) or
+        capture[capture.index('--dtrace') + 1] != '/usr/sbin/dtrace'):
+        raise ValueError('frontend plan does not capture native DTrace provenance')
+    receipt = capture[capture.index('--output') + 1]
+    if (verify[:3] != ['/usr/local/bin/python3.12',
+                       '/usr/src/usr.sbin/bsd-build/source-provenance.py',
+                       'check'] or '--receipt' not in verify or
+        verify[verify.index('--receipt') + 1] != receipt or
+        '--source' not in verify or verify[verify.index('--source') + 1] != '/usr/src'):
+        raise ValueError('frontend plan does not verify its source provenance receipt')
+    argv = build
     if 'MAKEOBJDIRPREFIX=/usr/obj' not in argv or '-C' not in argv or argv[argv.index('-C') + 1] != '/usr/src':
         raise ValueError('frontend changed standard source/object roots')
     if 'TARGET=amd64' not in argv or 'TARGET_ARCH=amd64' not in argv:
         raise ValueError('frontend missing explicit target assignments')
+    if 'DTRACE=/usr/sbin/dtrace' not in argv:
+        raise ValueError('frontend build lacks pinned native DTrace bootstrap')
     if argv.count('-j') != 1 or argv[argv.index('-j') + 1] != str(jobs) or argv[-1] != 'build' + kind:
         raise ValueError('frontend jobs/target mismatch')
 
@@ -523,7 +545,9 @@ def build_record(snapshot, work, kind, frontend, frontend_receipt):
     (work / 'frontend-plan.jsonl').write_text(plan)
     records = [json.loads(line) for line in plan.splitlines()]
     check_plan(records, kind, jobs)
-    step = next(record for record in records if record.get('record') == 'step')
+    step = next(record for record in records
+                if record.get('record') == 'step' and
+                record.get('name') == 'build' + kind)
     for variable, name in [('SRCCONF', 'src.conf'), ('__MAKE_CONF', 'make.conf'), ('SRC_ENV_CONF', 'src-env.conf')]:
         if variable + '=' + str(work / name) not in step['argv']:
             raise ValueError('frontend did not propagate explicit ' + variable)

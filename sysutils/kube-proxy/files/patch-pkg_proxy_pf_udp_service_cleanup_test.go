@@ -1,12 +1,13 @@
 --- pkg/proxy/pf/udp_service_cleanup_test.go.orig
 +++ pkg/proxy/pf/udp_service_cleanup_test.go
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,280 @@
 +package pf
 +
 +import (
 +	"context"
 +	"errors"
 +	"net/netip"
++	"strings"
 +	"testing"
 +)
 +
@@ -19,6 +20,13 @@
 +	s.Wire.Address = [2]netip.AddrPort{client, frontend}
 +	s.Stack.Address = [2]netip.AddrPort{client, backend}
 +	return map[netip.AddrPort]map[netip.AddrPort]bool{frontend: {ap("10.244.1.3:5353"): true}}, udpPlanInventory{States: []udpObservedState{s}, LocalCreator: 42, Complete: true}
++}
++
++func TestUDPStateDeletionFailsClosedWithoutConditionalBridge(t *testing.T) {
++	deleted, err := removeUDPExistingStates(context.Background(), []udpExistingStateID{{ID: 1, Creator: 42}})
++	if deleted != 0 || err == nil || !strings.Contains(err.Error(), "DIOCUDPSTATECOND bridge is not integrated") {
++		t.Fatalf("legacy state deletion was not blocked: deleted=%d err=%v", deleted, err)
++	}
 +}
 +func TestExistingUDPSelectsOnlyRemovedBackend(t *testing.T) {
 +	serving, snapshot := existingFixture()

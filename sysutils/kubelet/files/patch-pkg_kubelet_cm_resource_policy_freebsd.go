@@ -1,6 +1,6 @@
 --- /dev/null
 +++ pkg/kubelet/cm/resource_policy_freebsd.go
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,39 @@
 +//go:build freebsd
 +
 +package cm
@@ -11,6 +11,9 @@
 +// checkpoints or topology admission. Reject requests instead of acknowledging
 +// an inactive policy. Topology reporting alone does not enable these policies.
 +func validateFreeBSDResourcePolicies(c NodeConfig) error {
++	if c.PodPidsLimit > 0 {
++		return fmt.Errorf("FreeBSD pod PID limits are unavailable; podPidsLimit %d cannot be enforced", c.PodPidsLimit)
++	}
 +	if !c.ReservedSystemCPUs.IsEmpty() {
 +		return fmt.Errorf("FreeBSD reservedSystemCPUs is unavailable: the current CPU manager does not exclude reserved CPUs from workloads")
 +	}

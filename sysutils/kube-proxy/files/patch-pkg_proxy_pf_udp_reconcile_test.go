@@ -1,6 +1,6 @@
 --- pkg/proxy/pf/udp_reconcile_test.go.orig
 +++ pkg/proxy/pf/udp_reconcile_test.go
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,448 @@
 +package pf
 +
 +import (
@@ -25,6 +25,7 @@
 +type udpPFExec struct {
 +	utilexec.Interface
 +	rules map[string]string
++	tables map[string]bool
 +	calls []string
 +	fail  string
 +}
@@ -42,7 +43,16 @@
 +	return &udpPFCmd{exec: e, args: args}
 +}
 +func (c *udpPFCmd) SetStdin(r io.Reader)            { c.stdin = r }
-+func (c *udpPFCmd) CombinedOutput() ([]byte, error) { return nil, c.Run() }
++func (c *udpPFCmd) CombinedOutput() ([]byte, error) {
++	err := c.Run()
++	if err == nil {
++		return nil, nil
++	}
++	if err.Error() == "table absent" {
++		return []byte("pfctl: Table does not exist"), err
++	}
++	return []byte("pfctl: Operation not permitted"), err
++}
 +func (c *udpPFCmd) Run() error {
 +	command := strings.Join(c.args, " ")
 +	c.exec.calls = append(c.exec.calls, command)
@@ -59,6 +69,14 @@
 +			return err
 +		}
 +		c.exec.rules[c.args[1]] = string(data)
++		if strings.Contains(string(data), "table <local_sources>") {
++			c.exec.tables[c.args[1]] = true
++		}
++	} else if len(c.args) >= 6 && c.args[2] == "-t" && c.args[4] == "-T" && c.args[5] == "kill" {
++		if !c.exec.tables[c.args[1]] {
++			return errors.New("table absent")
++		}
++		delete(c.exec.tables, c.args[1])
 +	} else if c.args[2] == "-F" && c.args[3] == "rules" {
 +		delete(c.exec.rules, c.args[1])
 +	}
@@ -72,7 +90,7 @@
 +}
 +func newUDPTestProxier(t *testing.T) (*Proxier, *udpPFExec, *udpPFNetwork) {
 +	t.Helper()
-+	e := &udpPFExec{rules: map[string]string{}}
++	e := &udpPFExec{rules: map[string]string{}, tables: map[string]bool{}}
 +	p, err := NewProxier(context.Background(), v1.IPv4Protocol, e, time.Second, time.Millisecond,
 +		NewDetectLocalByCIDR("10.244.0.0/16"), "worker", net.ParseIP("172.30.55.2"), nil, nil, nil)
 +	if err != nil {
@@ -312,6 +330,40 @@
 +		t.Fatal(err)
 +	}
 +	requireUDPDrops(t, e.rules[udpServiceAnchor(p, v1.ProtocolUDP)])
++}
++
++func TestUDPReconcileClusterPolicyMissingLocalSourcesTable(t *testing.T) {
++	p, e, _ := newUDPTestProxier(t)
++	p.OnServiceAdd(udpTestService())
++	if err := p.syncProxyRules(); err != nil {
++		t.Fatalf("missing local_sources table is an idempotent absence: %v", err)
++	}
++	if e.tables[udpServiceAnchor(p, v1.ProtocolUDP)] {
++		t.Fatal("Cluster policy unexpectedly created local_sources")
++	}
++}
++
++func TestUDPReconcileLocalToClusterRemovesLocalSourcesTable(t *testing.T) {
++	p, e, _ := newUDPTestProxier(t)
++	local := udpTestService()
++	local.Spec.ExternalTrafficPolicy = v1.ServiceExternalTrafficPolicyLocal
++	p.OnServiceAdd(local)
++	if err := p.syncProxyRules(); err != nil {
++		t.Fatal(err)
++	}
++	anchor := udpServiceAnchor(p, v1.ProtocolUDP)
++	if !e.tables[anchor] {
++		t.Fatal("Local policy did not create local_sources fixture")
++	}
++	cluster := local.DeepCopy()
++	cluster.Spec.ExternalTrafficPolicy = v1.ServiceExternalTrafficPolicyCluster
++	p.OnServiceUpdate(local, cluster)
++	if err := p.syncProxyRules(); err != nil {
++		t.Fatal(err)
++	}
++	if e.tables[anchor] {
++		t.Fatal("Cluster policy left stale local_sources table")
++	}
 +}
 +
 +func TestUDPReconcileEndpointEligibility(t *testing.T) {

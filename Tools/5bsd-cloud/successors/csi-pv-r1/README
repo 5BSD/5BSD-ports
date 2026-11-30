@@ -1,0 +1,62 @@
+CSI/PV live-evidence verifier successor r1
+
+This maintained successor adds a fail-closed acceptance gate for the part the
+current CSI package/guest receipts do not prove: a static PV mounted by the
+native 5BSD pod and then by a Linux OCI pod, with exact CSI registration,
+object identity, data continuity, node mount inventory, and unpublish cleanup.
+
+The current maintained artifact is only package/source qualified. For example,
+`/usr/obj/5BSD-kubernetes-upstream/csi-health-pagination-r17-build/result.json`
+is `BUILD_TEST_PACKAGE_PASS_NOT_GUEST_TESTED`; its guest binary was compiled
+but not run. This verifier does not turn that receipt into live evidence. A
+future disposable-cluster collector must record the schema below from live API,
+pod, CRI image, and worker `mount -p` observations, then invoke the checker with
+the exact package, guest test binary, and port result used for that run.
+
+Usage:
+
+    check-csi-pv-evidence.py \
+      --evidence /usr/obj/.../csi-pv-observations.json \
+      --package /usr/obj/.../csi-driver-host-path.pkg \
+      --guest-test /usr/obj/.../csi-guest.test \
+      --guest-test-result /usr/obj/.../csi-guest-result.json \
+      --port-result /usr/obj/.../result.json \
+      --output /usr/obj/.../csi-pv-verified.json
+
+The input is JSON schema `5bsd-csi-pv-evidence/v1`. Required sections and
+fields are enforced by `csi_pv_evidence.py`:
+
+* `artifacts`: SHA256 for the package, guest test binary, guest test result,
+  and port result. Each is recalculated from the supplied file bytes; stale
+  build inputs or run receipts cannot be substituted. The port receipt must
+  identify the exact package and guest binary hashes. The guest test receipt
+  must bind to that binary and report all four lifecycle/recovery cases passed
+  with no skips or failures.
+* `identity`: cluster UID, namespace and UID, Ready worker name and UID,
+  driver, volume ID, PV name/UID and PVC UID.
+* `registration`: observed CSIDriver policy, matching CSINode driver, and
+  ready CSI plugin socket.
+* `binding`: Bound PV/PVC and matching claim, CSI driver, and volume handle.
+* `pods`: exactly two observations in order, `native` then `linux`; each must
+  be Ready on the same worker, use a digest-pinned image whose runtime image ID
+  includes that digest, read the same unique nonce, and carry a hashed
+  `mount -p` snapshot. The snapshot must show exactly one `nullfs` mount from
+  `/var/db/csi-hostpath/<volume-id>` to the exact kubelet CSI publish target
+  for that pod UID and PV name.
+* `cleanup`: both pods deleted, static PVC/PV deliberately retained, and an
+  empty `remaining_csi_mounts` inventory after unpublish. A leftover mount
+  cannot be reported as a pass.
+
+Offline verification:
+
+    python3.12 -m unittest -v test_csi_pv_evidence.py
+    python3.12 -O -m unittest -v test_csi_pv_evidence.py
+
+These tests validate the acceptance logic with synthetic records only. The
+checker performs no SSH, Kubernetes API call, guest operation or mutation, and
+cannot establish that a collector's claimed observations are truthful. A live
+run still needs an identity-pinned disposable control plane and Ready worker,
+current CSI package installation, real node mount snapshots during each pod,
+and a post-delete mount inventory. It proves static PV use only; dynamic
+provisioning, crash/power-loss durability, controller state recovery, quotas,
+and broader CSI conformance remain separate gates.

@@ -8,6 +8,13 @@ import qualification_lineage as l
 
 KIND='RECOVERED_WORLD_COMPLETION_NOT_BOOTED'
 FRONTEND=Path('/usr/obj/usr/src/amd64.amd64/usr.sbin/bsd-build/build-bsd')
+# Exact helper identities used by the already-reviewed recovery-r2 proof.
+# The current successor re-evaluates the same proof fields, while retaining
+# and rechecking these original helper pins in the transition chain.
+LEGACY_HELPERS={
+ '/usr/obj/5BSD-kubernetes-upstream/pf-k1-qualification-r2/recovery-r2/recovered_build.py': '555742dda99e29baa655fb0a8d17383f8d9d509e0e13f42bf237445bf3a8c88e',
+ '/usr/obj/5BSD-kubernetes-upstream/pf-k1-qualification-r2/recovery-r2/qualification_lineage.py': '8469dde7ba3d6ab3311d00cecaf119865e864fa72c2b2581eca7feef4ead2513',
+}
 
 
 def evaluate(original, snapshot_path, validator_path, validator_sha, policy_path, policy_sha):
@@ -36,8 +43,23 @@ def evaluate(original, snapshot_path, validator_path, validator_sha, policy_path
     command=[str(FRONTEND),'world','--jobs','auto','--kernel','GENERIC','--build-profile','development','--signing','unsigned','--src-conf',str(original/'src.conf'),'--make-conf',str(original/'make.conf'),'--src-env-conf',str(original/'src-env.conf')]
     if attempt['command']!=command or attempt['plan_command']!=[command[0],'plan',*command[1:],'--format','json']:raise ValueError('original command mismatch')
     records=[json.loads(line) for line in (original/'frontend-plan.jsonl').read_text().splitlines()]
-    validator.check_plan(records,'world',jobs)
-    argv=next(r['argv'] for r in records if r.get('record')=='step')
+    # This recovery path validates a preserved legacy attempt whose frontend
+    # predates source-provenance plan steps. Keep its one-step schema explicit;
+    # new build records use validator.check_plan's provenance-aware schema.
+    steps=[r for r in records if r.get('record')=='step']
+    requests=[r for r in records if r.get('record')=='request']
+    if (len(requests)!=1 or requests[0].get('action')!='world' or
+        requests[0].get('jobs')!=jobs or requests[0].get('kernel')!='GENERIC' or
+        requests[0].get('target')!='amd64' or requests[0].get('target_arch')!='amd64' or
+        requests[0].get('build_profile')!='development' or requests[0].get('signing')!='unsigned' or
+        len(steps)!=1 or steps[0].get('name')!='buildworld'):
+        raise ValueError('legacy frontend plan mismatch')
+    argv=steps[0]['argv']
+    if ('MAKEOBJDIRPREFIX=/usr/obj' not in argv or '-C' not in argv or
+        argv[argv.index('-C')+1]!='/usr/src' or 'TARGET=amd64' not in argv or
+        'TARGET_ARCH=amd64' not in argv or argv.count('-j')!=1 or
+        argv[argv.index('-j')+1]!=str(jobs) or argv[-1]!='buildworld'):
+        raise ValueError('legacy frontend build plan mismatch')
     for variable,name in [('SRCCONF','src.conf'),('__MAKE_CONF','make.conf'),('SRC_ENV_CONF','src-env.conf')]:
         if variable+'='+str(original/name) not in argv:raise ValueError('plan config mismatch')
     inputs=attempt['inputs_sha256'];receipt_path=Path(policy['frontend_receipt'])
@@ -103,7 +125,20 @@ def validate(path, kind, snapshot):
     path=Path(path);data=l.decoded(path/'result.json')
     if kind!='world' or data.get('result')!=KIND or data.get('source_snapshot')!=snapshot:raise ValueError('explicit recovered world required')
     expected=evaluate(data['original_build'],data['snapshot_path'],data['validator_path'],data['validator_sha256'],data['policy_path'],data['policy_sha256'])
-    if data!=expected:raise ValueError('recovered completion proof changed')
+    recorded_inputs=data.get('inputs_sha256')
+    expected_inputs=expected.get('inputs_sha256')
+    if not isinstance(recorded_inputs,dict) or not isinstance(expected_inputs,dict):raise ValueError('recovered completion input pins missing')
+    helper_names={'recovered_build.py','qualification_lineage.py'}
+    recorded_helpers={name:sha for name,sha in recorded_inputs.items() if Path(name).name in helper_names}
+    expected_helpers={name:sha for name,sha in expected_inputs.items() if Path(name).name in helper_names}
+    if recorded_helpers not in (expected_helpers,LEGACY_HELPERS):raise ValueError('recovered proof helper lineage mismatch')
+    recorded_external={name:sha for name,sha in recorded_inputs.items() if Path(name).name not in helper_names}
+    expected_external={name:sha for name,sha in expected_inputs.items() if Path(name).name not in helper_names}
+    if recorded_external!=expected_external:raise ValueError('recovered completion input set changed')
+    if any(l.digest(name)!=sha for name,sha in recorded_inputs.items()):raise ValueError('recovered completion input drift')
+    comparable=dict(data);comparable.pop('inputs_sha256')
+    expected_comparable=dict(expected);expected_comparable.pop('inputs_sha256')
+    if comparable!=expected_comparable:raise ValueError('recovered completion proof changed')
     for name in ('exit-status','frontend.log','source-head','source.diff','local_delivery_test.sh','src.conf','make.conf','src-env.conf'):
         if l.digest(path/name)!=l.digest(Path(data['original_build'])/name):raise ValueError('recovery copy changed')
     return data

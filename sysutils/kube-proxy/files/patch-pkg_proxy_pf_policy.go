@@ -1,9 +1,11 @@
 --- pkg/proxy/pf/policy.go.orig
 +++ pkg/proxy/pf/policy.go
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,165 @@
 +package pf
 +
 +import (
++	"crypto/sha256"
++	"encoding/hex"
 +	"fmt"
 +	utilexec "k8s.io/utils/exec"
 +	"net"
@@ -13,6 +15,22 @@
 +
 +	"k8s.io/kubernetes/pkg/proxy"
 +)
++
++const pfRuleGenerationMarker = "__FIVEBSD_PF_RULE_GENERATION__"
++
++// labelPFRuleGeneration gives every redirect match in one service anchor a
++// stable semantic generation ID. Unchanged rules retain their label across
++// syncs; a policy or endpoint change produces a new label. Include the anchor
++// in the digest so distinct service anchors cannot accidentally share owners.
++func labelPFRuleGeneration(anchor, rules string) string {
++	if !strings.Contains(rules, pfRuleGenerationMarker) {
++		return rules
++	}
++	canonical := strings.ReplaceAll(rules, pfRuleGenerationMarker, "")
++	digest := sha256.Sum256([]byte(anchor + "\x00" + canonical))
++	label := "k8s-" + hex.EncodeToString(digest[:12])
++	return strings.ReplaceAll(rules, pfRuleGenerationMarker, label)
++}
 +
 +// PF currently uses one target port per pool. Preserve that limitation, but
 +// never combine endpoints belonging to different traffic policies. Stable ties
@@ -42,7 +60,7 @@
 +	return selected, "{ " + strings.Join(hosts, ", ") + " }", port
 +}
 +
-+func (p *Proxier) policyRedirect(af, proto, source string, destination net.IP, port int, endpoints []proxy.Endpoint, nodeOrigin bool, snatTag string) {
++func (p *Proxier) policyRedirect(af, proto, source string, destination net.IP, port int, endpoints []proxy.Endpoint, nodeOrigin bool, snatTag, generation string) {
 +	selected, hosts, targetPort := policyPool(endpoints)
 +	// Source selection precedes outbound destination translation. A multi-homed
 +	// node may otherwise send a service request using an unroutable interface
@@ -52,7 +70,7 @@
 +		p.pfData.Write("match out", af, "proto", proto,
 +			"from self to", destination.String(), "port", strconv.Itoa(port),
 +			"rdr-to", hosts, "port", strconv.Itoa(targetPort), "round-robin",
-+			"nat-to", p.nodeIP.String())
++			"nat-to", p.nodeIP.String(), "label", generation)
 +	}
 +	for _, direction := range []string{"in", "out"} {
 +		if len(selected) == 0 {
@@ -65,6 +83,7 @@
 +			if direction == "in" && snatTag != "" {
 +				rule = append(rule, "tag", snatTag)
 +			}
++			rule = append(rule, "label", generation)
 +			p.pfData.Write(rule...)
 +		}
 +	}
@@ -82,7 +101,7 @@
 +	if svc.InternalPolicyLocal() {
 +		internal = local
 +	}
-+	p.policyRedirect(af, proto, "any", svc.ClusterIP(), svc.Port(), internal, true, "")
++	p.policyRedirect(af, proto, "any", svc.ClusterIP(), svc.Port(), internal, true, "", pfRuleGenerationMarker)
 +	if svc.NodePort() != 0 {
 +		// Kubernetes short-circuits Pod- and node-originated traffic to cluster
 +		// endpoints even with external Local policy. Keep source classes disjoint.
@@ -104,15 +123,15 @@
 +				continue
 +			}
 +			if !svc.ExternalPolicyLocal() {
-+				p.policyRedirect(af, proto, "any", ip, svc.NodePort(), cluster, true, fmt.Sprintf("kube-np-%s-%s-%d", af, proto, svc.NodePort()))
++				p.policyRedirect(af, proto, "any", ip, svc.NodePort(), cluster, true, fmt.Sprintf("kube-np-%s-%s-%d", af, proto, svc.NodePort()), pfRuleGenerationMarker)
 +				continue
 +			}
 +			externalSource := "any"
 +			if len(sources) > 0 {
-+				p.policyRedirect(af, proto, sourceSet, ip, svc.NodePort(), cluster, true, "")
++				p.policyRedirect(af, proto, sourceSet, ip, svc.NodePort(), cluster, true, "", pfRuleGenerationMarker)
 +				externalSource = "! " + sourceSet
 +			}
-+			p.policyRedirect(af, proto, externalSource, ip, svc.NodePort(), local, false, "")
++			p.policyRedirect(af, proto, externalSource, ip, svc.NodePort(), local, false, "", pfRuleGenerationMarker)
 +		}
 +	}
 +	// Reflection needs source translation after redirecting back to the sender.

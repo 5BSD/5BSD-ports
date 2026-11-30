@@ -221,7 +221,8 @@ def clear_package_conflicts(root, archives):
             target.unlink()
 
 
-def install_worker_packages(pkg_static, root, archives, *, runner=subprocess.run):
+def install_worker_packages(pkg_static, root, archives, *, repo_config=None,
+                            runner=subprocess.run):
     """Install pinned packages beneath root, without running package scripts."""
     pkg_static = Path(pkg_static).resolve(strict=True)
     root_input = Path(root).absolute()
@@ -233,7 +234,8 @@ def install_worker_packages(pkg_static, root, archives, *, runner=subprocess.run
     if not root.is_dir():
         raise ValueError('package install root must be a directory')
     clear_package_conflicts(root, archives)
-    command = [str(pkg_static), '-r', str(root), '-o', 'REPOS_DIR=/nonexistent',
+    repos = str(repo_config) if repo_config is not None else '/nonexistent'
+    command = [str(pkg_static), '-r', str(root), '-o', 'REPOS_DIR=' + repos,
                'add', '--force', '--no-scripts', *map(str, archives)]
     runner(command, check=True, cwd=str(root.parent))
     return command

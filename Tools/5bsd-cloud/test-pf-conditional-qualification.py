@@ -255,6 +255,11 @@ class FrontendTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'step evidence'): q.frontend_completion(log, 'world', root)
             (run / '01-buildworld.log').write_text('completed')
             self.assertEqual(q.frontend_completion(log, 'world', root)[0], run)
+            build_only = f'complete action=kernel logs={run} stage='
+            (run / 'status').write_text(build_only)
+            (run / '01-buildkernel.log').write_text('kernel build evidence')
+            self.assertEqual(q.frontend_completion(build_only, 'kernel', root)[0], run)
+            (run / 'status').write_text(log)
             with self.assertRaisesRegex(ValueError, 'ambiguous'): q.frontend_completion(log + '\n' + log, 'world', root)
 
     def test_stage_make_resolution_failure_never_invokes_stager(self):

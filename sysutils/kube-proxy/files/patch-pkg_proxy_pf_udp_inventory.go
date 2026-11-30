@@ -14,8 +14,8 @@
 +
 +const udpInventoryInitial = 1024
 +
-+// Representability bound, not a policy state-count ceiling. Native record is264 bytes.
-+const udpInventoryMaximum = int(^uint(0)>>1) / 264
++// Bound state snapshots to the documented ceiling. Native records are 264 bytes.
++const udpInventoryMaximum = 65536
 +
 +var errUDPInventoryUnsupported = errors.New("native PF inventory unavailable")
 +

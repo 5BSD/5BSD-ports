@@ -57,7 +57,7 @@
  }
 --- /dev/null
 +++ server/resource_create_freebsd_test.go
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,55 @@
 +//go:build freebsd
 +
 +package server
@@ -103,9 +103,11 @@
 +}
 +
 +func TestFreeBSDCreateEmptyResourcesPassGuard(t *testing.T) {
++	s := &Server{}
++	s.config.PidsLimit = -1
 +	for _, r := range []*types.LinuxContainerResources{nil, {}, {HugepageLimits: []*types.HugepageLimit{}, Unified: map[string]string{}}} {
 +		req := &types.CreateContainerRequest{Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: "ordinary"}, Linux: &types.LinuxContainerConfig{Resources: r}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
-+		_, err := (&Server{}).CreateContainer(context.Background(), req)
++		_, err := s.CreateContainer(context.Background(), req)
 +		if err == nil || !strings.Contains(err.Error(), "PodSandboxId should not be empty") {
 +			t.Fatalf("expected empty sandbox ID after resource guard: %v", err)
 +		}

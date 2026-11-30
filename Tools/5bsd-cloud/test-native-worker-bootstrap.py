@@ -40,6 +40,39 @@ class Bootstrap(unittest.TestCase):
         boot=list(yaml.safe_load_all((work/'bootstrap.yaml').read_text()));join=yaml.safe_load((work/'join.yaml').read_text())
         self.assertEqual(boot[0]['bootstrapTokens'][0]['token'],join['discovery']['bootstrapToken']['token'])
         self.assertEqual(join['discovery']['bootstrapToken']['caCertHashes'],[result['ca_public_key_hash']])
+
+    def test_prepare_native_5bsd_worker_join(self):
+        work=self.base/'work-5bsd'; result=prepare(self.src,work,'5bsd','172.30.56.3')
+        bootstrap=list(yaml.safe_load_all((work/'bootstrap.yaml').read_text()))
+        join=yaml.safe_load((work/'join.yaml').read_text())
+        patch=yaml.safe_load((work/'kubeletconfiguration0+merge.yaml').read_text())
+        registration=join['nodeRegistration']
+        token=bootstrap[0]['bootstrapTokens'][0]
+        self.assertEqual(result['worker_os'],'5bsd')
+        self.assertEqual(work.stat().st_mode & 0o777,0o700)
+        self.assertTrue(all((p.stat().st_mode & 0o777)==0o600 for p in work.iterdir()))
+        self.assertEqual(token['token'],join['discovery']['bootstrapToken']['token'])
+        self.assertIn('5bsd',token['description'])
+        self.assertEqual(join['discovery']['bootstrapToken']['caCertHashes'],[result['ca_public_key_hash']])
+        self.assertEqual(registration['name'],'5bsd-native-worker')
+        self.assertEqual(registration['criSocket'],'unix:///var/run/crio/crio.sock')
+        self.assertEqual(registration['kubeletExtraArgs'],[{'name':'node-ip','value':'172.30.56.3'}])
+        self.assertEqual(registration['taints'],[{'key':'5bsd.io/os','value':'freebsd','effect':'NoSchedule'}])
+        self.assertEqual(join['patches']['directory'],'/usr/local/etc/kubernetes/5bsd-lab-patches')
+        self.assertEqual(patch['authentication']['x509']['clientCAFile'],'/usr/local/etc/kubernetes/pki/ca.crt')
+        self.assertEqual(patch['staticPodPath'],'/usr/local/etc/kubernetes/manifests')
+        self.assertEqual(patch['resolvConf'],'/etc/resolv.conf')
+        self.assertTrue(patch['featureGates']['PodAndContainerStatsFromCRI'])
+        self.assertEqual(result['join_sha256'],hashlib.sha256((work/'join.yaml').read_bytes()).hexdigest())
+
+    def test_5bsd_worker_address_and_name_are_validated(self):
+        for node_ip,node_name in [('172.30.56.1','5bsd-native-worker'),
+                                  ('127.0.0.1','5bsd-native-worker'),
+                                  ('not-an-ip','5bsd-native-worker'),
+                                  ('172.30.56.3','Bad_Name')]:
+            with self.subTest(node_ip=node_ip,node_name=node_name), self.assertRaises(ValueError):
+                prepare(self.src,self.base/('invalid-'+str(len(node_ip))+str(len(node_name))),
+                        '5bsd',node_ip,node_name)
     def test_tampered_config_or_ca_rejected_even_optimized(self):
         for path in (self.config,self.ca):
             with self.subTest(path=path):

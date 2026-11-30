@@ -1,0 +1,2156 @@
+--- cmd/crio/main.go
++++ cmd/crio/main.go
+@@ -478,8 +478,12 @@
+ 		case <-serverCloseCh:
+ 		}
+ 
+-		if err := crioServer.Shutdown(ctx); err != nil {
+-			logrus.Warnf("Error shutting down service: %v", err)
++		shutdownErr := crioServer.Shutdown(ctx)
++		if shutdownErr != nil {
++			logrus.Warnf("Error shutting down service: %v", shutdownErr)
++			if retryErr := crioServer.RetryNRIStop(); retryErr != nil {
++				shutdownErr = errors.Join(shutdownErr, fmt.Errorf("NRI cleanup retry: %w", retryErr))
++			}
+ 		}
+ 
+ 		cancel()
+@@ -517,7 +521,7 @@
+ 			}
+ 		}
+ 
+-		return nil
++		return shutdownErr
+ 	}
+ 	if err := app.Run(os.Args); err != nil {
+ 		logrus.Fatal(err)
+--- server/server.go
++++ server/server.go
+@@ -95,6 +95,9 @@
+ 	containerEventClients           sync.Map
+ 	containerEventStreamBroadcaster sync.Once
+ 
++	// Server shutdown and NRI cleanup are shared by multiple exit paths.
++	shutdownState shutdownCoordinator
++
+ 	// NRI runtime interface
+ 	nri *nriAPI
+ 	// hooksRetriever allows getting the runtime hooks for the sandboxes.
+@@ -334,6 +337,33 @@
+ 
+ // Shutdown attempts to shut down the server's storage cleanly.
+ func (s *Server) Shutdown(ctx context.Context) error {
++	return s.shutdownState.run(func() error { return s.shutdown(ctx) })
++}
++
++// RetryNRIStop retries only retained owned plugin cleanup; storage shutdown
++// and channel closure remain one-shot.
++func (s *Server) RetryNRIStop() error {
++	if s.nri == nil || s.nri.nri == nil {
++		return nil
++	}
++	if stopper, ok := s.nri.nri.(interface{ StopWithError() error }); ok {
++		return stopper.StopWithError()
++	}
++	s.nri.nri.Stop()
++	return nil
++}
++
++func (s *Server) shutdown(ctx context.Context) (retErr error) {
++	// Stop launched NRI plugins even if a later storage operation fails.
++	defer func() {
++		if s.nri != nil && s.nri.nri != nil {
++			if stopper, ok := s.nri.nri.(interface{ StopWithError() error }); ok {
++				retErr = errors.Join(retErr, stopper.StopWithError())
++			} else {
++				s.nri.nri.Stop()
++			}
++		}
++	}()
+ 	s.config.CNIManagerShutdown()
+ 	s.resourceStore.Close()
+ 
+@@ -608,12 +638,13 @@
+ 		nri: api,
+ 	}
+ 
+-	if err := s.nri.start(); err != nil {
++	if err := startWithNRIRollback(s.nri.start, s.RetryNRIStop, func() error {
++		if err := watchdog.New(s.checkCRIHealth).Start(ctx); err != nil {
++			return fmt.Errorf("start systemd watchdog: %w", err)
++		}
++		return nil
++	}); err != nil {
+ 		return nil, err
+-	}
+-
+-	if err := watchdog.New(s.checkCRIHealth).Start(ctx); err != nil {
+-		return nil, fmt.Errorf("start systemd watchdog: %w", err)
+ 	}
+ 
+ 	return s, nil
+--- server/shutdown_once.go
++++ server/shutdown_once.go
+@@ -0,0 +1,13 @@
++package server
++
++import "sync"
++
++type shutdownCoordinator struct {
++	once sync.Once
++	err  error
++}
++
++func (s *shutdownCoordinator) run(fn func() error) error {
++	s.once.Do(func() { s.err = fn() })
++	return s.err
++}
+--- server/shutdown_once_test.go
++++ server/shutdown_once_test.go
+@@ -0,0 +1,31 @@
++package server
++
++import (
++	"errors"
++	"sync"
++	"sync/atomic"
++	"testing"
++)
++
++func TestConcurrentShutdownOneExecutionAndSameError(t *testing.T) {
++	var s shutdownCoordinator
++	var count atomic.Int32
++	want := errors.New("storage failed")
++	start := make(chan struct{})
++	var wg sync.WaitGroup
++	for i := 0; i < 64; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			<-start
++			if err := s.run(func() error { count.Add(1); return want }); !errors.Is(err, want) {
++				t.Errorf("result: %v", err)
++			}
++		}()
++	}
++	close(start)
++	wg.Wait()
++	if got := count.Load(); got != 1 {
++		t.Fatalf("shutdown count %d", got)
++	}
++}
+--- server/startup_nri.go
++++ server/startup_nri.go
+@@ -0,0 +1,25 @@
++package server
++
++import (
++	"errors"
++	"fmt"
++)
++
++// A failed startup has no Server returned to its caller. Stop the NRI
++// adaptation before discarding it and give retained children one retry.
++func startWithNRIRollback(start, stop, after func() error) error {
++	err := start()
++	if err == nil {
++		err = after()
++	}
++	if err == nil {
++		return nil
++	}
++	if cleanup := stop(); cleanup != nil {
++		err = errors.Join(err, fmt.Errorf("NRI startup cleanup: %w", cleanup))
++		if retry := stop(); retry != nil {
++			err = errors.Join(err, fmt.Errorf("NRI startup cleanup retry: %w", retry))
++		}
++	}
++	return err
++}
+--- server/startup_nri_test.go
++++ server/startup_nri_test.go
+@@ -0,0 +1,39 @@
++package server
++
++import (
++	"errors"
++	"testing"
++)
++
++func TestNRIRollbackOnStartupAndLaterFailure(t *testing.T) {
++	failure := errors.New("startup failure")
++	cleanup := errors.New("cleanup failed")
++	for _, where := range []string{"start", "after"} {
++		t.Run(where, func(t *testing.T) {
++			count := 0
++			after := 0
++			err := startWithNRIRollback(func() error {
++				if where == "start" {
++					return failure
++				}
++				return nil
++			}, func() error {
++				count++
++				if count == 1 {
++					return cleanup
++				}
++				return nil
++			}, func() error { after++; return failure })
++			if !errors.Is(err, failure) || !errors.Is(err, cleanup) || count != 2 {
++				t.Fatalf("err=%v cleanup=%d", err, count)
++			}
++			if where == "start" && after != 0 {
++				t.Fatal("after ran despite failure")
++			}
++		})
++	}
++	stops := 0
++	if err := startWithNRIRollback(func() error { return nil }, func() error { stops++; return nil }, func() error { return nil }); err != nil || stops != 0 {
++		t.Fatal("success rolled back")
++	}
++}
+--- server/startup_real_listener_test.go
++++ server/startup_real_listener_test.go
+@@ -0,0 +1,30 @@
++package server
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"testing"
++
++	adaptation "github.com/containerd/nri/pkg/adaptation"
++)
++
++func TestRealNRIListenerFailureRunsRollback(t *testing.T) {
++	d := t.TempDir()
++	badParent := filepath.Join(d, "not-directory")
++	if err := os.WriteFile(badParent, []byte("x"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	a, err := adaptation.New("test", "1", func(context.Context, adaptation.SyncCB) error { return nil }, func(context.Context, []*adaptation.ContainerUpdate) ([]*adaptation.ContainerUpdate, error) {
++		return nil, nil
++	}, adaptation.WithPluginPath(filepath.Join(d, "empty")), adaptation.WithSocketPath(filepath.Join(badParent, "nri.sock")))
++	if err != nil {
++		t.Fatal(err)
++	}
++	stops := 0
++	after := 0
++	err = startWithNRIRollback(a.Start, func() error { stops++; return a.StopWithError() }, func() error { after++; return nil })
++	if err == nil || stops != 1 || after != 0 {
++		t.Fatalf("error=%v stops=%d after=%d", err, stops, after)
++	}
++}
+--- internal/nri/nri.go
++++ internal/nri/nri.go
+@@ -84,9 +84,11 @@
+ 
+ type local struct {
+ 	sync.Mutex
+-
+-	cfg *config.Config
+-	nri *nri.Adaptation
++	lifecycle sync.Mutex
++
++	cfg      *config.Config
++	nri      *nri.Adaptation
++	stopping *nri.Adaptation
+ 
+ 	state map[string]State
+ }
+@@ -137,7 +139,17 @@
+ 		return nil
+ 	}
+ 
+-	if err := l.nri.Start(); err != nil {
++	// Start can synchronize plugins via callbacks that take l.Mutex.
++	// Serialize Start/Stop separately; never hold l.Mutex across Start.
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	adaptation := l.nri
++	l.Unlock()
++	if adaptation == nil {
++		return errNRIStopped
++	}
++	if err := adaptation.Start(); err != nil {
+ 		return fmt.Errorf("failed to start NRI interface: %w", err)
+ 	}
+ 
+@@ -145,24 +157,50 @@
+ }
+ 
+ func (l *local) Stop() {
+-	if !l.IsEnabled() {
+-		return
+-	}
+-
+-	l.Lock()
+-	defer l.Unlock()
+-
+-	l.nri.Stop()
+-	l.nri = nil
+-}
++	if err := l.StopWithError(); err != nil {
++		logrus.Errorf("NRI shutdown: %v", err)
++	}
++}
++
++func (l *local) StopWithError() error {
++	if !l.IsEnabled() {
++		return nil
++	}
++
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	if l.nri != nil {
++		l.stopping = l.nri
++		l.nri = nil
++	}
++	adaptation := l.stopping
++	l.Unlock()
++	if adaptation != nil {
++		if err := adaptation.StopWithError(); err != nil {
++			return err
++		}
++		l.Lock()
++		l.stopping = nil
++		l.Unlock()
++	}
++	return nil
++}
++
++var errNRIStopped = fmt.Errorf("NRI interface has stopped")
+ 
+ func (l *local) RunPodSandbox(ctx context.Context, pod PodSandbox) error {
+ 	if !l.IsEnabled() {
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	request := &nri.RunPodSandboxRequest{
+ 		Pod: podSandboxToNRI(pod),
+@@ -178,8 +216,13 @@
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	podNri := podSandboxToNRI(pod)
+ 	request := &nri.UpdatePodSandboxRequest{
+@@ -198,8 +241,13 @@
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	request := &nri.StopPodSandboxRequest{
+ 		Pod: podSandboxToNRI(pod),
+@@ -215,8 +263,13 @@
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	request := &nri.RemovePodSandboxRequest{
+ 		Pod: podSandboxToNRI(pod),
+@@ -232,8 +285,13 @@
+ 		return nil, nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return nil, errNRIStopped
++	}
+ 
+ 	request := &nri.CreateContainerRequest{
+ 		Pod:       podSandboxToNRI(pod),
+@@ -259,8 +317,13 @@
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	request := &nri.PostCreateContainerRequest{
+ 		Pod:       podSandboxToNRI(pod),
+@@ -277,8 +340,13 @@
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	request := &nri.StartContainerRequest{
+ 		Pod:       podSandboxToNRI(pod),
+@@ -297,8 +365,13 @@
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	request := &nri.PostStartContainerRequest{
+ 		Pod:       podSandboxToNRI(pod),
+@@ -315,8 +388,13 @@
+ 		return nil, nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return nil, errNRIStopped
++	}
+ 
+ 	request := &nri.UpdateContainerRequest{
+ 		Pod:            podSandboxToNRI(pod),
+@@ -354,8 +432,13 @@
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	request := &nri.PostUpdateContainerRequest{
+ 		Pod:       podSandboxToNRI(pod),
+@@ -372,8 +455,13 @@
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	return l.stopContainer(ctx, pod, ctr)
+ }
+@@ -405,8 +493,13 @@
+ 		return nil
+ 	}
+ 
+-	l.Lock()
+-	defer l.Unlock()
++	l.lifecycle.Lock()
++	defer l.lifecycle.Unlock()
++	l.Lock()
++	defer l.Unlock()
++	if l.nri == nil {
++		return errNRIStopped
++	}
+ 
+ 	if !l.needsRemoval(ctr.GetID()) {
+ 		return nil
+@@ -467,9 +560,9 @@
+ }
+ 
+ func (l *local) updateFromPlugin(ctx context.Context, req []*nri.ContainerUpdate) ([]*nri.ContainerUpdate, error) {
+-	l.Lock()
+-	defer l.Unlock()
+-
++	// Plugins can synchronously request an update before replying to an NRI
++	// lifecycle RPC, whose caller holds l.Mutex. The domain owns serialization
++	// of the individual container resource transaction.
+ 	log.Infof(ctx, "Unsolicited container update from NRI")
+ 
+ 	failed, err := l.applyUpdates(ctx, req)
+--- internal/nri/nri_shutdown_test.go
++++ internal/nri/nri_shutdown_test.go
+@@ -0,0 +1,92 @@
++package nri
++
++import (
++	"context"
++	"errors"
++	"sync"
++	"testing"
++	"time"
++
++	adaptation "github.com/containerd/nri/pkg/adaptation"
++	nriconfig "github.com/cri-o/cri-o/internal/config/nri"
++)
++
++type callbackDomain struct{ Domain }
++
++func (callbackDomain) GetName() string                                                    { return "callback-test" }
++func (callbackDomain) ListPodSandboxes(context.Context) []PodSandbox                      { return nil }
++func (callbackDomain) ListContainers() []Container                                        { return nil }
++func (callbackDomain) UpdateContainer(context.Context, *adaptation.ContainerUpdate) error { return nil }
++
++func TestSynchronousUpdateCallbackWhileLifecycleLockHeld(t *testing.T) {
++	domains.Lock()
++	old := domains.domain
++	domains.domain = callbackDomain{}
++	domains.Unlock()
++	t.Cleanup(func() { domains.Lock(); domains.domain = old; domains.Unlock() })
++	l := &local{cfg: &nriconfig.Config{Enabled: true}, state: make(map[string]State)}
++	l.Lock()
++	done := make(chan error, 1)
++	go func() {
++		_, err := l.updateFromPlugin(context.Background(), []*adaptation.ContainerUpdate{{}})
++		done <- err
++	}()
++	select {
++	case err := <-done:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-time.After(2 * time.Second):
++		l.Unlock()
++		t.Fatal("callback waited for lifecycle mutex")
++	}
++	l.Unlock()
++
++	err := l.syncPlugin(context.Background(), func(ctx context.Context, _ []*adaptation.PodSandbox, _ []*adaptation.Container) ([]*adaptation.ContainerUpdate, error) {
++		_, err := l.updateFromPlugin(ctx, []*adaptation.ContainerUpdate{{}})
++		return nil, err
++	})
++	if err != nil {
++		t.Fatalf("nested sync callback: %v", err)
++	}
++}
++
++func TestStoppedLocalRefusesOperationsAndConcurrentStop(t *testing.T) {
++	l := &local{cfg: &nriconfig.Config{Enabled: true}}
++	var wg sync.WaitGroup
++	for i := 0; i < 32; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for j := 0; j < 40; j++ {
++				l.Stop()
++				if err := l.Start(); !errors.Is(err, errNRIStopped) {
++					t.Errorf("Start: %v", err)
++				}
++				if err := l.RunPodSandbox(context.Background(), nil); !errors.Is(err, errNRIStopped) {
++					t.Errorf("RunPodSandbox: %v", err)
++				}
++				if _, err := l.CreateContainer(context.Background(), nil, nil); !errors.Is(err, errNRIStopped) {
++					t.Errorf("CreateContainer: %v", err)
++				}
++				if err := l.StopContainer(context.Background(), nil, nil); !errors.Is(err, errNRIStopped) {
++					t.Errorf("StopContainer: %v", err)
++				}
++			}
++		}()
++	}
++	wg.Wait()
++}
++
++func TestConcurrentStopLiveAdaptation(t *testing.T) {
++	l := &local{cfg: &nriconfig.Config{Enabled: true}, nri: &adaptation.Adaptation{}}
++	var wg sync.WaitGroup
++	for i := 0; i < 32; i++ {
++		wg.Add(1)
++		go func() { defer wg.Done(); l.Stop() }()
++	}
++	wg.Wait()
++	if err := l.RunPodSandbox(context.Background(), nil); !errors.Is(err, errNRIStopped) {
++		t.Fatalf("post-stop: %v", err)
++	}
++}
+--- vendor/github.com/containerd/nri/pkg/adaptation/adaptation.go
++++ vendor/github.com/containerd/nri/pkg/adaptation/adaptation.go
+@@ -26,6 +26,7 @@
+ 	"path/filepath"
+ 	"sort"
+ 	"sync"
++	"sync/atomic"
+ 
+ 	"github.com/containerd/nri/pkg/adaptation/builtin"
+ 	"github.com/containerd/nri/pkg/api"
+@@ -58,25 +59,36 @@
+ // Adaptation is the NRI abstraction for container runtime NRI adaptation/integration.
+ type Adaptation struct {
+ 	sync.Mutex
+-	name        string
+-	version     string
+-	nriVersion  string
+-	dropinPath  string
+-	pluginPath  string
+-	socketPath  string
+-	dontListen  bool
+-	syncFn      SyncFn
+-	updateFn    UpdateFn
+-	clientOpts  []ttrpc.ClientOpts
+-	serverOpts  []ttrpc.ServerOpt
+-	listener    net.Listener
+-	plugins     []*plugin
+-	validators  []*plugin
+-	builtin     []*builtin.BuiltinPlugin
+-	syncLock    sync.RWMutex
+-	wasmService *api.PluginPlugin
+-	metrics     Metrics
+-	deprecation DeprecationRecorder
++	stopOnce       sync.Once
++	reapers        sync.WaitGroup // Add under Adaptation.Mutex, before removal.
++	failedMu       sync.Mutex
++	failedStops    map[*plugin]error
++	callbackMu     sync.RWMutex
++	stopRequested  atomic.Bool
++	acceptMu       sync.Mutex
++	acceptStopping bool
++	acceptPending  net.Conn
++	acceptDone     chan struct{}
++	stopping       bool
++	name           string
++	version        string
++	nriVersion     string
++	dropinPath     string
++	pluginPath     string
++	socketPath     string
++	dontListen     bool
++	syncFn         SyncFn
++	updateFn       UpdateFn
++	clientOpts     []ttrpc.ClientOpts
++	serverOpts     []ttrpc.ServerOpt
++	listener       net.Listener
++	plugins        []*plugin
++	validators     []*plugin
++	builtin        []*builtin.BuiltinPlugin
++	syncLock       sync.RWMutex
++	wasmService    *api.PluginPlugin
++	metrics        Metrics
++	deprecation    DeprecationRecorder
+ }
+ 
+ var (
+@@ -232,13 +244,87 @@
+ 
+ // Stop the NRI runtime.
+ func (r *Adaptation) Stop() {
++	if err := r.StopWithError(); err != nil {
++		log.Errorf(noCtx, "NRI plugin cleanup failed: %v", err)
++	}
++}
++
++// StopWithError retains failed owned children for a later cleanup retry.
++func (r *Adaptation) StopWithError() error {
+ 	log.Infof(noCtx, "runtime interface shutting down...")
+-
+-	r.Lock()
+-	defer r.Unlock()
+-
+-	r.stopListener()
+-	r.stopPlugins()
++	first := false
++	r.stopOnce.Do(func() {
++		first = true
++		r.stopRequested.Store(true)
++		r.Lock()
++		r.stopping = true
++		r.acceptMu.Lock()
++		r.acceptStopping = true
++		if r.acceptPending != nil {
++			_ = r.acceptPending.Close()
++		}
++		done := r.acceptDone
++		r.acceptMu.Unlock()
++		r.stopListener()
++		plugins := r.plugins
++		r.plugins = nil
++		r.validators = nil
++		r.Unlock()
++		// Closing the listener and pending connection lets the accept goroutine
++		// finish; never wait while holding callback-required locks.
++		if done != nil {
++			<-done
++		}
++		// Every reaper was registered under r.Mutex before its plugin left
++		// r.plugins. stopping prevents admission of new plugins after that
++		// list is detached; wait without holding callback-required locks.
++		r.reapers.Wait()
++		r.callbackMu.Lock()
++		r.callbackMu.Unlock()
++		for _, p := range plugins {
++			p.close()
++			r.stopOrRetain(p)
++		}
++	})
++	return r.failedStopErrors(!first)
++}
++
++func (r *Adaptation) retainFailedStop(p *plugin, err error) {
++	r.failedMu.Lock()
++	defer r.failedMu.Unlock()
++	if r.failedStops == nil {
++		r.failedStops = make(map[*plugin]error)
++	}
++	r.failedStops[p] = err
++}
++
++func (r *Adaptation) stopOrRetain(p *plugin) {
++	if err := p.stop(); err != nil {
++		r.failedMu.Lock()
++		defer r.failedMu.Unlock()
++		if r.failedStops == nil {
++			r.failedStops = make(map[*plugin]error)
++		}
++		r.failedStops[p] = err
++	}
++}
++
++func (r *Adaptation) failedStopErrors(retry bool) error {
++	r.failedMu.Lock()
++	defer r.failedMu.Unlock()
++	var failures []error
++	for p, err := range r.failedStops {
++		if retry {
++			err = p.stop()
++			if err == nil {
++				delete(r.failedStops, p)
++				continue
++			}
++			r.failedStops[p] = err
++		}
++		failures = append(failures, fmt.Errorf("plugin %s: %w", p.name(), err))
++	}
++	return errors.Join(failures...)
+ }
+ 
+ // RunPodSandbox relays the corresponding CRI request to plugins.
+@@ -479,9 +565,11 @@
+ 
+ // Perform a set of unsolicited container updates requested by a plugin.
+ func (r *Adaptation) updateContainers(ctx context.Context, req []*ContainerUpdate) ([]*ContainerUpdate, error) {
+-	r.Lock()
+-	defer r.Unlock()
+-
++	r.callbackMu.RLock()
++	defer r.callbackMu.RUnlock()
++	if r.stopRequested.Load() {
++		return nil, errors.New("NRI adaptation stopping")
++	}
+ 	return r.updateFn(ctx, req)
+ }
+ 
+@@ -533,7 +621,7 @@
+ 	defer func() {
+ 		if retErr != nil {
+ 			for _, p := range plugins {
+-				p.stop()
++				r.stopOrRetain(p)
+ 			}
+ 		}
+ 	}()
+@@ -578,7 +666,7 @@
+ 		for _, plugin := range startedPlugins {
+ 			us, err := plugin.synchronize(ctx, pods, containers)
+ 			if err != nil {
+-				plugin.stop()
++				r.stopOrRetain(plugin)
+ 				log.Warnf(noCtx, "failed to synchronize pre-installed NRI plugin %q: %v", plugin.name(), err)
+ 				continue
+ 			}
+@@ -603,7 +691,7 @@
+ 	log.Infof(noCtx, "stopping plugins...")
+ 
+ 	for _, p := range r.plugins {
+-		p.stop()
++		r.stopOrRetain(p)
+ 	}
+ 	r.plugins = nil
+ }
+@@ -622,9 +710,11 @@
+ 	}
+ 
+ 	if len(closed) != 0 {
++		r.reapers.Add(1)
+ 		go func() {
++			defer r.reapers.Done()
+ 			for _, plugin := range closed {
+-				plugin.stop()
++				r.stopOrRetain(plugin)
+ 			}
+ 		}()
+ 	}
+@@ -666,23 +756,44 @@
+ 
+ func (r *Adaptation) acceptPluginConnections(l net.Listener) error {
+ 	r.listener = l
++	r.acceptMu.Lock()
++	r.acceptDone = make(chan struct{})
++	done := r.acceptDone
++	r.acceptMu.Unlock()
+ 
+ 	ctx := context.Background()
+ 	go func() {
++		defer close(done)
+ 		for {
+ 			conn, err := l.Accept()
+ 			if err != nil {
+ 				log.Infof(ctx, "stopped accepting plugin connections (%v)", err)
+ 				return
+ 			}
++			r.acceptMu.Lock()
++			if r.acceptStopping {
++				r.acceptMu.Unlock()
++				_ = conn.Close()
++				return
++			}
++			r.acceptPending = conn
++			r.acceptMu.Unlock()
++			clearPending := func() {
++				r.acceptMu.Lock()
++				r.acceptPending = nil
++				r.acceptMu.Unlock()
++			}
+ 
+ 			p, err := r.newExternalPlugin(conn)
+ 			if err != nil {
++				clearPending()
++				_ = conn.Close()
+ 				log.Errorf(ctx, "failed to create external plugin: %v", err)
+ 				continue
+ 			}
+ 
+ 			if err := p.start(r.name, r.version); err != nil {
++				clearPending()
+ 				log.Errorf(ctx, "failed to start external plugin: %v", err)
+ 				continue
+ 			}
+@@ -693,22 +804,36 @@
+ 				log.Errorf(ctx, "failed to synchronize plugin: %v", err)
+ 				p.close()
+ 			} else {
+-				r.Lock()
+-				r.plugins = append(r.plugins, p)
+-				if p.isContainerAdjustmentValidator() {
+-					r.validators = append(r.validators, p)
++				count, admitted := r.admitExternal(p)
++				if !admitted {
++					p.close()
++					r.finishedPluginSync()
++					clearPending()
++					return
+ 				}
+-				r.sortPlugins()
+-				count := len(r.plugins)
+-				r.Unlock()
+ 				r.metrics.UpdatePluginCount(count)
+ 				log.Infof(ctx, "plugin %q connected and synchronized", p.name())
+ 			}
+ 			r.finishedPluginSync()
++			clearPending()
+ 		}
+ 	}()
+ 
+ 	return nil
++}
++
++func (r *Adaptation) admitExternal(p *plugin) (int, bool) {
++	r.Lock()
++	defer r.Unlock()
++	if r.stopping {
++		return 0, false
++	}
++	r.plugins = append(r.plugins, p)
++	if p.isContainerAdjustmentValidator() {
++		r.validators = append(r.validators, p)
++	}
++	r.sortPlugins()
++	return len(r.plugins), true
+ }
+ 
+ func (r *Adaptation) discoverPlugins() ([]string, []string, []string, error) {
+--- vendor/github.com/containerd/nri/pkg/adaptation/plugin.go
++++ vendor/github.com/containerd/nri/pkg/adaptation/plugin.go
+@@ -53,21 +53,23 @@
+ 
+ type plugin struct {
+ 	sync.Mutex
+-	idx    string
+-	base   string
+-	cfg    string
+-	pid    int
+-	cmd    *exec.Cmd
+-	mux    multiplex.Mux
+-	rpcc   *ttrpc.Client
+-	rpcl   stdnet.Listener
+-	rpcs   *ttrpc.Server
+-	events EventMask
+-	closed bool
+-	regC   chan error
+-	closeC chan struct{}
+-	r      *Adaptation
+-	impl   *pluginType
++	stopMu   sync.Mutex
++	stopDone bool
++	idx      string
++	base     string
++	cfg      string
++	pid      int
++	cmd      *exec.Cmd
++	mux      multiplex.Mux
++	rpcc     *ttrpc.Client
++	rpcl     stdnet.Listener
++	rpcs     *ttrpc.Server
++	events   EventMask
++	closed   bool
++	regC     chan error
++	closeC   chan struct{}
++	r        *Adaptation
++	impl     *pluginType
+ }
+ 
+ // SetPluginRegistrationTimeout sets the timeout for plugin registration.
+@@ -163,11 +165,25 @@
+ 		return nil, fmt.Errorf("failed to launch plugin %q: %w", p.name(), err)
+ 	}
+ 
+-	if err = p.connect(conn); err != nil {
++	if err = p.connectOwned(conn, p.connect); err != nil {
+ 		return nil, err
+ 	}
+ 
+ 	return p, nil
++}
++
++// connectOwned preserves the launch error while reaping a child we started.
++func (p *plugin) connectOwned(conn stdnet.Conn, connect func(stdnet.Conn) error) error {
++	if err := connect(conn); err != nil {
++		if stopErr := p.stop(); stopErr != nil {
++			if p.r != nil {
++				p.r.retainFailedStop(p, stopErr)
++			}
++			log.Warnf(noCtx, "failed to stop plugin after connect failure: %v", stopErr)
++		}
++		return err
++	}
++	return nil
+ }
+ 
+ func (r *Adaptation) newBuiltinPlugin(b *builtin.BuiltinPlugin) (*plugin, error) {
+@@ -315,6 +331,17 @@
+ 
+ // Start Runtime service, wait for plugin to register, then configure it.
+ func (p *plugin) start(name, version string) (err error) {
++	defer func() {
++		if err != nil {
++			p.close()
++			if stopErr := p.stop(); stopErr != nil {
++				if p.r != nil {
++					p.r.retainFailedStop(p, stopErr)
++				}
++				log.Warnf(noCtx, "failed to stop plugin after start failure: %v", stopErr)
++			}
++		}
++	}()
+ 	// skip start for WASM and builtin plugins and head right to the registration for
+ 	// events config
+ 	if p.impl.isTtrpc() {
+@@ -341,16 +368,12 @@
+ 		case <-p.closeC:
+ 			return fmt.Errorf("failed to register plugin, connection closed")
+ 		case <-time.After(timeout):
+-			p.close()
+-			p.stop()
+ 			return errors.New("plugin registration timed out")
+ 		}
+ 	}
+ 
+ 	err = p.configure(context.Background(), name, version, p.cfg)
+ 	if err != nil {
+-		p.close()
+-		p.stop()
+ 		return err
+ 	}
+ 
+@@ -385,7 +408,8 @@
+ 
+ // stop a plugin (if it was launched by us)
+ func (p *plugin) stop() error {
+-	if p.isExternal() || p.cmd.Process == nil || p.impl.isWasm() || p.impl.isBuiltin() {
++	// Only a plugin launched by this adaptation has an owned cmd.
++	if p.cmd == nil || p.cmd.Process == nil {
+ 		return nil
+ 	}
+ 
+@@ -395,10 +419,23 @@
+ 	//     - give the it some slack waiting with a timeout
+ 	//     - butcher it with SIGKILL after the timeout
+ 
+-	p.cmd.Process.Kill()
+-	p.cmd.Process.Wait()
+-	p.cmd.Process.Release()
+-
++	return p.stopWith(p.cmd.Process.Kill, func() error { _, err := p.cmd.Process.Wait(); return err })
++}
++
++// A failed kill or wait retains the owned process handle for a later retry.
++func (p *plugin) stopWith(kill func() error, wait func() error) error {
++	p.stopMu.Lock()
++	defer p.stopMu.Unlock()
++	if p.stopDone {
++		return nil
++	}
++	if err := kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
++		return err
++	}
++	if err := wait(); err != nil {
++		return err
++	}
++	p.stopDone = true
+ 	return nil
+ }
+ 
+--- vendor/github.com/containerd/nri/pkg/adaptation/plugin_ownership_test.go
++++ vendor/github.com/containerd/nri/pkg/adaptation/plugin_ownership_test.go
+@@ -0,0 +1,374 @@
++package adaptation
++
++import (
++	"context"
++	"errors"
++	"io"
++	"net"
++	"os/exec"
++	"sync"
++	"syscall"
++	"testing"
++	"time"
++
++	"github.com/containerd/nri/pkg/api"
++	"github.com/containerd/nri/pkg/stub"
++)
++
++type reentrantPlugin struct {
++	client stub.Stub
++	called chan struct{}
++}
++
++func (p *reentrantPlugin) RunPodSandbox(_ context.Context, _ *api.PodSandbox) error {
++	_, err := p.client.UpdateContainers([]*api.ContainerUpdate{{}})
++	if err == nil {
++		close(p.called)
++	}
++	return err
++}
++
++func TestRealPluginSynchronousUpdateCallback(t *testing.T) {
++	local, peer := net.Pipe()
++	r := &Adaptation{metrics: &noopMetrics{}, updateFn: func(context.Context, []*ContainerUpdate) ([]*ContainerUpdate, error) { return nil, nil }}
++	p := &plugin{idx: "10", base: "reentrant", regC: make(chan error, 1), closeC: make(chan struct{}), r: r}
++	if err := p.connect(local); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(p.close)
++	impl := &reentrantPlugin{called: make(chan struct{})}
++	s, err := stub.New(impl, stub.WithPluginName("reentrant"), stub.WithPluginIdx("10"), stub.WithConnection(peer))
++	if err != nil {
++		t.Fatal(err)
++	}
++	impl.client = s
++	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++	defer cancel()
++	done := make(chan error, 1)
++	go func() { done <- s.Start(ctx) }()
++	if err := p.start("runtime", "1"); err != nil {
++		t.Fatal(err)
++	}
++	select {
++	case err := <-done:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-ctx.Done():
++		t.Fatal("stub start timed out")
++	}
++	if _, err := p.runPodSandbox(ctx, &RunPodSandboxRequest{Pod: &PodSandbox{}}); err != nil {
++		t.Fatalf("reentrant request: %v", err)
++	}
++	select {
++	case <-impl.called:
++	case <-ctx.Done():
++		t.Fatal("plugin callback not completed")
++	}
++}
++
++func ownedChild(t *testing.T) *exec.Cmd {
++	t.Helper()
++	cmd := exec.Command("/bin/sleep", "60")
++	if err := cmd.Start(); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
++	return cmd
++}
++
++func TestUpdateCallbackLockOrderAndShutdownDrain(t *testing.T) {
++	var local sync.Mutex
++	local.Lock()
++	entered := make(chan struct{})
++	r := &Adaptation{updateFn: func(context.Context, []*ContainerUpdate) ([]*ContainerUpdate, error) {
++		close(entered)
++		local.Lock()
++		local.Unlock()
++		return nil, nil
++	}}
++	updated := make(chan error, 1)
++	go func() { _, err := r.updateContainers(context.Background(), nil); updated <- err }()
++	select {
++	case <-entered:
++	case <-time.After(2 * time.Second):
++		t.Fatal("update not entered")
++	}
++	gotAdaptation := make(chan struct{})
++	go func() { r.Lock(); r.Unlock(); close(gotAdaptation) }()
++	select {
++	case <-gotAdaptation:
++	case <-time.After(2 * time.Second):
++		local.Unlock()
++		t.Fatal("callback retained adaptation lock")
++	}
++	stopped := make(chan struct{})
++	go func() { r.Stop(); close(stopped) }()
++	select {
++	case <-stopped:
++		local.Unlock()
++		t.Fatal("stop skipped active callback")
++	case <-time.After(20 * time.Millisecond):
++	}
++	local.Unlock()
++	select {
++	case err := <-updated:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-time.After(2 * time.Second):
++		t.Fatal("callback did not finish")
++	}
++	select {
++	case <-stopped:
++	case <-time.After(2 * time.Second):
++		t.Fatal("stop did not drain callback")
++	}
++	if _, err := r.updateContainers(context.Background(), nil); err == nil {
++		t.Fatal("post-stop update admitted")
++	}
++}
++
++func TestFailedStopRetainedForRetry(t *testing.T) {
++	p := &plugin{}
++	want := errors.New("injected kill failure")
++	if err := p.stopWith(func() error { return want }, func() error { t.Fatal("wait after failed kill"); return nil }); !errors.Is(err, want) {
++		t.Fatalf("kill error: %v", err)
++	}
++	waited := false
++	if err := p.stopWith(func() error { return nil }, func() error { waited = true; return nil }); err != nil || !waited {
++		t.Fatalf("retry: %v waited=%v", err, waited)
++	}
++	if err := p.stopWith(func() error { t.Fatal("repeat kill"); return nil }, func() error { return nil }); err != nil {
++		t.Fatal(err)
++	}
++
++	cmd := ownedChild(t)
++	p2 := &plugin{cmd: cmd, idx: "10", base: "retry"}
++	r := &Adaptation{}
++	r.retainFailedStop(p2, want)
++	if err := r.StopWithError(); !errors.Is(err, want) {
++		t.Fatalf("initial error: %v", err)
++	}
++	if err := r.StopWithError(); err != nil {
++		t.Fatalf("retry error: %v", err)
++	}
++	if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
++		t.Fatal("retained child survived retry")
++	}
++}
++
++func TestShutdownDrainsClosedPluginReaperBeforeReporting(t *testing.T) {
++	cmd := ownedChild(t)
++	if err := cmd.Process.Kill(); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := cmd.Process.Wait(); err != nil {
++		t.Fatal(err)
++	}
++	p := &plugin{cmd: cmd, closed: true, impl: &pluginType{}, idx: "10", base: "reaped"}
++	p.stopMu.Lock()
++	r := &Adaptation{plugins: []*plugin{p}, metrics: &noopMetrics{}}
++	r.Lock()
++	r.removeClosedPlugins()
++	r.Unlock()
++	done := make(chan error, 1)
++	go func() { done <- r.StopWithError() }()
++	select {
++	case err := <-done:
++		p.stopMu.Unlock()
++		t.Fatalf("returned before reaper: %v", err)
++	case <-time.After(20 * time.Millisecond):
++	}
++	p.stopMu.Unlock()
++	select {
++	case err := <-done:
++		if err == nil {
++			t.Fatal("lost child reaper failure")
++		}
++	case <-time.After(2 * time.Second):
++		t.Fatal("shutdown did not drain reaper")
++	}
++	r.failedMu.Lock()
++	_, retained := r.failedStops[p]
++	r.failedMu.Unlock()
++	if !retained {
++		t.Fatal("failed child not retained")
++	}
++}
++
++func TestFailedConnectReapsOwnedChild(t *testing.T) {
++	cmd := ownedChild(t)
++	p := &plugin{cmd: cmd}
++	want := errors.New("connect failed")
++	if err := p.connectOwned(nil, func(net.Conn) error { return want }); !errors.Is(err, want) {
++		t.Fatalf("connect result: %v", err)
++	}
++	if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
++		t.Fatal("child survived failed connect")
++	}
++	if err := p.stop(); err != nil {
++		t.Fatalf("repeat stop: %v", err)
++	}
++}
++
++func TestFailedRegistrationReapsOwnedChild(t *testing.T) {
++	for _, closed := range []bool{false, true} {
++		t.Run(map[bool]string{false: "rejected", true: "connection_closed"}[closed], func(t *testing.T) {
++			cmd := ownedChild(t)
++			local, peer := net.Pipe()
++			defer peer.Close()
++			p := &plugin{cmd: cmd, regC: make(chan error, 1), closeC: make(chan struct{}), r: &Adaptation{}}
++			if err := p.connect(local); err != nil {
++				t.Fatal(err)
++			}
++			if closed {
++				_ = peer.Close()
++			} else {
++				p.regC <- errors.New("registration refused")
++			}
++			done := make(chan error, 1)
++			go func() { done <- p.start("runtime", "1") }()
++			select {
++			case err := <-done:
++				if err == nil {
++					t.Fatal("start succeeded")
++				}
++			case <-time.After(10 * time.Second):
++				t.Fatal("start did not return")
++			}
++			if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
++				t.Fatal("child survived failed registration")
++			}
++		})
++	}
++}
++
++func TestRegistrationTimeoutReapsOwnedChild(t *testing.T) {
++	old := getPluginRegistrationTimeout()
++	SetPluginRegistrationTimeout(50 * time.Millisecond)
++	defer SetPluginRegistrationTimeout(old)
++	cmd := ownedChild(t)
++	local, peer := net.Pipe()
++	defer peer.Close()
++	go io.Copy(io.Discard, peer)
++	p := &plugin{cmd: cmd, regC: make(chan error, 1), closeC: make(chan struct{}), r: &Adaptation{}}
++	if err := p.connect(local); err != nil {
++		t.Fatal(err)
++	}
++	if err := p.start("runtime", "1"); err == nil {
++		t.Fatal("expected registration timeout")
++	}
++	if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
++		t.Fatal("child survived registration timeout")
++	}
++}
++
++func TestConfigureFailureReapsOwnedChild(t *testing.T) {
++	old := getPluginRequestTimeout()
++	SetPluginRequestTimeout(50 * time.Millisecond)
++	defer SetPluginRequestTimeout(old)
++	cmd := ownedChild(t)
++	local, peer := net.Pipe()
++	defer peer.Close()
++	go io.Copy(io.Discard, peer)
++	p := &plugin{cmd: cmd, regC: make(chan error, 1), closeC: make(chan struct{}), r: &Adaptation{}}
++	if err := p.connect(local); err != nil {
++		t.Fatal(err)
++	}
++	p.regC <- nil
++	done := make(chan error, 1)
++	go func() { done <- p.start("runtime", "1") }()
++	select {
++	case err := <-done:
++		if err == nil {
++			t.Fatal("expected configure failure")
++		}
++	case <-time.After(10 * time.Second):
++		t.Fatal("configure did not fail")
++	}
++	if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
++		t.Fatal("child survived configure failure")
++	}
++}
++
++func TestStopOnlyKillsOwnedPlugin(t *testing.T) {
++	owned := exec.Command("/bin/sleep", "60")
++	external := exec.Command("/bin/sleep", "60")
++	if err := owned.Start(); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = owned.Process.Kill(); _, _ = owned.Process.Wait() })
++	if err := external.Start(); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = external.Process.Kill(); _, _ = external.Process.Wait() })
++	local, peer := net.Pipe()
++	defer peer.Close()
++	r := &Adaptation{}
++	externalPlugin := &plugin{regC: make(chan error, 1), closeC: make(chan struct{}), r: r}
++	if err := externalPlugin.connect(local); err != nil {
++		t.Fatal(err)
++	}
++	ownedPlugin := &plugin{cmd: owned, regC: make(chan error, 1), closeC: make(chan struct{}), r: r}
++	ownedLocal, ownedPeer := net.Pipe()
++	defer ownedPeer.Close()
++	if err := ownedPlugin.connect(ownedLocal); err != nil {
++		t.Fatal(err)
++	}
++	r.plugins = []*plugin{ownedPlugin, externalPlugin}
++	r.Stop()
++	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
++	if _, err := peer.Read(make([]byte, 1)); err == nil {
++		t.Fatal("external transport remained open")
++	}
++	if err := owned.Process.Signal(syscall.Signal(0)); err == nil {
++		t.Fatal("owned process survived Stop")
++	}
++	if err := external.Process.Signal(syscall.Signal(0)); err != nil {
++		t.Fatalf("unowned process was affected: %v", err)
++	}
++	r.Stop()
++}
++
++func TestStopDuringExternalSyncPreventsLateAdmission(t *testing.T) {
++	child := ownedChild(t) // Represents an independently owned external plugin.
++	local, peer := net.Pipe()
++	defer peer.Close()
++	done := make(chan struct{})
++	gate := make(chan struct{})
++	admitted := make(chan bool, 1)
++	r := &Adaptation{acceptPending: local, acceptDone: done}
++	go func() { defer close(done); <-gate; _, ok := r.admitExternal(&plugin{}); admitted <- ok }()
++	stopped := make(chan struct{})
++	go func() { r.Stop(); close(stopped) }()
++	_ = peer.SetReadDeadline(time.Now().Add(2 * time.Second))
++	if _, err := peer.Read(make([]byte, 1)); err == nil {
++		t.Fatal("pending external transport not closed")
++	}
++	select {
++	case <-stopped:
++		t.Fatal("Stop returned before in-flight sync drained")
++	default:
++	}
++	close(gate)
++	select {
++	case ok := <-admitted:
++		if ok {
++			t.Fatal("plugin admitted after stop")
++		}
++	case <-time.After(2 * time.Second):
++		t.Fatal("admission blocked")
++	}
++	select {
++	case <-stopped:
++	case <-time.After(2 * time.Second):
++		t.Fatal("stop did not drain")
++	}
++	if len(r.plugins) != 0 {
++		t.Fatal("post-stop plugin retained")
++	}
++	if err := child.Process.Signal(syscall.Signal(0)); err != nil {
++		t.Fatalf("external process affected: %v", err)
++	}
++}
+diff -ruN server/container_update_resources_test.go server/container_update_resources_test.go
+--- server/container_update_resources_test.go	2026-11-28 19:22:06.817181000 +0000
++++ server/container_update_resources_test.go	2026-11-28 20:41:04.214324000 +0000
+@@ -19,6 +19,7 @@
+ 		// Prepare the sut
+ 		BeforeEach(func() {
+ 			beforeEach()
++			createDummyConfig()
+ 			mockRuntimeInLibConfig()
+ 			setupSUT()
+ 		})
+diff -ruN server/nri_shutdown_order_test.go server/nri_shutdown_order_test.go
+--- server/nri_shutdown_order_test.go	1970-01-01 00:00:00.000000000 +0000
++++ server/nri_shutdown_order_test.go	2026-11-28 20:34:04.195998000 +0000
+@@ -0,0 +1,130 @@
++package server
++
++import (
++	"context"
++	"errors"
++	"testing"
++	"time"
++
++	adaptation "github.com/containerd/nri/pkg/adaptation"
++	"github.com/containerd/nri/pkg/api"
++	"github.com/containerd/nri/pkg/stub"
++)
++
++type shutdownTestPlugin struct{}
++
++func (shutdownTestPlugin) CreateContainer(context.Context, *api.PodSandbox, *api.Container) (*api.ContainerAdjustment, []*api.ContainerUpdate, error) {
++	return nil, nil, nil
++}
++
++func TestStopNRIThenWaitsForCallbackBeforeTeardown(t *testing.T) {
++	entered := make(chan struct{})
++	release := make(chan struct{})
++	callbackReturned := make(chan struct{})
++	socket := t.TempDir() + "/nri.sock"
++	a, err := adaptation.New("test", "1",
++		func(context.Context, adaptation.SyncCB) error { return nil },
++		func(context.Context, []*adaptation.ContainerUpdate) ([]*adaptation.ContainerUpdate, error) {
++			close(entered)
++			<-release
++			close(callbackReturned)
++			return nil, nil
++		}, adaptation.WithPluginPath(t.TempDir()), adaptation.WithSocketPath(socket))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := a.Start(); err != nil {
++		t.Fatal(err)
++	}
++	plugin, err := stub.New(shutdownTestPlugin{}, stub.WithPluginName("shutdown-test"), stub.WithPluginIdx("10"), stub.WithSocketPath(socket))
++	if err != nil {
++		t.Fatal(err)
++	}
++	pluginStart := make(chan error, 1)
++	go func() { pluginStart <- plugin.Start(context.Background()) }()
++	select {
++	case err := <-pluginStart:
++		if err != nil {
++			t.Fatalf("start NRI test plugin: %v", err)
++		}
++	case <-time.After(5 * time.Second):
++		t.Fatal("NRI test plugin registration timed out")
++	}
++	t.Cleanup(func() {
++		plugin.Stop()
++		plugin.Wait()
++		_ = a.StopWithError()
++	})
++
++	callbackDone := make(chan error, 1)
++	go func() {
++		_, err := plugin.UpdateContainers(nil)
++		callbackDone <- err
++	}()
++	select {
++	case <-entered:
++	case <-time.After(2 * time.Second):
++		t.Fatal("NRI update callback did not start")
++	}
++
++	teardownStarted := make(chan struct{})
++	shutdownDone := make(chan error, 1)
++	go func() {
++		shutdownDone <- stopNRIThen(a.StopWithError, func() error {
++			close(teardownStarted)
++			return nil
++		})
++	}()
++	select {
++	case <-teardownStarted:
++		close(release)
++		t.Fatal("backing teardown began before the NRI callback drained")
++	case <-time.After(25 * time.Millisecond):
++	}
++
++	close(release)
++	select {
++	case <-callbackReturned:
++	case <-time.After(2 * time.Second):
++		t.Fatal("in-flight callback did not return")
++	}
++	select {
++	case <-callbackDone:
++		// NRI shutdown may close the plugin transport after the runtime callback
++		// returns, before the plugin receives its reply.
++	case <-time.After(2 * time.Second):
++		t.Fatal("plugin request did not finish after the callback drained")
++	}
++	select {
++	case <-teardownStarted:
++	case <-time.After(2 * time.Second):
++		t.Fatal("backing teardown did not start after callback drain")
++	}
++	if err := <-shutdownDone; err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestStopNRIThenContinuesTeardownAndJoinsErrors(t *testing.T) {
++	nriErr := errors.New("NRI cleanup failed")
++	teardownErr := errors.New("storage shutdown failed")
++	teardownRan := false
++	err := stopNRIThen(func() error { return nriErr }, func() error {
++		teardownRan = true
++		return teardownErr
++	})
++	if !teardownRan {
++		t.Fatal("teardown did not run after NRI cleanup failure")
++	}
++	if !errors.Is(err, nriErr) || !errors.Is(err, teardownErr) {
++		t.Fatalf("joined error lost a cause: %v", err)
++	}
++}
++
++func TestStopNRIThenPreservesCleanupErrorWhenTeardownSucceeds(t *testing.T) {
++	nriErr := errors.New("NRI cleanup failed")
++	err := stopNRIThen(func() error { return nriErr }, func() error { return nil })
++	if !errors.Is(err, nriErr) {
++		t.Fatalf("cleanup error lost on successful teardown: %v", err)
++	}
++}
+diff -ruN server/server.go server/server.go
+--- server/server.go	2026-11-28 19:22:10.445421000 +0000
++++ server/server.go	2026-11-28 20:14:21.946129000 +0000
+@@ -354,16 +354,29 @@
+ }
+ 
+ func (s *Server) shutdown(ctx context.Context) (retErr error) {
+-	// Stop launched NRI plugins even if a later storage operation fails.
+-	defer func() {
+-		if s.nri != nil && s.nri.nri != nil {
+-			if stopper, ok := s.nri.nri.(interface{ StopWithError() error }); ok {
+-				retErr = errors.Join(retErr, stopper.StopWithError())
+-			} else {
+-				s.nri.nri.Stop()
+-			}
++	return stopNRIThen(func() error {
++		if s.nri == nil || s.nri.nri == nil {
++			return nil
+ 		}
+-	}()
++		if stopper, ok := s.nri.nri.(interface{ StopWithError() error }); ok {
++			return stopper.StopWithError()
++		}
++		s.nri.nri.Stop()
++		return nil
++	}, func() error {
++		return s.shutdownAfterNRI(ctx)
++	})
++}
++
++// stopNRIThen closes NRI callback admission before any backing service is
++// torn down, and preserves NRI cleanup errors alongside teardown errors.
++func stopNRIThen(stopNRI, teardown func() error) error {
++	stopErr := stopNRI()
++	teardownErr := teardown()
++	return errors.Join(stopErr, teardownErr)
++}
++
++func (s *Server) shutdownAfterNRI(ctx context.Context) error {
+ 	s.config.CNIManagerShutdown()
+ 	s.resourceStore.Close()
+ 
+diff -ruN server/suite_test.go server/suite_test.go
+--- server/suite_test.go	2026-11-28 19:22:06.813876000 +0000
++++ server/suite_test.go	2026-11-28 20:40:16.585234000 +0000
+@@ -243,6 +243,9 @@
+ 		cniPluginMock.EXPECT().GC(gomock.Any(), gomock.Any()).
+ 			Return(nil).AnyTimes(),
+ 	)
++	// ContainerServer starts an asynchronous monitor-probe loop. Most server
++	// tests do not exercise it, but the shared mock must still answer the call.
++	ociRuntimeMock.EXPECT().ProbeMonitor(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+ 	Expect(serverConfig.SetCNIPlugin(cniPluginMock)).To(Succeed())
+ }
+ 
+diff -ruN vendor/github.com/containerd/nri/pkg/adaptation/adaptation.go vendor/github.com/containerd/nri/pkg/adaptation/adaptation.go
+--- vendor/github.com/containerd/nri/pkg/adaptation/adaptation.go	2026-11-28 19:22:10.446467000 +0000
++++ vendor/github.com/containerd/nri/pkg/adaptation/adaptation.go	2026-11-28 20:25:16.270781000 +0000
+@@ -47,7 +47,9 @@
+ 	DefaultPluginConfigPath = "/etc/nri/conf.d"
+ )
+ 
+-// SyncFn is a container runtime function for state synchronization.
++// SyncFn is a container runtime function for state synchronization. It should
++// invoke its callback synchronously at most once. A zero-callback SyncFn keeps
++// the started plugin set for compatibility; repeated or late calls are rejected.
+ type SyncFn func(context.Context, SyncCB) error
+ 
+ // SyncCB is an NRI function used to synchronize plugins with the runtime.
+@@ -97,6 +99,9 @@
+ 
+ 	// ErrWasmDisabled is returned for WASM initialization if WASM support is disabled.
+ 	ErrWasmDisabled = errors.New("WASM support is disabled (at build time)")
++	// errPluginCleanupFailed means an owned plugin could not be confirmed dead.
++	// Startup must fail rather than report success while retaining that process.
++	errPluginCleanupFailed = errors.New("owned NRI plugin cleanup failed")
+ )
+ 
+ // Option to apply to the NRI runtime.
+@@ -230,6 +235,9 @@
+ 
+ 	r.Lock()
+ 	defer r.Unlock()
++	if r.stopRequested.Load() || r.stopping {
++		return errors.New("NRI adaptation is stopping or stopped")
++	}
+ 
+ 	if err := r.startPlugins(); err != nil {
+ 		return err
+@@ -298,7 +306,7 @@
+ 	r.failedStops[p] = err
+ }
+ 
+-func (r *Adaptation) stopOrRetain(p *plugin) {
++func (r *Adaptation) stopOrRetain(p *plugin) error {
+ 	if err := p.stop(); err != nil {
+ 		r.failedMu.Lock()
+ 		defer r.failedMu.Unlock()
+@@ -306,7 +314,9 @@
+ 			r.failedStops = make(map[*plugin]error)
+ 		}
+ 		r.failedStops[p] = err
++		return err
+ 	}
++	return nil
+ }
+ 
+ func (r *Adaptation) failedStopErrors(retry bool) error {
+@@ -621,7 +631,9 @@
+ 	defer func() {
+ 		if retErr != nil {
+ 			for _, p := range plugins {
+-				r.stopOrRetain(p)
++				if err := r.stopOrRetain(p); err != nil {
++					retErr = errors.Join(retErr, fmt.Errorf("%w: %s: %w", errPluginCleanupFailed, p.name(), err))
++				}
+ 			}
+ 		}
+ 	}()
+@@ -647,43 +659,105 @@
+ 		p, err := r.newLaunchedPlugin(r.pluginPath, id, name, configs[i])
+ 		if err != nil {
+ 			log.Warnf(noCtx, "failed to initialize pre-installed NRI plugin %q: %v", name, err)
++			if errors.Is(err, errPluginCleanupFailed) {
++				return err
++			}
+ 			continue
+ 		}
+ 
+ 		if err := p.start(r.name, r.version); err != nil {
+ 			log.Warnf(noCtx, "failed to start pre-installed NRI plugin %q: %v", name, err)
++			if errors.Is(err, errPluginCleanupFailed) {
++				return err
++			}
+ 			continue
+ 		}
+ 
+ 		plugins = append(plugins, p)
+ 	}
+ 
+-	// Although the error returned by syncPlugins may not be nil, r.syncFn could still ignores this error and returns a nil error.
+-	// We need to make sure that the plugins are successfully synchronized in the `plugins`
+-	syncPlugins := func(ctx context.Context, pods []*PodSandbox, containers []*Container) (updates []*ContainerUpdate, err error) {
+-		startedPlugins := plugins
+-		plugins = make([]*plugin, 0, len(plugins))
+-		for _, plugin := range startedPlugins {
+-			us, err := plugin.synchronize(ctx, pods, containers)
++	var syncPlugin func(context.Context, *plugin, []*PodSandbox, []*Container) ([]*ContainerUpdate, error)
++	syncPlugin = func(ctx context.Context, p *plugin, pods []*PodSandbox, containers []*Container) ([]*ContainerUpdate, error) {
++		return p.synchronize(ctx, pods, containers)
++	}
++	syncedPlugins, err := r.synchronizePlugins(plugins, r.syncFn, syncPlugin)
++	if err != nil {
++		return err
++	}
++	plugins = syncedPlugins
++
++	r.plugins = plugins
++	r.sortPlugins()
++	return nil
++}
++
++// synchronizePlugins retains successful plugins and reports cleanup failures
++// separately because SyncFn implementations may ignore callback errors.
++func (r *Adaptation) synchronizePlugins(started []*plugin, syncFn SyncFn,
++	synchronize func(context.Context, *plugin, []*PodSandbox, []*Container) ([]*ContainerUpdate, error),
++) ([]*plugin, error) {
++	active := make([]*plugin, 0, len(started))
++	var cleanupErr error
++	var cbMu sync.Mutex
++	var cbWG sync.WaitGroup
++	var called, sealed bool
++	var callbackErr error
++	syncCB := func(ctx context.Context, pods []*PodSandbox, containers []*Container) (updates []*ContainerUpdate, retErr error) {
++		cbMu.Lock()
++		if sealed || called {
++			err := errors.New("NRI sync callback invoked more than once or after SyncFn returned")
++			callbackErr = errors.Join(callbackErr, err)
++			cbMu.Unlock()
++			return nil, err
++		}
++		called = true
++		cbWG.Add(1)
++		cbMu.Unlock()
++		defer cbWG.Done()
++
++		for _, p := range started {
++			us, err := synchronize(ctx, p, pods, containers)
+ 			if err != nil {
+-				r.stopOrRetain(plugin)
+-				log.Warnf(noCtx, "failed to synchronize pre-installed NRI plugin %q: %v", plugin.name(), err)
++				if stopErr := r.stopOrRetain(p); stopErr != nil {
++					cleanupErr = errors.Join(cleanupErr,
++						fmt.Errorf("plugin %s synchronization failed: %w", p.name(), err),
++						fmt.Errorf("%w: %s: %w", errPluginCleanupFailed, p.name(), stopErr))
++				}
++				log.Warnf(noCtx, "failed to synchronize pre-installed NRI plugin %q: %v", p.name(), err)
+ 				continue
+ 			}
+-
+-			plugins = append(plugins, plugin)
++			active = append(active, p)
+ 			updates = append(updates, us...)
+-			log.Infof(noCtx, "pre-installed NRI plugin %q synchronization success", plugin.name())
++			log.Infof(noCtx, "pre-installed NRI plugin %q synchronization success", p.name())
+ 		}
+-		return updates, nil
++		return updates, cleanupErr
+ 	}
+-	if err := r.syncFn(noCtx, syncPlugins); err != nil {
+-		return fmt.Errorf("failed to synchronize pre-installed NRI Plugins: %w", err)
+-	}
+ 
+-	r.plugins = plugins
+-	r.sortPlugins()
+-	return nil
++	syncErr := syncFn(noCtx, syncCB)
++	cbMu.Lock()
++	sealed = true
++	cbMu.Unlock()
++	cbWG.Wait()
++
++	if syncErr != nil {
++		syncErr = fmt.Errorf("failed to synchronize pre-installed NRI Plugins: %w", syncErr)
++	}
++	if cleanupErr != nil {
++		syncErr = errors.Join(syncErr, fmt.Errorf("failed to clean up NRI plugins after synchronization failure: %w", cleanupErr))
++	}
++	cbMu.Lock()
++	syncErr = errors.Join(syncErr, callbackErr)
++	wasCalled := called
++	cbMu.Unlock()
++	if syncErr != nil {
++		// The caller must retain the original set for startup rollback. Any
++		// child whose individual cleanup failed is also kept in failedStops.
++		return started, syncErr
++	}
++	if !wasCalled {
++		return started, nil
++	}
++	return active, nil
+ }
+ 
+ // Stop plugins.
+diff -ruN vendor/github.com/containerd/nri/pkg/adaptation/plugin.go vendor/github.com/containerd/nri/pkg/adaptation/plugin.go
+--- vendor/github.com/containerd/nri/pkg/adaptation/plugin.go	2026-11-28 19:22:10.446666000 +0000
++++ vendor/github.com/containerd/nri/pkg/adaptation/plugin.go	2026-11-28 20:17:22.204341000 +0000
+@@ -60,6 +60,8 @@
+ 	cfg      string
+ 	pid      int
+ 	cmd      *exec.Cmd
++	killFn   func() error // injectable process operations for ownership tests
++	waitFn   func() error
+ 	mux      multiplex.Mux
+ 	rpcc     *ttrpc.Client
+ 	rpcl     stdnet.Listener
+@@ -180,6 +182,7 @@
+ 				p.r.retainFailedStop(p, stopErr)
+ 			}
+ 			log.Warnf(noCtx, "failed to stop plugin after connect failure: %v", stopErr)
++			return errors.Join(err, fmt.Errorf("%w: %s: %w", errPluginCleanupFailed, p.name(), stopErr))
+ 		}
+ 		return err
+ 	}
+@@ -339,6 +342,7 @@
+ 					p.r.retainFailedStop(p, stopErr)
+ 				}
+ 				log.Warnf(noCtx, "failed to stop plugin after start failure: %v", stopErr)
++				err = errors.Join(err, fmt.Errorf("%w: %s: %w", errPluginCleanupFailed, p.name(), stopErr))
+ 			}
+ 		}
+ 	}()
+@@ -419,7 +423,14 @@
+ 	//     - give the it some slack waiting with a timeout
+ 	//     - butcher it with SIGKILL after the timeout
+ 
+-	return p.stopWith(p.cmd.Process.Kill, func() error { _, err := p.cmd.Process.Wait(); return err })
++	kill, wait := p.killFn, p.waitFn
++	if kill == nil {
++		kill = p.cmd.Process.Kill
++	}
++	if wait == nil {
++		wait = func() error { _, err := p.cmd.Process.Wait(); return err }
++	}
++	return p.stopWith(kill, wait)
+ }
+ 
+ // A failed kill or wait retains the owned process handle for a later retry.
+diff -ruN vendor/github.com/containerd/nri/pkg/adaptation/plugin_ownership_test.go vendor/github.com/containerd/nri/pkg/adaptation/plugin_ownership_test.go
+--- vendor/github.com/containerd/nri/pkg/adaptation/plugin_ownership_test.go	2026-11-28 19:22:10.446825000 +0000
++++ vendor/github.com/containerd/nri/pkg/adaptation/plugin_ownership_test.go	2026-11-28 20:26:15.453400000 +0000
+@@ -6,7 +6,9 @@
+ 	"io"
+ 	"net"
+ 	"os/exec"
++	"path/filepath"
+ 	"sync"
++	"sync/atomic"
+ 	"syscall"
+ 	"testing"
+ 	"time"
+@@ -244,6 +246,185 @@
+ 	}
+ }
+ 
++func TestFailedOwnedPluginCleanupFailsStartupAndRetainsProcess(t *testing.T) {
++	cmd := ownedChild(t)
++	r := &Adaptation{}
++	local, peer := net.Pipe()
++	defer peer.Close()
++	p := &plugin{cmd: cmd, regC: make(chan error, 1), closeC: make(chan struct{}), r: r,
++		killFn: func() error { return errors.New("injected kill failure") },
++		waitFn: func() error { t.Fatal("must not wait after failed kill"); return nil }}
++	if err := p.connect(local); err != nil {
++		t.Fatal(err)
++	}
++	p.regC <- errors.New("registration refused")
++	err := p.start("runtime", "1")
++	if err == nil || !errors.Is(err, errPluginCleanupFailed) {
++		t.Fatalf("start error does not report unresolved owned child: %v", err)
++	}
++	if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
++		t.Fatalf("child unexpectedly disappeared before retry: %v", err)
++	}
++	r.failedMu.Lock()
++	_, retained := r.failedStops[p]
++	r.failedMu.Unlock()
++	if !retained {
++		t.Fatal("unreaped child ownership was not retained")
++	}
++	p.killFn, p.waitFn = nil, nil
++	if err := r.StopWithError(); err == nil {
++		t.Fatal("first cleanup report lost the retained process failure")
++	}
++	if err := r.StopWithError(); err != nil {
++		t.Fatalf("cleanup retry: %v", err)
++	}
++	if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
++		t.Fatal("child survived successful cleanup retry")
++	}
++}
++
++func TestInitialSyncPropagatesOwnedCleanupFailureEvenWhenSyncFnIgnoresIt(t *testing.T) {
++	cmd1 := ownedChild(t)
++	cmd2 := ownedChild(t)
++	killErr := errors.New("injected kill failure")
++	syncErr := errors.New("plugin synchronization failed")
++	r := &Adaptation{}
++	p1 := &plugin{cmd: cmd1, idx: "10", base: "sync-success", r: r}
++	p2 := &plugin{cmd: cmd2, idx: "20", base: "sync-failure", r: r,
++		killFn: func() error { return killErr },
++		waitFn: func() error { t.Fatal("must not wait after failed kill"); return nil }}
++	syncFn := func(_ context.Context, cb SyncCB) error {
++		_, _ = cb(context.Background(), nil, nil) // Deliberately ignore callback error.
++		return nil
++	}
++	started := []*plugin{p1, p2}
++	active, err := r.synchronizePlugins(started, syncFn, func(_ context.Context, p *plugin, _ []*PodSandbox, _ []*Container) ([]*ContainerUpdate, error) {
++		if p == p2 {
++			return nil, syncErr
++		}
++		return nil, nil
++	})
++	if len(active) != len(started) || active[0] != p1 || active[1] != p2 {
++		t.Fatalf("startup rollback lost original plugin ownership: %#v", active)
++	}
++	if !errors.Is(err, errPluginCleanupFailed) || !errors.Is(err, killErr) || !errors.Is(err, syncErr) {
++		t.Fatalf("sync cleanup failure/cause not propagated: %v", err)
++	}
++	if err := cmd2.Process.Signal(syscall.Signal(0)); err != nil {
++		t.Fatalf("child unexpectedly disappeared before cleanup retry: %v", err)
++	}
++	r.failedMu.Lock()
++	_, retained := r.failedStops[p2]
++	r.failedMu.Unlock()
++	if !retained {
++		t.Fatal("failed sync child ownership was not retained")
++	}
++	if err := p1.stop(); err != nil {
++		t.Fatalf("successful plugin rollback: %v", err)
++	}
++	p2.killFn, p2.waitFn = nil, nil
++	if err := r.StopWithError(); err == nil {
++		t.Fatal("initial stop lost retained child failure")
++	}
++	if err := r.StopWithError(); err != nil {
++		t.Fatalf("retry retained child cleanup: %v", err)
++	}
++}
++
++func TestInitialSyncFailureKeepsStartedSetForRollback(t *testing.T) {
++	first, second := ownedChild(t), ownedChild(t)
++	r := &Adaptation{}
++	plugins := []*plugin{{cmd: first, idx: "10", base: "first", r: r}, {cmd: second, idx: "20", base: "second", r: r}}
++	syncErr := errors.New("runtime synchronization failed")
++	active, err := r.synchronizePlugins(plugins, func(_ context.Context, cb SyncCB) error {
++		if _, err := cb(context.Background(), nil, nil); err != nil {
++			return err
++		}
++		return syncErr
++	}, func(context.Context, *plugin, []*PodSandbox, []*Container) ([]*ContainerUpdate, error) {
++		return nil, nil
++	})
++	if !errors.Is(err, syncErr) {
++		t.Fatalf("sync error not returned: %v", err)
++	}
++	if len(active) != len(plugins) || active[0] != plugins[0] || active[1] != plugins[1] {
++		t.Fatalf("sync failure lost owned plugins needed for rollback: %#v", active)
++	}
++	for _, p := range active {
++		if err := p.stop(); err != nil {
++			t.Fatalf("rollback %s: %v", p.name(), err)
++		}
++	}
++}
++
++func TestInitialSyncZeroCallbackKeepsStartedPlugins(t *testing.T) {
++	cmd := ownedChild(t)
++	r := &Adaptation{}
++	p := &plugin{cmd: cmd, idx: "10", base: "zero-callback", r: r}
++	active, err := r.synchronizePlugins([]*plugin{p}, func(context.Context, SyncCB) error { return nil },
++		func(context.Context, *plugin, []*PodSandbox, []*Container) ([]*ContainerUpdate, error) {
++			t.Fatal("sync callback unexpectedly invoked")
++			return nil, nil
++		})
++	if err != nil || len(active) != 1 || active[0] != p {
++		t.Fatalf("zero callback lost started plugin: plugins=%v err=%v", active, err)
++	}
++	if err := p.stop(); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestInitialSyncRejectsConcurrentDuplicateCallback(t *testing.T) {
++	cmd := ownedChild(t)
++	r := &Adaptation{}
++	p := &plugin{cmd: cmd, idx: "10", base: "duplicate-callback", r: r}
++	entered, release := make(chan struct{}), make(chan struct{})
++	firstDone := make(chan error, 1)
++	var calls atomic.Int32
++	active, err := r.synchronizePlugins([]*plugin{p}, func(ctx context.Context, cb SyncCB) error {
++		go func() {
++			_, err := cb(ctx, nil, nil)
++			firstDone <- err
++		}()
++		select {
++		case <-entered:
++		case <-time.After(2 * time.Second):
++			return errors.New("first callback did not enter")
++		}
++		if _, err := cb(ctx, nil, nil); err == nil {
++			return errors.New("duplicate callback was accepted")
++		}
++		close(release)
++		return nil
++	}, func(context.Context, *plugin, []*PodSandbox, []*Container) ([]*ContainerUpdate, error) {
++		if calls.Add(1) == 1 {
++			close(entered)
++			<-release
++		}
++		return nil, nil
++	})
++	if err == nil {
++		t.Fatal("duplicate callback did not fail synchronization")
++	}
++	if len(active) != 1 || active[0] != p {
++		t.Fatalf("duplicate invocation lost startup ownership: %#v", active)
++	}
++	if calls.Load() != 1 {
++		t.Fatalf("synchronize ran %d times, want exactly once", calls.Load())
++	}
++	select {
++	case err := <-firstDone:
++		if err != nil {
++			t.Fatalf("first callback unexpectedly failed: %v", err)
++		}
++	case <-time.After(2 * time.Second):
++		t.Fatal("first callback did not finish")
++	}
++	if err := p.stop(); err != nil {
++		t.Fatal(err)
++	}
++}
++
+ func TestRegistrationTimeoutReapsOwnedChild(t *testing.T) {
+ 	old := getPluginRegistrationTimeout()
+ 	SetPluginRegistrationTimeout(50 * time.Millisecond)
+@@ -371,4 +552,74 @@
+ 	if err := child.Process.Signal(syscall.Signal(0)); err != nil {
+ 		t.Fatalf("external process affected: %v", err)
+ 	}
++}
++
++func TestStartRejectedAfterStopAndStopWinsStartLockRace(t *testing.T) {
++	dir := t.TempDir()
++	newRuntime := func(syncFn SyncFn) *Adaptation {
++		r, err := New("test", "1", syncFn, func(context.Context, []*ContainerUpdate) ([]*ContainerUpdate, error) {
++			return nil, nil
++		}, WithPluginPath(filepath.Join(dir, "no-plugins")), WithSocketPath(filepath.Join(dir, "nri.sock")))
++		if err != nil {
++			t.Fatal(err)
++		}
++		return r
++	}
++	passSync := func(context.Context, SyncCB) error { return nil }
++
++	t.Run("stop then start", func(t *testing.T) {
++		r := newRuntime(passSync)
++		if err := r.Start(); err != nil {
++			t.Fatal(err)
++		}
++		if err := r.StopWithError(); err != nil {
++			t.Fatal(err)
++		}
++		if err := r.Start(); err == nil {
++			t.Fatal("Start succeeded after Stop")
++		}
++		if c, err := net.DialTimeout("unix", filepath.Join(dir, "nri.sock"), time.Second); err == nil {
++			c.Close()
++			t.Fatal("late Start recreated listener")
++		}
++	})
++
++	t.Run("start already owns lifecycle lock", func(t *testing.T) {
++		entered, release := make(chan struct{}), make(chan struct{})
++		r := newRuntime(func(ctx context.Context, cb SyncCB) error {
++			close(entered)
++			<-release
++			return passSync(ctx, cb)
++		})
++		startDone := make(chan error, 1)
++		go func() { startDone <- r.Start() }()
++		select {
++		case <-entered:
++		case <-time.After(2 * time.Second):
++			t.Fatal("Start did not enter synchronization")
++		}
++		stopDone := make(chan error, 1)
++		go func() { stopDone <- r.StopWithError() }()
++		deadline := time.Now().Add(2 * time.Second)
++		for !r.stopRequested.Load() && time.Now().Before(deadline) {
++			time.Sleep(time.Millisecond)
++		}
++		if !r.stopRequested.Load() {
++			t.Fatal("Stop did not close admission")
++		}
++		close(release)
++		if err := <-startDone; err != nil {
++			t.Fatalf("in-flight Start: %v", err)
++		}
++		if err := <-stopDone; err != nil {
++			t.Fatalf("Stop: %v", err)
++		}
++		if c, err := net.DialTimeout("unix", filepath.Join(dir, "nri.sock"), time.Second); err == nil {
++			c.Close()
++			t.Fatal("listener survived Stop")
++		}
++		if err := r.Start(); err == nil {
++			t.Fatal("Start after completed Stop succeeded")
++		}
++	})
+ }

@@ -43,7 +43,7 @@ if w:
     if w.exists():
         p.error('new evidence directory required')
     w.mkdir(mode=0o700)
-report = {'result': 'RUNNING', 'scope': 'kubeadm join command only; authenticated node identity, Ready and workloads require separate verification',
+report = {'result': 'RUNNING', 'scope': 'kubeadm join and kubelet service start; authenticated node identity, Ready and workloads require separate verification',
           'api_endpoint': a.api_endpoint, 'node_ip': a.node_ip, 'node_name': a.node_name,
           'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
           'diagnostic_missing_pf_sysctl': a.diagnostic_missing_pf_sysctl}
@@ -63,7 +63,9 @@ try:
     ssh('cp', 'test -f /etc/5bsd-cloud-disposable')
     ssh('worker', 'set -eu; test -f /tests/5bsd-cloud-disposable; '
         'test ! -e /usr/local/etc/kubernetes/kubelet.conf; test ! -e /etc/kubernetes/kubelet.conf; '
+        'test "$(sysrc -n kubelet_enable)" = NO; '
         'test ! -e /root/join-config.json; test ! -e /root/kubeadm-patches/kubeletconfiguration0+merge.json; '
+        'probe_status=0; pgrep -x kubelet > /dev/null || probe_status=$?; test "$probe_status" = 1; '
         'probe_status=0; pgrep -x critest > /dev/null || probe_status=$?; test "$probe_status" = 1')
     result = ssh('cp', 'sudo kubeadm token create --ttl 30m --print-join-command')
     words = shlex.split(result.stdout)
@@ -90,7 +92,8 @@ try:
     ssh('worker', 'set -eu; umask 077; set -C; cat > /root/join-config.json', json.dumps(config))
     ssh('worker', 'PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin; export PATH; '
         'umask 077; kubeadm join --config /root/join-config.json > /root/kubeadm-join.log 2>&1')
-    report['result'] = 'JOIN_COMMAND_PASS'
+    ssh('worker', 'set -eu; sysrc kubelet_enable=YES >/dev/null; service kubelet onestart')
+    report['result'] = 'JOIN_AND_KUBELET_START_PASS'
 except Exception:
     # SSH errors can leave a remote command active. Do not retry automatically
     # and do not print exceptions that might include bootstrap response text.
@@ -104,4 +107,4 @@ finally:
             report.update(result='FAILED_INSPECT_BEFORE_RETRY', credential_file_removed=False)
     save()
 print(json.dumps(report, indent=2))
-raise SystemExit(report['result'] != 'JOIN_COMMAND_PASS')
+raise SystemExit(report['result'] != 'JOIN_AND_KUBELET_START_PASS')

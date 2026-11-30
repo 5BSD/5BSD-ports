@@ -18,7 +18,7 @@ QEMU_PACKAGE = "k8s.io/minikube/pkg/drivers/qemu"
 QEMU_REGISTRY_PACKAGE = "k8s.io/minikube/pkg/minikube/registry/drvs/qemu2"
 DRIVER_PACKAGE = "k8s.io/minikube/pkg/minikube/driver"
 REQUIRED = {
-    QEMU_PACKAGE: {"TestBuiltinNetworkArgumentsLoopback", "TestSocketVMNetNetworkArgumentsUnchanged", "TestUnknownNetworkArgumentsRejected", "TestPIDFileRunning", "TestQMPUnix", "TestGetStateQMPUnix", "TestGetStateInjected"},
+    QEMU_PACKAGE: {"TestBuiltinNetworkArgumentsLoopback", "TestForwardPortRange", "TestForwardPortSelection", "TestSocketVMNetNetworkArgumentsUnchanged", "TestUnknownNetworkArgumentsRejected", "TestPIDFileRunning", "TestQMPUnix", "TestGetStateQMPUnix", "TestGetStateInjected"},
     DRIVER_PACKAGE: set(),
     QEMU_REGISTRY_PACKAGE: {"TestQEMUFirmwareCustomPath", "TestFreeBSDFirmwareArchitectures", "TestQEMUFirmwareNativeDefault", "TestQEMUFirmwareStatus"},
 }
@@ -82,8 +82,8 @@ def port_revision(port):
 
 def validate_candidate_revision(port, expected):
     revision = port_revision(port)
-    if revision != expected or revision != 23:
-        raise ValueError('minikube package qualification requires explicit candidate PORTREVISION 23')
+    if revision != expected:
+        raise ValueError('minikube PORTREVISION differs from the explicitly reviewed candidate')
     return revision
 
 

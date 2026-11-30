@@ -80,7 +80,7 @@
  			if err != nil {
  				klog.Errorf("deleting anchor %s: %v", anchor, err)
  				encounteredError = true
-@@ -408,21 +424,25 @@
+@@ -408,21 +424,26 @@
  }
  
  func (proxier *Proxier) redirectRule(af, proto string, destinationIP net.IP, destinationPort int, targetIPs string, targetPort int) {
@@ -98,6 +98,7 @@
 +			"from any to", destinationIP.String(),
 +			"port", strconv.Itoa(destinationPort),
 +			"rdr-to", targetIPs, "port", strconv.Itoa(targetPort), "round-robin",
++			"label", pfRuleGenerationMarker,
 +		)
 +	}
  }
@@ -224,7 +225,7 @@
  
  		if proxier.logger.V(2).Enabled() {
  			klog.Infof("pfctl -a cni-rdr/%s -f - <EOF", svcInfo.anchorName)
-@@ -583,17 +553,42 @@
+@@ -583,17 +553,43 @@
  		output, err := cmd.CombinedOutput()
  		if err != nil {
  			klog.Errorf("error loading rules input: '%s', output: %s, err: %v", input, output, err)
@@ -236,7 +237,8 @@
 +		if err == nil && (!svcInfo.ExternalPolicyLocal() || svcInfo.NodePort() == 0) {
 +			// PF creates automatic tables for multi-endpoint redirect pools.
 +			// Delete only the obsolete policy table; flushing all tables breaks them.
-+			if err := proxier.exec.Command("pfctl", "-a", "cni-rdr/"+svcInfo.anchorName, "-t", "local_sources", "-T", "kill").Run(); err != nil {
++			output, err := proxier.exec.Command("pfctl", "-a", "cni-rdr/"+svcInfo.anchorName, "-t", "local_sources", "-T", "kill").CombinedOutput()
++			if err != nil && strings.TrimSpace(string(output)) != "pfctl: Table does not exist" {
 +				klog.Errorf("error clearing unused policy tables: %v", err)
 +				syncErrors = append(syncErrors, fmt.Errorf("clear unused policy table for %s: %w", svcInfo.anchorName, err))
 +			}

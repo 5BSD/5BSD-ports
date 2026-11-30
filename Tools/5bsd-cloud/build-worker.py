@@ -8,9 +8,12 @@ from pathlib import Path
 import shutil
 import subprocess
 from worker_kernel import copy_staged_kernel_tree
-from worker_packages import verified_worker_packages, install_worker_packages
+from worker_packages import verified_worker_packages
+from worker_base_repository import (verify_base_repository,
+                                    install_base_then_worker_packages)
 from worker_provenance import verify_staged_source
 from worker_base import copy_staged_base
+from worker_boot_config import prejoin_rc_conf
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--work', type=Path, required=True)
@@ -20,6 +23,8 @@ p.add_argument('--oci-root', type=Path, required=True)
 p.add_argument('--source-root', type=Path, required=True)
 p.add_argument('--source-provenance', type=Path, required=True,
                help='build-bsd source-provenance.json for --source-root')
+p.add_argument('--base-repository-provenance', type=Path, required=True,
+               help='build-bsd system-packages provenance for latest-built')
 p.add_argument('--authorized-key', type=Path, required=True)
 a = p.parse_args()
 b = a.work.resolve()
@@ -28,6 +33,8 @@ if not b.is_relative_to('/usr/obj') or b.exists():
 try:
     package_archives, package_evidence = verified_worker_packages(a.package_set_result)
     source_evidence = verify_staged_source(a.source_root, a.source_provenance)
+    base_repository_evidence = verify_base_repository(
+        source_evidence, a.source_provenance, a.base_repository_provenance)
 except (ValueError, KeyError, OSError) as error:
     p.error(str(error))
 
@@ -54,7 +61,8 @@ subprocess.run(['pwd_mkdb','-p','-d',str(r/'etc'),str(master)],check=True)
 copy_staged_base(a.source_root, r, copy)
 for name in ['hostname', 'ifconfig', 'route', 'ps', 'kill', 'rm', 'chmod', 'chown', 'tar']:
     os.link(r / 'rescue/rescue', r / 'rescue' / name)
-install_worker_packages(a.pkg_static, r, package_archives)
+package_install_evidence = install_base_then_worker_packages(
+    a.pkg_static, r, base_repository_evidence['repository_root'], package_archives)
 kernel_evidence = copy_staged_kernel_tree(a.source_root, r)
 for d in ['var/tmp','tmp','usr/local/etc/crio','usr/local/etc/containers','usr/local/etc/cni/net.d','root/.ssh','var/log','var/empty','var/db/crio','var/run','usr/local/etc/kubernetes','var/lib/kubelet']:
     (r / d).mkdir(parents=True, exist_ok=True)
@@ -90,7 +98,7 @@ network_dir = "/usr/local/etc/cni/net.d"
 plugin_dirs = ["/usr/local/libexec/cni"]
 ''')
 (r / 'usr/local/etc/crictl.yaml').write_text('runtime-endpoint: unix:///var/run/crio/crio.sock\ntimeout: 60\n')
-(r/'etc/rc.conf').write_text('crio_enable="YES"\nkubelet_enable="YES"\nkubelet_flags="--node-ip=172.30.55.2"\n')
+(r/'etc/rc.conf').write_text(prejoin_rc_conf())
 copy(Path(__file__).with_name('guest-worker.sh'), r / 'tests/guest-oci-smoke.sh')
 with (r / 'boot/loader.conf').open('a') as f:
     f.write('linprocfs_load="YES"\nlinsysfs_load="YES"\nkern.racct.enable="1"\n')
@@ -105,6 +113,8 @@ manifest = {'scope':'source-bound staged base and provenance-classified package 
  'package_set_result':str(a.package_set_result.resolve()),
  'package_set':package_evidence,
  'source_provenance':source_evidence,
+ 'base_repository':base_repository_evidence,
+ 'package_install':package_install_evidence,
  'kernel':kernel_evidence,
  'files':{str(f.relative_to(r)):hashlib.file_digest(f.open('rb'),'sha256').hexdigest() for f in r.rglob('*') if f.is_file() and not f.is_symlink()}}
 (b / 'inputs.json').write_text(json.dumps(manifest,indent=2) + '\n')

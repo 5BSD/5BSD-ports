@@ -84,14 +84,14 @@ class Evidence(unittest.TestCase):
     def test_explicit_candidate_revision(self):
         with tempfile.TemporaryDirectory() as directory:
             port = Path(directory)
-            for actual, requested in ((23,23),(22,23),(23,22),(22,22)):
+            for actual, requested in ((24,24),(23,24),(24,23),(23,23)):
                 (port/'Makefile').write_text('PORTREVISION=\t'+str(actual)+'\n')
-                if actual == requested == 23: self.assertEqual(m.validate_candidate_revision(port,requested),23)
+                if actual == requested: self.assertEqual(m.validate_candidate_revision(port,requested),actual)
                 else:
                     with self.assertRaises(ValueError): m.validate_candidate_revision(port,requested)
             for contents in ('', 'PORTREVISION=${REV}\n', 'PORTREVISION=22\nPORTREVISION=21\n'):
                 (port/'Makefile').write_text(contents)
-                with self.assertRaises(ValueError): m.validate_candidate_revision(port,23)
+                with self.assertRaises(ValueError): m.validate_candidate_revision(port,24)
 
     def test_pinned_offline_inventory_and_tampering(self):
         with tempfile.TemporaryDirectory() as directory:

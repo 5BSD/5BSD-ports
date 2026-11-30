@@ -1,10 +1,78 @@
+Kube-proxy revision 13 candidate (2026-11-30)
+================================================
+PORTREVISION 13 carries an opt-in PF conditional UDP cleanup bridge. The default
+remains the existing fail-closed cleanup behavior; enabling the bridge requires
+FIVEBSD_PF_UDP_CLEANUP=1 and a durable root-controlled journal directory. The
+fresh-distfile make patch check passed, including the follow-on bridge patch,
+and the staged-header PF package test passed with the exact resulting source.
+The maintained package receipt now requires the identity, transaction,
+journal-recovery, empty-service, and deleted-Service NO_RULES cases.
+
+This is still experimental and NOT qualified against the running K1 kernel.
+No port compile/package or guest test has passed for revision 13, and the C ABI
+assertions plus fake transaction tests do not prove ioctl ticket lifetime,
+NO_RULES behavior, or atomic matching on a live kernel. Do not enable the
+environment variable or claim Kubernetes UDP cleanup is qualified until the
+matching K1 kernel passes disposable-guest A→empty→B and deletion/recreation
+tests. The generation journal's root-controlled path, ancestor ownership,
+retention, and bounded-history policy remain review items.
+
+Proxy11 candidate status (2026-11-26)
+=====================================
+Update (2026-11-29): the working candidate is now kube-proxy
+PORTREVISION 12. The fresh-build helper's current-path gate was still pinned
+to revision 11, so it rejected this candidate even though its receipt parser
+requires the revision-12 IPv6/dual-stack tests. The helper and its tests now
+bind the current path to the literal revision 12. The offline builder suite
+passes 14/14, including an explicit CLI routing regression; Python compilation
+and `git diff --check` also pass. Receipt:
+`/usr/obj/5BSD-kubernetes-upstream/kube-proxy-builder-rev12-gate-r1/result.json`.
+This validates only the gate. A fresh revision-12 package build and PF/app
+package staging/plist/payload checks remain required. After applying the
+entire current port patch set in a fresh temporary work directory, the full
+PF and kube-proxy app Go packages passed: 79 and 82 passing test events,
+including all 40 required PF cases and both required app cases, with no
+failure or skip. Receipt:
+`/usr/obj/5BSD-kubernetes-upstream/kube-proxy-rev12-source-tests-r1/result.json`.
+The package build was deferred because the 16-CPU host had load averages near
+33 with QEMU and world/kernel-build jobs active. No package was installed.
+
+The isolated revision11 normal port build/package and complete PF/app tests
+passed. The dual-stack constructor now selects the IPv6 node address for the
+IPv6 proxier; the regression exercises constructor through rule rendering
+with fake PF I/O. Same-family unscoped IPv6 UDP ClusterIP and NodePort stale
+state cleanup is included. Scoped IPv6 NodePort cleanup remains unsupported;
+its skipped frontend count is logged. Exact ID/creator deletion still has the
+imported/reused-state ownership race. This evidence is a native host build and
+fake-I/O Go tests, not real PF datapath, guest, external-client, mixed-cluster,
+Kubernetes conformance or scoped-IPv6 proof. Before promotion, require review and
+a matching proxy11 binary in all qualification fixtures. Do not treat old
+proxy9 or proxy10 binary hashes as proxy11.
+
 Current proxy9 qualification policy (2026-11-22)
 ================================================
 Proxy9 normal port package and native PF/app tests passed in
 /usr/obj/5BSD-kubernetes-upstream/evidence/kube-proxy9-package-r1.
 Actual UDP state deletion/forwarding remains pending live qualification.
-Existing DIOCGETSTATES and exact ID/creator DIOCKILLSTATES are used; no K1
-conditional ioctl, ownership journal, or new kernel ABI is required.
+The earlier native candidate used DIOCGETSTATES followed by legacy exact
+ID/creator DIOCKILLSTATES. That path has a same-ID replacement/import race and
+must not be treated as safe ownership cleanup. The current working port change
+fails closed until the K1 conditional ioctl is integrated and kernel-qualified;
+the K1 source candidate is not yet built or run. No fallback to legacy
+DIOCKILLSTATES is acceptable.
+
+The current fail-closed source batch was freshly patched and the complete PF
+Go package passed on the 5BSD host (`GOOS=freebsd`, `CGO_ENABLED=1`), including
+the regression that requires zero deletions and an explicit unavailable-K1
+error from the native backend. This prevents the known ID-reuse hazard; it does
+not provide stale-state cleanup or complete UDP Service behavior. Receipt:
+/usr/obj/5BSD-kubernetes-upstream/pf-udp-fail-closed-r1/result.json.
+The source change advances kube-proxy to PORTREVISION 12. The maintained
+offline package-builder test suite now passes 14/14, including a static guard
+that rejects legacy `DIOCKILLSTATES` in this backend. The current package
+builder now accepts only the exact current revision 12 through its normal-port
+qualification path; the gate tests pass 14/14. No PORTREVISION 12 package has
+been built or installed.
 
 Established UDP flows retain serving backends. Empty/deleted Services retain
 established mappings; fresh empty-Service traffic must be blocked. A recreated
@@ -112,7 +180,7 @@ only pfctl and interface discovery replaced:
 - Policy-table cleanup error reporting and retry.
 
 Run these with the existing PF policy tests as one batch in a fresh patched
-proxy build tree once the parent coordinates compilation:
+proxy build tree:
   go test ./pkg/proxy/pf -count=1
 The parent prepared port revision6 and build-kube-proxy-package.py. After
 active timed guest tests finish, run once under the external heavy-build lock:
@@ -125,7 +193,15 @@ runs the entire PF Go package with caching disabled, then stages/checks/packages
 and compares the package payload to the staged binary. It records input hashes
 and refuses changed inputs. It uses installed dependencies without installing
 anything on the host. It does not claim testing other Kubernetes packages.
-The runner passed syntax validation only; no build has started. Local source
+The runner passed syntax validation only; no package build has started. The
+current patch set was separately applied in an isolated port work directory
+and `GOMAXPROCS=2 GOTOOLCHAIN=local go test -mod=vendor ./pkg/proxy/pf
+-count=1` passed on 2026-11-29, including missing `local_sources` on Cluster
+policy, Local-to-Cluster table removal, and injected real PF command failure
+and retry. This source-level suite does not validate PF kernel state deletion,
+package staging, or live guest traffic. Durable source/test hashes and exact
+scope are recorded at
+/usr/obj/5BSD-kubernetes-upstream/pf-go-focused-r1/result.json. Local source
 and eight injected-socket test evidence is pf-udp-source-review-r1.
 
 Live qualification must then cover native and Linux UDP backends, ClusterIP
@@ -552,3 +628,42 @@ class counter rejection, worker-address checks, policy drift and existing
 ownership-safe cleanup. No NodePort live networking or API calls were performed.
 build-bsd.c reviewed: this lab runner extension changes no base build, staging,
 signing or publication requirements; frontend/backend changes are unnecessary.
+
+Worker package archive provenance receipt schema 1
+---------------------------------------------------
+Preparation compares required custom worker package identities with the
+`PKGNAME` from the corresponding port in the explicit maintained `--ports`
+checkout, regardless of whether the archive came from `/usr/obj` or
+`/var/cache/pkg`. Other selected `/usr/obj` archives are checked when their
+origin port exists. The receipt records the expected package identity and a
+SHA-256 of the static port input files, including file modes and symlink
+targets. This is stale-version checking only; it does not prove that an
+archive was built from those port inputs. Cached dependency archives remain
+hash-pinned and version-flexible. The focused fixture suite tests stale
+rejection before output creation, current identity recording, and changes in
+the port input digest.
+
+prepare-worker-package-set.py now writes a per-archive package_provenance record
+for every archive, including version, origin, source path, SHA256, and an explicit
+binding classification. The worker image verifier checks exact coverage and
+matches those fields to the archive manifests and package hashes. Required
+custom worker package versions are also checked against maintained-port
+`PKGNAME` and recorded static port-input hashes, even when the archive came
+from `/var/cache/pkg`; that is version freshness evidence, not proof of a build
+from those inputs. Other cached dependencies remain hash-pinned and
+version-flexible. It accepts `CURRENT_PORT_BUILD_VERIFIED` only when it agrees
+with the checked `build_provenance` map; currently that validation is
+implemented for CRI-O. Existing package-set receipts without schema 1 are
+rejected and must be regenerated before image assembly.
+Running the freshness gate against the previous 20-package worker set rejects
+it before output creation (`/usr/obj/5BSD-kubernetes-upstream/worker-package-
+freshness-audit-r1/result.json`): its cri-tools archive is rev3 while the
+maintained port expects rev6. The independent inventory also found stale
+CRI-O, kube-proxy, kubelet, and ocijail package versions.
+
+`python3.12 test-worker-packages.py` passes 15 focused receipt/install tests, and
+`python3.12 test-worker-package-set.py --work /usr/obj/<new-run>` passes its seven
+selection guards. `test-worker-package-freshness.py` covers stale version
+rejection, current identity recording, and port-input digest drift. These are
+five passing fixture tests; no package set was rebuilt,
+installed or runtime-qualified in this change.

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 spec=importlib.util.spec_from_file_location('builder',Path(__file__).with_name('build-kube-proxy-package.py'))
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -61,5 +62,41 @@ class Evidence(unittest.TestCase):
    for text in ('PORTREVISION=${CANDIDATE}\n','PORTREVISION=7\nPORTREVISION=6\n',''):
     (port/'Makefile').write_text(text)
     with self.assertRaises(ValueError):m.port_revision(port)
+
+class CurrentRevision(unittest.TestCase):
+ def test_native_udp_cleanup_has_no_legacy_id_kill(self):
+  ports=Path(__file__).resolve().parents[2]
+  source=(ports/'sysutils/kube-proxy/files/patch-pkg_proxy_pf_udp_service_cleanup_freebsd.go').read_text()
+  self.assertNotIn('DIOCKILLSTATES',source)
+  bridge=(ports/'sysutils/kube-proxy/files/patch-zz-pkg_proxy_pf_conditional_udp_bridge.go').read_text()
+  self.assertIn('DIOCUDPSTATECOND',bridge)
+  self.assertIn('FIVEBSD_PF_UDP_CLEANUP',bridge)
+
+ def test_exact_current_revision(self):
+  with tempfile.TemporaryDirectory() as directory:
+   port=Path(directory)
+   for actual,requested,accept in [(13,13,True),(12,13,False),(9,9,False),(13,12,False)]:
+    (port/'Makefile').write_text('PORTREVISION='+str(actual)+'\n')
+    if accept:self.assertEqual(m.validate_current_revision(port,requested),13)
+    else:
+     with self.assertRaises(ValueError):m.validate_current_revision(port,requested)
+ def test_current_cli_revision_routes_to_normal_port_builder(self):
+  with mock.patch.object(m,'build_current',return_value=0) as build:
+   with mock.patch('sys.argv',['build-kube-proxy-package.py','--ports','/usr/obj/ports','--work','/usr/obj/work','--expected-portrevision','13']):
+    self.assertEqual(m.main(),0)
+   build.assert_called_once()
+ def test_current_pf_receipt_requires_ipv6_and_dual_stack(self):
+  required=m.CURRENT_PF_TESTS
+  for name in ('TestDualStackIPv6RulesUseIPv6NodeSource','TestUDPIPv6ServiceCleanupReconcile','TestUDPIPv6OutboundAndCrossFamilyPreservation','TestUDPIPv4MappedLoopbackNotFrontend'):self.assertIn(name,required)
+  for name in ('TestDeletedServiceHistoricalFrontendUsesNoRulesAndRetiredOwner','TestUDPConditionalTransactionAEmptyBAndSameFDTicket','TestUDPGenerationJournalTransitionsAndRecovery'):self.assertIn(name,required)
+  events=[{'Action':'start','Package':m.PF_PACKAGE}]
+  for name in sorted(required):events.extend([{'Action':'run','Package':m.PF_PACKAGE,'Test':name},{'Action':'pass','Package':m.PF_PACKAGE,'Test':name}])
+  events.append({'Action':'pass','Package':m.PF_PACKAGE})
+  log=lambda rows:'\n'.join(json.dumps(e) for e in rows)+'\n'
+  self.assertEqual(m.current_test_receipt(log(events),m.PF_PACKAGE,required),sorted(required))
+  missing='TestDualStackIPv6RulesUseIPv6NodeSource'
+  with self.assertRaises(ValueError):m.current_test_receipt(log([e for e in events if e.get('Test')!=missing]),m.PF_PACKAGE,required)
+  events[2]['Action']='skip'
+  with self.assertRaises(ValueError):m.current_test_receipt(log(events),m.PF_PACKAGE,required)
 
 if __name__=='__main__':unittest.main(verbosity=2)

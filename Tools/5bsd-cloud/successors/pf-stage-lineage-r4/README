@@ -258,3 +258,52 @@ checks remain. Parent preserved originalobject/output unchanged.11recovery tests
 PASS including snapshotmetadata drift and hardlinkedfrontend rejection;
 38lineage+47qualifier executionsPASS. Actual policy updated exact original paths/
 hashes read-only. No real recovery/materialization/kernel invocation performed.
+
+
+2026-11-29 maintained environment parity follow-up
+---------------------------------------------------
+The archived qualifier copy omitted KERNFAST and NO_KERNELCONFIG from its
+stage-environment sanitization list. Maintained build-bsd.c now clears both
+values because they can reuse a kernel object directory configured under an
+unsafe environment. The successor qualifier list was aligned with the maintained
+front end, and the source-parity/qualification suite passes 47/47 tests. The
+updated successor qualifier digest must be reviewed and supplied explicitly to
+any transition; prior receipts do not authorize these changed bytes.
+
+
+Recovery-r2 proof compatibility follow-up (2026-11-29)
+--------------------------------------------------------
+The recovered-world validator now accepts the exact already-reviewed recovery-r2
+helper pair only at its recorded absolute paths and SHA256 values. It recomputes
+the proof fields with the successor implementation, requires every non-helper
+input pin to match exactly, and checks all recorded helper/input bytes again.
+This preserves the original proof without rewriting it. The regression test
+covers both accepted prior pins and rejection after helper drift. Recovery tests
+now pass 12/12; transition remains unqualified until a real receipt validates.
+
+Guarded incremental world continuation
+--------------------------------------
+The PF lineage recorder supports `build-record --kind world --incremental
+--prior-world-build CLEAN_WORLD_DIR` only. It accepts a prior world only after
+revalidating its build receipt, source/input hashes, completion status, frontend
+status and step log; its frontend command must be a clean `WITH_CLEAN=yes`
+buildworld using `MAKEOBJDIRPREFIX=/usr/obj`, and its three build configs must
+match the new run. The resulting frontend plan must contain `WITHOUT_CLEAN=yes`
+and retain the standard source/object roots. The recorder pins the prior result
+and checks the `/usr/obj/usr/src/amd64.amd64` filesystem device/inode before and
+after the new build; receipt validation follows and revalidates the parent
+receipt. This does not claim a clean world build: it records explicit
+incremental reuse with the prior clean build as its prerequisite. Incremental
+mode is not available for kernel builds or package publication.
+
+The predecessor result pins the prior qualification helper at SHA256
+`50927320e9eb9b53f0cd48e9c8c59bfa45e2b6d4d8c747c4fc8b7ed449a5f445`.
+The incremental-parent verifier permits that one superseded helper hash only
+while validating the predecessor receipt; child build inputs pin the current
+helper bytes. No other changed or missing input is accepted.
+
+PF stage retry fix: the exact package-staging helper pins native
+`DTRACE=/usr/sbin/dtrace`, matching build-bsd's maintained native build backend.
+It records the DTrace binary hash and both stage-log hashes, and checks the
+binary did not change during staging. This prevents a clean package stage from
+falling back to the unqualified PATH lookup `dtrace`.

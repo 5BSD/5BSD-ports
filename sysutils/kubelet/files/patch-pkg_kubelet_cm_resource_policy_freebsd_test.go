@@ -1,6 +1,6 @@
 --- /dev/null
 +++ pkg/kubelet/cm/resource_policy_freebsd_test.go
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,50 @@
 +//go:build freebsd
 +
 +package cm
@@ -20,6 +20,9 @@
 +	}{
 +		{"empty", NodeConfig{}, ""},
 +		{"defaults", NodeConfig{CPUManagerPolicy: "none", MemoryManagerPolicy: "None", TopologyManagerPolicy: "none", TopologyManagerScope: "container"}, ""},
++		{"pid default zero", NodeConfig{PodPidsLimit: 0}, ""},
++		{"pid unlimited", NodeConfig{PodPidsLimit: -1}, ""},
++		{"positive pod pid limit", NodeConfig{PodPidsLimit: 32}, "pod PID limits"},
 +		{"reserved CPUs", NodeConfig{NodeAllocatableConfig: NodeAllocatableConfig{ReservedSystemCPUs: cpuset.New(0)}}, "reservedSystemCPUs"},
 +		{"static", NodeConfig{CPUManagerPolicy: "static"}, "CPU manager"},
 +		{"unknown CPU", NodeConfig{CPUManagerPolicy: "None"}, "CPU manager"},

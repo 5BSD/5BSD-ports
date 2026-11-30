@@ -1,0 +1,112 @@
+--- server/container_create.go.orig
++++ server/container_create.go
+@@ -432,7 +432,14 @@
+ 	// A FreeBSD jail cannot join another container's PID namespace. Reject
+ 	// before checkpoint import as well as the ordinary container creation path.
+ 	if runtime.GOOS == "freebsd" && req.GetConfig().GetLinux().GetSecurityContext().GetNamespaceOptions().GetPid() == types.NamespaceMode_TARGET {
+ 		return nil, errors.New("target container PID namespace is not supported on FreeBSD")
+ 	}
+ 
++	// CRI-O's FreeBSD path does not use cgroups, so it would otherwise
++	// silently omit a configured finite OCI pids limit. Reject it before
++	// checkpoint, sandbox, image, storage, or runtime work.
++	if err := validatePlatformPIDLimit(runtime.GOOS, s.config.PidsLimit); err != nil {
++		return nil, err
++	}
++
+ 	log.Infof(ctx, "Creating container: %s", oci.LabelsToDescription(req.GetConfig().GetLabels()))
+--- /dev/null
++++ server/pid_guard_freebsd.go
+@@ -0,0 +1,12 @@
++package server
++
++import "fmt"
++
++// validatePlatformPIDLimit rejects a finite limit when the platform runtime
++// cannot enforce the OCI pids controller. -1 is the OCI unlimited value.
++func validatePlatformPIDLimit(goos string, limit int64) error {
++	if goos == "freebsd" && limit != -1 {
++		return fmt.Errorf("FreeBSD container PID limit %d cannot be enforced", limit)
++	}
++	return nil
++}
+--- /dev/null
++++ server/pid_guard_freebsd_test.go
+@@ -0,0 +1,32 @@
++package server
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestValidatePlatformPIDLimit(t *testing.T) {
++	for _, tc := range []struct {
++		name  string
++		goos  string
++		limit int64
++		want  string
++	}{
++		{"freebsd-unlimited", "freebsd", -1, ""},
++		{"freebsd-zero-is-finite", "freebsd", 0, "cannot be enforced"},
++		{"freebsd-positive", "freebsd", 32, "cannot be enforced"},
++		{"freebsd-invalid-negative", "freebsd", -2, "cannot be enforced"},
++		{"linux-finite-retained", "linux", 32, ""},
++		{"other-platform-retained", "openbsd", 32, ""},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			err := validatePlatformPIDLimit(tc.goos, tc.limit)
++			if tc.want == "" && err != nil {
++				t.Fatal(err)
++			}
++			if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
++				t.Fatalf("got %v, want error containing %q", err, tc.want)
++			}
++		})
++	}
++}
+--- /dev/null
++++ server/resource_create_pid_freebsd_test.go
+@@ -0,0 +1,42 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	"fmt"
++	"strings"
++	"testing"
++
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++
++func TestFreeBSDCreateContainerRejectsFinitePIDLimitBeforeSandboxLookup(t *testing.T) {
++	for _, limit := range []int64{0, 1, 32, -2} {
++		t.Run(fmt.Sprintf("limit=%d", limit), func(t *testing.T) {
++			s := &Server{}
++			s.config.PidsLimit = limit
++			req := &types.CreateContainerRequest{
++				Config:        &types.ContainerConfig{Image: &types.ImageSpec{Image: "ordinary"}},
++				SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}},
++			}
++			resp, err := s.CreateContainer(context.Background(), req)
++			if resp != nil || err == nil || !strings.Contains(err.Error(), "cannot be enforced") {
++				t.Fatalf("resp=%v err=%v; expected finite PID-limit rejection", resp, err)
++			}
++		})
++	}
++}
++
++func TestFreeBSDCreateContainerUnlimitedPIDLimitContinuesValidation(t *testing.T) {
++	s := &Server{}
++	s.config.PidsLimit = -1
++	req := &types.CreateContainerRequest{
++		Config:        &types.ContainerConfig{Image: &types.ImageSpec{Image: "ordinary"}},
++		SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}},
++	}
++	_, err := s.CreateContainer(context.Background(), req)
++	if err == nil || !strings.Contains(err.Error(), "PodSandboxId should not be empty") {
++		t.Fatalf("unlimited PID setting did not continue normal validation: %v", err)
++	}
++}

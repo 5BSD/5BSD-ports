@@ -433,7 +433,9 @@ def check_plan(records, kind, jobs):
 
 
 def frontend_completion(log, kind, run_root=Path('/usr/obj/usr/src/build-runs')):
-    matches = re.findall(r'^complete action=' + re.escape(kind) + r' logs=(\S+) stage=(\S+)$', log, re.M)
+    # build-bsd records an empty stage for a successful build-only action.
+    # Keep the log path mandatory while permitting stage= to be empty.
+    matches = re.findall(r'^complete action=' + re.escape(kind) + r' logs=(\S+) stage=(\S*)$', log, re.M)
     if len(matches) != 1:
         raise ValueError('missing or ambiguous frontend completion record')
     run = Path(matches[0][0]).resolve(strict=True)
@@ -451,7 +453,8 @@ def frontend_completion(log, kind, run_root=Path('/usr/obj/usr/src/build-runs'))
 # Keep this list aligned with sanitize() in maintained build-bsd.c.
 SANITIZE_ENV = ('MAKEFLAGS MFLAGS MAKEOVERRIDES MAKELEVEL MAKEOBJDIRPREFIX DESTDIR DISTDIR '
     'SRCCONF SRC_ENV_CONF __MAKE_CONF ALLOW_DEBUG_MALLOC TARGET TARGET_ARCH '
-    'PKG_REPO_SIGNING_KEY HARDWARE_SIGNING_KEY KERNCONFDIR REPODIR PUBLISH_REPODIR '
+    'PKG_REPO_SIGNING_KEY HARDWARE_SIGNING_KEY KERNCONFDIR KERNFAST NO_KERNELCONFIG '
+    'REPODIR PUBLISH_REPODIR '
     'BASE_REPOSITORY HARDWARE_REPO COMPLETE_REPOSITORY HARDWARE_ABI HARDWARE_ABI_FILE '
     'HARDWARE_BACKEND WSTAGEDIR KSTAGEDIR SSTAGEDIR').split()
 
