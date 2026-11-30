@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 
 CADVISOR_TESTS = {
     'TestFreeBSDTopologyValidation', 'TestFreeBSDTopologyCPUList',
@@ -73,6 +74,32 @@ def verify_go_tests(log, package, required):
     return sorted(passed)
 
 
+def verify_go_subtree(log, prefix):
+    """Require completed packages; preserve intentional skip evidence."""
+    base = prefix.rstrip('/')
+    events = []
+    for line in log.splitlines():
+        try:
+            event = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(event, dict) and isinstance(event.get('Package'), str):
+            events.append(event)
+    relevant = [event for event in events
+                if event['Package'] == base or event['Package'].startswith(base+'/')]
+    package_passes = {event['Package'] for event in relevant
+                      if event.get('Action') == 'pass' and not event.get('Test')}
+    if not package_passes or any(event.get('Action') == 'fail' for event in relevant):
+        raise ValueError('subtree package failure or no completed packages')
+    if any(event.get('Package') == '.' and event.get('Action') == 'fail' for event in events):
+        raise ValueError('Go subtree setup/build failed')
+    return {'passed_packages': sorted(package_passes),
+            'skipped_packages': sorted({event['Package'] for event in relevant
+                                        if event.get('Action') == 'skip' and not event.get('Test')}),
+            'skipped_tests': sorted({event['Test'] for event in relevant
+                                     if event.get('Action') == 'skip' and event.get('Test')})}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ports', type=Path, required=True)
@@ -116,6 +143,7 @@ def main():
     steps = [('checksum', 'checksum', None, None), ('patch', 'patch', None, None),
              ('test-cadvisor', 'test', './pkg/kubelet/cadvisor', CADVISOR_TESTS),
              ('test-cm-policy', 'test', './pkg/kubelet/cm', POLICY_TESTS),
+             ('test-cm-subtree', 'test', './pkg/kubelet/cm/...', None),
              ('stage', 'stage', None, None), ('check-plist', 'check-plist', None, None),
              ('package', 'package', None, None)]
     save()
@@ -123,22 +151,53 @@ def main():
         for label, target, package, required in steps:
             guard()
             extra = []
+            test_env = env
+            test_cwd = None
+            test_tmp = None
             if package:
-                flags = '-json -buildvcs=false -mod=vendor -count=1 -p='+str(cpus)
+                flags = '-json -buildvcs=false -mod=vendor -count=1'
+                flags += ' -p=1 -parallel=1' if label == 'test-cm-subtree' else ' -p='+str(cpus)
                 if label == 'test-cm-policy':
                     flags += ' '+policy_test_flag()
-                extra = ['GO_TESTTARGET='+package, 'GO_TESTFLAGS='+flags]
-            command = ['nice', '-n', '20', *base, *extra, target]
+                if label == 'test-cm-subtree':
+                    wrkdir = work/'workdirs'/str(port).lstrip('/')/'work'
+                    roots = list(wrkdir.glob('kubernetes-*/go.mod'))
+                    if len(roots) != 1:
+                        raise RuntimeError('expected one patched kubelet source tree')
+                    test_cwd = roots[0].parent
+                    test_tmp = tempfile.TemporaryDirectory(prefix='kcm-')
+                    test_env = dict(env, HOME=str(wrkdir), TMPDIR=test_tmp.name,
+                                    GOTMPDIR=test_tmp.name, GOCACHE=str(wrkdir/'.cache/go-build'),
+                                    GOMAXPROCS=str(cpus), GOTOOLCHAIN='local', GOPROXY='off',
+                                    CGO_ENABLED='1', CGO_CFLAGS='-I/usr/local/include',
+                                    CGO_LDFLAGS='-L/usr/local/lib')
+                    command = ['nice', '-n', '20', '/usr/local/bin/go126', 'test',
+                               '-json', '-buildvcs=false', '-mod=vendor', '-count=1',
+                               '-p=1', '-parallel=1', package]
+                else:
+                    extra = ['GO_TESTTARGET='+package, 'GO_TESTFLAGS='+flags]
+                    command = ['nice', '-n', '20', *base, *extra, target]
+            else:
+                command = ['nice', '-n', '20', *base, target]
             report['commands'].append(command)
             save()
             logpath = work/(label+'.log')
-            with logpath.open('wb') as log:
-                subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+            try:
+                with logpath.open('wb') as log:
+                    subprocess.run(command, cwd=test_cwd, env=test_env,
+                                   stdout=log, stderr=subprocess.STDOUT, check=True)
+            finally:
+                if test_tmp is not None:
+                    test_tmp.cleanup()
             guard()
             if package:
-                full_package = 'k8s.io/kubernetes/'+package.removeprefix('./')
-                passed = verify_go_tests(logpath.read_text(), full_package, required)
-                report['tests'][label] = {'package': full_package, 'required': sorted(required), 'passed': passed}
+                if label == 'test-cm-subtree':
+                    report['tests'][label] = verify_go_subtree(
+                        logpath.read_text(), 'k8s.io/kubernetes/pkg/kubelet/cm/')
+                else:
+                    full_package = 'k8s.io/kubernetes/'+package.removeprefix('./')
+                    passed = verify_go_tests(logpath.read_text(), full_package, required)
+                    report['tests'][label] = {'package': full_package, 'required': sorted(required), 'passed': passed}
             report[label] = 'PASS'
             save()
         guard()

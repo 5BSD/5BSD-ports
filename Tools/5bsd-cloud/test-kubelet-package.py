@@ -21,6 +21,28 @@ def event(action, test=None, package=PACKAGE):
 
 
 class Evidence(unittest.TestCase):
+    def test_complete_manager_subtree_pass_and_skip_reporting(self):
+        prefix = 'k8s.io/kubernetes/pkg/kubelet/cm'
+        log = '\n'.join([
+            json.dumps({'Action':'pass','Package':prefix,'Test':'TestPolicy'}),
+            json.dumps({'Action':'pass','Package':prefix}),
+            json.dumps({'Action':'skip','Package':prefix+'/device','Test':'TestPlatformSkip'}),
+            json.dumps({'Action':'pass','Package':prefix+'/device'}),
+        ])
+        self.assertEqual(builder.verify_go_subtree(log, prefix), {
+            'passed_packages':[prefix, prefix+'/device'],
+            'skipped_packages':[], 'skipped_tests':['TestPlatformSkip']})
+
+    def test_manager_subtree_rejects_package_or_test_failure(self):
+        prefix = 'k8s.io/kubernetes/pkg/kubelet/cm/'
+        for events in (
+            [{'Action':'fail','Package':prefix}],
+            [{'Action':'pass','Package':prefix}, {'Action':'fail','Package':prefix+'device','Test':'TestBad'}],
+            [{'Action':'pass','Package':'k8s.io/kubernetes/pkg/other'}],
+        ):
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                builder.verify_go_subtree('\n'.join(map(json.dumps, events)), prefix)
+
     def test_policy_test_regex_survives_the_ports_shell(self):
         self.assertEqual(shlex.split(builder.policy_test_flag()),
                          ['-run='+builder.POLICY_TEST_PATTERN])
