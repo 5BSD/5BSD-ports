@@ -24,8 +24,8 @@ not installed on the host.
 
 The revision-21 kubelet patches add optional physical CPU/NUMA reporting and
 reject inactive CPU/memory/topology policies. The revision-22 candidate below
-adds static integer CPU placement and has passed its package qualification;
-live kubelet/jail placement is still untested. Neither revision provides hard
+adds static integer CPU placement and passed package qualification on
+2026-11-30; live kubelet/jail placement is still untested. Neither revision provides hard
 memory limits or general CPU bandwidth control.
 Older revision-7 candidate and installed-revision statements below are
 historical. The host was not changed by the revision-21 package build.
@@ -45,14 +45,15 @@ CPU-manager startup, Guaranteed-pod admission, CPU-set reporting, CRI cpuset
 handoff, and a second allocation attempt. It verifies manager-to-CRI wiring only;
 it does not start ocijail, inspect a live jail affinity, test reconciliation or
 restart recovery, or prove CPU quota/shares or hard memory enforcement. The
-The maintained builder requires this named test and both policy/affinity tests.
+maintained builder requires this named test and both policy/affinity tests.
 The revision-22 package qualification passed on 2026-11-30 from a fresh work
 directory, using all 16 logical CPUs. It passed checksum and patch, the complete
 cAdvisor package tests, the three named policy/affinity tests, stage, plist,
-package creation, and staged/package binary hash comparison. The evidence is
-`/usr/obj/5BSD-kubernetes-upstream/kubelet-current-integration-r5/result.json`;
-the package is `/usr/obj/5BSD-kubernetes-upstream/kubelet-current-integration-r5/workdirs/usr/obj/5BSD-ports-k8s-integration-r2/sysutils/kubelet/work/pkg/kubelet-1.36.1.g20260724_22.pkg`
-(SHA256 `6df7d18ec915e37febeff8fd4c24de3ac795d3d06f5344c3cc3c8ef8e24e2082`),
+package creation, and staged/package binary hash comparison. The latest
+evidence, including device-manager test stabilization, is
+`/usr/obj/5BSD-kubernetes-upstream/kubelet-current-integration-r6/result.json`;
+the package is `/usr/obj/5BSD-kubernetes-upstream/kubelet-current-integration-r6/workdirs/usr/obj/5BSD-ports-k8s-integration-r2/sysutils/kubelet/work/pkg/kubelet-1.36.1.g20260724_22.pkg`
+(SHA256 `d2a69a0bc48f9e1899847a7c60471183ad1d90b5e832c0c19cfce5fa5616b957`),
 and its staged binary SHA256 is
 `e35df7615e5952af833c3f1aaa2ba11be7346d27f0b210652ae8c34721a6df62`. The
 builder's shell-safe Go test selection is covered by five offline verifier
@@ -60,11 +61,13 @@ tests. This remains package-level evidence: it does not test a live ocijail
 affinity, exclusive allocation/reconciliation after restart, CPU quota/shares,
 or hard memory enforcement. The package was not installed on the host.
 
-The focused tests passed, as did every package in an uncached
-`go test ./pkg/kubelet/cm/...` run except two concurrent device-manager tests
-(`TestNewEndpoint` and `TestRun`) that saw temporary directories disappear.
-Both tests passed in an isolated retry. Record the subtree run as not fully green;
-the transient failure has not been reproduced serially.
+The wider kubelet component-manager subtree passed once with `-p=1 -parallel=1`.
+An unmodified upstream device-manager probe-mode test failed intermittently
+because its generic callback channel could be signalled by an older plugin
+update before the newly re-registered device list was reflected. The maintained
+ports patch now waits for the asserted capacity state with a bounded timeout;
+the test passed five consecutive repetitions, and the full serial subtree
+passed. This changes test synchronization only, not kubelet runtime behavior.
 
 Inputs and validation
 ---------------------
