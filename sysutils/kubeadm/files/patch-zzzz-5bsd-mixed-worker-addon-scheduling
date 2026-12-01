@@ -1,0 +1,150 @@
+--- cmd/kubeadm/app/phases/addons/dns/dns.go.orig
++++ cmd/kubeadm/app/phases/addons/dns/dns.go
+@@ -71,6 +71,13 @@
+ }
+ 
+ // deployedDNSReplicas returns the replica count for the current DNS deployment
++func addonOSSelector() string {
++	if runtime.GOOS == "freebsd" {
++		return "linux"
++	}
++	return runtime.GOOS
++}
++
+ func deployedDNSReplicas(client clientset.Interface, replicas int32) (*int32, error) {
+ 	deploymentsClient := client.AppsV1().Deployments(metav1.NamespaceSystem)
+ 	deployments, err := deploymentsClient.List(context.TODO(), metav1.ListOptions{LabelSelector: "k8s-app=kube-dns"})
+@@ -114,7 +121,7 @@
+ 		Image:                images.GetDNSImage(cfg),
+ 		ControlPlaneTaintKey: kubeadmconstants.LabelNodeRoleControlPlane,
+ 		Replicas:             replicas,
+-		OS:                   runtime.GOOS,
++		OS:                   addonOSSelector(),
+ 	})
+ 	if err != nil {
+ 		return errors.Wrap(err, "error when parsing CoreDNS deployment template")
+--- cmd/kubeadm/app/phases/addons/dns/dns_test.go.orig
++++ cmd/kubeadm/app/phases/addons/dns/dns_test.go
+@@ -60,7 +60,7 @@
+ 				Image:                "foo",
+ 				ControlPlaneTaintKey: "foo",
+ 				Replicas:             &replicas,
+-				OS:                   goruntime.GOOS,
++				OS:                   addonOSSelector(),
+ 			},
+ 		},
+ 		{
+@@ -146,7 +146,7 @@
+ 				ControlPlaneTaintKey: "foo",
+ 				CoreDNSConfigMapName: "foo",
+ 				Replicas:             &replicas,
+-				OS:                   goruntime.GOOS,
++				OS:                   addonOSSelector(),
+ 			},
+ 		},
+ 	}
+@@ -611,6 +611,16 @@
+ 				t.Errorf("deployedDNSReplicas() = %v, want %v", *got, tt.want)
+ 			}
+ 		})
++	}
++}
++
++func TestAddonOSSelector(t *testing.T) {
++	want := goruntime.GOOS
++	if want == "freebsd" {
++		want = "linux"
++	}
++	if got := addonOSSelector(); got != want {
++		t.Fatalf("addonOSSelector() = %q, want %q", got, want)
+ 	}
+ }
+ 
+@@ -877,7 +887,7 @@
+ metadata:
+   name: coredns
+   namespace: kube-system
+-`, goruntime.GOOS, kubeadmconstants.CoreDNSVersion)),
++`, addonOSSelector(), kubeadmconstants.CoreDNSVersion)),
+ 			wantErr: false,
+ 		},
+ 	}
+@@ -1167,7 +1177,7 @@
+ metadata:
+   name: coredns
+   namespace: kube-system
+-`, goruntime.GOOS, kubeadmconstants.CoreDNSVersion)),
++`, addonOSSelector(), kubeadmconstants.CoreDNSVersion)),
+ 			wantErr: false,
+ 		},
+ 	}
+--- cmd/kubeadm/app/phases/addons/proxy/proxy.go.orig
++++ cmd/kubeadm/app/phases/addons/proxy/proxy.go
+@@ -246,12 +246,19 @@
+ 	return []byte(""), apiclient.CreateOrUpdate(client.CoreV1().ConfigMaps(kubeproxyConfigMap.GetNamespace()), kubeproxyConfigMap)
+ }
+ 
++func addonOSSelector() string {
++	if runtime.GOOS == "freebsd" {
++		return "linux"
++	}
++	return runtime.GOOS
++}
++
+ func createKubeProxyAddon(cfg *kubeadmapi.ClusterConfiguration, client clientset.Interface, printManifest bool) ([]byte, error) {
+ 	daemonSetbytes, err := kubeadmutil.ParseTemplate(KubeProxyDaemonSet19, struct{ Image, ProxyConfigMap, ProxyConfigMapKey, ProxyOS string }{
+ 		Image:             images.GetKubernetesImage(constants.KubeProxy, cfg),
+ 		ProxyConfigMap:    constants.KubeProxyConfigMap,
+ 		ProxyConfigMapKey: constants.KubeProxyConfigMapKey,
+-		ProxyOS:           runtime.GOOS,
++		ProxyOS:           addonOSSelector(),
+ 	})
+ 	if err != nil {
+ 		return []byte(""), errors.Wrap(err, "error when parsing kube-proxy daemonset template")
+--- cmd/kubeadm/app/phases/addons/proxy/proxy_test.go.orig
++++ cmd/kubeadm/app/phases/addons/proxy/proxy_test.go
+@@ -40,6 +40,16 @@
+ 	kubeadmutil "k8s.io/kubernetes/cmd/kubeadm/app/util"
+ 	configutil "k8s.io/kubernetes/cmd/kubeadm/app/util/config"
+ )
++
++func TestAddonOSSelector(t *testing.T) {
++	want := goruntime.GOOS
++	if want == "freebsd" {
++		want = "linux"
++	}
++	if got := addonOSSelector(); got != want {
++		t.Fatalf("addonOSSelector() = %q, want %q", got, want)
++	}
++}
+ 
+ func TestCompileManifests(t *testing.T) {
+ 	var tests = []struct {
+@@ -66,7 +76,7 @@
+ 				Image:             "foo",
+ 				ProxyConfigMap:    "bar",
+ 				ProxyConfigMapKey: "baz",
+-				ProxyOS:           goruntime.GOOS,
++				ProxyOS:           addonOSSelector(),
+ 			},
+ 		},
+ 	}
+@@ -193,7 +203,7 @@
+ 				Image:             "foo",
+ 				ProxyConfigMap:    "foo",
+ 				ProxyConfigMapKey: "foo",
+-				ProxyOS:           goruntime.GOOS,
++				ProxyOS:           addonOSSelector(),
+ 			},
+ 		},
+ 	}
+@@ -206,6 +216,9 @@
+ 			}
+ 			if daemonSet.Spec.Template.Spec.PriorityClassName != "system-node-critical" {
+ 				t.Errorf("expected to see system-node-critical priority class name. Got %q instead", daemonSet.Spec.Template.Spec.PriorityClassName)
++			}
++			if got := daemonSet.Spec.Template.Spec.NodeSelector["kubernetes.io/os"]; got != addonOSSelector() {
++				t.Errorf("expected kube-proxy OS selector %q, got %q", addonOSSelector(), got)
+ 			}
+ 		})
+ 	}

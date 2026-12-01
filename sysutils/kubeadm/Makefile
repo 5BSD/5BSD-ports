@@ -1,6 +1,6 @@
 PORTNAME=	kubeadm
 DISTVERSION=	1.36.1.g20260719
-PORTREVISION=	1
+PORTREVISION=	7
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -21,7 +21,8 @@ GO_ENV+=	GOTOOLCHAIN=local CGO_ENABLED=1
 GO_LDFLAGS=	-X k8s.io/component-base/version.gitVersion=v1.36.1-5bsd.1 \
 		-X k8s.io/component-base/version.gitCommit=${GH_TAGNAME} \
 		-X k8s.io/component-base/version.gitMajor=1 \
-		-X k8s.io/component-base/version.gitMinor=36
+		-X k8s.io/component-base/version.gitMinor=36 \
+		-X k8s.io/component-base/version.gitTreeState=clean
 PLIST_FILES=	bin/kubeadm
 
 .include <bsd.port.mk>
