@@ -115,6 +115,46 @@ successful authenticated node updates. Record a kubelet restart using the
 new certificate without relying on the original bootstrap token. A Ready
 node or an approved CSR alone does not prove certificate installation/rotation.
 
+The offline evidence checker in `kubelet_client_rotation_evidence.py` keeps
+version 1's metadata-only contract and adds version 2 cryptographic checks.
+Both versions accept CSR identity/signer/usages and approval, the replacement
+certificate fingerprint observed on a subsequent authenticated node update,
+and a kubelet restart record showing the same fingerprint without the bootstrap
+credential. Version 2 additionally references hash-pinned public PEM artifacts
+for the signed CSR, issued leaf certificate and trust CA bundle, plus an
+optional intermediate bundle. Paths are relative to a caller-selected evidence
+root; symlinks, escapes, hash mismatches and private-key PEM blocks are rejected.
+OpenSSL verifies the CSR signature, CSR/leaf public-key match, leaf identity,
+SHA-256 fingerprint and serial, and client-auth chain validity at
+`installed_at`. The artifacts must contain public certificates/CSRs only; never
+include a private key or bootstrap token. Its synthetic positive and negative
+tests are run with
+
+For v2, set `"version": 2` and provide `"crypto"` entries of this form (the
+hash is lowercase hexadecimal SHA-256 over the exact file bytes):
+
+    "crypto": {
+      "csr": {"path": "public/rotation.csr", "sha256": "<64 hex digits>"},
+      "leaf_certificate": {"path": "public/rotation.pem", "sha256": "<64 hex digits>"},
+      "trust_bundle": {"path": "public/cluster-ca.pem", "sha256": "<64 hex digits>"},
+      "intermediates": {"path": "public/intermediates.pem", "sha256": "<64 hex digits>"}
+    }
+
+`intermediates` is optional when the leaf chains directly to a trusted CA in
+`trust_bundle`. The caller supplies the evidence root to `evaluate_rotation`;
+it is not inferred from an evidence-file path.
+
+    python3.12 Tools/5bsd-cloud/test-kubelet-client-rotation-evidence.py \
+        --work /usr/obj/<new-evidence-directory>
+
+For version 1, the checker validates metadata shape and event ordering only.
+Version 2 adds offline cryptographic checks over referenced public artifacts,
+but neither version collects cluster evidence or establishes that kubelet
+rotated a credential. The caller must select the evidence root explicitly; a
+live collector must derive receipt fields from the API and local certificate
+state, retain public artifacts only, and then use this evaluator. The acceptance
+requirements above remain authoritative.
+
 Serving certificates: explicit opt-in and separate authorization
 ----------------------------------------------------------------
 serverTLSBootstrap is independent of client rotation. Enable it deliberately
