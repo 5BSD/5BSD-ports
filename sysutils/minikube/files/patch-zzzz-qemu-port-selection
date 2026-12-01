@@ -1,0 +1,160 @@
+--- pkg/drivers/qemu/qemu.go
++++ pkg/drivers/qemu/qemu.go
+@@ -282,21 +282,9 @@
+ 		if err != nil {
+ 			return err
+ 		}
+-		d.SSHPort, err = getAvailableTCPPortFromRange(minPort, maxPort)
++		d.SSHPort, d.EnginePort, err = selectForwardPorts(minPort, maxPort, net.Listen)
+ 		if err != nil {
+ 			return err
+-		}
+-
+-		for {
+-			d.EnginePort, err = getAvailableTCPPortFromRange(minPort, maxPort)
+-			if err != nil {
+-				return err
+-			}
+-			if d.EnginePort == d.SSHPort {
+-				// can't have both on same port
+-				continue
+-			}
+-			break
+ 		}
+ 	case "socket_vmnet":
+ 		d.SSHPort, err = d.GetSSHPort()
+@@ -340,74 +328,83 @@
+ 	return d.Start()
+ }
+ 
++// parsePortRange treats both explicit endpoints as inclusive. An empty range
++// requests ephemeral ports from the operating system.
+ func parsePortRange(rawPortRange string) (int, int, error) {
+ 	if rawPortRange == "" {
+ 		return 0, 65535, nil
+ 	}
+-
+-	portRange := strings.Split(rawPortRange, "-")
+-
+-	if len(portRange) < 2 {
+-		return 0, 0, errors.New("invalid port range, requires at least 2 ports")
++	parts := strings.Split(rawPortRange, "-")
++	if len(parts) != 2 {
++		return 0, 0, errors.New("invalid port range, expected min-max")
+ 	}
+-
+-	minPort, err := strconv.Atoi(portRange[0])
++	minPort, err := strconv.Atoi(parts[0])
+ 	if err != nil {
+-		return 0, 0, errors.Wrap(err, "invalid min port range")
++		return 0, 0, errors.Wrap(err, "invalid minimum port")
+ 	}
+-
+-	maxPort, err := strconv.Atoi(portRange[1])
+-	if err != nil {
+-		return 0, 0, errors.Wrap(err, "invalid max port range")
++	maxPort, err := strconv.Atoi(parts[1])
++	if err != nil {
++		return 0, 0, errors.Wrap(err, "invalid maximum port")
+ 	}
+-
+-	if maxPort < minPort {
+-		return 0, 0, errors.New("invalid port range, max less than min")
++	if (minPort != 0 || maxPort != 65535) && (minPort < 1 || maxPort > 65535 || minPort >= maxPort) {
++		return 0, 0, errors.New("invalid port range, expected two or more ports within 1-65535")
+ 	}
+-
+-	if maxPort-minPort < 2 {
+-		return 0, 0, errors.New("invalid port range, requires at least 2 ports")
+-	}
+ 	return minPort, maxPort, nil
+ }
+ 
+-func getRandomPortNumberInRange(minimum, maximum int) int {
+-	return rand.Intn(maximum-minimum) + minimum
+-}
+-
+-func getAvailableTCPPortFromRange(minPort, maxPort int) (int, error) {
+-	port := 0
+-	for i := 0; i <= 10; i++ {
+-		var ln net.Listener
+-		var err error
+-		if minPort == 0 && maxPort == 65535 {
+-			ln, err = net.Listen("tcp4", "127.0.0.1:0")
+-			if err != nil {
+-				return 0, err
+-			}
+-		} else {
+-			port = getRandomPortNumberInRange(minPort, maxPort)
+-			log.Debugf("testing port: %d", port)
+-			ln, err = net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+-			if err != nil {
+-				log.Debugf("port already in use: %d", port)
+-				continue
+-			}
++// selectForwardPorts holds the first listener while finding the second, so
++// the kernel cannot return the same ephemeral port twice. QEMU must still bind
++// the ports later; another process can take them after these listeners close.
++func selectForwardPorts(minPort, maxPort int, listen func(string, string) (net.Listener, error)) (int, int, error) {
++	var listeners []net.Listener
++	defer func() {
++		for _, l := range listeners {
++			_ = l.Close()
+ 		}
+-		defer ln.Close()
+-		addr := ln.Addr().String()
+-		addrParts := strings.SplitN(addr, ":", 2)
+-		p, err := strconv.Atoi(addrParts[1])
++	}()
++	ports := make([]int, 0, 2)
++	probe := func(port int) error {
++		l, err := listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+ 		if err != nil {
+-			return 0, err
++			return err
+ 		}
+-		if p != 0 {
+-			port = p
+-			return port, nil
++		listeners = append(listeners, l)
++		addr, ok := l.Addr().(*net.TCPAddr)
++		if !ok || addr.Port < 1 || addr.Port > 65535 {
++			return fmt.Errorf("invalid listener address %v", l.Addr())
+ 		}
+-		time.Sleep(time.Second)
++		ports = append(ports, addr.Port)
++		return nil
+ 	}
+-	return 0, fmt.Errorf("unable to allocate tcp port")
++	if minPort == 0 && maxPort == 65535 {
++		for len(ports) < 2 {
++			if err := probe(0); err != nil {
++				return 0, 0, fmt.Errorf("allocate ephemeral forward ports: %w", err)
++			}
++		}
++	} else {
++		if minPort < 1 || maxPort > 65535 || minPort >= maxPort {
++			return 0, 0, errors.New("invalid port range")
++		}
++		for _, offset := range rand.Perm(maxPort - minPort + 1) {
++			if err := probe(minPort + offset); err != nil {
++				if errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES) {
++					continue
++				}
++				return 0, 0, fmt.Errorf("probe forward port: %w", err)
++			}
++			if len(ports) == 2 {
++				break
++			}
++		}
++		if len(ports) != 2 {
++			return 0, 0, fmt.Errorf("fewer than two available TCP ports in range %d-%d", minPort, maxPort)
++		}
++	}
++	if ports[0] == ports[1] {
++		return 0, 0, errors.New("duplicate forward ports")
++	}
++	return ports[0], ports[1], nil
+ }
+ 
+ func (d *Driver) Start() error {

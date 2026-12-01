@@ -1,7 +1,7 @@
 PORTNAME=	minikube
 PORTVERSION=	1.37.0
 DISTVERSIONPREFIX=	v
-PORTREVISION=	17
+PORTREVISION=	24
 CATEGORIES=	sysutils
 
 MAINTAINER=	danilo@FreeBSD.org
@@ -21,17 +21,21 @@ GO_TARGET=	./cmd/${PORTNAME}
 GO_BUILDFLAGS=	-ldflags="-X k8s.io/minikube/pkg/version.version=v${PORTVERSION} \
 		-X k8s.io/minikube/pkg/version.isoVersion=v1.37.0 \
 		-X k8s.io/minikube/pkg/version.storageProvisionerVersion=v5 \
-		-X k8s.io/minikube/pkg/version.isoPath=minikube/iso"
+		-X k8s.io/minikube/pkg/version.isoPath=minikube/iso \
+		-X k8s.io/minikube/pkg/minikube/registry/drvs/qemu2.freeBSDQEMUShare=${LOCALBASE}/share/qemu"
 
 PLIST_FILES=	bin/${PORTNAME}
 
 SUB_FILES=	pkg-message
 
+# Allow an isolated, staged build dependency without changing LOCALBASE.
+GO_BINDATA?=	${LOCALBASE}/bin/go-bindata
+
 pre-build:
 	cd ${WRKSRC} && \
-		${LOCALBASE}/bin/go-bindata -nomemcopy \
+		${GO_BINDATA} -nomemcopy \
 		-o pkg/minikube/assets/assets.go -pkg assets deploy/addons/... && \
-		${LOCALBASE}/bin/go-bindata -nomemcopy \
+		${GO_BINDATA} -nomemcopy \
 		-o pkg/minikube/translate/translations.go -pkg translate translations/... && \
 		${LOCALBASE}/bin/gofmt${GO_SUFFIX} -s -w pkg/minikube/translate/translations.go
 
