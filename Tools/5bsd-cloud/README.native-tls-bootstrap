@@ -215,3 +215,70 @@ verification or publication are required. It neither qualifies verified boot
 nor protects credentials against a compromised root. No commands above were
 executed against a cluster during this documentation audit. Normal native and
 Linux client/serving rotation remain live acceptance work.
+Read-only evidence collection contract
+---------------------------------------
+`collect-kubelet-client-rotation.py` implements the live read-only collection
+step. Run it on the worker after a real renewal and successful kubelet restart,
+with an administrator kubeconfig that has GET access to CSRs and the named
+Node. It invokes only `kubectl get csr` and `kubectl get node NODE`; it does not
+create, approve, patch, or delete API objects. The kubeconfig is passed by
+path to kubectl and is never opened, printed, copied, or included in the
+receipt. The collector reads the installed `kubelet-client-current.pem` using
+`openssl x509` only, so it extracts public certificate metadata without
+copying the combined PEM's private key.
+
+Before the rotation, preserve a public-only `before.json` with the evaluator's
+certificate metadata fields (`serial`, `fingerprint_sha256`, `subject_cn`,
+`subject_orgs`, `issuer`, `not_before`, `not_after`). Record the actual
+installation time from trusted local kubelet/service telemetry. After renewal,
+the collector selects the approved CSR whose issued public certificate has
+the same fingerprint as the installed certificate; prior rotation CSRs may
+remain in the API. It verifies that the CSR request is public, signature-valid,
+and has the expected node subject. It writes the public CSR, issued leaf, and
+trust bundle beneath a new mode-0700 output directory, hash-pins them, and
+passes the resulting version-2 receipt through `evaluate_rotation` before
+returning success. It refuses an existing output directory and removes partial
+output on failure.
+
+The API audit input must be newline-delimited Kubernetes audit events from a
+trusted audit source. It must include a successful `update` of that Node's
+`status`, authenticated as `system:node:NODE`, with annotation
+`5bsd.io/tls-client-cert-sha256` equal to the installed replacement
+certificate's SHA-256 fingerprint. Kubernetes' standard audit event does not
+normally contain the TLS peer certificate fingerprint. Therefore a standard
+audit log without a trusted TLS/audit integration that adds this binding is
+insufficient and collection fails closed; matching username and time alone
+is not treated as proof of the client certificate used.
+
+The restart receipt is a sanitized JSON record produced from trusted
+service-manager telemetry, with `source` (`systemd-journal` or
+`rc-service-log`), `service: kubelet`, `event: started`, positive `pid`,
+`at`, `certificate_fingerprint_sha256`, and `bootstrap_credential_used: false`.
+That source must establish that kubelet restarted after installation and used
+the replacement certificate, without a bootstrap credential. The collector
+does not restart kubelet or inspect bootstrap token contents. Do not hand-write
+this receipt from memory: an operator assertion is not runtime evidence. The
+collector's PASS means the supplied source records satisfy the offline
+contract; it does not independently authenticate the audit or service-manager
+source, establish resistance to compromised root, or replace the live
+acceptance review.
+
+Example (paths and telemetry files are operator-provided; never put a token
+or key in shell arguments):
+
+    python3.12 Tools/5bsd-cloud/collect-kubelet-client-rotation.py \
+        --node NODE --kubeconfig /path/to/admin.conf \
+        --before /path/to/before.json \
+        --current-certificate /var/db/kubelet/pki/kubelet-client-current.pem \
+        --installed-at '2026-12-01T12:00:00Z' \
+        --api-audit-jsonl /path/to/trusted-audit.jsonl \
+        --restart-receipt /path/to/service-restart-receipt.json \
+        --trust-bundle /usr/local/etc/kubernetes/ca.crt \
+        --output /usr/obj/rotation-evidence-NEW
+
+Use `/var/lib/kubelet/pki/kubelet-client-current.pem` on Linux. Keep the
+output under `/usr/obj`, then run the existing evidence checker documented
+above. The collector itself is tested with mocked kubectl and synthetic
+certificates only; no live cluster, audit backend, or worker was contacted in
+its qualification. A PASS from the synthetic suite is not live rotation
+acceptance.
