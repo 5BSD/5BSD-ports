@@ -2,6 +2,7 @@
 """Offline tests: no lockf, /dev/pf, guests or builds are invoked."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ class QueueTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
         self.request = {'token': 'identity', 'command': ['fake-build', 'literal;no-shell'], 'cwd': '/tmp',
+                        'command_umask': 0o022,
                         'source': '/source', 'source_state': {'head': 'a'}, 'lock': h.LOCK, 'lockf': '/usr/bin/lockf',
                         'inputs_sha256': {str(Path(h.__file__)): h.digest(h.__file__)}}
         self.clock = 0
@@ -28,10 +30,23 @@ class QueueTests(unittest.TestCase):
     def launch(self, command, log, code=0):
         self.calls.append(command)
         self.assertEqual(command[:5], ['/usr/bin/lockf', '-k', '-t', '0', h.LOCK])
-        with patch.object(h, 'source_state', return_value={'head': 'a'}), patch.object(h.subprocess, 'run', return_value=SimpleNamespace(returncode=code)) as child:
-            rc = h.entered(command[-4], int(command[-3]), command[-2], command[-1])
-            child.assert_called_once_with(self.request['command'], cwd='/tmp')
-            return rc
+        def current_umask():
+            mask = os.umask(0)
+            os.umask(mask)
+            return mask
+        def run(command, cwd):
+            self.assertEqual(cwd, '/tmp')
+            self.assertEqual(current_umask(), 0o022)
+            return SimpleNamespace(returncode=code)
+        previous_umask = os.umask(0o077)
+        try:
+            with patch.object(h, 'source_state', return_value={'head': 'a'}), patch.object(h.subprocess, 'run', side_effect=run) as child:
+                rc = h.entered(command[-4], int(command[-3]), command[-2], command[-1])
+                child.assert_called_once_with(self.request['command'], cwd='/tmp')
+                self.assertEqual(current_umask(), 0o077)
+                return rc
+        finally:
+            os.umask(previous_umask)
 
     def queue(self, launcher, timeout=30):
         return h.run_queue(self.work, self.request, timeout, launcher=launcher,

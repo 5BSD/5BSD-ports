@@ -74,7 +74,17 @@ def entered(request_path, attempt, token, expected_request=None):
             raise ValueError('source changed while queued')
         result['started_at'] = time.time()
         write(work / 'command-started.json', result, True)
-        completed = subprocess.run(request['command'], cwd=request['cwd'])
+        # The queue process uses 077 for private receipts, but that must not
+        # silently change build/test behavior in child processes. Restore the
+        # caller's umask just for the command, then restore receipt privacy.
+        command_umask = request.get('command_umask', 0o022)
+        if isinstance(command_umask, bool) or not isinstance(command_umask, int) or not 0 <= command_umask <= 0o777:
+            raise ValueError('invalid command umask')
+        previous_umask = os.umask(command_umask)
+        try:
+            completed = subprocess.run(request['command'], cwd=request['cwd'])
+        finally:
+            os.umask(previous_umask)
         result.update(result='COMMAND_PASS' if completed.returncode == 0 else 'COMMAND_FAIL',
                       exit_code=completed.returncode)
         code = completed.returncode if completed.returncode >= 0 else 128 - completed.returncode
@@ -160,7 +170,7 @@ def main():
         parser.error('new private work directory under /usr/obj required')
     if not Path(args.lock).is_absolute():
         parser.error('absolute lock path required')
-    os.umask(0o077)
+    command_umask = os.umask(0o077)
     work.mkdir(mode=0o700)
     try:
         lockf = shutil.which('lockf')
@@ -171,6 +181,7 @@ def main():
             raise ValueError('system lockf required')
         inputs = [lockf, str(Path(__file__).resolve()), *[str(Path(p).resolve(strict=True)) for p in args.input]]
         request = {'token': uuid.uuid4().hex, 'command': command, 'cwd': os.getcwd(),
+                   'command_umask': command_umask,
                    'source': str(Path(args.source).resolve(strict=True)) if args.source else None, 'lock': args.lock, 'lockf': lockf,
                    'inputs_sha256': {path: digest(path) for path in inputs}}
         request['source_state'] = source_state(request['source']) if request['source'] else None

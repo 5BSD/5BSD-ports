@@ -25,6 +25,10 @@ without a marker means contention and may retry. Every entered outcome, includin
 child exit75, source drift or missing child-result evidence, is terminal and is
 never retried. Marker creation failure returns74 and cannot be retried as contention.
 A success exit without a marker is also a failure. Logs and failed receipts remain.
+The wrapper keeps umask077 for its receipts, restores the caller's original
+umask only while running the child command, then restores umask077 before
+writing its terminal receipt. This prevents queue-private file permissions from
+changing build or test semantics while preserving the caller's file policy.
 
 Waiting has a finite monotonic deadline and sleeps at most10 seconds (default10).
 The deadline limits waiting, not an already entered command's runtime. A timeout
