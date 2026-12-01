@@ -1,0 +1,106 @@
+--- pkg/kubelet/cm/devicemanager/plugin/v1beta1/handler.go
++++ pkg/kubelet/cm/devicemanager/plugin/v1beta1/handler.go
+@@ -132,9 +132,6 @@
+ 	return err
+ }
+ func (s *server) registerClient(logger klog.Logger, name string, c Client) Client {
+-	callbackMutex := s.callbackMutex(name)
+-	callbackMutex.Lock()
+-	defer callbackMutex.Unlock()
+ 	s.mutex.Lock()
+ 	defer s.mutex.Unlock()
+ 
+--- pkg/kubelet/cm/devicemanager/plugin/v1beta1/handler_test.go
++++ pkg/kubelet/cm/devicemanager/plugin/v1beta1/handler_test.go
+@@ -0,0 +1,91 @@
++/*
++Copyright 2026 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package v1beta1
++
++import (
++	"sync"
++	"testing"
++	"time"
++
++	"k8s.io/klog/v2"
++)
++
++func TestReplacementOwnershipDoesNotWaitForCallback(t *testing.T) {
++	const resource = "example.com/device"
++	s := &server{
++		clients:         make(map[string]Client),
++		callbackMutexes: make(map[string]*sync.Mutex),
++	}
++	logger := klog.Background()
++	oldClient := &client{resource: resource}
++	newClient := &client{resource: resource}
++	if previous := s.registerClient(logger, resource, oldClient); previous != nil {
++		t.Fatalf("initial registration displaced %v", previous)
++	}
++
++	callbackMutex := s.callbackMutex(resource)
++	callbackMutex.Lock()
++	oldCallbackEntered := make(chan struct{})
++	releaseOldCallback := make(chan struct{})
++	oldCallbackDone := make(chan struct{})
++	go func() {
++		close(oldCallbackEntered)
++		<-releaseOldCallback
++		callbackMutex.Unlock()
++		close(oldCallbackDone)
++	}()
++	<-oldCallbackEntered
++
++	registered := make(chan Client, 1)
++	go func() { registered <- s.registerClient(logger, resource, newClient) }()
++	select {
++	case previous := <-registered:
++		if previous != oldClient {
++			close(releaseOldCallback)
++			<-oldCallbackDone
++			t.Fatalf("replacement displaced %v, want old client", previous)
++		}
++	case <-time.After(5 * time.Second):
++		close(releaseOldCallback)
++		<-oldCallbackDone
++		<-registered
++		t.Fatal("replacement ownership waited for an in-flight callback")
++	}
++
++	if !s.isCurrentClient(resource, newClient) {
++		close(releaseOldCallback)
++		<-oldCallbackDone
++		t.Fatal("replacement did not become current while old callback was blocked")
++	}
++	close(releaseOldCallback)
++	<-oldCallbackDone
++
++	oldCalled := false
++	if s.withCurrentClient(resource, oldClient, func() { oldCalled = true }) {
++		t.Fatal("superseded client callback was accepted")
++	}
++	if oldCalled {
++		t.Fatal("superseded callback ran")
++	}
++	newCalled := false
++	if !s.withCurrentClient(resource, newClient, func() { newCalled = true }) {
++		t.Fatal("current client callback was rejected")
++	}
++	if !newCalled {
++		t.Fatal("current client callback did not run")
++	}
++}

@@ -1,4 +1,4 @@
---- /dev/null
+--- pkg/kubelet/cm/resource_policy_freebsd.go.orig
 +++ pkg/kubelet/cm/resource_policy_freebsd.go
 @@ -0,0 +1,39 @@
 +//go:build freebsd
@@ -7,21 +7,21 @@
 +
 +import "fmt"
 +
-+// The current FreeBSD manager is not wired to CPU/memory allocation,
-+// checkpoints or topology admission. Reject requests instead of acknowledging
-+// an inactive policy. Topology reporting alone does not enable these policies.
++// Only static integer CPU placement is supported. Fractional CPU quota and
++// CPU shares remain runtime/kernel limitations; memory allocation policies are
++// also unavailable on FreeBSD.
 +func validateFreeBSDResourcePolicies(c NodeConfig) error {
 +	if c.PodPidsLimit > 0 {
 +		return fmt.Errorf("FreeBSD pod PID limits are unavailable; podPidsLimit %d cannot be enforced", c.PodPidsLimit)
 +	}
-+	if !c.ReservedSystemCPUs.IsEmpty() {
-+		return fmt.Errorf("FreeBSD reservedSystemCPUs is unavailable: the current CPU manager does not exclude reserved CPUs from workloads")
-+	}
-+	if c.CPUManagerPolicy != "" && c.CPUManagerPolicy != "none" {
-+		return fmt.Errorf("FreeBSD CPU manager policy %q is unavailable: allocation/reconciliation and hard resource enforcement are not implemented; use none", c.CPUManagerPolicy)
++	if c.CPUManagerPolicy != "" && c.CPUManagerPolicy != "none" && c.CPUManagerPolicy != "static" {
++		return fmt.Errorf("FreeBSD CPU manager policy %q is unavailable; use none or static", c.CPUManagerPolicy)
 +	}
 +	if len(c.CPUManagerPolicyOptions) != 0 {
 +		return fmt.Errorf("FreeBSD CPU manager policy options are unavailable")
++	}
++	if !c.ReservedSystemCPUs.IsEmpty() && c.CPUManagerPolicy != "static" {
++		return fmt.Errorf("FreeBSD reservedSystemCPUs requires the static CPU manager policy")
 +	}
 +	if c.TopologyManagerPolicy != "" && c.TopologyManagerPolicy != "none" {
 +		return fmt.Errorf("FreeBSD topology manager policy %q is unavailable; use none", c.TopologyManagerPolicy)

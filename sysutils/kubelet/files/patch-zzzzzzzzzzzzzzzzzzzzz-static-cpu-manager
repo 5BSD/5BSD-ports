@@ -1,0 +1,340 @@
+--- pkg/kubelet/cm/container_manager_freebsd.go.orig
++++ pkg/kubelet/cm/container_manager_freebsd.go
+@@ -24,6 +24,7 @@
+ import (
+ 	"context"
+ 	"fmt"
++	"path/filepath"
+ 
+ 	"k8s.io/klog/v2"
+ 	"k8s.io/mount-utils"
+@@ -35,6 +36,7 @@
+ 	clientset "k8s.io/client-go/kubernetes"
+ 	"k8s.io/client-go/tools/record"
+ 	internalapi "k8s.io/cri-api/pkg/apis"
++	pluginapi "k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
+ 	pluginwatcherapi "k8s.io/kubelet/pkg/apis/pluginregistration/v1"
+ 	podresourcesapi "k8s.io/kubelet/pkg/apis/podresources/v1"
+ 	"k8s.io/kubernetes/pkg/kubelet/cadvisor"
+@@ -61,6 +63,8 @@
+ 	nodeConfig NodeConfig
+ 	// Interface for exporting and allocating devices reported by device plugins.
+ 	deviceManager devicemanager.Manager
++	// Interface for CPU allocation, checkpointing and affinity reconciliation.
++	cpuManager cpumanager.Manager
+ 	// Interface for Topology resource co-ordination
+ 	topologyManager topologymanager.Manager
+ }
+@@ -92,6 +96,10 @@
+ 
+ 	containerMap, containerRunningSet := buildContainerMapAndRunningSetFromRuntime(ctx, runtimeService)
+ 
++	if err := cm.cpuManager.Start(ctx, cpumanager.ActivePodsFunc(activePods), sourcesReady, podStatusProvider, runtimeService, containerMap.Clone()); err != nil {
++		return fmt.Errorf("start CPU manager: %w", err)
++	}
++
+ 	// Starts device manager.
+ 	if err := cm.deviceManager.Start(klog.FromContext(ctx), devicemanager.ActivePodsFunc(activePods), sourcesReady, containerMap, containerRunningSet); err != nil {
+ 		return err
+@@ -119,16 +127,39 @@
+ 	}
+ 	capacity := cadvisor.CapacityFromMachineInfo(machineInfo)
+ 
++	if nodeConfig.CPUManagerPolicy == "" {
++		nodeConfig.CPUManagerPolicy = string(cpumanager.PolicyNone)
++	}
++	if nodeConfig.TopologyManagerPolicy == "" {
++		nodeConfig.TopologyManagerPolicy = topologymanager.PolicyNone
++	}
++	if nodeConfig.TopologyManagerScope == "" {
++		nodeConfig.TopologyManagerScope = topologymanager.ContainerTopologyScope
++	}
++
+ 	cm := &containerManagerImpl{
+ 		capacity:          capacity,
+ 		nodeConfig:        nodeConfig,
+ 		cadvisorInterface: cadvisorInterface,
+ 	}
+ 
+-	cm.topologyManager = topologymanager.NewFakeManager()
++	cm.topologyManager, err = topologymanager.NewManager(machineInfo.Topology, nodeConfig.TopologyManagerPolicy, nodeConfig.TopologyManagerScope, nodeConfig.TopologyManagerPolicyOptions)
++	if err != nil {
++		return nil, fmt.Errorf("initialize topology manager: %w", err)
++	}
++
++	cm.cpuManager, err = cpumanager.NewManager(logger, nodeConfig.CPUManagerPolicy, nodeConfig.CPUManagerPolicyOptions, nodeConfig.CPUManagerReconcilePeriod, machineInfo, nodeConfig.NodeAllocatableConfig.ReservedSystemCPUs, cm.GetNodeAllocatableReservation(), nodeConfig.KubeletRootDir, cm.topologyManager)
++	if err != nil {
++		return nil, fmt.Errorf("initialize CPU manager: %w", err)
++	}
++	cm.topologyManager.AddHintProvider(logger, cm.cpuManager)
+ 
+ 	logger.Info("Creating device plugin manager")
+-	cm.deviceManager, err = devicemanager.NewManagerImpl(nil, cm.topologyManager)
++	socketPath := filepath.Join(nodeConfig.KubeletRootDir, "device-plugins", "kubelet.sock")
++	if nodeConfig.KubeletRootDir == "" {
++		socketPath = pluginapi.KubeletSocket
++	}
++	cm.deviceManager, err = devicemanager.NewManagerImplWithSocketPath(socketPath, machineInfo.Topology, cm.topologyManager)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -142,7 +173,7 @@
+ }
+ 
+ func (cm *containerManagerImpl) GetNodeConfig() NodeConfig {
+-	return NodeConfig{}
++	return cm.nodeConfig
+ }
+ 
+ func (cm *containerManagerImpl) GetMountedSubsystems() *CgroupSubsystems {
+@@ -199,11 +230,11 @@
+ }
+ 
+ func (cm *containerManagerImpl) PodHasExclusiveCPUs(pod *v1.Pod) bool {
+-	return false
++	return podHasExclusiveCPUs(klog.TODO(), cm.cpuManager, pod)
+ }
+ 
+ func (cm *containerManagerImpl) ContainerHasExclusiveCPUs(pod *v1.Pod, container *v1.Container) bool {
+-	return false
++	return containerHasExclusiveCPUs(klog.TODO(), cm.cpuManager, pod, container)
+ }
+ 
+ func (cm *containerManagerImpl) GetHealthCheckers() []healthz.HealthChecker {
+@@ -232,8 +263,7 @@
+ }
+ 
+ func (cm *containerManagerImpl) InternalContainerLifecycle() InternalContainerLifecycle {
+-	logger := klog.TODO()
+-	return &internalContainerLifecycleImpl{cpumanager.NewFakeManager(logger), memorymanager.NewFakeManager(logger), topologymanager.NewFakeManager()}
++	return &internalContainerLifecycleImpl{cm.cpuManager, memorymanager.NewFakeManager(klog.TODO()), cm.topologyManager}
+ }
+ 
+ func (cm *containerManagerImpl) GetPodCgroupRoot() string {
+@@ -253,19 +283,19 @@
+ }
+ 
+ func (cm *containerManagerImpl) GetAllocateResourcesPodAdmitHandler() lifecycle.PodAdmitHandler {
+-	return &noopResourceAllocator{}
++	return cm.topologyManager
+ }
+ 
+ func (cm *containerManagerImpl) UpdateAllocatedDevices() {
+ 	return
+ }
+ 
+-func (cm *containerManagerImpl) GetCPUs(_, _ string) []int64 {
+-	return nil
++func (cm *containerManagerImpl) GetCPUs(podUID, containerName string) []int64 {
++	return int64Slice(cm.cpuManager.GetExclusiveCPUs(podUID, containerName).UnsortedList())
+ }
+ 
+ func (cm *containerManagerImpl) GetAllocatableCPUs() []int64 {
+-	return nil
++	return int64Slice(cm.cpuManager.GetAllocatableCPUs().UnsortedList())
+ }
+ 
+ func (cm *containerManagerImpl) GetMemory(_, _ string) []*podresourcesapi.ContainerMemory {
+--- pkg/kubelet/cm/devicemanager/manager.go.orig
++++ pkg/kubelet/cm/devicemanager/manager.go
+@@ -138,6 +138,13 @@
+ 		socketPath = os.Getenv("SYSTEMDRIVE") + pluginapi.KubeletSocketWindows
+ 	}
+ 	return newManagerImpl(logger, socketPath, topology, topologyAffinityStore)
++}
++
++// NewManagerImplWithSocketPath creates a new manager using the specified
++// device-plugin socket path. Kubelet implementations with a configurable root
++// directory can use this instead of the default socket location.
++func NewManagerImplWithSocketPath(socketPath string, topology []cadvisorapi.Node, topologyAffinityStore topologymanager.Store) (*ManagerImpl, error) {
++	return newManagerImpl(klog.TODO(), socketPath, topology, topologyAffinityStore)
+ }
+ 
+ func newManagerImpl(logger klog.Logger, socketPath string, topology []cadvisorapi.Node, topologyAffinityStore topologymanager.Store) (*ManagerImpl, error) {
+--- pkg/kubelet/cm/internal_container_lifecycle_unsupported.go.orig
++++ pkg/kubelet/cm/internal_container_lifecycle_unsupported.go
+@@ -1,4 +1,4 @@
+-//go:build !linux && !windows
++//go:build !linux && !windows && !freebsd
+ 
+ /*
+ Copyright 2020 The Kubernetes Authors.
+--- pkg/kubelet/cm/internal_container_lifecycle_freebsd.go.orig
++++ pkg/kubelet/cm/internal_container_lifecycle_freebsd.go
+@@ -0,0 +1,30 @@
++//go:build freebsd
++
++package cm
++
++import (
++	"fmt"
++
++	v1 "k8s.io/api/core/v1"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/klog/v2"
++	"k8s.io/utils/cpuset"
++)
++
++func (i *internalContainerLifecycleImpl) PreCreateContainer(_ klog.Logger, pod *v1.Pod, container *v1.Container, containerConfig *runtimeapi.ContainerConfig) error {
++	if i.cpuManager == nil {
++		return nil
++	}
++	return setFreeBSDCPUAffinity(containerConfig, i.cpuManager.GetCPUAffinity(string(pod.UID), container.Name))
++}
++
++func setFreeBSDCPUAffinity(containerConfig *runtimeapi.ContainerConfig, cpus cpuset.CPUSet) error {
++	if cpus.IsEmpty() {
++		return nil
++	}
++	if containerConfig == nil || containerConfig.Linux == nil || containerConfig.Linux.Resources == nil {
++		return fmt.Errorf("allocated CPU affinity cannot be applied: CRI Linux resources are missing")
++	}
++	containerConfig.Linux.Resources.CpusetCpus = cpus.String()
++	return nil
++}
+--- pkg/kubelet/cm/internal_container_lifecycle_freebsd_test.go.orig
++++ pkg/kubelet/cm/internal_container_lifecycle_freebsd_test.go
+@@ -0,0 +1,40 @@
++//go:build freebsd
++
++package cm
++
++import (
++	"testing"
++
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/utils/cpuset"
++)
++
++func TestSetFreeBSDCPUAffinity(t *testing.T) {
++	t.Run("empty leaves resources unchanged", func(t *testing.T) {
++		resources := &runtimeapi.LinuxContainerResources{CpuQuota: 1000}
++		config := &runtimeapi.ContainerConfig{Linux: &runtimeapi.LinuxContainerConfig{Resources: resources}}
++		if err := setFreeBSDCPUAffinity(config, cpuset.New()); err != nil {
++			t.Fatal(err)
++		}
++		if resources.CpusetCpus != "" || resources.CpuQuota != 1000 {
++			t.Fatalf("empty affinity changed resources: %+v", resources)
++		}
++	})
++	t.Run("assigned cpus are handed to CRI", func(t *testing.T) {
++		resources := &runtimeapi.LinuxContainerResources{}
++		config := &runtimeapi.ContainerConfig{Linux: &runtimeapi.LinuxContainerConfig{Resources: resources}}
++		if err := setFreeBSDCPUAffinity(config, cpuset.New(1, 3)); err != nil {
++			t.Fatal(err)
++		}
++		if resources.CpusetCpus != "1,3" {
++			t.Fatalf("CPU set %q, want 1,3", resources.CpusetCpus)
++		}
++	})
++	t.Run("missing CRI resources fail closed", func(t *testing.T) {
++		for _, config := range []*runtimeapi.ContainerConfig{nil, {}, {Linux: &runtimeapi.LinuxContainerConfig{}}, {Linux: &runtimeapi.LinuxContainerConfig{Resources: nil}}} {
++			if err := setFreeBSDCPUAffinity(config, cpuset.New(2)); err == nil {
++				t.Fatalf("configuration %+v accepted assigned affinity", config)
++			}
++		}
++	})
++}
+--- pkg/kubelet/cm/container_manager_static_cpu_freebsd_test.go.orig
++++ pkg/kubelet/cm/container_manager_static_cpu_freebsd_test.go
+@@ -0,0 +1,100 @@
++//go:build freebsd
++
++package cm
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	cadvisorapi "github.com/google/cadvisor/info/v1"
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/api/resource"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/types"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/klog/v2"
++	cadvisortesting "k8s.io/kubernetes/pkg/kubelet/cadvisor/testing"
++	"k8s.io/kubernetes/pkg/kubelet/cm/containermap"
++	"k8s.io/kubernetes/pkg/kubelet/lifecycle"
++	"k8s.io/utils/cpuset"
++)
++
++type staticCPUReady struct{}
++
++func (staticCPUReady) AddSource(string) {}
++func (staticCPUReady) AllReady() bool   { return true }
++
++type staticCPUStatus struct{}
++
++func (staticCPUStatus) GetPodStatus(types.UID) (v1.PodStatus, bool) {
++	return v1.PodStatus{}, false
++}
++
++func TestFreeBSDStaticCPUAdmissionToJailAffinity(t *testing.T) {
++	machine := &cadvisorapi.MachineInfo{
++		NumCores: 2,
++		Topology: []cadvisorapi.Node{{Id: 0, Cores: []cadvisorapi.Core{
++			{SocketID: 0, Id: 0, Threads: []int{0}},
++			{SocketID: 0, Id: 1, Threads: []int{1}},
++		}}},
++	}
++	cadvisor := &cadvisortesting.MockInterface{}
++	cadvisor.On("MachineInfo").Return(machine, nil).Once()
++	cpuOne := resource.MustParse("1")
++	memory := resource.MustParse("128Mi")
++	manager, err := NewContainerManager(context.Background(), nil, cadvisor, NodeConfig{
++		CPUManagerPolicy:          "static",
++		CPUManagerReconcilePeriod: time.Second,
++		KubeletRootDir:            t.TempDir(),
++		NodeAllocatableConfig: NodeAllocatableConfig{
++			ReservedSystemCPUs: cpuset.New(0),
++			SystemReserved:     v1.ResourceList{v1.ResourceCPU: cpuOne},
++		},
++	}, false, nil, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if manager.GetNodeConfig().CPUManagerPolicy != "static" {
++		t.Fatal("static CPU policy was not retained")
++	}
++	managerImpl := manager.(*containerManagerImpl)
++	activePods := []*v1.Pod{}
++	if err := managerImpl.cpuManager.Start(context.Background(), func() []*v1.Pod { return activePods }, staticCPUReady{}, staticCPUStatus{}, nil, containermap.NewContainerMap()); err != nil {
++		t.Fatal(err)
++	}
++
++	container := v1.Container{Name: "worker", Resources: v1.ResourceRequirements{
++		Requests: v1.ResourceList{v1.ResourceCPU: cpuOne, v1.ResourceMemory: memory},
++		Limits:   v1.ResourceList{v1.ResourceCPU: cpuOne, v1.ResourceMemory: memory},
++	}}
++	pod := &v1.Pod{ObjectMeta: metav1.ObjectMeta{UID: types.UID("static-1")}, Spec: v1.PodSpec{Containers: []v1.Container{container}}}
++	activePods = append(activePods, pod)
++	result := manager.GetAllocateResourcesPodAdmitHandler().Admit(&lifecycle.PodAdmitAttributes{Pod: pod, Operation: lifecycle.AddOperation})
++	if !result.Admit {
++		t.Fatalf("Guaranteed pod was not admitted: %+v", result)
++	}
++	if got := manager.GetCPUs(string(pod.UID), container.Name); len(got) != 1 || got[0] != 1 {
++		t.Fatalf("exclusive CPUs %v, want [1]", got)
++	}
++	if !manager.ContainerHasExclusiveCPUs(pod, &container) || !manager.PodHasExclusiveCPUs(pod) {
++		t.Fatal("exclusive CPU allocation was not reported")
++	}
++	if got := manager.GetAllocatableCPUs(); len(got) != 1 || got[0] != 1 {
++		t.Fatalf("allocatable CPUs %v, want [1]", got)
++	}
++	containerConfig := &runtimeapi.ContainerConfig{Linux: &runtimeapi.LinuxContainerConfig{Resources: &runtimeapi.LinuxContainerResources{}}}
++	if err := manager.InternalContainerLifecycle().PreCreateContainer(klog.TODO(), pod, &container, containerConfig); err != nil {
++		t.Fatal(err)
++	}
++	if got := containerConfig.Linux.Resources.CpusetCpus; got != "1" {
++		t.Fatalf("CRI cpuset %q, want 1", got)
++	}
++
++	second := pod.DeepCopy()
++	second.UID = types.UID("static-2")
++	result = manager.GetAllocateResourcesPodAdmitHandler().Admit(&lifecycle.PodAdmitAttributes{Pod: second, Operation: lifecycle.AddOperation})
++	if result.Admit {
++		t.Fatalf("overcommitted exclusive CPU allocation was admitted: %+v", result)
++	}
++}
