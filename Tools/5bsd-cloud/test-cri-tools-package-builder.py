@@ -31,6 +31,37 @@ def report(selected, skipped):
 
 
 class Gates(unittest.TestCase):
+    def test_finds_ports_package_under_wrkdir_prefix(self):
+        with tempfile.TemporaryDirectory(dir='/usr/obj') as d:
+            root = Path(d)
+            archive = root/'workdirs/usr/obj/ports/sysutils/cri-tools/work/pkg/cri-tools.pkg'
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b'package')
+            (root/'packages').mkdir()
+            (root/'packages/cri-tools.pkg').symlink_to(archive)
+            self.assertEqual(b.find_package_archive(root, 'cri-tools'), archive)
+
+    def test_package_search_rejects_duplicates_and_external_only_symlinks(self):
+        with tempfile.TemporaryDirectory(dir='/usr/obj') as d:
+            root = Path(d)
+            one = root/'one/cri-tools.pkg';one.parent.mkdir();one.write_bytes(b'one')
+            two = root/'two/cri-tools.pkg';two.parent.mkdir();two.write_bytes(b'two')
+            with self.assertRaisesRegex(ValueError, 'one real package artifact'):
+                b.find_package_archive(root, 'cri-tools')
+            one.unlink();two.unlink();two.symlink_to('/usr/obj/external-cri-tools.pkg')
+            with self.assertRaisesRegex(ValueError, 'one real package artifact'):
+                b.find_package_archive(root, 'cri-tools')
+
+    def test_exact_package_binary_member_spellings(self):
+        self.assertEqual(b.package_binary_member('/usr/local/bin/crictl\n', '/usr/local', 'crictl'),
+                         '/usr/local/bin/crictl')
+        self.assertEqual(b.package_binary_member('./usr/local/bin/critest\n', '/usr/local', 'critest'),
+                         './usr/local/bin/critest')
+        for listing in ('usr/local/bin/other\n', '../usr/local/bin/crictl\n',
+                        '/usr/local/bin/crictl\n/usr/local/bin/crictl\n'):
+            with self.subTest(listing=listing), self.assertRaises(ValueError):
+                b.package_binary_member(listing, '/usr/local', 'crictl')
+
     def test_complete_parser_and_subtests(self):
         self.assertEqual(b.parser_gate(encoded(events()))['skips'], 0)
 
