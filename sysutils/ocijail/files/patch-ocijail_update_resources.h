@@ -1,6 +1,6 @@
 --- /dev/null
 +++ ocijail/update_resources.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,94 @@
 +#pragma once
 +
 +#include <sys/param.h>
@@ -54,19 +54,44 @@
 +    }
 +    return mask;
 +}
-+// Initial placement uses the same CPU-list validation as an update. Other
-+// resource fields retain their existing create-time behavior; this does not
-+// claim CPU quota, memory or NUMA enforcement.
++// Initial placement accepts only jail affinity. Reject resource fields that
++// this runtime cannot enforce instead of starting a container with weaker
++// semantics than the OCI request. CRI-O's private RSS annotation is handled
++// separately and remains explicitly experimental.
 +inline std::optional<cpuset_t> create_cpu_mask(const nlohmann::json& config) {
-+    const nlohmann::json* value = &config;
-+    for (const auto* key : {"linux", "resources", "cpu"}) {
-+        if (!value->is_object())
-+            throw std::runtime_error("invalid OCI resource object");
-+        if (!value->contains(key) || (*value)[key].is_null()) return std::nullopt;
-+        value = &(*value)[key];
++    if (!config.is_object()) throw std::runtime_error("invalid OCI config object");
++    if (!config.contains("linux") || config["linux"].is_null()) return std::nullopt;
++    const auto& linux = config["linux"];
++    if (!linux.is_object()) throw std::runtime_error("invalid OCI linux object");
++    if (!linux.contains("resources") || linux["resources"].is_null()) return std::nullopt;
++    const auto& resources = linux["resources"];
++    if (!resources.is_object()) throw std::runtime_error("invalid OCI resources object");
++
++    nlohmann::json affinity = nlohmann::json::object();
++    for (const auto& [section, value] : resources.items()) {
++        if (section == "memory" && value.is_object() && value.empty()) continue;
++        if (section != "cpu" || !value.is_object())
++            throw std::runtime_error("unsupported OCI create resource: " + section);
++        nlohmann::json cpu = nlohmann::json::object();
++        for (const auto& [key, field] : value.items()) {
++            if (key == "cpus" || (key == "mems" && field.is_string() && field == "")) {
++                cpu[key] = field;
++            } else if (key == "shares" && field.is_number_integer() && field == 2) {
++                // CRI-O serializes its minimum/default pod weight as 2.
++                // Any non-default weight requires a scheduler controller.
++                continue;
++            } else if (key == "quota" && field.is_number_integer() && field == -1) {
++                // Unlimited quota is a neutral OCI default.
++                continue;
++            } else if (key == "period" && field.is_number_integer() && field == 100000) {
++                // CRI-O's default period has no effect without a finite quota.
++                continue;
++            } else {
++                throw std::runtime_error("unsupported OCI create resource: cpu." + key);
++            }
++        }
++        affinity["cpu"] = std::move(cpu);
 +    }
-+    if (!value->is_object()) throw std::runtime_error("invalid OCI CPU object");
-+    if (!value->contains("cpus")) return std::nullopt;
-+    return update_cpu_mask(nlohmann::json{{"cpu", {{"cpus", (*value)["cpus"]}}}});
++    return update_cpu_mask(affinity);
 +}
 +} // namespace ocijail
