@@ -15,7 +15,8 @@ from worker_provenance import verify_staged_source
 from worker_boot_config import prejoin_rc_conf, prejoin_sysctl_conf
 from worker_mtree import (apply_metalog_ownership, copy_staged_root,
                           parse_root_size_gib, read_metalog_owners,
-                          set_worker_root_shell, write_root_ownership_mtree)
+                          set_worker_root_shell, worker_generated_ownership,
+                          write_root_ownership_mtree)
 from worker_rootfs import (link_rescue_commands, verify_root_copy_receipt,
                            write_root_copy_receipt)
 
@@ -180,29 +181,13 @@ sysctl_conf.write_text(prejoin_sysctl_conf(
 copy(Path(__file__).with_name('guest-worker.sh'), r / 'tests/guest-oci-smoke.sh')
 with (r / 'boot/loader.conf').open('a') as f:
     f.write('linprocfs_load="YES"\nlinsysfs_load="YES"\nvirtio_random_load="YES"\nkern.racct.enable="1"\n')
-generated_paths = {
-    'root/.ssh', 'root/.ssh/authorized_keys',
-    'etc/ssh/ssh_host_ed25519_key', 'etc/ssh/ssh_host_ed25519_key.pub',
-    'boot/loader.conf', 'tests/guest-oci-smoke.sh', 'usr/local/etc/containers/policy.json',
-    'usr/local/etc/containers/storage.conf',
-    'usr/local/etc/containers/registries.conf', 'usr/local/etc/crio/crio.conf',
-    'usr/local/etc/crictl.yaml',
-}
-generated_paths.update('rescue/' + name for name in
-                       ('hostname', 'ifconfig', 'route', 'ps', 'kill',
-                        'rm', 'chmod', 'chown', 'tar'))
-# These are the only directories this builder may add. Existing staged or
-# package-owned directory records take precedence in the provenance merger.
-generated_paths.update({
-    'var/tmp', 'tmp', 'usr/local/etc/crio', 'usr/local/etc/containers',
-    'usr/local/etc/cni', 'usr/local/etc/cni/net.d', 'root/.ssh', 'var/log',
-    'var/empty', 'var/db/crio', 'var/run', 'usr/local/etc/kubernetes',
-    'var/lib', 'var/lib/kubelet', 'tests',
-})
+generated_paths, generated_metadata, generated_hardlinks = worker_generated_ownership()
 try:
     write_root_ownership_mtree(
         r, a.source_root / 'METALOG', r / 'etc/master.passwd', r / 'etc/group',
-            package_archives, generated_paths, b / 'ownership.mtree')
+        package_archives, generated_paths, b / 'ownership.mtree',
+        generated_metadata=generated_metadata,
+        generated_hardlinks=generated_hardlinks)
 except (OSError, ValueError) as error:
     p.error('cannot establish complete worker image ownership: ' + str(error))
 manifest = {'scope':'source-bound staged base and provenance-classified package archives; plane off; experimental worker',

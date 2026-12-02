@@ -13,7 +13,8 @@ import tarfile
 from worker_mtree import (apply_metalog_ownership, mtree_quote,
                           copy_staged_root, parse_root_size_gib,
                           package_archive_owners, read_metalog_owners,
-                          set_worker_root_shell, write_root_ownership_mtree)
+                          set_worker_root_shell, worker_generated_ownership,
+                          write_root_ownership_mtree)
 
 
 assert mtree_quote('space name') == r'space\040name'
@@ -30,6 +31,13 @@ def fails(call, fragment):
 
 assert parse_root_size_gib('6') == 6
 assert parse_root_size_gib('64') == 64
+generated_paths, generated_metadata, generated_hardlinks = worker_generated_ownership()
+assert generated_metadata['etc/fstab'] == ('file', 0o644)
+assert generated_metadata['etc/resolv.conf'] == ('file', 0o644)
+assert generated_metadata['etc/rc.conf'] == ('file', 0o644)
+assert generated_metadata['tmp'] == ('dir', 0o1777)
+assert generated_hardlinks['rescue/hostname'] == 'rescue/rescue'
+assert set(generated_metadata) | set(generated_hardlinks) <= generated_paths
 for invalid_size in ('5', '65', '1.5', '-1', '16g'):
     fails(lambda value=invalid_size: parse_root_size_gib(value), '6 through 64')
 
@@ -116,6 +124,9 @@ with tempfile.TemporaryDirectory(prefix='worker-mtree-') as temp:
     assert kinds['etc/bsdextension'] == 'dir'
     assert users['capability'] == uid and groups['capability'] == gid
     apply_metalog_ownership(root, base, kinds, modes)
+    # This is an intentional builder-generated file absent from METALOG.
+    (root / 'etc/fstab').write_text('/dev/vtbd0p2 / ufs rw 1 1\n')
+    os.chown(root / 'etc/fstab', uid, gid)
     # Model the builder append after the authoritative base stage is applied.
     (root / 'boot/loader.conf').write_text('builder config\n')
     os.chown(root / 'boot/loader.conf', uid, gid)
@@ -164,9 +175,14 @@ with tempfile.TemporaryDirectory(prefix='worker-mtree-') as temp:
     (root / 'usr/local/bin/demo-link').symlink_to('demo')
     os.lchown(root / 'usr/local/bin/demo-link', uid, gid)
     output = Path(temp) / 'ownership.mtree'
+    generated = {'usr', 'usr/local', 'usr/local/bin',
+                 'boot/loader.conf', 'etc/fstab'}
+    generated_metadata = {'boot/loader.conf': ('file', 0o644),
+                          'etc/fstab': ('file', 0o644)}
     write_root_ownership_mtree(root, metalog, root / 'etc/master.passwd',
                                root / 'etc/group', [package],
-                               {'usr', 'usr/local', 'usr/local/bin', 'METALOG', 'boot/loader.conf'}, output)
+                               generated, output,
+                               generated_metadata=generated_metadata)
     spec = output.read_text()
     assert './etc/bsdextension type=dir uid={} gid={} mode=0700'.format(uid, gid) in spec
     assert './usr/local/bin/demo type=file uid={} gid={}'.format(uid, gid) in spec
@@ -174,17 +190,26 @@ with tempfile.TemporaryDirectory(prefix='worker-mtree-') as temp:
     assert './etc/setuid-helper type=file uid={} gid={} mode=4755'.format(uid, gid) in spec
     assert './tmp type=dir uid={} gid={} mode=1777'.format(uid, gid) in spec
     assert './boot/loader.conf type=file uid={} gid={} mode=0644'.format(uid, gid) in spec
+    assert './etc/fstab type=file uid={} gid={} mode=0644'.format(uid, gid) in spec
     fails(lambda: write_root_ownership_mtree(
         root, metalog, root / 'etc/master.passwd', root / 'etc/group',
-        [package], {'usr', 'usr/local', 'usr/local/bin', 'METALOG'}, output),
-        'no authoritative owner: boot/loader.conf')
+        [package], generated, output),
+        'generated path lacks explicit type/mode metadata: boot/loader.conf')
+    (root / 'etc/fstab').chmod(0o600)
+    fails(lambda: write_root_ownership_mtree(
+        root, metalog, root / 'etc/master.passwd', root / 'etc/group',
+        [package], generated, output,
+        generated_metadata=generated_metadata),
+        'image mode disagrees with generated metadata for etc/fstab')
+    (root / 'etc/fstab').chmod(0o644)
     assert './etc/immutable type=file uid={} gid={} mode=0444 flags=schg'.format(uid, gid) in spec
 
     (root / 'usr/local/bin/demo-link').unlink()
     (root / 'usr/local/bin/demo-link').symlink_to('wrong-target')
     fails(lambda: write_root_ownership_mtree(
         root, metalog, root / 'etc/master.passwd', root / 'etc/group',
-        [package], {'usr', 'usr/local', 'usr/local/bin', 'METALOG', 'boot/loader.conf'}, output),
+        [package], generated, output,
+        generated_metadata=generated_metadata),
         'image symlink target disagrees with package archive')
     (root / 'usr/local/bin/demo-link').unlink()
     (root / 'usr/local/bin/demo-link').symlink_to('demo')
@@ -195,7 +220,8 @@ with tempfile.TemporaryDirectory(prefix='worker-mtree-') as temp:
     root.chmod(0o700)
     fails(lambda: write_root_ownership_mtree(
         root, metalog, root / 'etc/master.passwd', root / 'etc/group',
-        [package], {'usr', 'usr/local', 'usr/local/bin', 'METALOG', 'boot/loader.conf'}, output),
+        [package], generated, output,
+        generated_metadata=generated_metadata),
         'image root mode disagrees with staged METALOG')
     root.chmod(0o755)
 
@@ -208,7 +234,8 @@ with tempfile.TemporaryDirectory(prefix='worker-mtree-') as temp:
                    cwd=temp, check=True)
     fails(lambda: write_root_ownership_mtree(
         root, metalog, root / 'etc/master.passwd', root / 'etc/group',
-        [incomplete_package], {'usr', 'usr/local', 'usr/local/bin', 'METALOG', 'boot/loader.conf'}, output),
+        [incomplete_package], generated, output,
+        generated_metadata=generated_metadata),
         'ownership record lacks uname/uid')
 
     for account_kind in ('users', 'groups'):
@@ -226,7 +253,8 @@ with tempfile.TemporaryDirectory(prefix='worker-mtree-') as temp:
     (root / 'unaccounted').write_text('must fail closed')
     fails(lambda: write_root_ownership_mtree(
         root, metalog, root / 'etc/master.passwd', root / 'etc/group',
-        [package], {'usr', 'usr/local', 'usr/local/bin', 'METALOG', 'boot/loader.conf'}, output), 'no authoritative owner: unaccounted')
+        [package], generated, output,
+        generated_metadata=generated_metadata), 'no authoritative owner: unaccounted')
     (root / 'unaccounted').unlink()
     bad = Path(temp) / 'bad.METALOG'
     bad.write_text(metalog.read_text() + './missing type=file uname=root gname=wheel mode=0644\n')
@@ -269,5 +297,42 @@ with tempfile.TemporaryDirectory(prefix='worker-stage-copy-') as temp:
     fails(lambda: copy_staged_root(source, Path(temp) / 'rejected', owners, modes,
                                    shutil.copyfile),
           'unclassified path outside staged METALOG: unexpected')
+
+with tempfile.TemporaryDirectory(prefix='worker-generated-hardlink-') as temp:
+    root = Path(temp) / 'root'
+    (root / 'etc').mkdir(parents=True)
+    (root / 'rescue').mkdir()
+    uid, gid = os.getuid(), os.getgid()
+    os.chown(root / 'etc', uid, gid)
+    os.chown(root / 'rescue', uid, gid)
+    (root / 'etc/master.passwd').write_text(
+        f'root:*:{uid}:{gid}::0:0:root:/root:/bin/sh\n')
+    (root / 'etc/master.passwd').chmod(0o600)
+    (root / 'etc/group').write_text(f'wheel:*:{gid}:root\n')
+    (root / 'rescue/rescue').write_text('rescue binary\n')
+    os.chown(root / 'rescue/rescue', uid, gid)
+    (root / 'rescue/rescue').chmod(0o555)
+    os.link(root / 'rescue/rescue', root / 'rescue/hostname')
+    metalog = root / 'METALOG'
+    metalog.write_text(
+        f'. type=dir uname=root gname=wheel mode=0755\n'
+        f'./etc type=dir uname=root gname=wheel mode=0755\n'
+        f'./etc/master.passwd type=file uname=root gname=wheel mode=0600\n'
+        f'./etc/group type=file uname=root gname=wheel mode=0644\n'
+        f'./rescue type=dir uname=root gname=wheel mode=0755\n'
+        f'./rescue/rescue type=file uname=root gname=wheel mode=0555\n')
+    generated = {'rescue/hostname'}
+    output = Path(temp) / 'ownership.mtree'
+    write_root_ownership_mtree(
+        root, metalog, root / 'etc/master.passwd', root / 'etc/group', [],
+        generated, output, generated_hardlinks={'rescue/hostname': 'rescue/rescue'})
+    assert './rescue/hostname type=file uid={} gid={} mode=0555'.format(uid, gid) in output.read_text()
+    (root / 'rescue/hostname').unlink()
+    (root / 'rescue/hostname').write_text('not a hardlink\n')
+    (root / 'rescue/hostname').chmod(0o555)
+    fails(lambda: write_root_ownership_mtree(
+        root, metalog, root / 'etc/master.passwd', root / 'etc/group', [],
+        generated, output, generated_hardlinks={'rescue/hostname': 'rescue/rescue'}),
+        'generated path is not the declared hard link')
 
 print('worker mtree ownership and escaping: PASS')

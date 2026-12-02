@@ -26,6 +26,57 @@ def parse_root_size_gib(value):
     return size
 
 
+def worker_generated_ownership():
+    """Return paths and explicit metadata for builder-created worker paths."""
+    paths = {
+        'root/.ssh', 'root/.ssh/authorized_keys',
+        'etc/ssh/ssh_host_ed25519_key', 'etc/ssh/ssh_host_ed25519_key.pub',
+        'boot/loader.conf', 'tests/guest-oci-smoke.sh', 'etc/fstab',
+        'etc/resolv.conf', 'etc/rc.conf',
+        'usr/local/etc/containers/policy.json',
+        'usr/local/etc/containers/storage.conf',
+        'usr/local/etc/containers/registries.conf',
+        'usr/local/etc/crio/crio.conf', 'usr/local/etc/crictl.yaml',
+    }
+    rescue_names = ('hostname', 'ifconfig', 'route', 'ps', 'kill',
+                    'rm', 'chmod', 'chown', 'tar')
+    hardlinks = {'rescue/' + name: 'rescue/rescue' for name in rescue_names}
+    paths.update(hardlinks)
+    paths.update({
+        'var/tmp', 'tmp', 'usr/local/etc/crio', 'usr/local/etc/containers',
+        'usr/local/etc/cni', 'usr/local/etc/cni/net.d', 'root/.ssh', 'var/log',
+        'var/empty', 'var/db/crio', 'var/run', 'usr/local/etc/kubernetes',
+        'var/lib', 'var/lib/kubelet', 'tests',
+    })
+    metadata = {
+        'root/.ssh': ('dir', 0o700),
+        'root/.ssh/authorized_keys': ('file', 0o600),
+        'etc/ssh/ssh_host_ed25519_key': ('file', 0o600),
+        'etc/ssh/ssh_host_ed25519_key.pub': ('file', 0o644),
+        'boot/loader.conf': ('file', 0o644),
+        'tests/guest-oci-smoke.sh': ('file', 0o644),
+        'etc/fstab': ('file', 0o644),
+        'etc/resolv.conf': ('file', 0o644),
+        'etc/rc.conf': ('file', 0o644),
+        'usr/local/etc/containers/policy.json': ('file', 0o644),
+        'usr/local/etc/containers/storage.conf': ('file', 0o644),
+        'usr/local/etc/containers/registries.conf': ('file', 0o644),
+        'usr/local/etc/crio/crio.conf': ('file', 0o644),
+        'usr/local/etc/crictl.yaml': ('file', 0o644),
+        'var/tmp': ('dir', 0o1777), 'tmp': ('dir', 0o1777),
+        'usr/local/etc/crio': ('dir', 0o755),
+        'usr/local/etc/containers': ('dir', 0o755),
+        'usr/local/etc/cni': ('dir', 0o755),
+        'usr/local/etc/cni/net.d': ('dir', 0o755),
+        'var/log': ('dir', 0o755), 'var/empty': ('dir', 0o755),
+        'var/db/crio': ('dir', 0o755), 'var/run': ('dir', 0o755),
+        'usr/local/etc/kubernetes': ('dir', 0o755),
+        'var/lib': ('dir', 0o755), 'var/lib/kubelet': ('dir', 0o755),
+        'tests': ('dir', 0o755),
+    }
+    return paths, metadata, hardlinks
+
+
 def set_worker_root_shell(passwd_path):
     """Set root's login shell after pkg installs have finished merging passwd."""
     passwd_path = Path(passwd_path)
@@ -390,13 +441,18 @@ def apply_metalog_ownership(root, owners, kinds, modes):
 def write_root_ownership_mtree(root, metalog, passwd_path, group_path,
                                package_archives, generated_paths, output,
                                *, package_database=('var/db/pkg',
-                                                    'var/tmp/worker-pkg-repos')):
+                                                    'var/tmp/worker-pkg-repos'),
+                               generated_metadata=None,
+                               generated_hardlinks=None):
     """Write a complete ownership-preserving makefs spec or fail closed.
 
     Base paths are sourced from the staged METALOG. Worker package paths are
     sourced from their hash-pinned +MANIFEST metadata. Builder-created paths
-    must be named explicitly in generated_paths. Package database/config paths
-    are attributed to pkg itself and must be root:wheel on disk.
+    must be named explicitly in generated_paths and, when not already described
+    by base/package metadata, have an explicit generated_metadata (kind, mode)
+    record. Generated hard links may inherit metadata only from a verified
+    source/package-owned target. Package database/config paths are attributed
+    to pkg itself and must be root:wheel on disk.
     """
     root = Path(root).resolve(strict=True)
     base, base_kinds, base_modes, base_flags, users, groups = read_metalog_owners(
@@ -423,6 +479,25 @@ def write_root_ownership_mtree(root, metalog, passwd_path, group_path,
         modes[name] = package_modes[name]
         flags[name] = package_flags[name]
     generated = {_normal_path(name) for name in generated_paths}
+    generated_metadata = generated_metadata or {}
+    generated_hardlinks = generated_hardlinks or {}
+    normalized_metadata = {}
+    for name, value in generated_metadata.items():
+        normalized = _normal_path(name)
+        if normalized in normalized_metadata:
+            raise ValueError('duplicate normalized generated metadata path: ' + normalized)
+        normalized_metadata[normalized] = value
+    normalized_hardlinks = {}
+    for name, target in generated_hardlinks.items():
+        normalized = _normal_path(name)
+        if normalized in normalized_hardlinks:
+            raise ValueError('duplicate normalized generated hard link: ' + normalized)
+        normalized_hardlinks[normalized] = _normal_path(target)
+    generated_metadata, generated_hardlinks = normalized_metadata, normalized_hardlinks
+    if not set(generated_metadata).issubset(generated):
+        raise ValueError('generated metadata names an unclassified path')
+    if not set(generated_hardlinks).issubset(generated):
+        raise ValueError('generated hard links name an unclassified path')
     root_uid = users.get('root')
     wheel_gid = groups.get('wheel')
     if root_uid is None or wheel_gid is None:
@@ -436,9 +511,10 @@ def write_root_ownership_mtree(root, metalog, passwd_path, group_path,
     if missing:
         raise ValueError('ownership metadata names missing image paths: ' + ', '.join(missing[:8]))
     for name, path in sorted(entries.items()):
-        if name == '.':
+        if name in ('.', 'METALOG'):
             continue
         info = path.lstat()
+        generated_record = False
         if name in expected:
             uid, gid = expected[name]
             expected_kind = kinds[name]
@@ -449,8 +525,26 @@ def write_root_ownership_mtree(root, metalog, passwd_path, group_path,
             expected_kind = 'dir'
             modes[name] = 0o755
         elif name in generated:
-            uid, gid = root_uid, wheel_gid
-            expected_kind = None
+            generated_record = True
+            if name in generated_hardlinks:
+                target_name = _normal_path(generated_hardlinks[name])
+                if target_name not in expected:
+                    raise ValueError('generated hard link target lacks authoritative metadata: ' +
+                                     target_name)
+                target = root / target_name
+                if not target.exists() or not os.path.samefile(path, target):
+                    raise ValueError('generated path is not the declared hard link: ' + name)
+                uid, gid = expected[target_name]
+                expected_kind, required_mode = 'file', modes[target_name]
+                if target_name in flags:
+                    flags[name] = flags[target_name]
+            elif name in generated_metadata:
+                expected_kind, required_mode = generated_metadata[name]
+                if expected_kind not in ('dir', 'file') or not isinstance(required_mode, int):
+                    raise ValueError('invalid generated metadata for ' + name)
+                uid, gid = root_uid, wheel_gid
+            else:
+                raise ValueError('generated path lacks explicit type/mode metadata: ' + name)
         elif any(name == prefix or name.startswith(prefix + '/')
                  for prefix in package_database):
             uid, gid = root_uid, wheel_gid
@@ -478,7 +572,10 @@ def write_root_ownership_mtree(root, metalog, passwd_path, group_path,
         else:
             record += ' uid={} gid={} mode={:04o}'.format(
                 uid, gid, stat.S_IMODE(info.st_mode))
-        if expected_kind is not None and kind != 'link' and stat.S_IMODE(info.st_mode) != modes[name]:
+        if generated_record:
+            if kind != 'link' and stat.S_IMODE(info.st_mode) != required_mode:
+                raise ValueError('image mode disagrees with generated metadata for ' + name)
+        elif expected_kind is not None and kind != 'link' and stat.S_IMODE(info.st_mode) != modes[name]:
             raise ValueError('image mode disagrees with source metadata for ' + name)
         if flags.get(name):
             record += ' flags=' + flags[name]
