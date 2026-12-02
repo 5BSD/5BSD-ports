@@ -1,0 +1,41 @@
+--- staging/src/k8s.io/kubectl/pkg/cmd/apply/apply_test.go
++++ staging/src/k8s.io/kubectl/pkg/cmd/apply/apply_test.go
+@@ -2568,0 +2569,6 @@
++// normalizeApplySetToolingVersion keeps ApplySet golden YAML stable across
++// source archive generation, which may substitute the git archive commit hash.
++func normalizeApplySetToolingVersion(yaml string) string {
++	return strings.ReplaceAll(yaml, "kubectl/"+ApplySetToolVersion, "kubectl/v0.0.0-master+$Format:%H$")
++}
++
+@@ -2622 +2628 @@
+-`, string(createSecretYaml))
++`, normalizeApplySetToolingVersion(string(createSecretYaml)))
+@@ -2655 +2661 @@
+-`, string(updatedSecretYaml))
++`, normalizeApplySetToolingVersion(string(updatedSecretYaml)))
+@@ -2689 +2695 @@
+-`, string(updatedSecretYaml))
++`, normalizeApplySetToolingVersion(string(updatedSecretYaml)))
+@@ -2723 +2729 @@
+-`, string(updatedSecretYaml))
++`, normalizeApplySetToolingVersion(string(updatedSecretYaml)))
+@@ -2883 +2889 @@
+-`, string(updatedCRYaml))
++`, normalizeApplySetToolingVersion(string(updatedCRYaml)))
+--- staging/src/k8s.io/kubectl/pkg/cmd/diff/diff_test.go
++++ staging/src/k8s.io/kubectl/pkg/cmd/diff/diff_test.go
+@@ -68,0 +69,8 @@
++	left := filepath.Join(t.TempDir(), "left")
++	right := filepath.Join(t.TempDir(), "right")
++	for _, path := range []string{left, right} {
++		if err := os.WriteFile(path, []byte("same contents\n"), 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++
+@@ -76 +84 @@
+-		err := diff.Run("/dev/zero", "/dev/zero")
++		err := diff.Run(left, right)
+@@ -83 +91 @@
+-			output_msg := "Files /dev/zero and /dev/zero are identical\n"
++			output_msg := fmt.Sprintf("Files %s and %s are identical\n", left, right)
