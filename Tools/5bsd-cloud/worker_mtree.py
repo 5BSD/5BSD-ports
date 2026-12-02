@@ -403,6 +403,14 @@ def write_root_ownership_mtree(root, metalog, passwd_path, group_path,
         metalog, passwd_path, group_path)
     packages, package_kinds, package_modes, package_flags, package_links = package_archive_owners(
         package_archives, users, groups)
+    # pkg can create an unlisted parent directory while extracting an
+    # explicitly manifested payload. Only those strict ancestors qualify.
+    package_parents = set()
+    for name in packages:
+        parent = Path(name).parent
+        while str(parent) != '.':
+            package_parents.add(parent.as_posix())
+            parent = parent.parent
     expected, kinds = dict(base), dict(base_kinds)
     modes, flags = dict(base_modes), dict(base_flags)
     for name, owner in packages.items():
@@ -434,6 +442,12 @@ def write_root_ownership_mtree(root, metalog, passwd_path, group_path,
         if name in expected:
             uid, gid = expected[name]
             expected_kind = kinds[name]
+        elif name in package_parents:
+            if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o755:
+                raise ValueError('implicit package parent must be a 0755 directory: ' + name)
+            uid, gid = root_uid, wheel_gid
+            expected_kind = 'dir'
+            modes[name] = 0o755
         elif name in generated:
             uid, gid = root_uid, wheel_gid
             expected_kind = None
