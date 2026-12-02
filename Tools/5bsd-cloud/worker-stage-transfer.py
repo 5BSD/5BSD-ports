@@ -6,6 +6,7 @@ tar archive and canonical manifest, transfer it over strict SSH, then extract
 and verify the guest copy before using it as a builder source root.
 """
 import argparse
+import ast
 import base64
 import hashlib
 import json
@@ -23,6 +24,170 @@ def sha_file(path):
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(block)
     return digest.hexdigest()
+
+
+def declared_builder_inputs(source_root):
+    """Read the builder's explicit dependency closure without importing it."""
+    source_root = Path(source_root)
+    script = source_root / 'build-worker.py'
+    if script.is_symlink() or not script.is_file():
+        raise ValueError('builder source must contain a regular build-worker.py')
+    tree = ast.parse(script.read_text())
+    values = [node.value for node in tree.body
+              if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == 'BUILDER_INPUTS'
+                      for target in node.targets)]
+    if len(values) != 1 or not isinstance(values[0], (ast.Tuple, ast.List)):
+        raise ValueError('build-worker.py must declare one literal BUILDER_INPUTS sequence')
+    names = []
+    for value in values[0].elts:
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+            raise ValueError('BUILDER_INPUTS must contain only literal filenames')
+        name = value.value
+        if (not name or Path(name).name != name or name in ('.', '..')
+                or '/' in name or '\\' in name):
+            raise ValueError('unsafe builder input name: ' + name)
+        names.append(name)
+    if len(names) != len(set(names)) or 'build-worker.py' not in names:
+        raise ValueError('BUILDER_INPUTS has duplicate names or omits build-worker.py')
+    return names
+
+
+def builder_records(source_root, names):
+    source_root = Path(source_root)
+    records = []
+    for name in names:
+        path = source_root / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('builder input must be a regular file: ' + name)
+        info = path.stat()
+        records.append({'name': name, 'size': info.st_size,
+                        'mode': stat.S_IMODE(info.st_mode),
+                        'sha256': sha_file(path)})
+    return records
+
+
+def builder_manifest_digest(inputs, records):
+    body = {'inputs': inputs, 'records': records}
+    return hashlib.sha256(json.dumps(body, sort_keys=True,
+        separators=(',', ':')).encode()).hexdigest()
+
+
+def validate_builder_manifest(manifest):
+    if manifest.get('schema') != 1:
+        raise ValueError('unsupported builder-input manifest schema')
+    inputs, records = manifest.get('inputs'), manifest.get('records')
+    if (not isinstance(inputs, list) or not isinstance(records, list)
+            or not inputs or len(inputs) != len(set(inputs))
+            or [x.get('name') for x in records if isinstance(x, dict)] != inputs
+            or len(records) != len(inputs)):
+        raise ValueError('builder-input manifest names and records disagree')
+    for record in records:
+        name = record.get('name')
+        if (not isinstance(name, str) or Path(name).name != name
+                or name in ('', '.', '..') or '/' in name or '\\' in name
+                or not isinstance(record.get('size'), int) or record['size'] < 0
+                or not isinstance(record.get('mode'), int)
+                or not 0 <= record['mode'] <= 0o7777
+                or not isinstance(record.get('sha256'), str)
+                or len(record['sha256']) != 64):
+            raise ValueError('invalid builder-input record')
+    if 'build-worker.py' not in inputs:
+        raise ValueError('builder-input manifest omits build-worker.py')
+    if manifest.get('inputs_sha256') != builder_manifest_digest(inputs, records):
+        raise ValueError('builder-input manifest digest mismatch')
+
+
+def create_builder(args):
+    source = Path(args.source_root).resolve(strict=True)
+    inputs = declared_builder_inputs(source)
+    records = builder_records(source, inputs)
+    archive_path, manifest_path = Path(args.archive), Path(args.manifest)
+    if archive_path.exists() or manifest_path.exists():
+        raise ValueError('refusing to overwrite builder-input snapshot output')
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive_path, 'w:') as archive:
+        for record in records:
+            path = source / record['name']
+            info = archive.gettarinfo(str(path), arcname=record['name'])
+            if not info.isfile():
+                raise ValueError('builder archive member is not regular: ' + record['name'])
+            with path.open('rb') as stream:
+                archive.addfile(info, stream)
+    if builder_records(source, inputs) != records:
+        archive_path.unlink(missing_ok=True)
+        raise ValueError('builder inputs changed while snapshot archive was created')
+    manifest = {'schema': 1, 'inputs': inputs, 'records': records,
+                'inputs_sha256': builder_manifest_digest(inputs, records),
+                'archive_sha256': sha_file(archive_path),
+                'archive_bytes': archive_path.stat().st_size}
+    manifest_path.write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n')
+    print(json.dumps({'result': 'BUILDER_INPUTS_READY', 'entries': len(inputs),
+                      'inputs_sha256': manifest['inputs_sha256'],
+                      'archive_sha256': manifest['archive_sha256']}))
+
+
+def extract_builder(args):
+    archive_path, manifest_path = Path(args.archive), Path(args.manifest)
+    manifest = json.loads(manifest_path.read_text())
+    validate_builder_manifest(manifest)
+    if args.expected_inputs_sha256 != manifest['inputs_sha256']:
+        raise ValueError('builder-input digest differs from host-pinned digest')
+    if (sha_file(archive_path) != manifest.get('archive_sha256')
+            or archive_path.stat().st_size != manifest.get('archive_bytes')):
+        raise ValueError('builder-input archive hash or size mismatch')
+    expected = {item['name']: item for item in manifest['records']}
+    payloads = {}
+    with tarfile.open(archive_path, 'r:') as archive:
+        seen = set()
+        for member in archive:
+            name = member.name.removeprefix('./')
+            if (name not in expected or name in seen or not member.isfile()
+                    or Path(name).name != name):
+                raise ValueError('unsafe, duplicate, or unexpected builder archive member')
+            record = expected[name]
+            if (member.size != record['size']
+                    or member.mode & 0o7777 != record['mode']):
+                raise ValueError('builder archive metadata mismatch: ' + name)
+            stream = archive.extractfile(member)
+            data = stream.read()
+            if hashlib.sha256(data).hexdigest() != record['sha256']:
+                raise ValueError('builder archive content mismatch: ' + name)
+            payloads[name] = data
+            seen.add(name)
+    if seen != set(expected):
+        raise ValueError('builder archive is missing declared inputs')
+    parsed_inputs = declared_builder_inputs_from_bytes(payloads['build-worker.py'])
+    if parsed_inputs != manifest['inputs']:
+        raise ValueError('builder closure disagrees with bundled build-worker.py')
+    destination = Path(args.destination)
+    if destination.exists() or destination.is_symlink():
+        raise ValueError('refusing to overwrite builder destination')
+    destination.mkdir(mode=0o700, parents=False)
+    for record in manifest['records']:
+        path = destination / record['name']
+        with path.open('xb') as stream:
+            stream.write(payloads[record['name']])
+        path.chmod(record['mode'])
+    if builder_records(destination, manifest['inputs']) != manifest['records']:
+        raise ValueError('extracted builder closure failed hash verification')
+    print(json.dumps({'result': 'BUILDER_INPUTS_VERIFIED',
+                      'entries': len(manifest['inputs']),
+                      'inputs_sha256': manifest['inputs_sha256'],
+                      'destination': str(destination.resolve())}))
+
+
+def declared_builder_inputs_from_bytes(data):
+    tree = ast.parse(data.decode('utf-8'))
+    values = [node.value for node in tree.body
+              if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == 'BUILDER_INPUTS'
+                      for target in node.targets)]
+    if len(values) != 1 or not isinstance(values[0], (ast.Tuple, ast.List)):
+        raise ValueError('bundled build-worker.py has no literal BUILDER_INPUTS')
+    return [value.value for value in values[0].elts
+            if isinstance(value, ast.Constant) and isinstance(value.value, str)]
 
 
 def inventory(root):
@@ -307,15 +472,28 @@ def extract(args):
 
 def transfer(args):
     remote = f'{args.user}@{args.host}'
-    ssh_opts = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+    isolated_opts = ['-F', '/dev/null', '-o', 'BatchMode=yes',
+                '-o', 'IdentitiesOnly=yes', '-o', 'ForwardAgent=no',
+                '-o', 'ClearAllForwardings=yes', '-o', 'GlobalKnownHostsFile=/dev/null',
+                '-o', 'StrictHostKeyChecking=yes',
                 '-o', f'UserKnownHostsFile={args.known_hosts}', '-i', args.identity,
                 '-p', str(args.port)]
-    scp_opts = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                '-o', f'UserKnownHostsFile={args.known_hosts}', '-i', args.identity,
-                '-P', str(args.port)]
-    remote_archive = args.remote_dir.rstrip('/') + '/stage.tar'
-    remote_manifest = args.remote_dir.rstrip('/') + '/stage.json'
+    ssh_opts = list(isolated_opts)
+    scp_opts = list(isolated_opts)
+    scp_opts[-1] = str(args.port)
+    scp_opts[-2] = '-P'
+    stem = 'builder' if args.kind == 'builder' else 'stage'
+    remote_archive = args.remote_dir.rstrip('/') + '/' + stem + '.tar'
+    remote_manifest = args.remote_dir.rstrip('/') + '/' + stem + '.json'
     remote_tool = args.remote_dir.rstrip('/') + '/worker-stage-transfer.py'
+    if args.kind == 'builder':
+        manifest = json.loads(Path(args.manifest).read_text())
+        validate_builder_manifest(manifest)
+        if args.expected_inputs_sha256 != manifest['inputs_sha256']:
+            raise ValueError('local builder manifest differs from explicit host pin')
+        if (sha_file(Path(args.archive)) != manifest.get('archive_sha256')
+                or Path(args.archive).stat().st_size != manifest.get('archive_bytes')):
+            raise ValueError('local builder archive differs from manifest')
     quoted_dir = shlex.quote(args.remote_dir)
     subprocess.run(['ssh', *ssh_opts, remote,
                     f'test ! -e {quoted_dir} && mkdir -m 700 {quoted_dir}'], check=True)
@@ -323,10 +501,13 @@ def transfer(args):
     subprocess.run(['scp', *scp_opts, args.manifest, f'{remote}:{remote_manifest}'], check=True)
     subprocess.run(['scp', *scp_opts, str(Path(__file__).resolve()),
                     f'{remote}:{remote_tool}'], check=True)
-    operation = 'ports-extract' if args.kind == 'ports' else 'extract'
-    command = ' '.join(shlex.quote(x) for x in
-        ['python3.12', remote_tool, operation, '--archive', remote_archive,
-         '--manifest', remote_manifest, '--destination', args.destination])
+    operation = ('ports-extract' if args.kind == 'ports' else
+                 'builder-extract' if args.kind == 'builder' else 'extract')
+    command_args = ['python3.12', remote_tool, operation, '--archive', remote_archive,
+                    '--manifest', remote_manifest, '--destination', args.destination]
+    if args.kind == 'builder':
+        command_args.extend(['--expected-inputs-sha256', args.expected_inputs_sha256])
+    command = ' '.join(shlex.quote(x) for x in command_args)
     subprocess.run(['ssh', *ssh_opts, remote, command], check=True)
 
 
@@ -338,6 +519,17 @@ def main():
     snap.add_argument('--archive', required=True)
     snap.add_argument('--manifest', required=True)
     snap.set_defaults(run=create)
+    builder = sub.add_parser('create-builder')
+    builder.add_argument('--source-root', required=True)
+    builder.add_argument('--archive', required=True)
+    builder.add_argument('--manifest', required=True)
+    builder.set_defaults(run=create_builder)
+    builder_ext = sub.add_parser('builder-extract')
+    builder_ext.add_argument('--archive', required=True)
+    builder_ext.add_argument('--manifest', required=True)
+    builder_ext.add_argument('--destination', required=True)
+    builder_ext.add_argument('--expected-inputs-sha256', required=True)
+    builder_ext.set_defaults(run=extract_builder)
     ext = sub.add_parser('extract')
     ext.add_argument('--archive', required=True)
     ext.add_argument('--manifest', required=True)
@@ -353,13 +545,33 @@ def main():
     check.add_argument('--manifest', required=True)
     check.set_defaults(run=lambda a: print(json.dumps({'result': 'VERIFIED',
         'stage_sha256': verify(a.root, json.loads(Path(a.manifest).read_text()))})))
+    builder_check = sub.add_parser('verify-builder')
+    builder_check.add_argument('--root', required=True)
+    builder_check.add_argument('--manifest', required=True)
+    builder_check.add_argument('--expected-inputs-sha256', required=True)
+    def verify_builder(args):
+        manifest = json.loads(Path(args.manifest).read_text())
+        validate_builder_manifest(manifest)
+        if args.expected_inputs_sha256 != manifest['inputs_sha256']:
+            raise ValueError('builder-input digest differs from host-pinned digest')
+        root = Path(args.root)
+        if declared_builder_inputs(root) != manifest['inputs']:
+            raise ValueError('builder closure differs from manifest')
+        if builder_records(root, manifest['inputs']) != manifest['records']:
+            raise ValueError('builder files differ from manifest')
+        print(json.dumps({'result': 'BUILDER_INPUTS_VERIFIED',
+                          'entries': len(manifest['inputs']),
+                          'inputs_sha256': manifest['inputs_sha256']}))
+    builder_check.set_defaults(run=verify_builder)
     xfer = sub.add_parser('transfer')
     for name in ('host', 'user', 'identity', 'known-hosts', 'remote-dir', 'destination'):
         xfer.add_argument('--' + name, required=True)
     xfer.add_argument('--port', type=int, required=True)
     xfer.add_argument('--archive', required=True)
     xfer.add_argument('--manifest', required=True)
-    xfer.add_argument('--kind', choices=('stage', 'ports'), default='stage')
+    xfer.add_argument('--kind', choices=('stage', 'ports', 'builder'), default='stage')
+    xfer.add_argument('--expected-inputs-sha256',
+                      help='independent host pin required with --kind builder')
     xfer.set_defaults(run=transfer)
     args = parser.parse_args()
     try:

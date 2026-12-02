@@ -31,7 +31,9 @@ console or trusted base image, and a new destination that does not exist:
       --remote-dir /mnt/workdisk/stage-transfer-RUN \
       --destination /mnt/workdisk/worker-full-RUN
 
-The SSH and SCP clients require strict host-key checking. The transfer helper
+The SSH and SCP clients use `/dev/null` as their config, disable agent
+forwarding and other forwarding, accept only the named identity and private
+known-hosts file, and require strict host-key checking. The transfer helper
 refuses an existing remote staging directory or destination. The guest reports
 `GUEST_INPUTS_VERIFIED` only after exact manifest comparison.
 
@@ -46,6 +48,44 @@ the normal source-provenance receipt checks and pass the guest-local verified
 path to `build-worker.py`; this transport manifest does not replace or weaken
 the build-bsd provenance receipt.
 
-Run `python3.12 test-worker-stage-transfer.py` for the synthetic snapshot,
-metadata/content, hardlink, symlink and archive traversal tests. The helper
+Builder scripts and helpers need the same exact transfer. `create-builder`
+reads the literal `BUILDER_INPUTS` list from `build-worker.py`, rejects missing
+or indirect files, and records a hash and mode for every listed file. Save the
+reported `inputs_sha256` as the independent host pin. Pass that pin to
+`transfer --kind builder`; the transfer checks the host archive and manifest
+before sending, then includes the pin in the strict-SSH guest command. The guest
+checks that the archive contains exactly the declared closure, that its
+`build-worker.py` declares the same closure, and that every file hash and mode
+matches the pin before it creates the destination.
+
+    python3.12 worker-stage-transfer.py create-builder \
+      --source-root /usr/obj/5BSD-ports-k8s-integration-r2/Tools/5bsd-cloud \
+      --archive /usr/obj/worker-builder-RUN.tar \
+      --manifest /usr/obj/worker-builder-RUN.json
+    # Record the `inputs_sha256` reported above as HOST_PIN.
+    python3.12 worker-stage-transfer.py transfer \
+      --host 127.0.0.1 --user root --port SSH_PORT \
+      --identity /path/to/worker_ssh --known-hosts /path/to/private_known_hosts \
+      --kind builder --expected-inputs-sha256 HOST_PIN \
+      --archive /usr/obj/worker-builder-RUN.tar \
+      --manifest /usr/obj/worker-builder-RUN.json \
+      --remote-dir /mnt/workdisk/builder-transfer-RUN \
+      --destination /mnt/workdisk/worker-builder-RUN
+
+The guest reports `BUILDER_INPUTS_VERIFIED`; run `verify-builder` against the
+same manifest and same host pin before invoking the transferred `build-worker.py`:
+
+    python3.12 worker-stage-transfer.py verify-builder \
+      --root /mnt/workdisk/worker-builder-RUN \
+      --manifest /mnt/workdisk/builder-transfer-RUN/builder.json \
+      --expected-inputs-sha256 HOST_PIN
+
+A modified
+archive and a correspondingly rewritten manifest still fail if they do not
+match the separately retained host pin.
+
+Run `python3.12 test-worker-stage-transfer.py` for the synthetic stage/port snapshot,
+and `python3.12 test-worker-builder-transfer.py` for builder-closure pinning,
+tamper rejection, and strict-SSH transfer argument tests. These cover snapshot
+metadata/content, hardlink, symlink and archive traversal cases. The helper
 does not install a guest image, change a host mount, or publish a repository.
