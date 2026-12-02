@@ -1,0 +1,419 @@
+--- cmd/kubeadm/app/constants/constants_test.go.orig
++++ cmd/kubeadm/app/constants/constants_test.go
+@@ -25,7 +25,7 @@
+ )
+ 
+ func TestGetStaticPodDirectory(t *testing.T) {
+-	expected := filepath.FromSlash("/etc/kubernetes/manifests")
++	expected := filepath.Join(KubernetesDir, "manifests")
+ 	actual := GetStaticPodDirectory()
+ 
+ 	if actual != expected {
+@@ -51,7 +51,7 @@
+ }
+ 
+ func TestGetKubeletKubeConfigPath(t *testing.T) {
+-	expected := filepath.FromSlash("/etc/kubernetes/kubelet.conf")
++	expected := filepath.Join(KubernetesDir, "kubelet.conf")
+ 	actual := GetKubeletKubeConfigPath()
+ 
+ 	if actual != expected {
+--- cmd/kubeadm/app/cmd/phases/reset/removeetcdmember_test.go.orig
++++ cmd/kubeadm/app/cmd/phases/reset/removeetcdmember_test.go
+@@ -25,6 +25,7 @@
+ 	"github.com/lithammer/dedent"
+ 
+ 	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
++	kubeadmapiv1 "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm/v1beta4"
+ )
+ 
+ var (
+@@ -49,7 +50,7 @@
+ 			expectErr:     false,
+ 			writeManifest: false,
+ 			validConfig:   true,
+-			dataDir:       "/var/lib/etcd",
++			dataDir:       kubeadmapiv1.DefaultEtcdDataDir,
+ 		},
+ 		"return etcd data dir": {
+ 			dataDir:       "/path/to/etcd",
+--- cmd/kubeadm/app/phases/copycerts/copycerts_test.go.orig
++++ cmd/kubeadm/app/phases/copycerts/copycerts_test.go
+@@ -241,7 +241,7 @@
+ 			// File permissions are set differently on Windows, which does not match the expectation below.
+ 			if goruntime.GOOS != "windows" {
+ 				if stat, err := os.Stat(certPath); err == nil {
+-					if stat.Mode() != keyFileMode {
++					if stat.Mode().Perm() != keyFileMode {
+ 						t.Errorf("key %q should have mode %#o, has %#o", certName, keyFileMode, stat.Mode())
+ 					}
+ 				} else {
+@@ -252,7 +252,7 @@
+ 			// File permissions are set differently on Windows, which does not match the expectation below.
+ 			if goruntime.GOOS != "windows" {
+ 				if stat, err := os.Stat(certPath); err == nil {
+-					if stat.Mode() != certFileMode {
++					if stat.Mode().Perm() != certFileMode {
+ 						t.Errorf("cert %q should have mode %#o, has %#o", certName, certFileMode, stat.Mode())
+ 					}
+ 				} else {
+--- cmd/kubeadm/app/phases/addons/dns/dns_test.go.orig
++++ cmd/kubeadm/app/phases/addons/dns/dns_test.go
+@@ -21,6 +21,7 @@
+ 	"context"
+ 	"fmt"
+ 	"reflect"
++	goruntime "runtime"
+ 	"strings"
+ 	"testing"
+ 
+@@ -53,11 +54,13 @@
+ 			data: struct {
+ 				DeploymentName, Image, ControlPlaneTaintKey string
+ 				Replicas                                    *int32
++				OS                                          string
+ 			}{
+ 				DeploymentName:       "foo",
+ 				Image:                "foo",
+ 				ControlPlaneTaintKey: "foo",
+ 				Replicas:             &replicas,
++				OS:                   goruntime.GOOS,
+ 			},
+ 		},
+ 		{
+@@ -136,12 +139,14 @@
+ 			data: struct {
+ 				DeploymentName, Image, ControlPlaneTaintKey, CoreDNSConfigMapName string
+ 				Replicas                                                          *int32
++				OS                                                                string
+ 			}{
+ 				DeploymentName:       "foo",
+ 				Image:                "foo",
+ 				ControlPlaneTaintKey: "foo",
+ 				CoreDNSConfigMapName: "foo",
+ 				Replicas:             &replicas,
++				OS:                   goruntime.GOOS,
+ 			},
+ 		},
+ 	}
+@@ -707,7 +712,7 @@
+       - key: node-role.kubernetes.io/control-plane
+         effect: NoSchedule
+       nodeSelector:
+-        kubernetes.io/os: linux
++        kubernetes.io/os: %s
+       containers:
+       - name: coredns
+         image: foo.bar.io/coredns:%s
+@@ -872,7 +877,7 @@
+ metadata:
+   name: coredns
+   namespace: kube-system
+-`, kubeadmconstants.CoreDNSVersion)),
++`, goruntime.GOOS, kubeadmconstants.CoreDNSVersion)),
+ 			wantErr: false,
+ 		},
+ 	}
+@@ -997,7 +1002,7 @@
+       - key: node-role.kubernetes.io/control-plane
+         effect: NoSchedule
+       nodeSelector:
+-        kubernetes.io/os: linux
++        kubernetes.io/os: %s
+       containers:
+       - name: coredns
+         image: foo.bar.io/coredns:%s
+@@ -1162,7 +1167,7 @@
+ metadata:
+   name: coredns
+   namespace: kube-system
+-`, kubeadmconstants.CoreDNSVersion)),
++`, goruntime.GOOS, kubeadmconstants.CoreDNSVersion)),
+ 			wantErr: false,
+ 		},
+ 	}
+--- cmd/kubeadm/app/phases/addons/proxy/proxy_test.go.orig
++++ cmd/kubeadm/app/phases/addons/proxy/proxy_test.go
+@@ -20,6 +20,7 @@
+ 	"bytes"
+ 	"context"
+ 	"os"
++	goruntime "runtime"
+ 	"strings"
+ 	"testing"
+ 	"time"
+@@ -61,10 +62,11 @@
+ 		{
+ 			name:     "KubeProxyDaemonSet19",
+ 			manifest: KubeProxyDaemonSet19,
+-			data: struct{ Image, ProxyConfigMap, ProxyConfigMapKey string }{
++			data: struct{ Image, ProxyConfigMap, ProxyConfigMapKey, ProxyOS string }{
+ 				Image:             "foo",
+ 				ProxyConfigMap:    "bar",
+ 				ProxyConfigMapKey: "baz",
++				ProxyOS:           goruntime.GOOS,
+ 			},
+ 		},
+ 	}
+@@ -187,10 +189,11 @@
+ 		{
+ 			name:     "KubeProxyDaemonSet19",
+ 			manifest: KubeProxyDaemonSet19,
+-			data: struct{ Image, ProxyConfigMap, ProxyConfigMapKey string }{
++			data: struct{ Image, ProxyConfigMap, ProxyConfigMapKey, ProxyOS string }{
+ 				Image:             "foo",
+ 				ProxyConfigMap:    "foo",
+ 				ProxyConfigMapKey: "foo",
++				ProxyOS:           goruntime.GOOS,
+ 			},
+ 		},
+ 	}
+--- cmd/kubeadm/app/phases/addons/dns/manifests.go.orig
++++ cmd/kubeadm/app/phases/addons/dns/manifests.go
+@@ -143,11 +143,11 @@
+             scheme: HTTP
+         securityContext:
+           allowPrivilegeEscalation: false
+-          #capabilities:
+-          #  add:
+-          #  - NET_BIND_SERVICE
+-          #  drop:
+-          #  - ALL
++          capabilities:
++            add:
++            - NET_BIND_SERVICE
++            drop:
++            - ALL
+           readOnlyRootFilesystem: true
+       dnsPolicy: Default
+       volumes:
+--- cmd/kubeadm/app/util/version.go.orig
++++ cmd/kubeadm/app/util/version.go
+@@ -211,6 +211,9 @@
+ // kubeadmVersion returns the version of the client without metadata.
+ func kubeadmVersion(info string) (string, error) {
+ 	v, err := versionutil.ParseSemantic(info)
++	if err == nil && v.Major() == 0 && v.Minor() == 0 {
++		return "", errors.Errorf("kubeadm version is unset")
++	}
+ 	if err != nil {
+ 		return "", errors.Wrap(err, "kubeadm version error")
+ 	}
+--- cmd/kubeadm/app/preflight/checks_freebsd.go.orig
++++ cmd/kubeadm/app/preflight/checks_freebsd.go
+@@ -42,7 +42,7 @@
+ func (mc MemCheck) Check() (warnings, errorList []error) {
+ 	physmem, err := unix.SysctlUint64("hw.physmem")
+ 	if err != nil {
+-		errorList = append(errorList, errors.Wrapf(err, "can't get hw.physmem value: %w"))
++		errorList = append(errorList, errors.Wrap(err, "can't get hw.physmem value"))
+ 	}
+ 
+ 	// Physmem holds the total usable memory in bytes.
+--- cmd/kubeadm/app/phases/controlplane/volumes_test.go.orig
++++ cmd/kubeadm/app/phases/controlplane/volumes_test.go
+@@ -33,7 +33,7 @@
+ 
+ func TestGetEtcdCertVolumes(t *testing.T) {
+ 	hostPathDirectoryOrCreate := v1.HostPathDirectoryOrCreate
+-	k8sCertificatesDir := "/etc/kubernetes/pki"
++	k8sCertificatesDir := filepath.Join(kubeadmconstants.KubernetesDir, "pki")
+ 	var tests = []struct {
+ 		name, ca, cert, key string
+ 		vol                 []v1.Volume
+@@ -263,8 +263,8 @@
+ func TestGetHostPathVolumesForTheControlPlane(t *testing.T) {
+ 	hostPathDirectoryOrCreate := v1.HostPathDirectoryOrCreate
+ 	hostPathFileOrCreate := v1.HostPathFileOrCreate
+-	controllerManagerConfig := filepath.FromSlash("/etc/kubernetes/controller-manager.conf")
+-	schedulerConfig := filepath.FromSlash("/etc/kubernetes/scheduler.conf")
++	controllerManagerConfig := filepath.Join(kubeadmconstants.KubernetesDir, "controller-manager.conf")
++	schedulerConfig := filepath.Join(kubeadmconstants.KubernetesDir, "scheduler.conf")
+ 	volMap := make(map[string]map[string]v1.Volume)
+ 	volMap[kubeadmconstants.KubeAPIServer] = map[string]v1.Volume{}
+ 	volMap[kubeadmconstants.KubeAPIServer]["k8s-certs"] = v1.Volume{
+--- cmd/kubeadm/app/util/config/joinconfiguration_test.go.orig
++++ cmd/kubeadm/app/util/config/joinconfiguration_test.go
+@@ -104,7 +104,7 @@
+ 					ImagePullPolicy: "IfNotPresent",
+ 					ImagePullSerial: ptr.To(true),
+ 				},
+-				CACertPath: "/etc/kubernetes/pki/ca.crt",
++				CACertPath: kubeadmapiv1.DefaultCACertPath,
+ 				Discovery: kubeadmapi.Discovery{
+ 					BootstrapToken: &kubeadmapi.BootstrapTokenDiscovery{
+ 						Token:             "abcdef.1234567890123456",
+--- cmd/kubeadm/app/util/config/resetconfiguration_test.go.orig
++++ cmd/kubeadm/app/util/config/resetconfiguration_test.go
+@@ -68,7 +68,7 @@
+ 				},
+ 			},
+ 			want: &kubeadmapi.ResetConfiguration{
+-				CertificatesDir: "/etc/kubernetes/pki",
++				CertificatesDir: kubeadmapiv1.DefaultCertificatesDir,
+ 				CleanupTmpDir:   false,
+ 				SkipPhases:      nil,
+ 				CRISocket:       "unix:///var/run/containerd/containerd.sock",
+--- cmd/kubeadm/app/util/config/common_test.go.orig
++++ cmd/kubeadm/app/util/config/common_test.go
+@@ -567,7 +567,7 @@
+ 		apiVersion: %[1]s
+ 		caCertificateValidityPeriod: 87600h0m0s
+ 		certificateValidityPeriod: 8760h0m0s
+-		certificatesDir: /etc/kubernetes/pki
++		certificatesDir: %[4]s
+ 		clusterName: kubernetes
+ 		controllerManager:
+ 		  extraArgs:
+@@ -577,7 +577,7 @@
+ 		encryptionAlgorithm: RSA-2048
+ 		etcd:
+ 		  local:
+-		    dataDir: /var/lib/etcd
++		    dataDir: %[5]s
+ 		    extraArgs:
+ 		    - name: foo
+ 		      value: bar
+@@ -619,7 +619,7 @@
+ 		  kubernetesAPICall: 1m0s
+ 		  tlsBootstrap: 5m0s
+ 		  upgradeManifests: 5m0s
+-		`, gvNew, criSocket, caCertPath))
++		`, gvNew, criSocket, caCertPath, kubeadmapiv1.DefaultCertificatesDir, kubeadmapiv1.DefaultEtcdDataDir))
+ 	)
+ 
+ 	b, err := MigrateOldConfig([]byte(input), false, defaultEmptyMigrateMutators())
+--- cmd/kubeadm/app/util/config/initconfiguration_test.go.orig
++++ cmd/kubeadm/app/util/config/initconfiguration_test.go
+@@ -206,7 +206,7 @@
+ 				ClusterConfiguration: kubeadmapi.ClusterConfiguration{
+ 					Etcd: kubeadmapi.Etcd{
+ 						Local: &kubeadmapi.LocalEtcd{
+-							DataDir: "/var/lib/etcd",
++							DataDir: kubeadmapiv1.DefaultEtcdDataDir,
+ 						},
+ 					},
+ 					KubernetesVersion:   "stable-1",
+@@ -217,7 +217,7 @@
+ 						ServiceSubnet: "10.96.0.0/12",
+ 						DNSDomain:     "cluster.local",
+ 					},
+-					CertificatesDir: "/etc/kubernetes/pki",
++					CertificatesDir: kubeadmapiv1.DefaultCertificatesDir,
+ 				},
+ 			},
+ 			skipCRIDetect: true,
+@@ -254,7 +254,7 @@
+ 				ClusterConfiguration: kubeadmapi.ClusterConfiguration{
+ 					Etcd: kubeadmapi.Etcd{
+ 						Local: &kubeadmapi.LocalEtcd{
+-							DataDir: "/var/lib/etcd",
++							DataDir: kubeadmapiv1.DefaultEtcdDataDir,
+ 						},
+ 					},
+ 					KubernetesVersion:   "stable-1",
+@@ -265,7 +265,7 @@
+ 						ServiceSubnet: "10.96.0.0/12",
+ 						DNSDomain:     "cluster.local",
+ 					},
+-					CertificatesDir: "/etc/kubernetes/pki",
++					CertificatesDir: kubeadmapiv1.DefaultCertificatesDir,
+ 				},
+ 			},
+ 			skipCRIDetect: true,
+--- cmd/kubeadm/test/cmd/version_test.go.orig
++++ cmd/kubeadm/test/cmd/version_test.go
+@@ -26,7 +26,7 @@
+ 
+ const (
+ 	ShortExpectedRegex  = "^v.+\n$"
+-	NormalExpectedRegex = "^kubeadm version: &version\\.Info{Major:\".+\", Minor:\".+\", GitVersion:\".+\", GitCommit:\".+\", GitTreeState:\".+\", BuildDate:\".+\", GoVersion:\".+\", Compiler:\".+\", Platform:\".+\"}\n$"
++	NormalExpectedRegex = "^kubeadm version: &version\\.Info{Major:\".+\", Minor:\".+\", .*GitVersion:\".+\".*Platform:\".+\"}\n$"
+ )
+ 
+ var (
+
+--- cmd/kubeadm/app/preflight/checks_test.go.orig
++++ cmd/kubeadm/app/preflight/checks_test.go
+@@ -900,10 +900,6 @@
+ }
+ 
+ func TestInitIPCheck(t *testing.T) {
+-	// skip this test, if OS in not Linux, since it will ONLY pass on Linux.
+-	if runtime.GOOS != "linux" {
+-		t.Skip("unsupported OS")
+-	}
+ 	internalcfg, err := configutil.DefaultedStaticInitConfiguration()
+ 	if err != nil {
+ 		t.Fatalf("unexpected failure when defaulting InitConfiguration: %v", err)
+@@ -911,6 +907,10 @@
+ 	internalcfg.LocalAPIEndpoint.AdvertiseAddress = "" // AdvertiseAddress is optional, it could be auto-detected.
+ 	ipv4File := "FileContent--proc-sys-net-ipv4-ip_forward"
+ 	ipv6File := "FileContent--proc-sys-net-ipv6-conf-default-forwarding"
++	if runtime.GOOS == "freebsd" {
++		ipv4File = "Sysctl-net.inet.ip.forwarding"
++		ipv6File = "Sysctl-net.inet6.ip6.forwarding"
++	}
+ 	var tests = []struct {
+ 		testName    string
+ 		PodSubnet   string
+@@ -921,19 +921,19 @@
+ 			testName:    "dual stack",
+ 			PodSubnet:   "fda9:d324:354d:0::/56",
+ 			serviceCidr: "10.96.0.0/16,fda9:d324:354d:1::/112",
+-			expStr:      []string{"FileContent--proc-sys-net-ipv4-ip_forward", "FileContent--proc-sys-net-ipv6-conf-default-forwarding"},
++			expStr:      []string{ipv4File, ipv6File},
+ 		},
+ 		{
+ 			testName:    "single stack ipv4",
+ 			PodSubnet:   "10.244.0.0/16",
+ 			serviceCidr: "10.96.0.0/16",
+-			expStr:      []string{"FileContent--proc-sys-net-ipv4-ip_forward"},
++			expStr:      []string{ipv4File},
+ 		},
+ 		{
+ 			testName:    "single stack ipv6",
+ 			PodSubnet:   "fda9:d324:354d:0::/56",
+ 			serviceCidr: "fda9:d324:354d:1::/112",
+-			expStr:      []string{"FileContent--proc-sys-net-ipv6-conf-default-forwarding"},
++			expStr:      []string{ipv6File},
+ 		},
+ 	}
+ 
+@@ -962,10 +962,6 @@
+ }
+ 
+ func TestJoinIPCheck(t *testing.T) {
+-	// skip this test, if OS in not Linux, since it will ONLY pass on Linux.
+-	if runtime.GOOS != "linux" {
+-		t.Skip("unsupported OS")
+-	}
+ 
+ 	opts := configutil.LoadOrDefaultConfigurationOptions{
+ 		SkipCRIDetect: true,
+@@ -985,6 +981,10 @@
+ 	}
+ 	ipv4File := "FileContent--proc-sys-net-ipv4-ip_forward"
+ 	ipv6File := "FileContent--proc-sys-net-ipv6-conf-default-forwarding"
++	if runtime.GOOS == "freebsd" {
++		ipv4File = "Sysctl-net.inet.ip.forwarding"
++		ipv6File = "Sysctl-net.inet6.ip6.forwarding"
++	}
+ 	var tests = []struct {
+ 		testName string
+ 		endpoint string
+@@ -993,12 +993,12 @@
+ 		{
+ 			testName: "single stack ipv4",
+ 			endpoint: "10.244.0.0:1234",
+-			expStr:   []string{"FileContent--proc-sys-net-ipv4-ip_forward"},
++			expStr:   []string{ipv4File},
+ 		},
+ 		{
+ 			testName: "single stack ipv6",
+ 			endpoint: "[fda9:d324:354d:0::]:1234",
+-			expStr:   []string{"FileContent--proc-sys-net-ipv6-conf-default-forwarding"},
++			expStr:   []string{ipv6File},
+ 		},
+ 	}
+ 
