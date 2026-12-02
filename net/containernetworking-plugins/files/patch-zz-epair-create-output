@@ -1,0 +1,40 @@
+--- pkg/ip/link_freebsd.go.orig
++++ pkg/ip/link_freebsd.go
+@@ -31,6 +31,25 @@
+ 	_ = exec.Command("ifconfig", epairA, "destroy").Run()
+ }
+ 
++// validCreatedEpairName matches the kernel-generated clone name, including
++// IFNAMSIZ and ifc_name2unit's canonical decimal representation.
++func validCreatedEpairName(name string) bool {
++	if len(name) < len("epair0a") || len(name) >= 16 || !strings.HasPrefix(name, "epair") || !strings.HasSuffix(name, "a") {
++		return false
++	}
++	unit := name[len("epair") : len(name)-1]
++	if len(unit) > 1 && unit[0] == '0' {
++		return false
++	}
++	for _, c := range unit {
++		if c < '0' || c > '9' {
++			return false
++		}
++	}
++	_, err := strconv.ParseUint(unit, 10, 31)
++	return err == nil
++}
++
+ func makeEpair(contName, hostName string, mtu int, mac string, contNS gojail.Jail) (*net.Interface, *net.Interface, error) {
+ 	// Create the pair - ifconfig outputs "epairNNa"
+ 	res, err := exec.Command("ifconfig", "epair", "create").Output()
+@@ -38,6 +57,11 @@
+ 	if err != nil {
+ 		return nil, nil, fmt.Errorf("failed to create new epair: %v", err)
+ 	}
++	// Only a kernel-assigned epair name can identify the peer safely.
++	// Do not slice malformed output or guess an interface to destroy.
++	if !validCreatedEpairName(epairA) {
++		return nil, nil, fmt.Errorf("unexpected epair create output %q", epairA)
++	}
+ 	epairB := epairA[0:len(epairA)-1] + "b"
+ 
+ 	if err := exec.Command("ifconfig", epairA, "name", hostName).Run(); err != nil {
