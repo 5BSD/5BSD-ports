@@ -77,5 +77,16 @@ class Protocol(unittest.TestCase):
   self.assertEqual(self.run_case(fail=True),1)
   self.assertEqual(json.loads((self.work/'result.json').read_text())['result'],'FAIL_INSPECT_BEFORE_RETRY')
   self.assertIn(b'failed',(self.work/'configure.log').read_bytes())
+ def use_local(self):
+  self.args=['tool','--work',str(self.work),'--worker',str(self.worker),'--control-plane',str(self.cp),
+             '--control-plane-key',str(self.root/'key'),'--node-cidr','10.245.1.0/24','--version','1.2-3','--local-only']
+ def test_local_phase_does_not_require_or_configure_peer(self):
+  self.use_local();self.assertEqual(self.run_case(),0)
+  self.assertEqual(len(self.calls),3)
+  self.assertIn('get node linux-native-worker',self.calls[1][0]);self.assertEqual(self.calls[2][0],'sudo sh -s')
+  script=self.calls[2][1];self.assertNotIn(b'ip route add',script);self.assertNotIn(b'90-native-peer-pods',script)
+  self.assertTrue(json.loads((self.work/'result.json').read_text())['local_only'])
+ def test_local_phase_rejects_mismatched_node(self):
+  self.use_local();self.assertEqual(self.run_case(mismatch=True),1);self.assertEqual(len(self.calls),2)
 
 if __name__=='__main__':unittest.main()
