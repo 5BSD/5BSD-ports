@@ -1,0 +1,17 @@
+{
+  "config": {
+    "containerd": {
+      "defaultRuntimeName": "runc",
+      "runtimes": {
+        "runc": {
+          "runtimeType": "io.containerd.runc.v2"
+        }
+      }
+    }
+  },
+  "runtimeHandlers": [
+    {
+      "name": "runc"
+    }
+  ]
+}

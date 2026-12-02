@@ -1,0 +1,14 @@
+{
+  "status": {
+    "id": "dd06ef697b3aa20fa7cb97a968faad62326537d3b2f048fe8fff10973618a2e5",
+    "repoDigests": [
+      "example.invalid/probe@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    ]
+  },
+  "info": {
+    "imageSpec": {
+      "os": "freebsd",
+      "architecture": "amd64"
+    }
+  }
+}

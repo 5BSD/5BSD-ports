@@ -1,0 +1,19 @@
+{
+  "status": {
+    "id": "628affc14368d48b2f78b24d55943c3f81c450bccf63adac2ddfaca47fe69a28",
+    "imageId": "dd06ef697b3aa20fa7cb97a968faad62326537d3b2f048fe8fff10973618a2e5",
+    "state": "CONTAINER_RUNNING",
+    "metadata": {
+      "attempt": 0,
+      "name": "peer-0-server"
+    }
+  },
+  "info": {
+    "sandboxID": "8f06439dd9d380f574da191a605be421a2a60f0e8d541746ea601436f5bc750e",
+    "runtimeSpec": {
+      "root": {
+        "path": "/sanitized/root"
+      }
+    }
+  }
+}

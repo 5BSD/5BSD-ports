@@ -1,0 +1,17 @@
+{
+  "config": {
+    "crio": {
+      "DefaultRuntime": "ocijail",
+      "Runtimes": {
+        "ocijail": {
+          "RuntimePath": "/usr/local/bin/ocijail"
+        }
+      }
+    }
+  },
+  "runtimeHandlers": [
+    {
+      "name": "ocijail"
+    }
+  ]
+}
