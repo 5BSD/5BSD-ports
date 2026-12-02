@@ -236,6 +236,50 @@ def inventory(root):
             'root_attributes': root_attributes}
 
 
+def filesystem_type(root):
+    """Return the type of the mounted filesystem containing root (FreeBSD)."""
+    root = os.path.realpath(root)
+    result = subprocess.run(['mount', '-p'], check=True, capture_output=True,
+                            text=True)
+    mounts = []
+    for line in result.stdout.splitlines():
+        fields = shlex.split(line)
+        if len(fields) < 3:
+            continue
+        mountpoint = os.path.realpath(fields[1])
+        try:
+            if os.path.commonpath((root, mountpoint)) == mountpoint:
+                mounts.append((len(os.fsencode(mountpoint)), fields[2]))
+        except ValueError:
+            continue
+    if not mounts:
+        raise ValueError('cannot identify source filesystem type')
+    return max(mounts)[1]
+
+
+def source_filesystem_policy(snapshot, fstype):
+    """Normalize only ZFS's uniform, non-settable UF_ARCHIVE stat bit.
+
+    ZFS on this host reports UF_ARCHIVE for every inode, but rejects chflags
+    changes to that bit.  It is filesystem metadata, not a staged-tree flag.
+    Requiring the bit on every entry and the root avoids masking per-file
+    metadata; other bits are never changed.
+    """
+    uf_archive = 0x00000800
+    flags = [item['flags'] for item in snapshot['attributes']]
+    flags.append(snapshot['root_attributes']['flags'])
+    if fstype == 'zfs' and flags and all(value == uf_archive for value in flags):
+        for item in snapshot['attributes']:
+            item['flags'] &= ~uf_archive
+        snapshot['root_attributes']['flags'] &= ~uf_archive
+        snapshot['source_filesystem'] = 'zfs'
+        snapshot['normalized_source_flags'] = ['UF_ARCHIVE']
+    else:
+        snapshot['source_filesystem'] = fstype
+        snapshot['normalized_source_flags'] = []
+    return snapshot
+
+
 def safe_paths(manifest):
     result = []
     for record in manifest['records']:
@@ -267,11 +311,17 @@ def validate_manifest(manifest):
             or [x.get('path_b64') for x in attributes]
                != [x.get('path_b64') for x in records]):
         raise ValueError('stage manifest metadata path set mismatch')
+    fstype = manifest.get('source_filesystem')
+    normalized = manifest.get('normalized_source_flags')
+    if not isinstance(fstype, str) or not fstype or not isinstance(normalized, list):
+        raise ValueError('stage manifest filesystem metadata policy is missing')
+    if normalized not in ([], ['UF_ARCHIVE']) or (normalized and fstype != 'zfs'):
+        raise ValueError('unsupported stage filesystem flag normalization')
 
 
 def verify(root, manifest):
     validate_manifest(manifest)
-    actual = inventory(root)
+    actual = source_filesystem_policy(inventory(root), filesystem_type(root))
     for key in ('entries', 'records', 'sha256', 'attributes', 'root_attributes'):
         if actual[key] != manifest[key]:
             raise ValueError(f'stage snapshot mismatch: {key}')
@@ -416,7 +466,7 @@ def extract_ports(args):
 
 def create(args):
     root = Path(args.source_root).resolve(strict=True)
-    manifest = inventory(root)
+    manifest = source_filesystem_policy(inventory(root), filesystem_type(root))
     archive = Path(args.archive).resolve()
     manifest_path = Path(args.manifest).resolve()
     archive.parent.mkdir(parents=True, exist_ok=True)
@@ -429,7 +479,7 @@ def create(args):
         subprocess.run(['tar', '-cpf', str(archive), '--no-recursion', '-C', str(root),
                         '-T', str(paths_file)], check=True)
         # Detect source mutation during archiving, including same-path replacements.
-        if inventory(root) != manifest:
+        if source_filesystem_policy(inventory(root), filesystem_type(root)) != manifest:
             raise ValueError('source stage changed while snapshot archive was created')
         manifest['archive_sha256'] = sha_file(archive)
         manifest['archive_bytes'] = archive.stat().st_size
@@ -448,7 +498,11 @@ def create(args):
 
 def extract(args):
     archive, manifest_path = Path(args.archive), Path(args.manifest)
-    manifest = json.loads(manifest_path.read_text())
+    manifest_bytes = manifest_path.read_bytes()
+    if (args.expected_manifest_sha256 is not None
+            and hashlib.sha256(manifest_bytes).hexdigest() != args.expected_manifest_sha256):
+        raise ValueError('stage manifest differs from explicit host pin')
+    manifest = json.loads(manifest_bytes)
     validate_manifest(manifest)
     if sha_file(archive) != manifest.get('archive_sha256'):
         raise ValueError('snapshot archive SHA-256 mismatch')
@@ -494,6 +548,7 @@ def transfer(args):
         if (sha_file(Path(args.archive)) != manifest.get('archive_sha256')
                 or Path(args.archive).stat().st_size != manifest.get('archive_bytes')):
             raise ValueError('local builder archive differs from manifest')
+    expected_manifest_sha256 = sha_file(Path(args.manifest))
     quoted_dir = shlex.quote(args.remote_dir)
     subprocess.run(['ssh', *ssh_opts, remote,
                     f'test ! -e {quoted_dir} && mkdir -m 700 {quoted_dir}'], check=True)
@@ -507,6 +562,8 @@ def transfer(args):
                     '--manifest', remote_manifest, '--destination', args.destination]
     if args.kind == 'builder':
         command_args.extend(['--expected-inputs-sha256', args.expected_inputs_sha256])
+    elif args.kind == 'stage':
+        command_args.extend(['--expected-manifest-sha256', expected_manifest_sha256])
     command = ' '.join(shlex.quote(x) for x in command_args)
     subprocess.run(['ssh', *ssh_opts, remote, command], check=True)
 
@@ -534,6 +591,8 @@ def main():
     ext.add_argument('--archive', required=True)
     ext.add_argument('--manifest', required=True)
     ext.add_argument('--destination', required=True)
+    ext.add_argument('--expected-manifest-sha256',
+                     help='independent host pin required by strict transfer')
     ext.set_defaults(run=extract)
     port_ext = sub.add_parser('ports-extract')
     port_ext.add_argument('--archive', required=True)

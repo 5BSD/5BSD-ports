@@ -12,6 +12,8 @@ import sys
 import tempfile
 import tarfile
 
+from worker_provenance import stage_tree_digest
+
 TOOL = Path(__file__).with_name('worker-stage-transfer.py')
 
 with tempfile.TemporaryDirectory(prefix='worker-stage-transfer-') as temporary:
@@ -32,9 +34,24 @@ with tempfile.TemporaryDirectory(prefix='worker-stage-transfer-') as temporary:
                     '--archive', str(archive), '--manifest', str(manifest_path)], check=True)
     manifest = json.loads(manifest_path.read_text())
     assert manifest['entries'] == 6
+    assert manifest['source_filesystem']
+    assert manifest['normalized_source_flags'] in ([], ['UF_ARCHIVE'])
+    if manifest['normalized_source_flags']:
+        assert manifest['source_filesystem'] == 'zfs'
+        assert manifest['root_attributes']['flags'] == 0
+        assert all(item['flags'] == 0 for item in manifest['attributes'])
     assert manifest['sha256'] == __import__('hashlib').sha256(
         json.dumps(manifest['records'], sort_keys=True, separators=(',', ':')).encode()
     ).hexdigest()
+    # The transfer manifest sorts records by raw path bytes; build-bsd's
+    # source-provenance receipt sorts the same records by encoded path_b64.
+    # Both describe identical records, but their serialized digests differ
+    # unless converted to the source-provenance ordering before comparison.
+    source_order_records = sorted(manifest['records'], key=lambda item: item['path_b64'])
+    source_order_digest = hashlib.sha256(json.dumps(source_order_records,
+        sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    assert source_order_digest == stage_tree_digest(source)['sha256']
+    assert source_order_digest != manifest['sha256'], 'fixture must exercise ordering difference'
     destination = base / 'guest-stage'
     subprocess.run([sys.executable, str(TOOL), 'extract', '--archive', str(archive),
                     '--manifest', str(manifest_path), '--destination', str(destination)], check=True)
@@ -51,6 +68,20 @@ with tempfile.TemporaryDirectory(prefix='worker-stage-transfer-') as temporary:
         assert any(item.islnk() for item in members), 'fixture should exercise a hardlink archive entry'
     subprocess.run([sys.executable, str(TOOL), 'verify', '--root', str(destination),
                     '--manifest', str(manifest_path)], check=True)
+    pinned_manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    rewritten = json.loads(manifest_path.read_text())
+    rewritten['source_filesystem'] = 'ufs'
+    rewritten['normalized_source_flags'] = []
+    rewritten_path = base / 'rewritten-stage.json'
+    rewritten_path.write_text(json.dumps(rewritten))
+    rewritten_dest = base / 'rewritten-stage'
+    rejected_rewrite = subprocess.run([sys.executable, str(TOOL), 'extract',
+        '--archive', str(archive), '--manifest', str(rewritten_path),
+        '--destination', str(rewritten_dest), '--expected-manifest-sha256',
+        pinned_manifest_sha], capture_output=True, text=True, check=False)
+    assert rejected_rewrite.returncode == 2
+    assert 'differs from explicit host pin' in rejected_rewrite.stderr
+    assert not rewritten_dest.exists()
     (destination / 'private dir' / 'payload').write_bytes(b'tampered\n')
     mismatch = subprocess.run([sys.executable, str(TOOL), 'verify', '--root', str(destination),
         '--manifest', str(manifest_path)], capture_output=True, text=True, check=False)
@@ -126,6 +157,7 @@ with tempfile.TemporaryDirectory(prefix='worker-stage-transfer-') as temporary:
         'sha256': hashlib.sha256(json.dumps(records, sort_keys=True,
             separators=(',', ':')).encode()).hexdigest(),
         'root_attributes': {'mode': 0o755, 'uid': os.getuid(), 'gid': os.getgid(), 'flags': 0},
+        'source_filesystem': 'testfs', 'normalized_source_flags': [],
         'archive_sha256': hashlib.sha256(forward_archive.read_bytes()).hexdigest(),
         'archive_bytes': forward_archive.stat().st_size}
     forward_manifest_path = base / 'forward-hardlink.json'
@@ -136,6 +168,27 @@ with tempfile.TemporaryDirectory(prefix='worker-stage-transfer-') as temporary:
         '--destination', str(forward_dest)], capture_output=True, text=True, check=False)
     assert forward_result.returncode == 2 and 'forward hardlink target is unsupported' in forward_result.stderr
     assert not forward_dest.exists()
+
+    # The ZFS workaround is deliberately limited to a uniform UF_ARCHIVE bit.
+    # A mixed or additional flag set cannot be normalized as filesystem noise.
+    spec = __import__('importlib.util').util.spec_from_file_location('stage_xfer', TOOL)
+    stage_xfer = __import__('importlib.util').util.module_from_spec(spec)
+    spec.loader.exec_module(stage_xfer)
+    synthetic = {'attributes': [{'flags': 0x800}, {'flags': 0x800}],
+        'root_attributes': {'flags': 0x800}}
+    normalized = stage_xfer.source_filesystem_policy(copy.deepcopy(synthetic), 'zfs')
+    assert normalized['normalized_source_flags'] == ['UF_ARCHIVE']
+    assert [item['flags'] for item in normalized['attributes']] == [0, 0]
+    assert normalized['root_attributes']['flags'] == 0
+    mixed = {'attributes': [{'flags': 0x800}, {'flags': 0x802}],
+        'root_attributes': {'flags': 0x800}}
+    kept = stage_xfer.source_filesystem_policy(copy.deepcopy(mixed), 'zfs')
+    assert kept['normalized_source_flags'] == []
+    assert [item['flags'] for item in kept['attributes']] == [0x800, 0x802]
+    assert kept['root_attributes']['flags'] == 0x800
+    explicit = stage_xfer.source_filesystem_policy(copy.deepcopy(mixed), 'ufs')
+    assert explicit['normalized_source_flags'] == []
+    assert [item['flags'] for item in explicit['attributes']] == [0x800, 0x802]
 
     # Rehashing a modified manifest must not make a normalized path acceptable.
     for invalid_path in ('private//dir/payload', 'private/./dir/payload', '../escape'):
