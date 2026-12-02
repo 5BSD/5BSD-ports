@@ -12,7 +12,7 @@
  
 --- pkg/kubelet/cm/devicemanager/plugin/v1beta1/handler_test.go
 +++ pkg/kubelet/cm/devicemanager/plugin/v1beta1/handler_test.go
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,162 @@
 +/*
 +Copyright 2026 The Kubernetes Authors.
 +
@@ -39,7 +39,7 @@
 +	"k8s.io/klog/v2"
 +)
 +
-+func TestReplacementOwnershipDoesNotWaitForCallback(t *testing.T) {
++func TestReplacementOwnershipAndCallbackOrdering(t *testing.T) {
 +	const resource = "example.com/device"
 +	s := &server{
 +		clients:         make(map[string]Client),
@@ -52,42 +52,120 @@
 +		t.Fatalf("initial registration displaced %v", previous)
 +	}
 +
-+	callbackMutex := s.callbackMutex(resource)
-+	callbackMutex.Lock()
 +	oldCallbackEntered := make(chan struct{})
 +	releaseOldCallback := make(chan struct{})
 +	oldCallbackDone := make(chan struct{})
++	newCallbackAttempted := make(chan struct{})
++	newCallbackDone := make(chan struct{})
++	newCallbackStarted := false
++	var stateMu sync.Mutex
++	var callbackOrder []string
++	state := "initial"
++	record := func(name string) {
++		stateMu.Lock()
++		defer stateMu.Unlock()
++		callbackOrder = append(callbackOrder, name)
++		state = name
++	}
 +	go func() {
-+		close(oldCallbackEntered)
-+		<-releaseOldCallback
-+		callbackMutex.Unlock()
++		if !s.withCurrentClient(resource, oldClient, func() {
++			close(oldCallbackEntered)
++			<-releaseOldCallback
++			record("old")
++		}) {
++			t.Error("current old-client callback was rejected")
++		}
 +		close(oldCallbackDone)
 +	}()
-+	<-oldCallbackEntered
++	select {
++	case <-oldCallbackEntered:
++	case <-time.After(5 * time.Second):
++		t.Fatal("old callback did not start")
++	}
++	releaseOnce := sync.Once{}
++	releaseOld := func() { releaseOnce.Do(func() { close(releaseOldCallback) }) }
++	defer func() {
++		releaseOld()
++		select {
++		case <-oldCallbackDone:
++		case <-time.After(5 * time.Second):
++			t.Error("old callback did not exit during cleanup")
++		}
++		if newCallbackStarted {
++			select {
++			case <-newCallbackDone:
++			case <-time.After(5 * time.Second):
++				t.Error("replacement callback did not exit during cleanup")
++			}
++		}
++	}()
 +
 +	registered := make(chan Client, 1)
 +	go func() { registered <- s.registerClient(logger, resource, newClient) }()
 +	select {
 +	case previous := <-registered:
 +		if previous != oldClient {
-+			close(releaseOldCallback)
-+			<-oldCallbackDone
 +			t.Fatalf("replacement displaced %v, want old client", previous)
 +		}
 +	case <-time.After(5 * time.Second):
-+		close(releaseOldCallback)
-+		<-oldCallbackDone
-+		<-registered
++		releaseOld()
++		select {
++		case <-registered:
++		case <-time.After(5 * time.Second):
++			t.Fatal("registration remained blocked after old callback exited")
++		}
 +		t.Fatal("replacement ownership waited for an in-flight callback")
 +	}
 +
 +	if !s.isCurrentClient(resource, newClient) {
-+		close(releaseOldCallback)
-+		<-oldCallbackDone
 +		t.Fatal("replacement did not become current while old callback was blocked")
 +	}
-+	close(releaseOldCallback)
-+	<-oldCallbackDone
++	newCallbackStarted = true
++	go func() {
++		close(newCallbackAttempted)
++		if !s.withCurrentClient(resource, newClient, func() { record("new") }) {
++			t.Error("replacement callback was rejected")
++		}
++		close(newCallbackDone)
++	}()
++	select {
++	case <-newCallbackAttempted:
++	case <-time.After(5 * time.Second):
++		t.Fatal("replacement callback did not start")
++	}
++	select {
++	case <-newCallbackDone:
++		t.Fatal("replacement callback ran before the old callback exited")
++	case <-time.After(25 * time.Millisecond):
++	}
++	stateMu.Lock()
++	if state != "initial" {
++		stateMu.Unlock()
++		t.Fatalf("manager state changed while old callback was blocked: %q", state)
++	}
++	stateMu.Unlock()
++
++	releaseOld()
++	select {
++	case <-oldCallbackDone:
++	case <-time.After(5 * time.Second):
++		t.Fatal("old callback did not exit")
++	}
++	select {
++	case <-newCallbackDone:
++	case <-time.After(5 * time.Second):
++		t.Fatal("replacement callback did not run after old callback exited")
++	}
++	stateMu.Lock()
++	finalState := state
++	order := append([]string(nil), callbackOrder...)
++	stateMu.Unlock()
++	if finalState != "new" {
++		t.Fatalf("final manager state = %q, want new", finalState)
++	}
++	if len(order) != 2 || order[0] != "old" || order[1] != "new" {
++		t.Fatalf("callback order = %v, want [old new]", order)
++	}
 +
 +	oldCalled := false
 +	if s.withCurrentClient(resource, oldClient, func() { oldCalled = true }) {
@@ -95,12 +173,5 @@
 +	}
 +	if oldCalled {
 +		t.Fatal("superseded callback ran")
-+	}
-+	newCalled := false
-+	if !s.withCurrentClient(resource, newClient, func() { newCalled = true }) {
-+		t.Fatal("current client callback was rejected")
-+	}
-+	if !newCalled {
-+		t.Fatal("current client callback did not run")
 +	}
 +}
