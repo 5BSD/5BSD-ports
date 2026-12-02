@@ -39,9 +39,11 @@ def route_scripts(local, peer, worker, peerip, cni_hash, hostname):
       ' pfctl -s info | grep -q "Status: Enabled"\n path=/etc/rc.conf.d/routing\n test ! -L "$path"\n'
       ' if test -e "$path"; then test "$(stat -f %u:%g:%Lp "$path")" = 0:0:600; '
       'test "$(cat "$path")" = '+q(bsd_config.rstrip())+'; fi\n'
-      ' existing=$(netstat -rn -f inet -W | awk -v dest='+q(local)+' \'$1 == dest { print $2 }\')\n'
-      ' if test -n "$existing"; then test "$existing" = '+q(worker)+'; fi\n'
-      ' test "${1:-check}" = apply || exit 0\n'
+      ' existing=$(netstat -rn -f inet -W | awk -v dest='+q(local)+' \'$1 == dest { print $2, $3, $6 }\')\n'
+      ' mode=${1:-check}\n if test -n "$existing"; then\n'
+      '  set -- $existing; test "$#" = 3; test "$1" = '+q(worker)+'; test "$3" = vtnet1\n'
+      '  case "$2" in *U*G*|*G*U*) ;; *) exit 1;; esac\n fi\n'
+      ' test "$mode" = apply || exit 0\n'
       ' if test ! -e "$path"; then umask 077; set -C; printf %s '+q(bsd_config)+' > "$path"; set +C; fi\n'
       ' if test -z "$existing"; then route -n add -net '+q(local)+' '+q(worker)+'; fi\n')
     return linux,bsd

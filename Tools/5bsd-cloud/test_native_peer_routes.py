@@ -11,8 +11,8 @@ class Routes(unittest.TestCase):
   self.assertIn('sha256sum /etc/cni/net.d/10-native.conflist',linux)
   self.assertIn('test ! -L "$path"',linux);self.assertIn('test ! -L "$path"',bsd)
   self.assertIn('ip -4 route show exact 10.245.1.0/24',linux)
-  self.assertIn("awk -v dest=10.245.0.0/24 '$1 == dest { print $2 }'",bsd)
-  self.assertIn('test "$existing" = 172.30.56.2',bsd)
+  self.assertIn("awk -v dest=10.245.0.0/24 '$1 == dest { print $2, $3, $6 }'",bsd)
+  self.assertIn('test "$1" = 172.30.56.2',bsd)
  def test_rejects_invalid_networks(self):
   for args in [('10.245.0.0/23','10.245.1.0/24','172.30.56.2','172.30.56.3','a'*64,'worker'),
                ('10.245.0.0/24','10.245.1.0/24','172.30.56.2','172.30.57.3','a'*64,'worker'),
@@ -57,6 +57,10 @@ class BSDRouteBehavior(unittest.TestCase):
    self.assertEqual(run('apply').returncode,0);self.assertEqual(run('apply').returncode,0)
    before=(root/'routing').read_text();route.write_text('10.245.0.0/24 172.30.56.99 UGS 7 1500 vtnet1 1\n')
    self.assertNotEqual(run('check').returncode,0);self.assertEqual((root/'routing').read_text(),before)
+   route.write_text('10.245.0.0/24 172.30.56.2 UGS 7 1500 vtnet0 1\n')
+   self.assertNotEqual(run('check').returncode,0);self.assertEqual((root/'routing').read_text(),before)
+   route.write_text('10.245.0.0/24 172.30.56.2 U 7 1500 vtnet1 1\n')
+   self.assertNotEqual(run('check').returncode,0)
    route.write_text('');(root/'routing').write_text('unexpected')
    self.assertNotEqual(run('check').returncode,0);self.assertEqual(route.read_text(),'')
    (root/'routing').unlink();(root/'routing').symlink_to(root/'marker')
