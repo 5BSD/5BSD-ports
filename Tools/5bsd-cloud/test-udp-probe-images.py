@@ -50,6 +50,8 @@ class BuilderTests(unittest.TestCase):
                 else:
                     output = Path(command[command.index('-o')+1])
                     output.write_bytes(('FAKE COMPILER OUTPUT ' + output.name).encode())
+            elif command[:3] == ['brandelf', '-t', 'Linux']:
+                self.assertTrue(Path(command[3]).is_file(), 'brand only a compiled Linux probe')
             else: self.fail('unexpected subprocess command')
             kwargs['stdout'].write(output_text.encode())
             kwargs['stderr'].write(b'offline stderr\n')
@@ -148,6 +150,16 @@ class BuilderTests(unittest.TestCase):
             _, members = self.contents(work, target)
             self.assertIn('udp-probe', members); self.assertIn('nnp', members)
             self.assertEqual(members['nnp-suid'].mode, 0o4755)
+
+    def test_every_linux_executable_is_branded_before_image_assembly(self):
+        work, calls = self.build(udp=True, nnp=True)
+        brand_calls = [command for command, _ in calls if command[:3] == ['brandelf', '-t', 'Linux']]
+        self.assertEqual(brand_calls, [
+            ['brandelf', '-t', 'Linux', str(work/'probe-linux')],
+            ['brandelf', '-t', 'Linux', str(work/'udp-probe-linux')],
+            ['brandelf', '-t', 'Linux', str(work/'nnp-linux')],
+        ])
+        self.assertFalse(any('freebsd' in command[-1] for command in brand_calls))
 
     def test_failed_go_tests_prevent_build_and_image_result(self):
         work, calls = self.build(udp=True, fail_tests=True)
