@@ -1,0 +1,51 @@
+Source-matched worker stage transfer
+====================================
+
+9P directory enumeration on the builder VM has omitted entries from large
+staged roots. Do not use a mounted 9P path as the worker builder's source root.
+`worker-stage-transfer.py` enumerates the host UFS stage, creates a sorted
+manifest and tar archive, and verifies the received guest tree before the
+worker image builder may consume it. The same helper transfers frozen port
+input snapshots by validating every archive member against the source-generated
+manifest before and after extraction. The manifest binds every relative path,
+type, mode and file-content hash, plus uid/gid and available file flags. It
+also binds the archive SHA-256 and size. Symlinks, hardlinks and special mode
+bits are checked; unsafe archive paths fail before extraction. Hardlink targets
+must precede the link entry because bsdtar cannot extract forward hardlinks.
+
+Create an exclusive host snapshot directory, then run:
+
+    python3.12 worker-stage-transfer.py create \
+      --source-root /usr/obj/usr/src/build-runs/RUN/package-stage/worker \
+      --archive /usr/obj/worker-stage-RUN.tar \
+      --manifest /usr/obj/worker-stage-RUN.json
+
+Transfer and extract with a host key established through the trusted guest
+console or trusted base image, and a new destination that does not exist:
+
+    python3.12 worker-stage-transfer.py transfer \
+      --host 127.0.0.1 --user root --port SSH_PORT \
+      --identity /path/to/worker_ssh --known-hosts /path/to/private_known_hosts \
+      --archive /usr/obj/worker-stage-RUN.tar \
+      --manifest /usr/obj/worker-stage-RUN.json \
+      --remote-dir /mnt/workdisk/stage-transfer-RUN \
+      --destination /mnt/workdisk/worker-full-RUN
+
+The SSH and SCP clients require strict host-key checking. The transfer helper
+refuses an existing remote staging directory or destination. The guest reports
+`GUEST_INPUTS_VERIFIED` only after exact manifest comparison.
+
+For a frozen port snapshot, use the same `transfer` command with
+`--kind ports`, the source-generated port archive and manifest, and a new
+remote staging directory and extraction destination. The guest reports
+`PORT_INPUTS_VERIFIED` after checking the complete path set and every file hash.
+The port snapshot remains bound to its source-generated manifest; do not edit or
+regenerate either artifact during a build.
+ Separately run
+the normal source-provenance receipt checks and pass the guest-local verified
+path to `build-worker.py`; this transport manifest does not replace or weaken
+the build-bsd provenance receipt.
+
+Run `python3.12 test-worker-stage-transfer.py` for the synthetic snapshot,
+metadata/content, hardlink, symlink and archive traversal tests. The helper
+does not install a guest image, change a host mount, or publish a repository.
