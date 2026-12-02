@@ -3,17 +3,12 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from worker_package_build_provenance import port_inputs
 
 
 def sha(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-def port_inputs(port):
-    paths = [x for x in port.iterdir() if x.is_file()]
-    paths += [x for x in (port / 'files').rglob('*') if x.is_file()]
-    return {str(x.relative_to(port)): sha(x) for x in sorted(paths)}
 
 
 def requires_full_qualification(port):
@@ -84,7 +79,10 @@ def verify_crio_build(item, port):
     reference = item.get('build_report')
     if not isinstance(reference, str) or not reference:
         raise ValueError('CRI-O selection requires a fresh build_report')
-    path = Path(reference).resolve()
+    raw_path = Path(reference)
+    if raw_path.is_symlink():
+        raise ValueError('CRI-O build report must not be a symlink')
+    path = raw_path.resolve(strict=True)
     if not path.is_relative_to('/usr/obj'):
         raise ValueError('CRI-O build report must be under /usr/obj')
     raw = path.read_bytes()
@@ -97,10 +95,15 @@ def verify_crio_build(item, port):
     qualification = {}
     if requires_full_qualification(port):
         qualification = verify_full_qualification(item, report, path, port_inputs(port))
-    archive = Path(item['archive']).resolve()
+    raw_archive = Path(item['archive'])
+    if raw_archive.is_symlink():
+        raise ValueError('CRI-O package archive must not be a symlink')
+    archive = raw_archive.resolve(strict=True)
     if Path(report['package_path']).resolve() != archive or report['package_sha256'] != item['sha256'] or sha(archive) != item['sha256']:
         raise ValueError('CRI-O selected archive differs from fresh build')
     return {**qualification, 'build_report': str(path),
             'build_report_sha256': hashlib.sha256(raw).hexdigest(),
+            'port_inputs_sha256': hashlib.sha256(json.dumps(
+                port_inputs(port), sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
             'package_sha256': report['package_sha256'],
             'stage_binary_sha256': report['stage_binary_sha256']}

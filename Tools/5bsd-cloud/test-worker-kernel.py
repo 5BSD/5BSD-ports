@@ -41,17 +41,43 @@ class StagedKernelTree(unittest.TestCase):
         kernel = self.source/'kernel'; kernel.unlink()
         outside = self.base/'foreign-kernel'; outside.write_bytes(b'foreign kernel')
         kernel.symlink_to(outside)
-        with self.assertRaisesRegex(ValueError, 'symlinks'):
+        with self.assertRaisesRegex(ValueError, 'symlink'):
             worker_kernel.copy_staged_kernel_tree(self.stage, self.root)
 
-    def test_rejects_symlink_inside_kernel_tree(self):
+    def test_preserves_safe_in_tree_module_alias(self):
+        (self.source/'alias.ko').symlink_to('pf.ko')
+        evidence = worker_kernel.copy_staged_kernel_tree(self.stage, self.root)
+        self.assertTrue((self.root/'boot/kernel/alias.ko').is_symlink())
+        self.assertEqual((self.root/'boot/kernel/alias.ko').readlink(), Path('pf.ko'))
+        self.assertEqual(evidence['symlinks'], [('alias.ko', 'pf.ko')])
+
+    def test_rejects_symlink_escape_inside_kernel_tree(self):
+        outside = self.base/'foreign-kernel'; outside.write_bytes(b'foreign module')
         (self.source/'evil.ko').symlink_to(self.base/'foreign-kernel')
-        with self.assertRaisesRegex(ValueError, 'must not contain symlinks'):
+        with self.assertRaisesRegex(ValueError, 'escapes kernel tree'):
             worker_kernel.copy_staged_kernel_tree(self.stage, self.root)
 
     def test_rejects_source_outside_obj(self):
         with self.assertRaisesRegex(ValueError, 'under /usr/obj'):
             worker_kernel.copy_staged_kernel_tree(Path('/tmp'), self.root)
+
+    def test_accepts_source_under_mounted_local_workdisk(self):
+        local = self.base / 'mounted-workdisk'
+        stage = local / 'stage'
+        source = stage / 'boot/kernel'
+        source.mkdir(parents=True)
+        (source / 'kernel').write_bytes(b'GENERIC local staged kernel')
+        (source / 'pf.ko').write_bytes(b'local PF module')
+        evidence = worker_kernel.copy_staged_kernel_tree(
+            stage, self.root, local_workdisk=local,
+            mount_check=lambda path: path == local)
+        self.assertEqual((self.root/'boot/kernel/kernel').read_bytes(),
+                         b'GENERIC local staged kernel')
+        self.assertEqual(evidence['files'], ['kernel', 'pf.ko'])
+        with self.assertRaisesRegex(ValueError, 'mounted local work disk'):
+            worker_kernel.copy_staged_kernel_tree(
+                stage, self.root, local_workdisk=local,
+                mount_check=lambda _: False)
 
     def test_replaces_boot_symlink_without_following_it(self):
         outside = self.base/'outside'; outside.mkdir()

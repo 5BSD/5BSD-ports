@@ -52,7 +52,7 @@ def stage_tree_digest(stage):
             'sha256': hashlib.sha256(payload).hexdigest()}
 
 
-def verify_staged_source(source_root, receipt_path):
+def verify_staged_source(source_root, receipt_path, *, receipt_stage_root=None):
     """Require the exact, unchanged stage recorded by build-bsd.
 
     This verifies binding and integrity, not signer identity: callers must
@@ -60,8 +60,11 @@ def verify_staged_source(source_root, receipt_path):
     """
     stage_input = Path(source_root).absolute()
     stage = stage_input.resolve(strict=True)
-    if stage != stage_input or not stage.is_relative_to('/usr/obj'):
-        raise ValueError('staged source root must be a real directory under /usr/obj')
+    local_workdisk = Path('/mnt/workdisk')
+    on_local_workdisk = (stage.is_relative_to(local_workdisk)
+                         and os.path.ismount(local_workdisk))
+    if stage != stage_input or not (stage.is_relative_to('/usr/obj') or on_local_workdisk):
+        raise ValueError('staged source root must be a real directory under /usr/obj or the mounted local work disk')
     if not stage.is_dir():
         raise ValueError('staged source root must be a directory')
     receipt_input = Path(receipt_path).absolute()
@@ -76,11 +79,21 @@ def verify_staged_source(source_root, receipt_path):
     if receipt.get('source_tree_stable') is not True:
         raise ValueError('source tree was not stable during build')
     expected = receipt.get('stage_tree')
-    if not isinstance(expected, dict) or expected.get('root') != str(stage):
+    expected_root = str(stage)
+    if receipt_stage_root is not None:
+        receipt_root_input = Path(receipt_stage_root).absolute()
+        if (receipt_root_input != Path(receipt_stage_root)
+                or not receipt_root_input.is_relative_to('/usr/obj')):
+            raise ValueError('source provenance stage identity must be an absolute path under /usr/obj')
+        expected_root = str(receipt_root_input)
+    if not isinstance(expected, dict) or expected.get('root') != expected_root:
         raise ValueError('source provenance receipt names a different stage')
     actual = stage_tree_digest(stage)
     if expected.get('sha256') != actual['sha256'] or expected.get('entries') != actual['entries']:
         raise ValueError('staged base does not match source provenance digest')
+    # Keep the receipt's canonical build path in downstream evidence when a
+    # byte-for-byte verified local work-disk copy avoids slow 9P path walks.
+    actual['root'] = expected_root
     untracked = receipt.get('untracked_files')
     untracked_digest = (hashlib.sha256(json.dumps(
         untracked, sort_keys=True, separators=(',', ':')).encode()).hexdigest()

@@ -40,6 +40,23 @@ class WorkerProvenanceTests(unittest.TestCase):
         self.assertEqual(len(evidence['receipt_sha256']), 64)
         self.assertEqual(evidence['git_commit'], 'a' * 40)
 
+    def test_accepts_verified_local_copy_with_canonical_receipt_path(self):
+        canonical = '/usr/obj/build-runs/example/package-stage/worker'
+        data = json.loads(self.receipt.read_text())
+        data['stage_tree']['root'] = canonical
+        self.receipt.write_text(json.dumps(data))
+        evidence = verify_staged_source(
+            self.stage, self.receipt, receipt_stage_root=canonical)
+        self.assertEqual(evidence['stage_tree']['root'], canonical)
+        self.assertEqual(evidence['stage_tree']['sha256'],
+                         stage_tree_digest(self.stage)['sha256'])
+
+    def test_rejects_local_copy_with_wrong_canonical_receipt_path(self):
+        with self.assertRaisesRegex(ValueError, 'different stage'):
+            verify_staged_source(
+                self.stage, self.receipt,
+                receipt_stage_root='/usr/obj/build-runs/other-stage')
+
     def test_rejects_stage_modified_after_build(self):
         (self.stage / 'etc/rc.conf').write_text('sshd_enable="NO"\n')
         with self.assertRaisesRegex(ValueError, 'does not match'):

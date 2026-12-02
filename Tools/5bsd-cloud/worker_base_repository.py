@@ -71,7 +71,7 @@ def verify_base_repository(source_evidence, source_provenance, repo_receipt):
     files = receipt.get('catalog_files')
     if not isinstance(files, dict) or not files:
         raise ValueError('base repository catalog/meta hashes are missing')
-    required = {'meta.conf', 'packagesite.pkg', 'digests'}
+    required = {'meta', 'meta.conf', 'packagesite.pkg', 'data.pkg'}
     if not required.issubset(files):
         raise ValueError('base repository catalog/meta hash set is incomplete')
     for rel, digest in files.items():
@@ -120,6 +120,10 @@ def install_base_then_worker_packages(pkg_static, root, repo_root, archives, *, 
     config = write_isolated_repo_config(root, repo_root)
     common = [str(Path(pkg_static).resolve(strict=True)), '-r', str(root),
               '-o', 'REPOS_DIR=' + str(config)]
+    # A fresh root has no pkg catalog. Bootstrap only the pinned local repo
+    # before using --no-repo-update for package installation.
+    update_cmd = common + ['update', '--force']
+    runner(update_cmd, check=True, cwd=str(root.parent))
     base_cmd = common + ['install', '--no-repo-update', '--yes', '--no-scripts',
                          '-r', REPO_ID, '5BSD-set-base']
     runner(base_cmd, check=True, cwd=str(root.parent))
@@ -137,5 +141,6 @@ def install_base_then_worker_packages(pkg_static, root, repo_root, archives, *, 
     if missing:
         raise ValueError('pkg database lacks required registrations: '
                          + ', '.join(sorted(missing)))
-    return {'base_install_command': base_cmd, 'worker_install_command': worker_cmd,
+    return {'repository_update_command': update_cmd,
+            'base_install_command': base_cmd, 'worker_install_command': worker_cmd,
             'dependency_check_command': verify_cmd, 'registered_packages': sorted(registered)}
