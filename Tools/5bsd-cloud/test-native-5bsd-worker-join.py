@@ -44,7 +44,7 @@ def prepared_config(root, case):
         'bootstrap.yaml': ('apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\n'
                           'bootstrapTokens:\n- token: ' + TOKEN + '\n---\n'
                           'apiVersion: kubeadm.k8s.io/v1beta4\nkind: ClusterConfiguration\n'
-                          'controlPlaneEndpoint: ' + endpoint + '\n'),
+                          'controlPlaneEndpoint: ' + endpoint + '\nnetworking:\n  podSubnet: 10.245.0.0/16\n'),
         'join.yaml': join,
         'kubeletconfiguration0+merge.yaml':
             'featureGates:\n  PodAndContainerStatsFromCRI: true\n',
@@ -79,16 +79,17 @@ def execute_case(parent, case):
     work = root / 'evidence'
     calls = []
     joined = False
+    enabled = False
 
     def fake_run(command, **kwargs):
-        nonlocal joined
+        nonlocal joined, enabled
         remote = command[-1]
         role = 'cp' if command[command.index('-p') + 1] == '22245' else 'worker'
         calls.append({'role': role, 'remote': remote, 'input': kwargs.get('input'),
                       'argv': command})
         if case == 'worker-preflight-fails' and role == 'worker' and '5bsd-cloud-disposable' in remote:
             raise subprocess.CalledProcessError(1, command, output='', stderr='preflight denied')
-        if case == 'kubelet-enabled-preflight-fails' and role == 'worker' and 'sysrc -n kubelet_enable' in remote:
+        if case == 'kubelet-enabled-preflight-fails' and role == 'worker' and '5bsd-cloud-disposable' in remote:
             raise subprocess.CalledProcessError(1, command, output='', stderr='kubelet enabled before join')
         if case == 'readyz-fails' and 'readyz' in remote:
             raise subprocess.CalledProcessError(1, command, output='', stderr='unavailable')
@@ -99,21 +100,26 @@ def execute_case(parent, case):
             raise subprocess.CalledProcessError(1, command, output='', stderr='token=' + TOKEN)
         if case == 'bootstrap-fails' and 'bootstrap-token --skip-token-print' in remote:
             raise subprocess.CalledProcessError(1, command, output='', stderr='token=' + TOKEN)
+        if 'sysrc kubelet_enable=YES' in remote:
+            if case == 'enable-fails':
+                raise subprocess.CalledProcessError(1, command, output='', stderr='enable failed')
+            enabled = True
         if case == 'join-fails' and 'kubeadm join --config' in remote:
             raise subprocess.CalledProcessError(1, command, output='', stderr='token=' + TOKEN)
         if 'kubeadm join --config' in remote:
+            assert enabled, 'join before service enable'
             joined = True
-        if 'service kubelet onestart' in remote and not joined:
-            raise AssertionError('kubelet started before kubeadm join')
-        if case == 'kubelet-fails' and 'service kubelet onestart' in remote:
-            raise subprocess.CalledProcessError(1, command, output='', stderr='start failed')
+        if 'service kubelet status' in remote:
+            assert joined, 'status checked before successful join'
+            if case == 'kubelet-fails':
+                raise subprocess.CalledProcessError(1, command, output='', stderr='not running')
         if case == 'cleanup-fails' and 'rm -f ' in remote:
             raise subprocess.CalledProcessError(1, command, output='', stderr='cleanup failed')
         if 'kubectl get node ' in remote and '-o json' in remote:
             operating_system = 'linux' if case == 'wrong-node-os' else 'freebsd'
             address = '172.30.99.9' if case == 'wrong-node-ip' else '172.30.56.3'
             ready = 'False' if case == 'node-not-ready' else 'True'
-            node = {'metadata': {'name': '5bsd-native-worker'}, 'status': {
+            node = {'spec': {'podCIDR': '10.246.0.0/24' if case == 'register-bad-cidr' else '10.245.1.0/24'}, 'metadata': {'name': 'different-worker' if case == 'wrong-node-name' else '5bsd-native-worker'}, 'status': {
                 'nodeInfo': {'operatingSystem': operating_system},
                 'addresses': [{'type': 'InternalIP', 'address': address}],
                 'conditions': [{'type': 'Ready', 'status': ready}]}}
@@ -125,9 +131,16 @@ def execute_case(parent, case):
             '--control-plane-key', str(root / 'control-plane-key'),
             '--worker-key', str(root / 'worker-key'), '--work', str(work),
             '--control-plane-port', '22245', '--worker-port', '22244']
+    if case.startswith('register-'):
+        (root / 'worker').mkdir(); (root / 'worker' / 'known_hosts').write_text('fixture-host-key')
+        args.append('--register-only')
     stdout, stderr = io.StringIO(), io.StringIO()
     status = None
+    original_relative = Path.is_relative_to
+    def test_relative(path, other):
+        return original_relative(path, parent) if other == '/usr/obj' else original_relative(path, other)
     with patch.object(sys, 'argv', args), patch('subprocess.run', side_effect=fake_run), \
+            patch.object(Path, 'is_relative_to', test_relative), \
             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
         try:
             runpy.run_path(str(HELPER), run_name='__main__')
@@ -150,11 +163,15 @@ def execute_case(parent, case):
     assert TOKEN not in stderr.getvalue(), 'credential leaked to stderr'
     assert all(TOKEN not in call['remote'] and TOKEN not in ' '.join(call['argv'])
                for call in calls), 'credential leaked into SSH command arguments'
-    assert status == (0 if case == 'success' else 1), (case, status, report)
+    assert status == (0 if case in ('success','register-success') else 1), (case, status, report)
     assert calls, 'expected SSH protocol to run'
     assert all('StrictHostKeyChecking=yes' in call['remote'] or
                call['remote'].startswith('sh -c ') for call in calls)
     for call in calls:
+        assert call['argv'][call['argv'].index('-F') + 1] == '/dev/null'
+        for option in ('IdentitiesOnly=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes',
+                       'GlobalKnownHostsFile=/dev/null', 'StrictHostKeyChecking=yes'):
+            assert option in call['argv']
         expected_key = 'control-plane-key' if call['role'] == 'cp' else 'worker-key'
         expected_port = '22245' if call['role'] == 'cp' else '22244'
         assert call['argv'][call['argv'].index('-i') + 1] == str(root / expected_key)
@@ -170,14 +187,16 @@ def execute_case(parent, case):
                 ('readyz', 'readyz', 'cp'),
                 ('upload', 'upload-config all', 'cp'),
                 ('bootstrap', 'bootstrap-token --skip-token-print', 'cp'),
-                ('join', 'kubeadm join --config', 'worker'),
                 ('enable', 'sysrc kubelet_enable=YES', 'worker'),
-                ('start', 'service kubelet onestart', 'worker'),
+                ('join', 'kubeadm join --config', 'worker'),
+                ('status', 'service kubelet status', 'worker'),
                 ('wait', 'kubectl wait --for=condition=Ready', 'cp'),
                 ('node', 'kubectl get node ', 'cp')):
             positions[stage] = next(i for i, call in enumerate(calls)
                                     if call['role'] == role and needle in call['remote'])
         assert list(positions.values()) == sorted(positions.values()), positions
+        assert 'test "$(sysrc -n kubelet_enable)" = YES' in calls[positions['enable']]['remote']
+        assert not any('service kubelet onestart' in c for c in commands)
         assert calls[positions['upload']]['input'] is None
         bootstrap_copy = next(call for call in calls if call['role'] == 'cp' and
                               'install -o root -g wheel -m 0600 /dev/stdin' in call['remote'])
@@ -200,6 +219,17 @@ def execute_case(parent, case):
         assert report['node_info'] == {'name': '5bsd-native-worker',
                                        'operating_system': 'freebsd',
                                        'internal_ip': '172.30.56.3', 'ready': True}
+    if case == 'register-success':
+        assert report['result'] == 'NODE_REGISTERED_NOT_READY_QUALIFIED'
+        assert report['node_info']['pod_cidr'] == '10.245.1.0/24'
+        assert report['kubeadm_join_succeeded'] is True
+        assert sum('kubeadm join --config' in c for c in commands) == 1
+        assert not any('kubectl wait --for=condition=Ready' in c for c in commands)
+    if case == 'register-bad-cidr':
+        assert report['result'] == 'FAILED_INSPECT_BEFORE_RETRY'
+        assert report['failed_stage'] == 'node-assignment'
+        assert report['kubeadm_join_succeeded'] is True
+        assert sum('kubeadm join --config' in c for c in commands) == 1
     if case == 'cleanup-fails':
         assert report['result'] == 'NODE_READY_WITH_CREDENTIAL_CLEANUP_FAILURE'
         assert report.get('transient_cleanup_failed')
@@ -207,6 +237,22 @@ def execute_case(parent, case):
         assert not any('upload-config all' in c or 'kubeadm join --config' in c for c in commands)
     if case == 'cp-ca-mismatch':
         assert not any('upload-config all' in c or 'kubeadm join --config' in c for c in commands)
+    if case == 'wrong-node-name':
+        assert report['result'] == 'FAILED_INSPECT_BEFORE_RETRY'
+        assert report['failed_stage'] == 'node-ready'
+        assert 'node_info' not in report
+    if case in ('enable-fails', 'join-fails', 'kubelet-fails'):
+        assert report['result'] == 'FAILED_INSPECT_BEFORE_RETRY'
+        assert report['failed_stage'] == {'enable-fails': 'enable-kubelet',
+                                          'join-fails': 'kubeadm-join',
+                                          'kubelet-fails': 'kubelet-service'}[case]
+        assert len([c for c in commands if 'rm -f ' in c]) == 3
+        assert not any('kubelet_enable=NO' in c or 'service kubelet stop' in c for c in commands)
+        if case == 'enable-fails':
+            assert not any('kubeadm join --config' in c for c in commands)
+        if case in ('enable-fails', 'join-fails'):
+            assert not any('service kubelet status' in c for c in commands)
+        assert not any('kubectl wait --for=condition=Ready' in c for c in commands)
     return {'case': case, 'result': report['result'], 'ssh_calls': len(calls)}
 
 
@@ -215,14 +261,14 @@ def main():
     parser.add_argument('--work', type=Path, required=True)
     args = parser.parse_args()
     work = args.work.resolve()
-    if work.exists() or not work.is_relative_to('/usr/obj'):
-        parser.error('new /usr/obj work directory required')
+    if work.exists() or not (work.is_relative_to('/usr/obj') or work.is_relative_to('/tmp')):
+        parser.error('new /usr/obj or /tmp work directory required')
     if not HELPER.is_file():
         parser.error('join-native-5bsd-worker.py is not present')
     work.mkdir(mode=0o700, parents=True)
-    cases = ('success', 'worker-preflight-fails', 'kubelet-enabled-preflight-fails', 'readyz-fails', 'upload-fails',
-             'bootstrap-fails', 'join-fails', 'kubelet-fails', 'node-not-ready',
-             'wrong-node-os', 'wrong-node-ip', 'cp-ca-mismatch', 'cleanup-fails', 'bad-worker-os',
+    cases = ('success', 'register-success', 'register-bad-cidr', 'worker-preflight-fails', 'kubelet-enabled-preflight-fails', 'readyz-fails', 'upload-fails',
+             'bootstrap-fails', 'enable-fails', 'join-fails', 'kubelet-fails', 'node-not-ready',
+             'wrong-node-os', 'wrong-node-ip', 'wrong-node-name', 'cp-ca-mismatch', 'cleanup-fails', 'bad-worker-os',
              'tampered-config', 'bootstrap-endpoint-mismatch', 'bootstrap-token-mismatch',
              'ca-pin-mismatch', 'malformed-join')
     results = []
