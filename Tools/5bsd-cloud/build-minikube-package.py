@@ -87,6 +87,13 @@ def validate_candidate_revision(port, expected):
     return revision
 
 
+def validate_go_bindata_override(port):
+    makefile = (Path(port)/'Makefile').read_text()
+    if (not re.search(r'^GO_BINDATA\?=\s+\$\{LOCALBASE\}/bin/go-bindata\s*$', makefile, re.MULTILINE)
+            or makefile.count('${GO_BINDATA}') != 2):
+        raise ValueError('minikube port must expose and use GO_BINDATA for offline staged builds')
+
+
 def verify_go_tests(log):
     states = {pkg: {"started": set(), "passed": set(), "start": False, "done": False} for pkg in REQUIRED}
     for line in log.splitlines():
@@ -137,7 +144,9 @@ def main():
     port = ports/'sysutils/minikube'
     if work.exists() or not (port/'Makefile').is_file():
         parser.error('existing minikube port and new work directory required')
-    try: revision = validate_candidate_revision(port, args.expected_portrevision)
+    try:
+        revision = validate_candidate_revision(port, args.expected_portrevision)
+        validate_go_bindata_override(port)
     except ValueError as error: parser.error(str(error))
     bindata = args.go_bindata.resolve()
     if not bindata.is_relative_to('/usr/obj') or not bindata.is_file() or not os.access(bindata, os.X_OK) or sha(bindata) != args.go_bindata_sha256:

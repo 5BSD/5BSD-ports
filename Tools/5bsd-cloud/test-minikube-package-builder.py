@@ -93,6 +93,15 @@ class Evidence(unittest.TestCase):
                 (port/'Makefile').write_text(contents)
                 with self.assertRaises(ValueError): m.validate_candidate_revision(port,24)
 
+    def test_go_bindata_is_an_overridable_build_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            port=Path(directory); makefile=port/'Makefile'
+            makefile.write_text('GO_BINDATA?=\t${LOCALBASE}/bin/go-bindata\nA=${GO_BINDATA} B=${GO_BINDATA}\n')
+            m.validate_go_bindata_override(port)
+            makefile.write_text('A=${LOCALBASE}/bin/go-bindata\n')
+            with self.assertRaisesRegex(ValueError, 'GO_BINDATA'):
+                m.validate_go_bindata_override(port)
+
     def test_pinned_offline_inventory_and_tampering(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); manifest=root/'inventory.json'; manifest.write_text(json.dumps({'path':'expected'}))
