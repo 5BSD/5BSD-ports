@@ -182,7 +182,7 @@
  
 +	It("refuses overhead-only updates when pod resources are unknown", func() {
 +		// No expected runtime call: the mock rejects any call automatically.
-+		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000}})
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}})
 +		Expect(err).To(MatchError(ContainSubstring("acknowledged pod resources unavailable")))
 +		Expect(response).To(BeNil())
 +		Expect(testSandbox.PodLinuxResources()).To(BeNil())
@@ -194,7 +194,7 @@
 +		spec := testContainer.Spec()
 +		spec.Annotations = nil
 +		testContainer.SetSpec(&spec)
-+		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 1024}})
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}})
 +		Expect(err).To(MatchError(ContainSubstring("acknowledged pod overhead unavailable")))
 +		Expect(response).To(BeNil())
 +		Expect(testSandbox.PodLinuxResources()).To(BeNil())
@@ -205,14 +205,14 @@
 +		spec.Annotations["pod-linux-resources.crio.io"] = "null"
 +		testContainer.SetSpec(&spec)
 +		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).Return(nil)
-+		_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 102}})
++		_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}})
 +		Expect(err).NotTo(HaveOccurred())
 +	})
 +	It("rejects contradictory overhead annotation instead of treating it as nil", func() {
 +		spec := testContainer.Spec()
 +		spec.Annotations["pod-linux-overhead.crio.io"] = `{}`
 +		testContainer.SetSpec(&spec)
-+		_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 1024}})
++		_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}})
 +		Expect(err).To(MatchError(ContainSubstring("acknowledged pod overhead unavailable")))
 +	})
 +

@@ -1,0 +1,19 @@
+--- server/container_update_resources_test.go.orig
++++ server/container_update_resources_test.go
+@@ -2,4 +2,5 @@
+ import (
+ 	"context"
++	"runtime"
+ 
+ 	. "github.com/onsi/ginkgo/v2"
+@@ -67,5 +67,10 @@
+ 				},
+ 			)
+ 
++			if runtime.GOOS == "freebsd" {
++				Expect(err).To(MatchError(ContainSubstring("NUMA memory-node affinity updates are unsupported on FreeBSD")))
++				return
++			}
++
+ 			// Then
+ 			Expect(err).ToNot(HaveOccurred())

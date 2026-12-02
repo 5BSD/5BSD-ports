@@ -1,0 +1,90 @@
+--- test/framework/framework.go
++++ test/framework/framework.go
+@@ -99,6 +99,7 @@
+ 	dir := t.MustTempDir("crio-testunig-default-runtime-")
+ 	for dep, content := range map[string]string{
+ 		"crun":    "",
++		"ocijail": "",
+ 		"conmon":  "#!/bin/sh\necho 'conmon version 2.1.12'",
+ 		"nsenter": "",
+ 	} {
+--- pkg/config/config_test.go
++++ pkg/config/config_test.go
+@@ -6,6 +6,7 @@
+ 	"os"
+ 	"os/exec"
+ 	"path"
++	"runtime"
+ 	"path/filepath"
+ 
+ 	. "github.com/onsi/ginkgo/v2"
+@@ -267,6 +268,10 @@
+ 			err := sut.RuntimeConfig.Validate(nil, true)
+ 
+ 			// Then
++			if runtime.GOOS == "freebsd" {
++				Expect(err).To(MatchError("additional device mappings are unsupported on FreeBSD"))
++				return
++			}
+ 			Expect(err).ToNot(HaveOccurred())
+ 		})
+ 
+@@ -793,7 +798,11 @@
+ 			err := sut.Runtimes[config.DefaultRuntime].ValidateWebsocketStreaming(config.DefaultRuntime)
+ 
+ 			Expect(err).To(HaveOccurred())
+-			Expect(err).To(MatchError(`only the 'runtime_type = "pod"' supports websocket streaming, not "oci" (runtime "crun")`))
++			if runtime.GOOS == "freebsd" {
++				Expect(err).To(MatchError(`only the 'runtime_type = "pod"' supports websocket streaming, not "oci" (runtime "ocijail")`))
++			} else {
++				Expect(err).To(MatchError(`only the 'runtime_type = "pod"' supports websocket streaming, not "oci" (runtime "crun")`))
++			}
+ 		})
+ 
+ 		It("should allow 'stream_websockets == false' for the 'oci' runtime", func() {
+--- pkg/config/reload_test.go
++++ pkg/config/reload_test.go
+@@ -4,6 +4,7 @@
+ 	"context"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
+ 	"strings"
+ 
+ 	. "github.com/onsi/ginkgo/v2"
+@@ -83,6 +84,11 @@
+ 			err := sut.Reload(context.Background())
+ 
+ 			// Then
++			if runtime.GOOS == "freebsd" {
++				Expect(err).To(HaveOccurred())
++				Expect(err.Error()).To(ContainSubstring("cannot be enforced on FreeBSD"))
++				return
++			}
+ 			Expect(err).ToNot(HaveOccurred())
+ 		})
+ 	})
+@@ -300,6 +306,11 @@
+ 			err := sut.ReloadSeccompProfile(newConfig)
+ 
+ 			// Then
++			if runtime.GOOS == "freebsd" {
++				Expect(err).To(HaveOccurred())
++				Expect(err.Error()).To(ContainSubstring("cannot be enforced on FreeBSD"))
++				return
++			}
+ 			Expect(err).ToNot(HaveOccurred())
+ 			Expect(sut.SeccompProfile).To(Equal(filePath))
+ 		})
+@@ -313,6 +324,11 @@
+ 			err := sut.ReloadSeccompProfile(newConfig)
+ 
+ 			// Then
++			if runtime.GOOS == "freebsd" {
++				Expect(err).To(HaveOccurred())
++				Expect(err.Error()).To(ContainSubstring("cannot be enforced on FreeBSD"))
++				return
++			}
+ 			Expect(err).ToNot(HaveOccurred())
+ 		})
+ 	})

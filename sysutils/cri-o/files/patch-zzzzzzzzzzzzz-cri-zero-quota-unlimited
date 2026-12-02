@@ -1,0 +1,15 @@
+--- internal/factory/container/container.go.orig
++++ internal/factory/container/container.go
+@@ -844,5 +844,11 @@
+ func (c *container) SpecSetLinuxContainerResources(resources *types.LinuxContainerResources, containerMinMemory int64) error {
+ 	specgen := c.Spec()
+ 	specgen.SetLinuxResourcesCPUPeriod(uint64(resources.GetCpuPeriod()))
+-	specgen.SetLinuxResourcesCPUQuota(resources.GetCpuQuota())
++	cpuQuota := resources.GetCpuQuota()
++	if runtime.GOOS == "freebsd" && cpuQuota == 0 {
++		// CRI uses zero for no quota; OCIJail expects unlimited to be omitted
++		// or represented as -1, and rejects a zero quota.
++		cpuQuota = -1
++	}
++	specgen.SetLinuxResourcesCPUQuota(cpuQuota)
+ 	specgen.SetLinuxResourcesCPUShares(uint64(resources.GetCpuShares()))

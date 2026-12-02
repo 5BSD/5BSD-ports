@@ -1,6 +1,6 @@
 --- /dev/null
 +++ server/container_security_freebsd_test.go
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,126 @@
 +package server
 +
 +import (
@@ -99,5 +99,31 @@
 +		if err := validatePlatformSandboxSecurityContext(config); err != nil {
 +			t.Fatal(err)
 +		}
++	}
++}
++
++func TestPlatformRejectsSELinuxLabels(t *testing.T) {
++	for _, tc := range []struct {
++		name    string
++		options *types.SELinuxOption
++		reject  bool
++	}{
++		{"omitted", nil, false},
++		{"empty", &types.SELinuxOption{}, false},
++		{"user", &types.SELinuxOption{User: "system_u"}, true},
++		{"role", &types.SELinuxOption{Role: "system_r"}, true},
++		{"type", &types.SELinuxOption{Type: "container_t"}, true},
++		{"level", &types.SELinuxOption{Level: "s0"}, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			container := &types.ContainerConfig{Linux: &types.LinuxContainerConfig{SecurityContext: &types.LinuxContainerSecurityContext{SelinuxOptions: tc.options}}}
++			if err := validatePlatformSecurityContext(container); (err != nil) != tc.reject {
++				t.Fatalf("container error=%v, want reject=%v", err, tc.reject)
++			}
++			sandbox := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{SelinuxOptions: tc.options}}}
++			if err := validatePlatformSandboxSecurityContext(sandbox); (err != nil) != tc.reject {
++				t.Fatalf("sandbox error=%v, want reject=%v", err, tc.reject)
++			}
++		})
 +	}
 +}

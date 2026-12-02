@@ -1,0 +1,14 @@
+--- server/container_events_test.go.orig
++++ server/container_events_test.go
+@@ -26,11 +26,12 @@
+ 		beforeEach()
+ 		setupSUT()
++		eventsChan := sut.ContainerEventsChan
+ 
+ 		// close after all events have been processed,
+ 		// so we are not waiting for move events to come.
+ 		go func() {
+ 			time.Sleep(2 * time.Second)
+-			close(sut.ContainerEventsChan)
++			close(eventsChan)
+ 		}()

@@ -1,0 +1,265 @@
+--- server/container_security_freebsd.go.orig
++++ server/container_security_freebsd.go
+@@ -20,6 +20,28 @@
+ 
+ func validatePlatformSandboxSecurityContext(config *types.PodSandboxConfig) error {
+ 	sc := config.GetLinux().GetSecurityContext()
++	ns := sc.GetNamespaceOptions()
++	if ns == nil {
++		return fmt.Errorf("explicit supported namespace modes are required on FreeBSD")
++	}
++	if ns.GetNetwork() != types.NamespaceMode_POD && ns.GetNetwork() != types.NamespaceMode_NODE {
++		return fmt.Errorf("requested network namespace mode is unsupported on FreeBSD")
++	}
++	if ns.GetIpc() != types.NamespaceMode_POD {
++		return fmt.Errorf("requested IPC namespace mode is unsupported on FreeBSD")
++	}
++	if ns.GetPid() != types.NamespaceMode_CONTAINER {
++		return fmt.Errorf("requested PID namespace mode is unsupported on FreeBSD")
++	}
++	if ns.GetTargetId() != "" {
++		return fmt.Errorf("target namespace ID is unsupported on FreeBSD")
++	}
++	if userns := ns.GetUsernsOptions(); userns != nil {
++		if userns.GetMode() != types.NamespaceMode_NODE || len(userns.GetUids()) != 0 || len(userns.GetGids()) != 0 {
++			return fmt.Errorf("pod user namespace mappings are unsupported on FreeBSD")
++		}
++	}
++
+ 	if sc.GetPrivileged() {
+ 		return fmt.Errorf("privileged pod sandboxes are unsupported on FreeBSD")
+ 	}
+--- server/container_security_freebsd_test.go.orig
++++ server/container_security_freebsd_test.go
+@@ -1,8 +1,8 @@
+ package server
+ 
+ import (
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ 	"strings"
+-	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ 	"testing"
+ )
+ 
+@@ -69,7 +69,7 @@
+ 			{"invalid-reference", &types.SecurityProfile{ProfileType: types.SecurityProfile_Unconfined, LocalhostRef: "test-profile"}, true},
+ 		} {
+ 			t.Run(name+"/"+tc.name, func(t *testing.T) {
+-				sc := &types.LinuxSandboxSecurityContext{}
++				sc := &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_CONTAINER}}
+ 				if name == "seccomp" {
+ 					sc.Seccomp = tc.profile
+ 				} else {
+@@ -91,15 +91,15 @@
+ 		}
+ 	}
+ 	for _, legacy := range []string{"", "unconfined", "runtime/default", "localhost/test-profile", "invalid"} {
+-		config := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{SeccompProfilePath: legacy}}}
++		config := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_CONTAINER}, SeccompProfilePath: legacy}}}
+ 		reject := legacy != "" && legacy != "unconfined"
+ 		if err := validatePlatformSandboxSecurityContext(config); (err != nil) != reject {
+ 			t.Fatalf("legacy=%q error=%v, want rejection %v", legacy, err, reject)
+ 		}
+ 	}
+ 	for _, config := range []*types.PodSandboxConfig{nil, {}, {Linux: &types.LinuxPodSandboxConfig{}}} {
+-		if err := validatePlatformSandboxSecurityContext(config); err != nil {
+-			t.Fatal(err)
++		if err := validatePlatformSandboxSecurityContext(config); err == nil {
++			t.Fatal("missing sandbox namespace options accepted")
+ 		}
+ 	}
+ }
+@@ -122,7 +122,7 @@
+ 			if err := validatePlatformSecurityContext(container); (err != nil) != tc.reject {
+ 				t.Fatalf("container error=%v, want reject=%v", err, tc.reject)
+ 			}
+-			sandbox := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{SelinuxOptions: tc.options}}}
++			sandbox := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_CONTAINER}, SelinuxOptions: tc.options}}}
+ 			if err := validatePlatformSandboxSecurityContext(sandbox); (err != nil) != tc.reject {
+ 				t.Fatalf("sandbox error=%v, want reject=%v", err, tc.reject)
+ 			}
+@@ -135,7 +135,7 @@
+ 	if err := validatePlatformSecurityContext(containerConfig); err == nil || !strings.Contains(err.Error(), "privileged containers are unsupported on FreeBSD") {
+ 		t.Fatalf("container error=%v, want explicit privileged rejection", err)
+ 	}
+-	sandboxConfig := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{Privileged: true}}}
++	sandboxConfig := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_CONTAINER}, Privileged: true}}}
+ 	if err := validatePlatformSandboxSecurityContext(sandboxConfig); err == nil || !strings.Contains(err.Error(), "privileged pod sandboxes are unsupported on FreeBSD") {
+ 		t.Fatalf("sandbox error=%v, want explicit privileged rejection", err)
+ 	}
+--- /dev/null
++++ server/sandbox_namespace_modes_freebsd_test.go
+@@ -0,0 +1,63 @@
++//go:build freebsd
++
++package server
++
++import (
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"testing"
++)
++
++func TestFreeBSDSandboxNamespaceModes(t *testing.T) {
++	tests := []struct {
++		name              string
++		network, ipc, pid types.NamespaceMode
++		allowed           bool
++	}{
++		{"ordinary", types.NamespaceMode_POD, types.NamespaceMode_POD, types.NamespaceMode_CONTAINER, true},
++		{"host network", types.NamespaceMode_NODE, types.NamespaceMode_POD, types.NamespaceMode_CONTAINER, true},
++		{"host ipc", types.NamespaceMode_POD, types.NamespaceMode_NODE, types.NamespaceMode_CONTAINER, false},
++		{"host pid", types.NamespaceMode_POD, types.NamespaceMode_POD, types.NamespaceMode_NODE, false},
++		{"shared pod pid", types.NamespaceMode_POD, types.NamespaceMode_POD, types.NamespaceMode_POD, false},
++		{"target pid", types.NamespaceMode_POD, types.NamespaceMode_POD, types.NamespaceMode_TARGET, false},
++		{"target network", types.NamespaceMode_TARGET, types.NamespaceMode_POD, types.NamespaceMode_CONTAINER, false},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			c := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Network: tt.network, Ipc: tt.ipc, Pid: tt.pid}}}}
++			err := validatePlatformSandboxSecurityContext(c)
++			if (err == nil) != tt.allowed {
++				t.Fatalf("allowed=%v error=%v", tt.allowed, err)
++			}
++		})
++	}
++}
++
++func TestFreeBSDSandboxUserNamespaceAndTarget(t *testing.T) {
++	valid := func() *types.NamespaceOption { return &types.NamespaceOption{Pid: types.NamespaceMode_CONTAINER} }
++	for _, tc := range []struct {
++		name    string
++		edit    func(*types.NamespaceOption)
++		allowed bool
++	}{
++		{"legacy omitted userns", func(*types.NamespaceOption) {}, true},
++		{"explicit host users", func(n *types.NamespaceOption) { n.UsernsOptions = &types.UserNamespace{Mode: types.NamespaceMode_NODE} }, true},
++		{"pod userns", func(n *types.NamespaceOption) { n.UsernsOptions = &types.UserNamespace{Mode: types.NamespaceMode_POD} }, false},
++		{"host uid map", func(n *types.NamespaceOption) {
++			n.UsernsOptions = &types.UserNamespace{Mode: types.NamespaceMode_NODE, Uids: []*types.IDMapping{{}}}
++		}, false},
++		{"host gid map", func(n *types.NamespaceOption) {
++			n.UsernsOptions = &types.UserNamespace{Mode: types.NamespaceMode_NODE, Gids: []*types.IDMapping{{}}}
++		}, false},
++		{"target id", func(n *types.NamespaceOption) { n.TargetId = "unexpected" }, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			ns := valid()
++			tc.edit(ns)
++			c := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: ns}}}
++			err := validatePlatformSandboxSecurityContext(c)
++			if (err == nil) != tc.allowed {
++				t.Fatalf("allowed=%v err=%v", tc.allowed, err)
++			}
++		})
++	}
++}
+--- server/image_platform_lifecycle_freebsd_test.go.orig
++++ server/image_platform_lifecycle_freebsd_test.go
+@@ -188,7 +188,7 @@
+ 		runtimeServerMock.EXPECT().CreatePodSandbox(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(storage.ContainerInfo{Dir: t.MustTempDir("pause-dir"), RunDir: t.MustTempDir("pause-run"), Config: &specs.Image{Platform: specs.Platform{OS: "freebsd", Architecture: runtime.GOARCH}, Config: specs.ImageConfig{Entrypoint: []string{"/pause"}}}}, nil)
+ 		runtimeServerMock.EXPECT().StartContainer(gomock.Any()).Return("", reached)
+ 		runtimeServerMock.EXPECT().DeleteContainer(gomock.Any(), gomock.Any()).Return(nil)
+-		_, err := sut.RunPodSandbox(context.Background(), &types.RunPodSandboxRequest{RuntimeHandler: "linux-jail", Config: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Name: "native-pause", Namespace: "test", Uid: "native-pause"}, LogDirectory: t.MustTempDir("pause-log"), Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Network: types.NamespaceMode_NODE, Pid: types.NamespaceMode_NODE, Ipc: types.NamespaceMode_NODE}}}}})
++		_, err := sut.RunPodSandbox(context.Background(), &types.RunPodSandboxRequest{RuntimeHandler: "linux-jail", Config: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Name: "native-pause", Namespace: "test", Uid: "native-pause"}, LogDirectory: t.MustTempDir("pause-log"), Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Network: types.NamespaceMode_NODE, Pid: types.NamespaceMode_CONTAINER, Ipc: types.NamespaceMode_POD}}}}})
+ 		Expect(err).To(MatchError(ContainSubstring(reached.Error())))
+ 	})
+ 	It("preserves default destination platform overrides and constrains dedicated Linux pulls", func() {
+--- server/sandbox_run_test.go.orig
++++ server/sandbox_run_test.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++	"runtime"
+ 
+ 	. "github.com/onsi/ginkgo/v2"
+ 	. "github.com/onsi/gomega"
+@@ -49,6 +50,10 @@
+ 					Return(nil),
+ 			)
+ 
++			ipcMode, pidMode := types.NamespaceMode_NODE, types.NamespaceMode_POD
++			if runtime.GOOS == "freebsd" {
++				ipcMode, pidMode = types.NamespaceMode_POD, types.NamespaceMode_CONTAINER
++			}
+ 			// When
+ 			response, err := sut.RunPodSandbox(context.Background(),
+ 				&types.RunPodSandboxRequest{Config: &types.PodSandboxConfig{
+@@ -61,7 +66,8 @@
+ 					Linux: &types.LinuxPodSandboxConfig{
+ 						SecurityContext: &types.LinuxSandboxSecurityContext{
+ 							NamespaceOptions: &types.NamespaceOption{
+-								Ipc: types.NamespaceMode_NODE,
++								Ipc: ipcMode,
++								Pid: pidMode,
+ 							},
+ 						},
+ 					},
+--- server/sandbox_infra_affinity_freebsd_test.go.orig
++++ server/sandbox_infra_affinity_freebsd_test.go
+@@ -21,7 +21,7 @@
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			s := &Server{}
+ 			s.config.InfraCtrCPUSet = tc.cpus
+-			response, err := s.runPodSandbox(context.Background(), &types.RunPodSandboxRequest{Config: &types.PodSandboxConfig{}})
++			response, err := s.runPodSandbox(context.Background(), &types.RunPodSandboxRequest{Config: &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_CONTAINER}}}}})
+ 			if response != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+ 				t.Fatalf("response=%v error=%v, expected error containing %q", response, err, tc.want)
+ 			}
+--- server/sysctl_guard_freebsd_test.go.orig
++++ server/sysctl_guard_freebsd_test.go
+@@ -1,23 +1,37 @@
+ //go:build freebsd
++
+ package server
++
+ import (
+- "context"
+- "strings"
+- "testing"
+- types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"context"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"strings"
++	"testing"
+ )
++
+ func TestFreeBSDSandboxSysctlPreflight(t *testing.T) {
+- for _,tc:=range []struct{name string; sysctls map[string]string; defaults []string; want string}{
+-  {"none",nil,nil,"metadata is nil"},
+-  {"empty request",map[string]string{},nil,"metadata is nil"},
+-  {"empty legacy default",nil,[]string{""},"metadata is nil"},
+-  {"requested",map[string]string{"net.ipv4.ip_forward":"1"},nil,"pod sysctls are unsupported on FreeBSD"},
+-  {"empty value still requested",map[string]string{"kernel.shmmax":""},nil,"pod sysctls are unsupported on FreeBSD"},
+-  {"configured",nil,[]string{"net.ipv4.ip_forward=1"},"configured default sysctls are unsupported on FreeBSD"},
+-  {"invalid configured",nil,[]string{"bad"},"configured default sysctls are unsupported on FreeBSD"},
+- } {t.Run(tc.name,func(t *testing.T){s:=platformServer();s.config.DefaultSysctls=tc.defaults
+- req:=&types.RunPodSandboxRequest{Config:&types.PodSandboxConfig{Linux:&types.LinuxPodSandboxConfig{Sysctls:tc.sysctls}}}
+- resp,err:=s.RunPodSandbox(context.Background(),req)
+- if resp!=nil||err==nil||!strings.Contains(err.Error(),tc.want){t.Fatalf("response=%v error=%v want=%q",resp,err,tc.want)}
+- })}
++	for _, tc := range []struct {
++		name     string
++		sysctls  map[string]string
++		defaults []string
++		want     string
++	}{
++		{"none", nil, nil, "metadata is nil"},
++		{"empty request", map[string]string{}, nil, "metadata is nil"},
++		{"empty legacy default", nil, []string{""}, "metadata is nil"},
++		{"requested", map[string]string{"net.ipv4.ip_forward": "1"}, nil, "pod sysctls are unsupported on FreeBSD"},
++		{"empty value still requested", map[string]string{"kernel.shmmax": ""}, nil, "pod sysctls are unsupported on FreeBSD"},
++		{"configured", nil, []string{"net.ipv4.ip_forward=1"}, "configured default sysctls are unsupported on FreeBSD"},
++		{"invalid configured", nil, []string{"bad"}, "configured default sysctls are unsupported on FreeBSD"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			s := platformServer()
++			s.config.DefaultSysctls = tc.defaults
++			req := &types.RunPodSandboxRequest{Config: &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{Sysctls: tc.sysctls, SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_CONTAINER}}}}}
++			resp, err := s.RunPodSandbox(context.Background(), req)
++			if resp != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
++				t.Fatalf("response=%v error=%v want=%q", resp, err, tc.want)
++			}
++		})
++	}
+ }
