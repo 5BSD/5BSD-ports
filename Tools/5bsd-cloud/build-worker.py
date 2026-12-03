@@ -16,7 +16,8 @@ from worker_boot_config import prejoin_rc_conf, prejoin_sysctl_conf
 from worker_mtree import (apply_metalog_ownership, copy_staged_root,
                           append_generated_file, ensure_generated_directories,
                           parse_root_size_gib, read_metalog_owners,
-                          set_worker_root_shell, worker_generated_ownership,
+                          set_generated_mode, set_worker_root_shell,
+                          worker_generated_ownership,
                           write_generated_file, write_root_ownership_mtree)
 from worker_rootfs import (link_rescue_commands, verify_root_copy_receipt,
                            write_root_copy_receipt)
@@ -148,6 +149,8 @@ copy(a.authorized_key, r / 'root/.ssh/authorized_keys')
 # No staged private host key is used.
 for key in (r / 'etc/ssh').glob('ssh_host_*'): key.unlink()
 subprocess.run(['ssh-keygen','-t','ed25519','-N','','-f',str(r/'etc/ssh/ssh_host_ed25519_key')], check=True, stdout=subprocess.DEVNULL)
+set_generated_mode(r / 'etc/ssh/ssh_host_ed25519_key', 0o600)
+set_generated_mode(r / 'etc/ssh/ssh_host_ed25519_key.pub', 0o644)
 (r / 'etc/ssh/sshd_config').write_text('HostKey /etc/ssh/ssh_host_ed25519_key\nPermitRootLogin prohibit-password\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nAuthorizedKeysFile .ssh/authorized_keys\nSubsystem sftp internal-sftp\n')
 write_generated_file(r / 'etc/resolv.conf', 'nameserver 10.0.2.3\n')
 write_generated_file(r / 'etc/fstab', '/dev/vtbd0p2 / ufs rw 1 1\n')

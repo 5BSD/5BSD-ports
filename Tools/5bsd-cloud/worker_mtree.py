@@ -114,6 +114,17 @@ def write_generated_file(path, content, mode=0o644):
     path.chmod(mode)
 
 
+def set_generated_mode(path, mode):
+    """Set and verify the declared mode of a file created by an external tool."""
+    if not isinstance(mode, int) or mode < 0 or mode > 0o7777:
+        raise ValueError('invalid generated file mode')
+    path = Path(path)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('generated mode target is not a regular file: ' + str(path))
+    path.chmod(mode)
+
+
 def append_generated_file(path, content, mode=0o644):
     """Append generated text and set its declared mode even when created."""
     if not isinstance(mode, int) or mode < 0 or mode > 0o7777:

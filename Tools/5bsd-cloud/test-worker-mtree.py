@@ -14,7 +14,8 @@ from worker_mtree import (apply_metalog_ownership, mtree_quote,
                           copy_staged_root, parse_root_size_gib,
                           package_archive_owners, read_metalog_owners,
                           append_generated_file, ensure_generated_directories,
-                          set_worker_root_shell, worker_generated_ownership,
+                          set_generated_mode, set_worker_root_shell,
+                          worker_generated_ownership,
                           write_generated_file,
                           write_root_ownership_mtree)
 
@@ -44,6 +45,7 @@ with tempfile.TemporaryDirectory(prefix='worker-generated-modes-') as temp:
     root = Path(temp)
     (root / 'root').mkdir()
     (root / 'etc').mkdir()
+    (root / 'etc/ssh').mkdir()
     (root / 'boot').mkdir()
     (root / 'var').mkdir()
     (root / 'usr/local/etc').mkdir(parents=True)
@@ -57,6 +59,16 @@ with tempfile.TemporaryDirectory(prefix='worker-generated-modes-') as temp:
         assert (root / 'etc/fstab').stat().st_mode & 0o7777 == 0o644
         assert (root / 'boot/loader.conf').stat().st_mode & 0o7777 == 0o644
         assert (root / 'boot/loader.conf').read_text() == 'kernel="test"\n'
+        # ssh-keygen creates its public key with 0644 masked by umask 077;
+        # normalize both externally-created files to declared image modes.
+        key = root / 'etc/ssh/ssh_host_ed25519_key'
+        subprocess.run(['ssh-keygen', '-t', 'ed25519', '-N', '', '-f', str(key)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert (root / 'etc/ssh/ssh_host_ed25519_key.pub').stat().st_mode & 0o7777 == 0o600
+        set_generated_mode(key, 0o600)
+        set_generated_mode(Path(str(key) + '.pub'), 0o644)
+        assert key.stat().st_mode & 0o7777 == 0o600
+        assert Path(str(key) + '.pub').stat().st_mode & 0o7777 == 0o644
         (root / 'var/db').chmod(0o700)
         ensure_generated_directories(root, generated_metadata)
         assert (root / 'var/db').stat().st_mode & 0o7777 == 0o700
