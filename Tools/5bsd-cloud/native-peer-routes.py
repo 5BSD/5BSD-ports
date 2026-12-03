@@ -17,6 +17,13 @@ def route_scripts(local, peer, worker, peerip, cni_hash, hostname):
     if peer_addr not in underlay or peer_addr in (worker_addr,underlay.network_address,underlay.broadcast_address):
         raise ValueError('peer must be a distinct underlay host')
     if len(cni_hash)!=64 or any(c not in '0123456789abcdef' for c in cni_hash): raise ValueError('bad CNI hash')
+    route_check = """import ipaddress,json,subprocess,sys
+net,gateway=sys.argv[1:]; ip=str(ipaddress.IPv4Network(net).network_address+1)
+def routes(*args):
+    return json.loads(subprocess.check_output(['ip','-j','-4','route',*args],text=True))
+a=routes('show','exact',net);b=routes('get',ip)
+sys.exit(0 if len(a)==1 and a[0].get('dst')==net and a[0].get('gateway')==gateway and a[0].get('dev')=='cluster0' and len(b)==1 and b[0].get('gateway')==gateway and b[0].get('dev')=='cluster0' else 1)
+"""
     linux_config=('network:\n  version: 2\n  ethernets:\n    cluster0:\n      routes:\n'
                   f'        - to: {peer}\n          via: {peerip}\n')
     bsd_config=f'static_routes="native_linux_pods"\nroute_native_linux_pods="-net {local} {worker}"\n'
@@ -28,11 +35,17 @@ def route_scripts(local, peer, worker, peerip, cni_hash, hostname):
       ' if test -e "$path"; then test "$(stat -c %u:%g:%a "$path")" = 0:0:600; '
       'test "$(cat "$path")" = '+q(linux_config.rstrip())+'; fi\n'
       ' existing=$(ip -4 route show exact '+q(peer)+')\n'
-      ' if test -n "$existing"; then test "$existing" = '+q(peer+' via '+peerip+' dev cluster0')+'; fi\n'
+      ' if test -n "$existing"; then python3 -c '+q(route_check)+' '+q(peer)+' '+q(peerip)+'; fi\n'
       ' test "${1:-check}" = apply || exit 0\n'
       ' if test ! -e "$path"; then umask 077; set -C; printf %s '+q(linux_config)+' > "$path"; set +C; fi\n'
       ' if test -z "$existing"; then ip route add '+q(peer)+' via '+q(peerip)+' dev cluster0; fi\n'
-      ' netplan generate\n networkctl reload\n')
+      ' netplan generate\n networkctl reload\n'
+      ' attempts=0; stable=0\n'
+      ' while test "$stable" -lt 3; do\n'
+      '  if python3 -c '+q(route_check)+' '+q(peer)+' '+q(peerip)+'; then stable=$((stable + 1)); else stable=0; fi\n'
+      '  test "$stable" -ge 3 && break\n'
+      '  attempts=$((attempts + 1)); test "$attempts" -lt 120 || { echo "route verification timed out; inspect persistent and live state" >&2; exit 1; }\n'
+      '  sleep 1\n done\n')
     bsd=('set -eu\n test -f /tests/5bsd-cloud-disposable\n test "$(hostname)" = '+q(hostname)+'\n'
       ' ifconfig vtnet1 | grep -F -- '+q('inet '+peerip+' ')+'\n'
       ' test "$(sysctl -n net.inet.ip.forwarding)" = 1\n test "$(sysctl -n net.pf.filter_local)" = 1\n'
@@ -45,7 +58,10 @@ def route_scripts(local, peer, worker, peerip, cni_hash, hostname):
       '  case "$2" in *U*G*|*G*U*) ;; *) exit 1;; esac\n fi\n'
       ' test "$mode" = apply || exit 0\n'
       ' if test ! -e "$path"; then umask 077; set -C; printf %s '+q(bsd_config)+' > "$path"; set +C; fi\n'
-      ' if test -z "$existing"; then route -n add -net '+q(local)+' '+q(worker)+'; fi\n')
+      ' if test -z "$existing"; then route -n add -net '+q(local)+' '+q(worker)+'; fi\n'
+      ' actual=$(netstat -rn -f inet -W | awk -v dest='+q(local)+' \'$1 == dest { print $2, $3, $6 }\')\n'
+      ' set -- $actual; test "$#" = 3; test "$1" = '+q(worker)+'; test "$3" = vtnet1\n'
+      ' case "$2" in *U*G*|*G*U*) ;; *) exit 1;; esac\n')
     return linux,bsd
 
 def main():
