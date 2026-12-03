@@ -2,6 +2,7 @@
 """Disposable cross-node direct network qualification; see accompanying protocol."""
 import argparse, importlib.util, ipaddress, json, os, re, subprocess, time, urllib.error, urllib.request, uuid
 from pathlib import Path
+import cross_node_remote as remote
 spec=importlib.util.spec_from_file_location('podbase',Path(__file__).with_name('linux-bound-pod-smoke.py'))
 base=importlib.util.module_from_spec(spec);spec.loader.exec_module(base)
 
@@ -107,28 +108,49 @@ def parse_config(path):
  return c
 
 def main():
- ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--config',required=True);ap.add_argument('--kubeconfig',required=True);a=ap.parse_args()
- c=parse_config(a.config);require(os.geteuid()==0 and Path('/etc/5bsd-cloud-disposable').is_file(),'root and disposable coordinator marker required')
- require(Path(a.kubeconfig).is_absolute() and Path(a.kubeconfig).is_file(),'absolute kubeconfig required')
- k=['kubectl','--kubeconfig='+a.kubeconfig,'--request-timeout=90s'];ns=c['namespace'];hosts=c['hosts'];report={'result':'FAIL','scope':observation_scope(),'pods':[],'cases':[],'cleanup':{},'unresolved_creates':[]};owned=[]
+ ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--config',required=True)
+ group=ap.add_mutually_exclusive_group(required=True);group.add_argument('--kubeconfig');group.add_argument('--remote-config');a=ap.parse_args()
+ c=parse_config(a.config);remote_cfg=None
+ if a.remote_config:
+  remote_cfg=remote.load_config(a.remote_config);remote.validate_guest(remote_cfg)
+  k=['@remote-kubectl']
+ else:
+  require(os.geteuid()==0 and Path('/etc/5bsd-cloud-disposable').is_file(),'root and disposable coordinator marker required')
+  require(Path(a.kubeconfig).is_absolute() and Path(a.kubeconfig).is_file(),'absolute kubeconfig required')
+  k=['kubectl','--kubeconfig='+a.kubeconfig,'--request-timeout=90s']
+ def lab_command(argv,data=None,timeout=150):
+  if remote_cfg and argv and argv[0]=='@remote-kubectl':return remote.kubectl(remote_cfg,argv[1:],data,timeout)
+  return command(argv,data,timeout)
+ ns=c['namespace'];hosts=c['hosts'];report={'result':'FAIL','scope':observation_scope(),'pods':[],'cases':[],'cleanup':{},'unresolved_creates':[]};owned=[]
  def hostcheck(h,uid=None,ip=None):
   request={'mode':'preflight' if uid is None else 'cleanup','node':h['node'],'runtime_endpoint':h['runtime_endpoint'],'pod_cidr':h['pod_cidr'],'peer_cidr':next(x['pod_cidr'] for x in hosts if x is not h),'image':h['image'],'runtime_class':h['runtime_class'],'runtime_class_evidence':h['class_evidence'],'runtime_handler':h['runtime_handler'],'image_os':h['image_os'],'pod_uid':uid,'pod_ip':ip}
-  return json.loads(command(h['inventory'],json.dumps(request),timeout=max(150,c['timeout'])))
+  return json.loads(lab_command(h['inventory'],json.dumps(request),timeout=max(150,c['timeout'])))
  for h in hosts:
   if h['runtime_class'] is None:
    require(h['node_os'] in ('linux','freebsd') and h['runtime_handler']=='','unsupported default runtime')
    h['class_evidence']={'mode':'default-'+h['node_os']}
-  else:h['class_evidence']=verify_runtime_class(json.loads(command(k+['get','runtimeclass',h['runtime_class'],'-o','json'])),h)
-  verify_node(json.loads(command(k+['get','node',h['node'],'-o','json'])),h)
+  else:h['class_evidence']=verify_runtime_class(json.loads(lab_command(k+['get','runtimeclass',h['runtime_class'],'-o','json'])),h)
+  verify_node(json.loads(lab_command(k+['get','node',h['node'],'-o','json'])),h)
   preflight=hostcheck(h);validate_host_receipt(preflight,h)
   if h['runtime_class'] is None:
    require(isinstance(preflight.get('default_runtime'),dict),'default runtime configuration evidence missing')
    h['default_runtime_evidence']=preflight['default_runtime']
- proxy=subprocess.Popen(k[:2]+['proxy','--address=127.0.0.1','--port=0'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+ if remote_cfg:proxy,local_tmp,local_socket,remote_socket=remote.proxy(remote_cfg)
+ else:proxy=subprocess.Popen(k[:2]+['proxy','--address=127.0.0.1','--port=0'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
  try:
-  origin=base.proxy_address(proxy);path='/api/v1/namespaces/'+ns+'/pods'
+  if remote_cfg:
+   remote.wait_ready(proxy,remote_socket)
+   remote.verify_local_socket(local_socket)
+   require(bool(remote.request(local_socket,'GET','/version',timeout=30).get('gitVersion')),'forwarded API check failed')
+   for host in hosts:verify_node(remote.request(local_socket,'GET','/api/v1/nodes/'+host['node'],timeout=30),host)
+   origin=None
+  else:origin=base.proxy_address(proxy)
+  path='/api/v1/namespaces/'+ns+'/pods'
   def req(method,name,data=None):
-   request=urllib.request.Request(origin+path+('/'+name if name else ''),data=None if data is None else json.dumps(data).encode(),method=method,headers={'Content-Type':'application/json'})
+   require(proxy.poll() is None,'API proxy connection exited')
+   resource=path+('/'+name if name else '')
+   if remote_cfg:return remote.request(local_socket,method,resource,data)
+   request=urllib.request.Request(origin+resource,data=None if data is None else json.dumps(data).encode(),method=method,headers={'Content-Type':'application/json'})
    with urllib.request.urlopen(request,timeout=90) as response:return json.load(response)
   token=uuid.uuid4().hex
   for i,h in enumerate(hosts):
@@ -151,20 +173,20 @@ def main():
     if time.monotonic()>=deadline:raise RuntimeError('pod startup timeout')
     time.sleep(5)
    ip=str(ipaddress.IPv4Address(status['podIP']));item['ip']=ip;require(ipaddress.ip_address(ip) in ipaddress.ip_network(h['pod_cidr']),'pod IP outside assigned CIDR')
-   identity=command(k+['-n',ns,'exec',name,'-c','udp','--','/udp-probe','identity']);require(identity==h['udp_sha256'],'UDP probe identity mismatch')
-   if h['runtime_class'] is not None:require(verify_runtime_class(json.loads(command(k+['get','runtimeclass',h['runtime_class'],'-o','json'])),h)==h['class_evidence'],'RuntimeClass changed during test')
+   identity=lab_command(k+['-n',ns,'exec',name,'-c','udp','--','/udp-probe','identity']);require(identity==h['udp_sha256'],'UDP probe identity mismatch')
+   if h['runtime_class'] is not None:require(verify_runtime_class(json.loads(lab_command(k+['get','runtimeclass',h['runtime_class'],'-o','json'])),h)==h['class_evidence'],'RuntimeClass changed during test')
    # Adapter must verify actual runtime handler and HTTP binary bytes for this UID.
    request={'mode':'inspect','node':h['node'],'runtime_endpoint':h['runtime_endpoint'],'pod_uid':uid,'pod_ip':ip,'runtime_class':h['runtime_class'],'runtime_class_evidence':h['class_evidence'],'runtime_handler':h['runtime_handler'],'image_os':h['image_os'],'image':h['image'],'http_sha256':h['http_sha256'],'udp_sha256':h['udp_sha256'],'default_runtime_evidence':h.get('default_runtime_evidence')}
-   inspection=json.loads(command(h['inventory'],json.dumps(request),timeout=max(150,c['timeout'])))
+   inspection=json.loads(lab_command(h['inventory'],json.dumps(request),timeout=max(150,c['timeout'])))
    require(inspection.get('node')==h['node'] and inspection.get('pod_uid')==uid and inspection.get('pod_ip')==ip and inspection.get('handler_selection_verified') is True and isinstance(inspection.get('handler_evidence'),str) and bool(inspection['handler_evidence']) and inspection.get('http_binary_sha256')==h['http_sha256'] and inspection.get('udp_binary_sha256')==h['udp_sha256'] and bool(inspection.get('sandbox_id')),'runtime inspection mismatch')
    report['pods'].append({'name':name,'uid':uid,'ip':ip,'node':h['node'],'sandbox_id':inspection['sandbox_id'],'udp_sha256':identity,'http_sha256':h['http_sha256'],'handler_evidence':inspection.get('handler_evidence','CRI sandbox handler and configured runtime')})
   for src,dst in ((owned[0],owned[1]),(owned[1],owned[0])):
    nonce=uuid.uuid4().hex
-   response=json.loads(command(k+['-n',ns,'exec',src['name'],'-c','http','--','/probe','get','http://'+dst['ip']+':8080/'+nonce]))
+   response=json.loads(lab_command(k+['-n',ns,'exec',src['name'],'-c','http','--','/probe','get','http://'+dst['ip']+':8080/'+nonce]))
    require(response.get('hostname')==dst['name'],'TCP response hostname mismatch')
-   logs=command(k+['-n',ns,'logs',dst['name'],'-c','http','--tail=200']);peer=verify_tcp_log(logs,nonce,src['ip'])
+   logs=lab_command(k+['-n',ns,'logs',dst['name'],'-c','http','--tail=200']);peer=verify_tcp_log(logs,nonce,src['ip'])
    phase='direct-'+src['tag']+dst['tag'];data=json.dumps({'phase':phase,'expect':'reply','tag':dst['tag']})+'\n'
-   out=command(k+['-n',ns,'exec','-i',src['name'],'-c','udp','--','/udp-probe','client','--destination',dst['ip'],'--port','18888','--source-address',src['ip'],'--source-port','41013','--timeout','30'],data)
+   out=lab_command(k+['-n',ns,'exec','-i',src['name'],'-c','udp','--','/udp-probe','client','--destination',dst['ip'],'--port','18888','--source-address',src['ip'],'--source-port','41013','--timeout','30'],data)
    lines=[json.loads(x) for x in out.splitlines()];verify_udp(lines,src['ip'],dst['ip'],dst['tag'],phase)
    report['cases'].append(case_result(src['name'],dst['name'],nonce,peer,lines))
   report['result']='PASS'
@@ -173,10 +195,14 @@ def main():
   if owned:
    report['cleanup']=cleanup_owned(req,hostcheck,owned,c['cleanup_timeout'])
    if len(report['cleanup'])!=len(owned) or any(x['result']!='PASS' for x in report['cleanup'].values()):report['result']='FAIL'
-  proxy.terminate()
-  try:proxy.wait(timeout=10)
-  except subprocess.TimeoutExpired:proxy.kill();proxy.wait()
-  if proxy.stdout:proxy.stdout.close()
+  if remote_cfg:
+   try:remote.close_proxy(proxy,local_tmp)
+   except Exception as e:report['proxy_cleanup_error']=str(e);report['result']='FAIL'
+  else:
+   proxy.terminate()
+   try:proxy.wait(timeout=10)
+   except subprocess.TimeoutExpired:proxy.kill();proxy.wait()
+   if proxy.stdout:proxy.stdout.close()
  print(json.dumps(report,indent=2))
  return 0 if report['result']=='PASS' and len(report['cases'])==2 and len(report['cleanup'])==2 and not report['unresolved_creates'] else 1
 if __name__=='__main__':
