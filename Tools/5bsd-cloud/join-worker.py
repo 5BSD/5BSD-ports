@@ -67,6 +67,19 @@ try:
         'test ! -e /root/join-config.json; test ! -e /root/kubeadm-patches/kubeletconfiguration0+merge.json; '
         'probe_status=0; pgrep -x kubelet > /dev/null || probe_status=$?; test "$probe_status" = 1; '
         'probe_status=0; pgrep -x critest > /dev/null || probe_status=$?; test "$probe_status" = 1')
+    # A reused address or node name can make the API target a different guest.
+    # Refuse before issuing credentials; the API snapshot is not a reservation,
+    # so the caller must still prevent concurrent joins during this lab run.
+    node_list = json.loads(ssh('cp', 'sudo kubectl get nodes -o json').stdout)
+    if node_list.get('apiVersion') != 'v1' or node_list.get('kind') not in ('NodeList', 'List') or not isinstance(node_list.get('items'), list):
+        raise ValueError('invalid node inventory')
+    for node in node_list['items']:
+        if node['metadata']['name'] == a.node_name:
+            raise ValueError('node name already exists')
+        for address in node.get('status', {}).get('addresses', []):
+            if address.get('type') in ('InternalIP', 'ExternalIP') and address.get('address') == a.node_ip:
+                raise ValueError('node IP already exists')
+    report['node_inventory_checked'] = True
     result = ssh('cp', 'sudo kubeadm token create --ttl 30m --print-join-command')
     words = shlex.split(result.stdout)
     if len(words) != 7 or words[:3] != ['kubeadm', 'join', a.api_endpoint] or words[3] != '--token' or words[5] != '--discovery-token-ca-cert-hash':
@@ -90,9 +103,14 @@ try:
     ssh('worker', 'set -eu; umask 077; mkdir -p /root/kubeadm-patches; set -C; cat > /root/kubeadm-patches/kubeletconfiguration0+merge.json', json.dumps(patch))
     written = True
     ssh('worker', 'set -eu; umask 077; set -C; cat > /root/join-config.json', json.dumps(config))
+    # kubeadm writes config and flags before its FreeBSD init adapter runs
+    # `service kubelet restart`.  Enable the rc service first; starting it here
+    # would be premature because its required kubelet config does not yet exist.
+    # A failure can leave a partially joined node: preserve it for inspection.
+    ssh('worker', 'set -eu; sysrc kubelet_enable=YES >/dev/null; test "$(sysrc -n kubelet_enable)" = YES')
     ssh('worker', 'PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin; export PATH; '
         'umask 077; kubeadm join --config /root/join-config.json > /root/kubeadm-join.log 2>&1')
-    ssh('worker', 'set -eu; sysrc kubelet_enable=YES >/dev/null; service kubelet onestart')
+    ssh('worker', 'service kubelet status')
     report['result'] = 'JOIN_AND_KUBELET_START_PASS'
 except Exception:
     # SSH errors can leave a remote command active. Do not retry automatically
