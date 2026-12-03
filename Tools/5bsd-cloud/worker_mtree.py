@@ -45,7 +45,7 @@ def worker_generated_ownership():
     paths.update({
         'var/tmp', 'tmp', 'usr/local/etc/crio', 'usr/local/etc/containers',
         'usr/local/etc/cni', 'usr/local/etc/cni/net.d', 'root/.ssh', 'var/log',
-        'var/empty', 'var/db/crio', 'var/run', 'usr/local/etc/kubernetes',
+        'var/empty', 'var/db', 'var/db/crio', 'var/run', 'usr/local/etc/kubernetes',
         'var/lib', 'var/lib/kubelet', 'tests',
     })
     metadata = {
@@ -69,12 +69,59 @@ def worker_generated_ownership():
         'usr/local/etc/cni': ('dir', 0o755),
         'usr/local/etc/cni/net.d': ('dir', 0o755),
         'var/log': ('dir', 0o755), 'var/empty': ('dir', 0o755),
-        'var/db/crio': ('dir', 0o755), 'var/run': ('dir', 0o755),
+        'var/db': ('dir', 0o755), 'var/db/crio': ('dir', 0o755),
+        'var/run': ('dir', 0o755),
         'usr/local/etc/kubernetes': ('dir', 0o755),
         'var/lib': ('dir', 0o755), 'var/lib/kubelet': ('dir', 0o755),
         'tests': ('dir', 0o755),
     }
     return paths, metadata, hardlinks
+
+
+def ensure_generated_directories(root, generated_metadata):
+    """Create only missing generated directories with their declared modes.
+
+    Existing staged or package-owned directories retain their authoritative
+    metadata and are checked by write_root_ownership_mtree later.
+    """
+    root = Path(root)
+    directories = sorted(
+        ((name, mode) for name, (kind, mode) in generated_metadata.items()
+         if kind == 'dir'), key=lambda item: (item[0].count('/'), item[0]))
+    declared = {name for name, _ in directories}
+    for name, mode in directories:
+        target = root / name
+        if target.is_symlink():
+            raise ValueError('generated directory is a symlink: ' + name)
+        if target.exists():
+            if not target.is_dir():
+                raise ValueError('generated directory is not a directory: ' + name)
+            continue
+        parent = target.parent
+        parent_name = parent.relative_to(root).as_posix()
+        if parent != root and not parent.exists() and parent_name not in declared:
+            raise ValueError('generated directory parent is not classified: ' + name)
+        target.mkdir(mode=mode)
+        target.chmod(mode)
+
+
+def write_generated_file(path, content, mode=0o644):
+    """Write a generated regular file with a mode independent of umask."""
+    if not isinstance(mode, int) or mode < 0 or mode > 0o7777:
+        raise ValueError('invalid generated file mode')
+    path = Path(path)
+    path.write_text(content)
+    path.chmod(mode)
+
+
+def append_generated_file(path, content, mode=0o644):
+    """Append generated text and set its declared mode even when created."""
+    if not isinstance(mode, int) or mode < 0 or mode > 0o7777:
+        raise ValueError('invalid generated file mode')
+    path = Path(path)
+    with path.open('a') as stream:
+        stream.write(content)
+    path.chmod(mode)
 
 
 def set_worker_root_shell(passwd_path):

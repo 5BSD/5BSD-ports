@@ -14,9 +14,10 @@ from worker_base_repository import (verify_base_repository,
 from worker_provenance import verify_staged_source
 from worker_boot_config import prejoin_rc_conf, prejoin_sysctl_conf
 from worker_mtree import (apply_metalog_ownership, copy_staged_root,
+                          append_generated_file, ensure_generated_directories,
                           parse_root_size_gib, read_metalog_owners,
                           set_worker_root_shell, worker_generated_ownership,
-                          write_root_ownership_mtree)
+                          write_generated_file, write_root_ownership_mtree)
 from worker_rootfs import (link_rescue_commands, verify_root_copy_receipt,
                            write_root_copy_receipt)
 
@@ -140,23 +141,20 @@ master = r / 'etc/master.passwd'
 set_worker_root_shell(master)
 subprocess.run(['pwd_mkdb', '-p', '-d', str(r / 'etc'), str(master)], check=True)
 kernel_evidence = copy_staged_kernel_tree(a.source_root, r)
-for d in ['var/tmp','tmp','usr/local/etc/crio','usr/local/etc/containers','usr/local/etc/cni/net.d','root/.ssh','var/log','var/empty','var/db/crio','var/run','usr/local/etc/kubernetes','var/lib/kubelet']:
-    (r / d).mkdir(parents=True, exist_ok=True)
-(r/'tmp').chmod(0o1777)
-(r/'var/tmp').chmod(0o1777)
-(r / 'root/.ssh').chmod(0o700)
+generated_paths, generated_metadata, generated_hardlinks = worker_generated_ownership()
+ensure_generated_directories(r, generated_metadata)
 copy(a.authorized_key, r / 'root/.ssh/authorized_keys')
 (r / 'root/.ssh/authorized_keys').chmod(0o600)
 # No staged private host key is used.
 for key in (r / 'etc/ssh').glob('ssh_host_*'): key.unlink()
 subprocess.run(['ssh-keygen','-t','ed25519','-N','','-f',str(r/'etc/ssh/ssh_host_ed25519_key')], check=True, stdout=subprocess.DEVNULL)
 (r / 'etc/ssh/sshd_config').write_text('HostKey /etc/ssh/ssh_host_ed25519_key\nPermitRootLogin prohibit-password\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nAuthorizedKeysFile .ssh/authorized_keys\nSubsystem sftp internal-sftp\n')
-(r / 'etc/resolv.conf').write_text('nameserver 10.0.2.3\n')
-(r / 'etc/fstab').write_text('/dev/vtbd0p2 / ufs rw 1 1\n')
-(r / 'usr/local/etc/containers/policy.json').write_text('{"default":[{"type":"insecureAcceptAnything"}]}\n')
-(r / 'usr/local/etc/containers/storage.conf').write_text('[storage]\ndriver="vfs"\ngraphroot="/var/db/containers/storage"\nrunroot="/var/run/containers/storage"\n')
-(r / 'usr/local/etc/containers/registries.conf').write_text('unqualified-search-registries=[]\n')
-(r / 'usr/local/etc/crio/crio.conf').write_text('''[crio]
+write_generated_file(r / 'etc/resolv.conf', 'nameserver 10.0.2.3\n')
+write_generated_file(r / 'etc/fstab', '/dev/vtbd0p2 / ufs rw 1 1\n')
+write_generated_file(r / 'usr/local/etc/containers/policy.json', '{"default":[{"type":"insecureAcceptAnything"}]}\n')
+write_generated_file(r / 'usr/local/etc/containers/storage.conf', '[storage]\ndriver="vfs"\ngraphroot="/var/db/containers/storage"\nrunroot="/var/run/containers/storage"\n')
+write_generated_file(r / 'usr/local/etc/containers/registries.conf', 'unqualified-search-registries=[]\n')
+write_generated_file(r / 'usr/local/etc/crio/crio.conf', '''[crio]
 root = "/var/db/containers/storage"
 runroot = "/var/run/containers/storage"
 storage_driver = "vfs"
@@ -172,16 +170,16 @@ pause_image = "quay.io/dougrabson/pause@sha256:cc02d4cafcd813d02fb4137d83a9fbde8
 network_dir = "/usr/local/etc/cni/net.d"
 plugin_dirs = ["/usr/local/libexec/cni"]
 ''')
-(r / 'usr/local/etc/crictl.yaml').write_text('runtime-endpoint: unix:///var/run/crio/crio.sock\ntimeout: 60\n')
-(r/'etc/rc.conf').write_text(prejoin_rc_conf(a.hostname, a.cluster_ip))
+write_generated_file(r / 'usr/local/etc/crictl.yaml', 'runtime-endpoint: unix:///var/run/crio/crio.sock\ntimeout: 60\n')
+write_generated_file(r / 'etc/rc.conf', prejoin_rc_conf(a.hostname, a.cluster_ip))
 sysctl_conf = r/'etc/sysctl.conf'
 sysctl_conf.write_text(prejoin_sysctl_conf(
     sysctl_conf.read_text() if sysctl_conf.exists() else '',
     enable_ipv4_forwarding=a.cluster_ip is not None))
 copy(Path(__file__).with_name('guest-worker.sh'), r / 'tests/guest-oci-smoke.sh')
-with (r / 'boot/loader.conf').open('a') as f:
-    f.write('linprocfs_load="YES"\nlinsysfs_load="YES"\nvirtio_random_load="YES"\nkern.racct.enable="1"\n')
-generated_paths, generated_metadata, generated_hardlinks = worker_generated_ownership()
+append_generated_file(
+    r / 'boot/loader.conf',
+    'linprocfs_load="YES"\nlinsysfs_load="YES"\nvirtio_random_load="YES"\nkern.racct.enable="1"\n')
 try:
     write_root_ownership_mtree(
         r, a.source_root / 'METALOG', r / 'etc/master.passwd', r / 'etc/group',

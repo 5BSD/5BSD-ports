@@ -13,7 +13,9 @@ import tarfile
 from worker_mtree import (apply_metalog_ownership, mtree_quote,
                           copy_staged_root, parse_root_size_gib,
                           package_archive_owners, read_metalog_owners,
+                          append_generated_file, ensure_generated_directories,
                           set_worker_root_shell, worker_generated_ownership,
+                          write_generated_file,
                           write_root_ownership_mtree)
 
 
@@ -38,6 +40,28 @@ assert generated_metadata['etc/rc.conf'] == ('file', 0o644)
 assert generated_metadata['tmp'] == ('dir', 0o1777)
 assert generated_hardlinks['rescue/hostname'] == 'rescue/rescue'
 assert set(generated_metadata) | set(generated_hardlinks) <= generated_paths
+with tempfile.TemporaryDirectory(prefix='worker-generated-modes-') as temp:
+    root = Path(temp)
+    (root / 'root').mkdir()
+    (root / 'etc').mkdir()
+    (root / 'boot').mkdir()
+    (root / 'var').mkdir()
+    (root / 'usr/local/etc').mkdir(parents=True)
+    old_umask = os.umask(0o077)
+    try:
+        ensure_generated_directories(root, generated_metadata)
+        assert (root / 'tmp').stat().st_mode & 0o7777 == 0o1777
+        assert (root / 'usr/local/etc/crio').stat().st_mode & 0o7777 == 0o755
+        write_generated_file(root / 'etc/fstab', 'fstab\n')
+        append_generated_file(root / 'boot/loader.conf', 'kernel="test"\n')
+        assert (root / 'etc/fstab').stat().st_mode & 0o7777 == 0o644
+        assert (root / 'boot/loader.conf').stat().st_mode & 0o7777 == 0o644
+        assert (root / 'boot/loader.conf').read_text() == 'kernel="test"\n'
+        (root / 'var/db').chmod(0o700)
+        ensure_generated_directories(root, generated_metadata)
+        assert (root / 'var/db').stat().st_mode & 0o7777 == 0o700
+    finally:
+        os.umask(old_umask)
 for invalid_size in ('5', '65', '1.5', '-1', '16g'):
     fails(lambda value=invalid_size: parse_root_size_gib(value), '6 through 64')
 
