@@ -1,7 +1,7 @@
 PORTNAME=	csi-driver-host-path
 DISTVERSIONPREFIX=	v
 DISTVERSION=	1.19.0
-PORTREVISION=	17
+PORTREVISION=	18
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@5bsd.org
@@ -16,7 +16,7 @@ GH_ACCOUNT=	kubernetes-csi
 GH_PROJECT=	csi-driver-host-path
 GO_BUILDFLAGS=	-mod=vendor -ldflags="-X main.version=v${DISTVERSION}"
 GO_TARGET=	./cmd/hostpathplugin:csi-driver-host-path
-GO_TESTTARGET=	./pkg/hostpath ./pkg/state
+GO_TESTTARGET=	./pkg/hostpath ./pkg/state k8s.io/kubernetes/pkg/volume/util/fs
 GO_TESTFLAGS+=	-count=1 -timeout=10m
 USE_RC_SUBR=	csi_driver_host_path
 PLIST_FILES=	bin/csi-driver-host-path
