@@ -1,0 +1,40 @@
+--- /dev/null
++++ pkg/ip/cidr_width_test.go
+@@ -0,0 +1,37 @@
++package ip
++
++import (
++	"net"
++	"testing"
++)
++
++func TestNextIPWidthAndOverflow(t *testing.T) {
++	cases := []struct {
++		name  string
++		in    net.IP
++		want  net.IP
++		width int
++	}{
++		{"low v4", net.IPv4(0, 0, 0, 0), net.IP{0, 0, 0, 1}, 4},
++		{"mapped v4", net.ParseIP("::ffff:192.0.2.255"), net.IP{192, 0, 3, 0}, 4},
++		{"raw v4", net.IP{0, 0, 0, 7}, net.IP{0, 0, 0, 8}, 4},
++		{"v4 carry", net.IPv4(0, 0, 0, 255), net.IP{0, 0, 1, 0}, 4},
++		{"v4 max", net.IPv4(255, 255, 255, 255), net.IP{1, 0, 0, 0, 0}, 5},
++		{"low v6", net.ParseIP("::"), net.ParseIP("::1"), 16},
++		{"v6 carry", net.ParseIP("2001:db8::ffff"), net.ParseIP("2001:db8::1:0"), 16},
++		{"v6 max", net.ParseIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), net.IP{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 17},
++		{"invalid", net.IP{1, 2}, net.IP{1}, 1},
++	}
++	for _, c := range cases {
++		t.Run(c.name, func(t *testing.T) {
++			before := append(net.IP(nil), c.in...)
++			got := NextIP(c.in)
++			if len(got) != c.width || (c.want == nil && got != nil) || (string(got) != string(c.want)) {
++				t.Fatalf("got %v (%d) want %v (%d)", got, len(got), c.want, c.width)
++			}
++			if string(before) != string(c.in) {
++				t.Fatal("input changed")
++			}
++		})
++	}
++}
