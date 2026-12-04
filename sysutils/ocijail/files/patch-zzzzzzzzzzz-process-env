@@ -1,0 +1,15 @@
+--- ocijail/process.cpp.orig
++++ ocijail/process.cpp
+@@ -110,6 +110,11 @@
+             if (!arg.is_string()) {
+                 malformed_config("process.env must be an array of strings");
+             }
+-            env_.push_back(arg.get<std::string>());
++            auto entry = arg.get<std::string>();
++            if (entry.find('=') == std::string::npos ||
++                entry.find('\0') != std::string::npos) {
++                malformed_config("process.env entry must be a NUL-free name=value string");
++            }
++            env_.push_back(std::move(entry));
+         }
+     }
