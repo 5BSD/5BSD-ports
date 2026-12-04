@@ -1,0 +1,13 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -513,6 +513,10 @@
+ 	n, cniVersion, err := loadNetConf(args.StdinData, args.Args)
+ 	if err != nil {
+ 		return err
++	}
++
++	if n.MTU < 0 {
++		return fmt.Errorf("invalid MTU %d (must be non-negative)", n.MTU)
+ 	}
+ 
+ 	if err := validateUnsupportedOptions(args.StdinData, n); err != nil {
