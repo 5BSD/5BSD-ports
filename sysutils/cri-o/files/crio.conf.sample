@@ -11,6 +11,10 @@ runtime_path = "%%PREFIX%%/bin/ocijail"
 
 # Select this explicitly with a Kubernetes RuntimeClass whose handler is
 # "linux-jail". Nodes also need the 5BSD Linux compatibility environment.
+# For kubelet 1.36, enable the alpha RuntimeClassInImageCriApi feature gate on
+# each intended worker so image requests carry the selected runtime handler.
+# Check the feature gate for the kubelet version in use. Existing installed
+# configuration files are not automatically replaced by this sample.
 # This selects Linux images; it is not a security boundary or proof that every
 # Linux workload is supported. Test workloads and apply normal cluster policy.
 [crio.runtime.runtimes.linux-jail]
