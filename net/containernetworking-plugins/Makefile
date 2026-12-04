@@ -26,6 +26,13 @@ pre-patch:
 do-build:
 	cd ${WRKSRC} && ${SETENV} XDG_CACHE_HOME=${WRKDIR}/.cache GO=${GO_CMD} ./build_freebsd.sh
 
+# The FreeBSD loopback tests exercise error paths without entering a jail.
+do-test:
+	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
+		${GO_CMD} test -mod=vendor -count=1 -v \
+		-run '^(TestAddStopsWhenJailAttachFails|TestAttachJailReportsLookupAndAttach|TestAddReturnsMissingLoopbackError|TestDeleteDoesNotAttachOrChangeNetwork)$$' \
+		./plugins/freebsd/main/loopback
+
 do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/libexec/cni
 	${MKDIR} ${STAGEDIR}${PREFIX}/etc/containers
