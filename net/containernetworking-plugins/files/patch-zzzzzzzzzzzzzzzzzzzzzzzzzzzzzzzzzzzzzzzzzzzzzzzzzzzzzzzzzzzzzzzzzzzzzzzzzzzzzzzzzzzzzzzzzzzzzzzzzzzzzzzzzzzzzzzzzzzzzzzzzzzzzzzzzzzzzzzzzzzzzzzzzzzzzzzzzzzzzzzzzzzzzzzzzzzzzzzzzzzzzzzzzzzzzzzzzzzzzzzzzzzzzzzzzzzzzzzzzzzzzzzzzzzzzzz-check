@@ -1,0 +1,40 @@
+--- plugins/freebsd/meta/portmap/portmap.go.orig
++++ plugins/freebsd/meta/portmap/portmap.go
+@@ -73,10 +73,6 @@
+ // Kubernetes uses 14 and 15, Calico uses 20-31.
+ const DefaultMarkBit = 13
+ 
+-func checkPorts(config *PortMapConf, containerNet net.IPNet) error {
+-	return nil
+-}
+-
+ func forwardPorts(config *PortMapConf, containerNet net.IPNet) ([]string, error) {
+ 	var res []string
+ 	containerIP := containerNet.IP.String()
+@@ -326,23 +322,11 @@
+ 
+ 	if len(conf.RuntimeConfig.PortMaps) == 0 {
+ 		return nil
+-	}
+-
+-	conf.ContainerID = args.ContainerID
+-
+-	if conf.ContIPv4.IP != nil {
+-		if err := checkPorts(conf, conf.ContIPv4); err != nil {
+-			return err
+-		}
+ 	}
+ 
+-	if conf.ContIPv6.IP != nil {
+-		if err := checkPorts(conf, conf.ContIPv6); err != nil {
+-			return err
+-		}
+-	}
+-
+-	return nil
++	// PF anchor ownership and exact rule state cannot yet be verified safely.
++	// Do not report a healthy attachment merely because a result has an IP.
++	return fmt.Errorf("portmap CHECK is not supported by the PF backend")
+ }
+ 
+ // parseConfig parses the supplied configuration (and prevResult) from stdin.
