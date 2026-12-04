@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	47
+PORTREVISION=	48
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -26,6 +26,15 @@ GO_LDFLAGS=	-X github.com/cri-o/cri-o/internal/version.buildCommit=${GH_TAGNAME}
 GO_BUILDFLAGS+=	-tags=containers_image_openpgp,containers_image_ostree_stub
 PLIST_FILES=	bin/crio \
 		@sample\ etc/crio/crio.conf.sample
+
+post-patch:
+	${CP} ${FILESDIR}/ports_sample_test.go ${WRKSRC}/pkg/config/ports_sample_test.go
+
+do-test:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off CRIO_PORTS_SAMPLE=${FILESDIR}/crio.conf.sample \
+		${GO_CMD} test ${GO_TESTFLAGS} -tags=containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestPortsSampleConfig$$' ./pkg/config)
 
 post-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/etc/crio
