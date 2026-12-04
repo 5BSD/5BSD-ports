@@ -5,6 +5,10 @@
 default_runtime = "ocijail"
 conmon = "%%PREFIX%%/bin/conmon"
 
+[crio.runtime.runtimes.ocijail]
+# The system boot PATH does not include the ports prefix.
+runtime_path = "%%PREFIX%%/bin/ocijail"
+
 [crio.network]
 network_dir = "%%PREFIX%%/etc/cni/net.d/"
 plugin_dirs = ["%%PREFIX%%/libexec/cni/"]
