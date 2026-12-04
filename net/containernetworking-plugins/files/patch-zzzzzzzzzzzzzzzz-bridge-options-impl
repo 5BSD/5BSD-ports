@@ -1,0 +1,55 @@
+--- /dev/null
++++ plugins/freebsd/main/bridge/unsupported_options.go
+@@ -0,0 +1,52 @@
++package main
++
++import (
++	"encoding/json"
++	"fmt"
++	"strings"
++)
++
++// Reject requested upstream bridge behavior that this port cannot implement.
++// Parse here only on ADD so existing attachments can always be deleted.
++func validateUnsupportedOptions(config []byte, n *NetConf) error {
++	if n.Vlan != 0 {
++		return fmt.Errorf("bridge VLAN filtering is unsupported on FreeBSD")
++	}
++	if n.MacSpoofChk {
++		return fmt.Errorf("bridge MAC spoof checking is unsupported on FreeBSD")
++	}
++	var fields map[string]json.RawMessage
++	if err := json.Unmarshal(config, &fields); err != nil {
++		return err
++	}
++	for name, raw := range fields {
++		if string(raw) == "null" {
++			continue
++		}
++		switch {
++		case strings.EqualFold(name, "hairpinMode"), strings.EqualFold(name, "promiscMode"), strings.EqualFold(name, "enabledad"), strings.EqualFold(name, "preserveDefaultVlan"), strings.EqualFold(name, "disableContainerInterface"), strings.EqualFold(name, "portIsolation"):
++			var enabled bool
++			if err := json.Unmarshal(raw, &enabled); err != nil {
++				return fmt.Errorf("invalid %s: %w", name, err)
++			}
++			if enabled {
++				return fmt.Errorf("bridge option %s is unsupported on FreeBSD", name)
++			}
++		case strings.EqualFold(name, "vlanTrunk"):
++			var entries []json.RawMessage
++			if err := json.Unmarshal(raw, &entries); err != nil {
++				return fmt.Errorf("invalid %s: %w", name, err)
++			}
++			if len(entries) > 0 {
++				return fmt.Errorf("bridge vlanTrunk is unsupported on FreeBSD")
++			}
++		case strings.EqualFold(name, "groupFwdMask"):
++			return fmt.Errorf("bridge groupFwdMask is unsupported on FreeBSD")
++		case strings.EqualFold(name, "ipMasqBackend"):
++			if n.IPMasq {
++				return fmt.Errorf("bridge ipMasqBackend is unsupported on FreeBSD")
++			}
++		}
++	}
++	return nil
++}

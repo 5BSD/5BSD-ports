@@ -1,0 +1,112 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -328,12 +328,32 @@
+ 	return fmt.Errorf("interface %q absent from routing table", iface.Name)
+ }
+ 
++// checkExistingBridge rejects a same-named non-bridge and checks that the
++// interface identity remained stable across the kernel type query.
++func checkExistingBridge(name string, iface *net.Interface, lookup func(string) (*net.Interface, error), verify func(*net.Interface) error) error {
++	if iface == nil || iface.Name != name {
++		return fmt.Errorf("unexpected interface for bridge %q", name)
++	}
++	if err := verify(iface); err != nil {
++		return fmt.Errorf("verify bridge %q: %w", name, err)
++	}
++	again, err := lookup(name)
++	if err != nil || again == nil || again.Name != name || again.Index != iface.Index {
++		return fmt.Errorf("bridge %q changed during verification", name)
++	}
++	return nil
++}
++
+ func ensureBridge(brName string, mtu int, promiscMode, vlanFiltering bool) (*net.Interface, error) {
+-	_, err := bridgeByName(brName)
+-	if err != nil {
++	existing, err := bridgeByName(brName)
++	if err == nil {
++		if err := checkExistingBridge(brName, existing, bridgeByName, verifyBridgeType); err != nil {
++			return nil, err
++		}
++	} else {
+ 		err = withBridgeCreateLock("/var/run", 0, brName, func() error {
+-			if _, err := bridgeByName(brName); err == nil {
+-				return nil
++			if existing, err := bridgeByName(brName); err == nil {
++				return checkExistingBridge(brName, existing, bridgeByName, verifyBridgeType)
+ 			}
+ 			return createBridge(brName,
+ 				func() error { return exec.Command("ifconfig", "bridge", "create", "name", brName).Run() },
+@@ -344,16 +364,19 @@
+ 		}
+ 	}
+ 
++	// Re-fetch link to read all attributes and if it already existed,
++	// ensure it's really a bridge with similar configuration
++	br, err := bridgeByName(brName)
++	if err != nil {
++		return nil, err
++	}
++	if err := checkExistingBridge(brName, br, bridgeByName, verifyBridgeType); err != nil {
++		return nil, err
++	}
++
+ 	// Enable filtering on bridge members - this is needed to allow portmap
+ 	// rules to work for container-to-container communication via the host.
+ 	if err := exec.Command("sysctl", "net.link.bridge.pfil_member=1").Run(); err != nil {
+-		return nil, err
+-	}
+-
+-	// Re-fetch link to read all attributes and if it already existed,
+-	// ensure it's really a bridge with similar configuration
+-	br, err := bridgeByName(brName)
+-	if err != nil {
+ 		return nil, err
+ 	}
+ 
+--- /dev/null
++++ plugins/freebsd/main/bridge/bridge_identity_test.go
+@@ -0,0 +1,43 @@
++//go:build freebsd
++
++package main
++
++import (
++	"errors"
++	"net"
++	"testing"
++)
++
++func TestExistingBridgeIdentity(t *testing.T) {
++	good := &net.Interface{Name: "wanted", Index: 7}
++	for _, tc := range []struct {
++		name          string
++		first, second *net.Interface
++		verify        error
++		wantErr       bool
++	}{
++		{"valid", good, &net.Interface{Name: "wanted", Index: 7}, nil, false},
++		{"wrong type", good, good, errors.New("not a bridge"), true},
++		{"replaced", good, &net.Interface{Name: "wanted", Index: 8}, nil, true},
++		{"renamed", good, &net.Interface{Name: "other", Index: 7}, nil, true},
++		{"missing", good, nil, nil, true},
++		{"wrong first name", &net.Interface{Name: "other", Index: 7}, good, nil, true},
++		{"nil first", nil, good, nil, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			err := checkExistingBridge("wanted", tc.first, func(string) (*net.Interface, error) { return tc.second, nil }, func(*net.Interface) error { return tc.verify })
++			if (err != nil) != tc.wantErr {
++				t.Fatalf("error=%v", err)
++			}
++		})
++	}
++}
++
++func TestExistingBridgeLookupError(t *testing.T) {
++	iface := &net.Interface{Name: "wanted", Index: 7}
++	lookupErr := errors.New("lookup unavailable")
++	err := checkExistingBridge("wanted", iface, func(string) (*net.Interface, error) { return nil, lookupErr }, func(*net.Interface) error { return nil })
++	if err == nil {
++		t.Fatal("lookup error was accepted")
++	}
++}

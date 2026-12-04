@@ -1,0 +1,124 @@
+--- /dev/null
++++ plugins/freebsd/meta/portmap/target_guard_test.go
+@@ -0,0 +1,121 @@
++package main
++
++import (
++	"net"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++)
++
++func TestTargetFamilyValidation(t *testing.T) {
++	cases := []struct {
++		name, host, v4, v6 string
++		want               bool
++	}{
++		{"no address", "", "", "", false}, {"wildcard ipv4", "", "10.0.0.2", "", true},
++		{"wildcard ipv6", "", "", "fd00::2", true}, {"IPv4 on IPv6 only", "192.0.2.1", "", "fd00::2", false},
++		{"IPv6 on IPv4 only", "2001:db8::1", "10.0.0.2", "", false}, {"IPv4 matches", "192.0.2.1", "10.0.0.2", "", true},
++		{"IPv6 matches", "2001:db8::1", "", "fd00::2", true}, {"invalid host", "not-an-ip", "10.0.0.2", "", false},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			c := &PortMapConf{}
++			c.ContIPv4.IP = net.ParseIP(tc.v4)
++			c.ContIPv6.IP = net.ParseIP(tc.v6)
++			c.RuntimeConfig.PortMaps = []PortMapEntry{{HostIP: tc.host, HostPort: 80, ContainerPort: 8080}}
++			if got := validateForwardTargets(c) == nil; got != tc.want {
++				t.Fatalf("success=%v want %v", got, tc.want)
++			}
++		})
++	}
++}
++func TestAddWithNoTargetRefusesBeforePF(t *testing.T) {
++	dir := t.TempDir()
++	marker := filepath.Join(dir, "called")
++	script := "#!/bin/sh\ntouch " + marker + "\nexit 0\n"
++	if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", dir)
++	config := `{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[],"ips":[]}}`
++	err := cmdAdd(&skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)})
++	if err == nil || !strings.Contains(err.Error(), "no container IP") {
++		t.Fatalf("expected missing target error, got %v", err)
++	}
++	if _, err := os.Stat(marker); !os.IsNotExist(err) {
++		t.Fatalf("pfctl invoked or unexpected stat: %v", err)
++	}
++}
++func TestAddRejectsAnyUnmatchedMappingBeforePF(t *testing.T) {
++	dir := t.TempDir()
++	marker := filepath.Join(dir, "called")
++	script := "#!/bin/sh\ntouch " + marker + "\nexit 0\n"
++	if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", dir)
++	config := `{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp","hostIP":"192.0.2.1"},{"hostPort":8081,"containerPort":81,"protocol":"tcp","hostIP":"2001:db8::1"}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail-1"}],"ips":[{"address":"10.0.0.2/24","interface":0}]}}`
++	err := cmdAdd(&skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)})
++	if err == nil || !strings.Contains(err.Error(), "no container IP matching") {
++		t.Fatalf("expected family error, got %v", err)
++	}
++	if _, err := os.Stat(marker); !os.IsNotExist(err) {
++		t.Fatalf("pfctl invoked or unexpected stat: %v", err)
++	}
++}
++func TestAddMatchingTargetStillLoadsRules(t *testing.T) {
++	dir := t.TempDir()
++	rules := filepath.Join(dir, "rules")
++	script := "#!/bin/sh\n/bin/cat > " + rules + "\n"
++	if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", dir)
++	config := `{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp","hostIP":"192.0.2.1"}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail-1"}],"ips":[{"address":"10.0.0.2/24","interface":0}]}}`
++	if err := cmdAdd(&skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)}); err != nil {
++		t.Fatal(err)
++	}
++	data, err := os.ReadFile(rules)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !strings.Contains(string(data), "rdr-to 10.0.0.2 port 80") {
++		t.Fatalf("missing target rule: %s", data)
++	}
++}
++func TestAddDualStackAndMultipleMappings(t *testing.T) {
++	cases := []struct {
++		name, mappings string
++		expect         []string
++	}{
++		{"wildcard dual stack", `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, []string{"rdr-to 10.0.0.2 port 80", "rdr-to fd00::2 port 80"}},
++		{"separate families", `[{"hostPort":8080,"containerPort":80,"protocol":"tcp","hostIP":"192.0.2.1"},{"hostPort":8081,"containerPort":81,"protocol":"udp","hostIP":"2001:db8::1"}]`, []string{"rdr-to 10.0.0.2 port 80", "rdr-to fd00::2 port 81"}},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			dir := t.TempDir()
++			rules := filepath.Join(dir, "rules")
++			script := "#!/bin/sh\n/bin/cat > " + rules + "\n"
++			if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte(script), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", dir)
++			config := `{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":` + tc.mappings + `},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail-1"}],"ips":[{"address":"10.0.0.2/24","interface":0},{"address":"fd00::2/64","interface":0}]}}`
++			if err := cmdAdd(&skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)}); err != nil {
++				t.Fatal(err)
++			}
++			data, err := os.ReadFile(rules)
++			if err != nil {
++				t.Fatal(err)
++			}
++			for _, want := range tc.expect {
++				if !strings.Contains(string(data), want) {
++					t.Fatalf("missing %q in %s", want, data)
++				}
++			}
++		})
++	}
++}

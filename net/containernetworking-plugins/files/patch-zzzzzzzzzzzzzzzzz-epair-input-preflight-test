@@ -1,0 +1,124 @@
+--- pkg/ip/link_freebsd_regression_test.go
++++ pkg/ip/link_freebsd_regression_test.go
+@@ -8,6 +8,8 @@
+ 	"path/filepath"
+ 	"strings"
+ 	"testing"
++
++	"github.com/gizahNL/gojail"
+ )
+ 
+ func TestMakeEpairLookupFailureCleansRenamedInterface(t *testing.T) {
+@@ -23,7 +25,7 @@
+ 	}
+ 	t.Setenv("PATH", d)
+ 	t.Setenv("COMMAND_LOG", log)
+-	if _, _, err := makeEpair("eth0", name, 0, "", nil); err == nil {
++	if _, _, err := makeEpair("eth0", name, 0, "", preflightTestJail{}); err == nil {
+ 		t.Fatal("expected lookup error")
+ 	}
+ 	data, err := os.ReadFile(log)
+@@ -60,7 +62,7 @@
+ 		t.Fatal(err)
+ 	}
+ 	t.Setenv("PATH", d)
+-	if _, _, err := makeEpair("eth0", "vnettest", 0, "", nil); err == nil {
++	if _, _, err := makeEpair("eth0", "vnettest", 0, "", preflightTestJail{}); err == nil {
+ 		t.Fatal("empty create output must return an error")
+ 	}
+ }
+@@ -74,7 +76,7 @@
+ 	}
+ 	t.Setenv("PATH", d)
+ 	t.Setenv("COMMAND_LOG", log)
+-	if _, _, err := makeEpair("eth0", "vnettest", 0, "", nil); err == nil {
++	if _, _, err := makeEpair("eth0", "vnettest", 0, "", preflightTestJail{}); err == nil {
+ 		t.Fatal("unexpected interface name must fail")
+ 	}
+ 	data, err := os.ReadFile(log)
+@@ -98,3 +100,85 @@
+ 		}
+ 	}
+ }
++
++// A mock jail is sufficient: these tests fail before a jail operation.
++type preflightTestJail struct{}
++
++func (preflightTestJail) Name() string      { return "jail" }
++func (preflightTestJail) ID() gojail.JailID { return 1 }
++func (preflightTestJail) Attach() error     { return nil }
++func (preflightTestJail) RunIn() error      { return nil }
++func (preflightTestJail) Destroy() error    { return nil }
++func (preflightTestJail) CreateChildJail(map[string]interface{}) (gojail.Jail, error) {
++	return nil, nil
++}
++
++func TestEpairInvalidInputsDoNotCreate(t *testing.T) {
++	d := t.TempDir()
++	log := filepath.Join(d, "calls")
++	script := "#!/bin/sh\nprintf 'called\n' >> \"$COMMAND_LOG\"\nexit 1\n"
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("COMMAND_LOG", log)
++	for _, tc := range []struct {
++		name, container, host string
++		mtu                   int
++		mac                   string
++		jail                  gojail.Jail
++	}{
++		{"empty container", "", "vnet1", 0, "", preflightTestJail{}}, {"empty host", "eth0", "", 0, "", preflightTestJail{}},
++		{"long container", strings.Repeat("x", 16), "vnet1", 0, "", preflightTestJail{}}, {"long host", "eth0", strings.Repeat("x", 16), 0, "", preflightTestJail{}},
++		{"nul container", "eth\x000", "vnet1", 0, "", preflightTestJail{}}, {"nul host", "eth0", "vnet\x000", 0, "", preflightTestJail{}},
++		{"negative mtu", "eth0", "vnet1", -1, "", preflightTestJail{}},
++		{"missing jail", "eth0", "vnet1", 0, "", nil},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if _, _, err := makeEpair(tc.container, tc.host, tc.mtu, tc.mac, tc.jail); err == nil {
++				t.Fatal("expected error")
++			}
++		})
++	}
++	if _, err := os.Stat(log); !os.IsNotExist(err) {
++		t.Fatalf("ifconfig unexpectedly invoked: %v", err)
++	}
++}
++
++func TestEpairPreflightAcceptsNormalInputs(t *testing.T) {
++	for _, tc := range []struct {
++		mtu int
++		mac string
++	}{{0, ""}, {1500, "02:00:00:00:00:01"}, {9000, "02-00-00-00-00-01"}} {
++		if err := validateEpairInputs("eth0", "vnetabcd", tc.mtu, preflightTestJail{}); err != nil {
++			t.Fatal(err)
++		}
++	}
++}
++
++func TestEpairTypedNilJail(t *testing.T) {
++	var jail *preflightTestJail
++	var iface gojail.Jail = jail
++	if err := validateEpairInputs("eth0", "vnetabcd", 0, iface); err == nil {
++		t.Fatal("typed nil jail accepted")
++	}
++}
++
++func TestOptionalHostNameRemainsSupported(t *testing.T) {
++	d := t.TempDir()
++	log := filepath.Join(d, "calls")
++	script := "#!/bin/sh\nprintf 'create\\n' >> \"$COMMAND_LOG\"\nprintf 'bad-output\\n'\n"
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("COMMAND_LOG", log)
++	_, _, err := SetupEpairWithName("eth0", "", 0, "", preflightTestJail{})
++	if err == nil || !strings.Contains(err.Error(), "unexpected epair create output") {
++		t.Fatalf("unexpected error %v", err)
++	}
++	data, err := os.ReadFile(log)
++	if err != nil || string(data) != "create\n" {
++		t.Fatalf("create not reached: %q %v", data, err)
++	}
++}

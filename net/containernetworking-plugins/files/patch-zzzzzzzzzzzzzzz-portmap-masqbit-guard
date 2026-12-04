@@ -1,0 +1,36 @@
+--- plugins/freebsd/meta/portmap/portmap.go.orig
++++ plugins/freebsd/meta/portmap/portmap.go
+@@ -62,10 +62,11 @@
+ 
+ 	// These are fields parsed out of the config or the environment;
+ 	// included here for convenience
+-	ContainerID string    `json:"-"`
+-	ContIPv4    net.IPNet `json:"-"`
+-	ContIPv6    net.IPNet `json:"-"`
+-	BrName      string    `json:"-"`
++	ContainerID         string    `json:"-"`
++	ContIPv4            net.IPNet `json:"-"`
++	ContIPv6            net.IPNet `json:"-"`
++	BrName              string    `json:"-"`
++	MarkMasqBitExplicit bool      `json:"-"`
+ }
+ 
+ // The default mark bit to signal that masquerading is required
+@@ -238,6 +239,9 @@
+ 	}
+ 	if netConf.ExternalSetMarkChain != nil {
+ 		return fmt.Errorf("externalSetMarkChain is unsupported by the PF backend")
++	}
++	if *netConf.SNAT && netConf.MarkMasqBitExplicit {
++		return fmt.Errorf("markMasqBit is unsupported by the PF backend")
+ 	}
+ 	if err := validateResultReferences(result); err != nil {
+ 		return err
+@@ -380,6 +384,7 @@
+ 		return nil, nil, fmt.Errorf("Cannot specify externalSetMarkChain and markMasqBit")
+ 	}
+ 
++	conf.MarkMasqBitExplicit = conf.MarkMasqBit != nil
+ 	if conf.MarkMasqBit == nil {
+ 		bvar := DefaultMarkBit // go constants are "special"
+ 		conf.MarkMasqBit = &bvar
