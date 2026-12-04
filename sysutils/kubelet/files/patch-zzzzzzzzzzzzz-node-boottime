@@ -1,0 +1,453 @@
+--- pkg/kubelet/cadvisor/cadvisor_freebsd.go
++++ pkg/kubelet/cadvisor/cadvisor_freebsd.go
+@@ -31,6 +31,7 @@
+ 	"math"
+ 	"os"
+ 	"strconv"
++	"sync"
+ 	"syscall"
+ 	//"runtime"
+ 	"time"
+@@ -41,20 +42,16 @@
+ 	cadvisorapiv2 "github.com/google/cadvisor/info/v2"
+ 	"golang.org/x/sys/unix"
+ 	"k8s.io/klog/v2"
++	"k8s.io/kubernetes/pkg/kubelet/util"
+ )
+ 
+ type cadvisorClient struct {
++	bootTime            bootTimeCache
+ 	imageFsInfoProvider ImageFsInfoProvider
+ 	rootPath            string
+ }
+ 
+ var _ Interface = new(cadvisorClient)
+-
+-var startTime time.Time
+-
+-func init() {
+-	startTime = time.Now()
+-}
+ 
+ // New creates a new cAdvisor Interface for freebsd systems.
+ func New(_ klog.Logger, imageFsInfoProvider ImageFsInfoProvider, rootPath string, cgroupRoots []string, usingLegacyStats, localStorageCapacityIsolation bool) (Interface, error) {
+@@ -78,7 +75,7 @@
+ 
+ func (cc *cadvisorClient) ContainerInfoV2(name string, options cadvisorapiv2.RequestOptions) (map[string]cadvisorapiv2.ContainerInfo, error) {
+ 	infos := make(map[string]cadvisorapiv2.ContainerInfo)
+-	rootContainerInfo, err := createRootContainerInfo()
++	rootContainerInfo, err := cc.createRootContainerInfo()
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -225,18 +222,53 @@
+ 	return pagesize * npages, pagesize * int64(total.t_free), nil
+ }
+ 
+-func createRootContainerInfo() (*cadvisorapiv2.ContainerInfo, error) {
++// bootTimeCache retains the first successful wall-clock estimate for the
++// lifetime of this client. It can become stale after a wall-clock adjustment;
++// like the summary provider, it must not imply a monotonic boot identity.
++// Failed reads remain retryable and do not prevent statistics collection.
++type bootTimeCache struct {
++	mu    sync.Mutex
++	value time.Time
++}
++
++func (c *bootTimeCache) get(read func() (time.Time, error)) (time.Time, error) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if !c.value.IsZero() {
++		return c.value, nil
++	}
++	value, err := read()
++	if err != nil {
++		return time.Time{}, err
++	}
++	if value.IsZero() {
++		return time.Time{}, fmt.Errorf("boot time is zero")
++	}
++	c.value = value
++	return value, nil
++}
++
++func (cc *cadvisorClient) createRootContainerInfo() (*cadvisorapiv2.ContainerInfo, error) {
++	return createRootContainerInfoWith(func() (time.Time, error) { return cc.bootTime.get(util.GetBootTime) }, getRacct, getCPUTime, func(name string) (uint64, error) { return unix.SysctlUint64(name) })
++}
++
++func createRootContainerInfoWith(readBoot func() (time.Time, error), readRacct func(string) (map[string]uint64, error), readCPU func() (*cputime, error), readUint func(string) (uint64, error)) (*cadvisorapiv2.ContainerInfo, error) {
++	bootTime, err := readBoot()
++	if err != nil {
++		klog.ErrorS(err, "Unable to read node boot time")
++		bootTime = time.Time{}
++	}
+ 	// Jail id zero represents the host.
+-	entries, err := getRacct("jail:0")
+-	if err != nil {
+-		return nil, err
+-	}
+-	cpu, err := getCPUTime()
++	entries, err := readRacct("jail:0")
++	if err != nil {
++		return nil, err
++	}
++	cpu, err := readCPU()
+ 	if err != nil {
+ 		return nil, fmt.Errorf("read CPU accounting: %w", err)
+ 	}
+ 
+-	physmem, err := unix.SysctlUint64("hw.physmem")
++	physmem, err := readUint("hw.physmem")
+ 	if err != nil {
+ 		return nil, fmt.Errorf("can't get hw.physmem value: %w", err)
+ 	}
+@@ -267,7 +299,7 @@
+ 
+ 	rootInfo := cadvisorapiv2.ContainerInfo{
+ 		Spec: cadvisorapiv2.ContainerSpec{
+-			CreationTime: startTime,
++			CreationTime: bootTime,
+ 			HasCpu:       true,
+ 			HasMemory:    true,
+ 			HasNetwork:   false,
+--- /dev/null
++++ pkg/kubelet/cadvisor/boottime_freebsd_test.go
+@@ -0,0 +1,131 @@
++//go:build freebsd
++
++package cadvisor
++
++import (
++	"errors"
++	"k8s.io/kubernetes/pkg/kubelet/util"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++func rootInfoForTest(t *testing.T, boot func() (time.Time, error)) *time.Time {
++	t.Helper()
++	info, err := createRootContainerInfoWith(boot,
++		func(s string) (map[string]uint64, error) {
++			if s != "jail:0" {
++				t.Fatalf("wrong jail %q", s)
++			}
++			return map[string]uint64{"memoryuse": 123}, nil
++		},
++		func() (*cputime, error) { return &cputime{user: 2}, nil },
++		func(s string) (uint64, error) {
++			if s != "hw.physmem" {
++				t.Fatalf("wrong sysctl %q", s)
++			}
++			return 2048, nil
++		})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(info.Stats) != 1 || info.Stats[0].Cpu.Usage.User != 2000000000 || info.Stats[0].Memory.WorkingSet != 123 {
++		t.Fatalf("counters changed: %+v", info.Stats)
++	}
++	return &info.Spec.CreationTime
++}
++func TestFreeBSDRootInfoBootTime(t *testing.T) {
++	boot := time.Unix(1700000000, 0)
++	got := rootInfoForTest(t, func() (time.Time, error) { return boot, nil })
++	if !got.Equal(boot) {
++		t.Fatalf("got %v want %v", got, boot)
++	}
++	// Boot timestamps are wall-clock observations and can change after a clock step.
++	stepped := boot.Add(time.Hour)
++	got = rootInfoForTest(t, func() (time.Time, error) { return stepped, nil })
++	if !got.Equal(stepped) {
++		t.Fatalf("clock-adjusted value lost: %v", got)
++	}
++}
++func TestFreeBSDRootInfoBootFailureKeepsStats(t *testing.T) {
++	got := rootInfoForTest(t, func() (time.Time, error) { return time.Unix(1, 0), errors.New("unavailable") })
++	if !got.IsZero() {
++		t.Fatalf("invented boot time %v", got)
++	}
++}
++func TestFreeBSDRootInfoLiveBoot(t *testing.T) {
++	boot, err := util.GetBootTime()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if boot.IsZero() || boot.After(time.Now()) {
++		t.Fatalf("invalid live boot time %v", boot)
++	}
++}
++
++func TestFreeBSDBootTimeCacheRetryAndClockStep(t *testing.T) {
++	var c bootTimeCache
++	boot := time.Unix(1700000000, 0)
++	calls := 0
++	read := func() (time.Time, error) {
++		calls++
++		if calls == 1 {
++			return time.Time{}, errors.New("unavailable")
++		}
++		if calls == 2 {
++			return boot, nil
++		}
++		return boot.Add(time.Hour), nil
++	}
++	if _, err := c.get(read); err == nil {
++		t.Fatal("failure hidden")
++	}
++	a, err := c.get(read)
++	if err != nil || !a.Equal(boot) {
++		t.Fatalf("retry: %v %v", a, err)
++	}
++	b, err := c.get(read)
++	if err != nil || !b.Equal(boot) || calls != 2 {
++		t.Fatalf("cache: %v %v calls=%d", b, err, calls)
++	}
++}
++func TestFreeBSDBootTimeCacheConcurrent(t *testing.T) {
++	var c bootTimeCache
++	var calls atomic.Int64
++	want := time.Unix(1700000000, 0)
++	var wg sync.WaitGroup
++	results := make(chan time.Time, 64)
++	for i := 0; i < 64; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			v, err := c.get(func() (time.Time, error) { calls.Add(1); return want, nil })
++			if err != nil {
++				t.Errorf("get: %v", err)
++			}
++			results <- v
++		}()
++	}
++	wg.Wait()
++	close(results)
++	for v := range results {
++		if !v.Equal(want) {
++			t.Fatalf("value %v", v)
++		}
++	}
++	if calls.Load() != 1 {
++		t.Fatalf("reads %d", calls.Load())
++	}
++}
++func TestFreeBSDBootTimeCacheRejectsZero(t *testing.T) {
++	var c bootTimeCache
++	if _, err := c.get(func() (time.Time, error) { return time.Time{}, nil }); err == nil {
++		t.Fatal("zero accepted")
++	}
++	want := time.Unix(1, 0)
++	got, err := c.get(func() (time.Time, error) { return want, nil })
++	if err != nil || !got.Equal(want) {
++		t.Fatalf("retry: %v %v", got, err)
++	}
++}
+--- pkg/kubelet/server/stats/summary.go
++++ pkg/kubelet/server/stats/summary.go
+@@ -20,6 +20,9 @@
+ import (
+ 	"context"
+ 	"fmt"
++	"runtime"
++	"sync"
++	"time"
+ 
+ 	"k8s.io/klog/v2"
+ 
+@@ -45,6 +48,8 @@
+ 	kubeletCreationTime metav1.Time
+ 	// systemBootTime is the time at which the system was started
+ 	systemBootTime metav1.Time
++	bootMu         sync.Mutex
++	readBootTime   func() (time.Time, error)
+ 
+ 	provider Provider
+ }
+@@ -69,6 +74,34 @@
+ 	}
+ }
+ 
++// nodeBootTime returns one shared estimate for both summary paths. A failed
++// observation remains unknown and can be retried on a later request.
++func (sp *summaryProviderImpl) nodeBootTime() metav1.Time {
++	if runtime.GOOS != "freebsd" {
++		return sp.systemBootTime
++	}
++	sp.bootMu.Lock()
++	defer sp.bootMu.Unlock()
++	if !sp.systemBootTime.IsZero() {
++		return sp.systemBootTime
++	}
++	read := sp.readBootTime
++	if read == nil {
++		read = util.GetBootTime
++	}
++	boot, err := read()
++	if err != nil {
++		klog.ErrorS(err, "Unable to read node boot time")
++		return metav1.Time{}
++	}
++	if boot.IsZero() {
++		klog.ErrorS(fmt.Errorf("boot time is zero"), "Unable to read node boot time")
++		return metav1.Time{}
++	}
++	sp.systemBootTime = metav1.NewTime(boot)
++	return sp.systemBootTime
++}
++
+ func (sp *summaryProviderImpl) Get(ctx context.Context, updateStats bool) (*statsapi.Summary, error) {
+ 	// TODO(timstclair): Consider returning a best-effort response if any of
+ 	// the following errors occur.
+@@ -113,7 +146,7 @@
+ 		Memory:           rootStats.Memory,
+ 		Swap:             rootStats.Swap,
+ 		Network:          networkStats,
+-		StartTime:        sp.systemBootTime,
++		StartTime:        sp.nodeBootTime(),
+ 		Fs:               rootFsStats,
+ 		Runtime:          &statsapi.RuntimeStats{ContainerFs: containerFsStats, ImageFs: imageFsStats},
+ 		Rlimit:           rlimit,
+@@ -147,12 +180,16 @@
+ 		return nil, fmt.Errorf("failed to list pod stats: %v", err)
+ 	}
+ 
++	startTime := rootStats.StartTime
++	if runtime.GOOS == "freebsd" {
++		startTime = sp.nodeBootTime()
++	}
+ 	nodeStats := statsapi.NodeStats{
+ 		NodeName:         node.Name,
+ 		CPU:              rootStats.CPU,
+ 		Memory:           rootStats.Memory,
+ 		Swap:             rootStats.Swap,
+-		StartTime:        rootStats.StartTime,
++		StartTime:        startTime,
+ 		SystemContainers: sp.GetSystemContainersCPUAndMemoryStats(ctx, nodeConfig, podStats, false),
+ 	}
+ 	summary := statsapi.Summary{
+--- /dev/null
++++ pkg/kubelet/server/stats/summary_boottime_freebsd_test.go
+@@ -0,0 +1,121 @@
++//go:build freebsd
++
++package stats
++
++import (
++	"context"
++	"errors"
++	v1 "k8s.io/api/core/v1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++	"k8s.io/kubernetes/pkg/kubelet/cm"
++	statstest "k8s.io/kubernetes/pkg/kubelet/server/stats/testing"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++func TestFreeBSDSummaryNodeStartTimeConsistent(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		boot metav1.Time
++	}{{"known", metav1.NewTime(time.Unix(1700000000, 0))}, {"unknown", metav1.Time{}}} {
++		t.Run(tc.name, func(t *testing.T) {
++			ctx := context.Background()
++			p := statstest.NewMockProvider(t)
++			n := &v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node"}}
++			cpu := &statsapi.CPUStats{}
++			mem := &statsapi.MemoryStats{}
++			root := &statsapi.ContainerStats{StartTime: metav1.NewTime(time.Unix(1700003600, 0)), CPU: cpu, Memory: mem}
++			p.EXPECT().GetNode(ctx).Return(n, nil).Twice()
++			p.EXPECT().GetNodeConfig().Return(cm.NodeConfig{}).Twice()
++			p.EXPECT().GetCgroupStats("/", false).Return(root, nil, nil).Once()
++			p.EXPECT().GetCgroupCPUAndMemoryStats("/", false).Return(root, nil).Once()
++			p.EXPECT().RootFsStats().Return(nil, nil).Once()
++			p.EXPECT().ImageFsStats(ctx).Return(nil, nil, nil).Once()
++			p.EXPECT().ListPodStats(ctx).Return(nil, nil).Once()
++			p.EXPECT().ListPodCPUAndMemoryStats(ctx).Return(nil, nil).Once()
++			p.EXPECT().RlimitStats().Return(nil, nil).Once()
++			sp := summaryProviderImpl{systemBootTime: tc.boot, provider: p, readBootTime: func() (time.Time, error) { return time.Time{}, errors.New("unavailable") }}
++			full, err := sp.Get(ctx, false)
++			if err != nil {
++				t.Fatal(err)
++			}
++			partial, err := sp.GetCPUAndMemoryStats(ctx)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if !full.Node.StartTime.Equal(&tc.boot) || !partial.Node.StartTime.Equal(&tc.boot) {
++				t.Fatalf("full=%v partial=%v boot=%v", full.Node.StartTime, partial.Node.StartTime, tc.boot)
++			}
++			if full.Node.CPU != cpu || partial.Node.CPU != cpu || full.Node.Memory != mem || partial.Node.Memory != mem {
++				t.Fatal("root metrics changed")
++			}
++		})
++	}
++}
++
++func TestFreeBSDSummaryBootTimeRetryAndConcurrency(t *testing.T) {
++	ctx := context.Background()
++	p := statstest.NewMockProvider(t)
++	n := &v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node"}}
++	root := &statsapi.ContainerStats{StartTime: metav1.NewTime(time.Unix(1, 0))}
++	p.EXPECT().GetNode(ctx).Return(n, nil)
++	p.EXPECT().GetNodeConfig().Return(cm.NodeConfig{})
++	p.EXPECT().GetCgroupStats("/", false).Return(root, nil, nil)
++	p.EXPECT().GetCgroupCPUAndMemoryStats("/", false).Return(root, nil)
++	p.EXPECT().RootFsStats().Return(nil, nil)
++	p.EXPECT().ImageFsStats(ctx).Return(nil, nil, nil)
++	p.EXPECT().ListPodStats(ctx).Return(nil, nil)
++	p.EXPECT().ListPodCPUAndMemoryStats(ctx).Return(nil, nil)
++	p.EXPECT().RlimitStats().Return(nil, nil)
++	var reads atomic.Int64
++	want := time.Unix(1700000000, 0)
++	sp := summaryProviderImpl{provider: p, readBootTime: func() (time.Time, error) {
++		if reads.Add(1) == 1 {
++			return time.Time{}, errors.New("temporary")
++		}
++		return want, nil
++	}}
++	first, err := sp.Get(ctx, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !first.Node.StartTime.IsZero() {
++		t.Fatalf("failure produced timestamp %v", first.Node.StartTime)
++	}
++	const count = 32
++	var wg sync.WaitGroup
++	results := make(chan metav1.Time, count)
++	for i := 0; i < count; i++ {
++		wg.Add(1)
++		go func(i int) {
++			defer wg.Done()
++			var s *statsapi.Summary
++			var err error
++			if i%2 == 0 {
++				s, err = sp.Get(ctx, false)
++			} else {
++				s, err = sp.GetCPUAndMemoryStats(ctx)
++			}
++			if err != nil {
++				t.Errorf("summary: %v", err)
++				return
++			}
++			results <- s.Node.StartTime
++		}(i)
++	}
++	wg.Wait()
++	close(results)
++	nresults := 0
++	for got := range results {
++		nresults++
++		if !got.Time.Equal(want) {
++			t.Errorf("got %v want %v", got, want)
++		}
++	}
++	if nresults != count || reads.Load() != 2 {
++		t.Fatalf("results=%d reads=%d", nresults, reads.Load())
++	}
++}

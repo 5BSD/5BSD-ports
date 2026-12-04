@@ -1,0 +1,163 @@
+--- pkg/kubelet/cadvisor/cadvisor_freebsd.go
++++ pkg/kubelet/cadvisor/cadvisor_freebsd.go
+@@ -46,6 +46,7 @@
+ )
+ 
+ type cadvisorClient struct {
++	rootCollector       func() (*cadvisorapiv2.ContainerInfo, error)
+ 	bootTime            bootTimeCache
+ 	imageFsInfoProvider ImageFsInfoProvider
+ 	rootPath            string
+@@ -73,16 +74,29 @@
+ 	return &cadvisorapi.ContainerInfo{}, nil
+ }
+ 
++// Only the host root is represented by this cAdvisor adapter. Jail accounting
++// is exposed through CRI; arbitrary cgroup or Docker identities cannot be
++// resolved to a jail safely here.
+ func (cc *cadvisorClient) ContainerInfoV2(name string, options cadvisorapiv2.RequestOptions) (map[string]cadvisorapiv2.ContainerInfo, error) {
+-	infos := make(map[string]cadvisorapiv2.ContainerInfo)
+-	rootContainerInfo, err := cc.createRootContainerInfo()
+-	if err != nil {
+-		return nil, err
+-	}
+-
+-	infos["/"] = *rootContainerInfo
+-
+-	return infos, nil
++	collect := cc.rootCollector
++	if collect == nil {
++		collect = cc.createRootContainerInfo
++	}
++	return freeBSDContainerInfoV2(name, options, collect)
++}
++
++func freeBSDContainerInfoV2(name string, options cadvisorapiv2.RequestOptions, readRoot func() (*cadvisorapiv2.ContainerInfo, error)) (map[string]cadvisorapiv2.ContainerInfo, error) {
++	if name != "/" || (options.IdType != "" && options.IdType != cadvisorapiv2.TypeName) {
++		return nil, fmt.Errorf("FreeBSD cAdvisor cannot resolve container %q with identifier type %q: %w", name, options.IdType, os.ErrNotExist)
++	}
++	info, err := readRoot()
++	if err != nil {
++		return nil, err
++	}
++	if info == nil {
++		return nil, fmt.Errorf("FreeBSD cAdvisor root collector returned nil")
++	}
++	return map[string]cadvisorapiv2.ContainerInfo{"/": *info}, nil
+ }
+ 
+ func (cc *cadvisorClient) VersionInfo() (*cadvisorapi.VersionInfo, error) {
+--- /dev/null
++++ pkg/kubelet/cadvisor/scope_freebsd_test.go
+@@ -0,0 +1,63 @@
++//go:build freebsd
++
++package cadvisor
++
++import (
++	"errors"
++	"fmt"
++	cadvisorapiv2 "github.com/google/cadvisor/info/v2"
++	"os"
++	"testing"
++)
++
++func TestFreeBSDContainerInfoScope(t *testing.T) {
++	for _, tc := range []struct {
++		name, id string
++		ok       bool
++	}{{"/", "", true}, {"/", cadvisorapiv2.TypeName, true}, {"/", cadvisorapiv2.TypeDocker, false}, {"/pod/child", cadvisorapiv2.TypeName, false}, {"", cadvisorapiv2.TypeName, false}, {"/../", cadvisorapiv2.TypeName, false}, {"/", "unknown", false}} {
++		t.Run(tc.name+"-"+tc.id, func(t *testing.T) {
++			called := false
++			want := &cadvisorapiv2.ContainerInfo{Spec: cadvisorapiv2.ContainerSpec{HasCpu: true}}
++			got, err := freeBSDContainerInfoV2(tc.name, cadvisorapiv2.RequestOptions{IdType: tc.id}, func() (*cadvisorapiv2.ContainerInfo, error) { called = true; return want, nil })
++			if tc.ok {
++				if err != nil || !called || len(got) != 1 || !got["/"].Spec.HasCpu {
++					t.Fatalf("got %v %v called=%v", got, err, called)
++				}
++			} else if !errors.Is(err, os.ErrNotExist) || called || got != nil {
++				t.Fatalf("got %v %v called=%v", got, err, called)
++			}
++		})
++	}
++}
++func TestFreeBSDContainerInfoScopeRootErrors(t *testing.T) {
++	failure := errors.New("collector failure")
++	if _, err := freeBSDContainerInfoV2("/", cadvisorapiv2.RequestOptions{}, func() (*cadvisorapiv2.ContainerInfo, error) { return nil, failure }); !errors.Is(err, failure) {
++		t.Fatalf("lost error: %v", err)
++	}
++	if _, err := freeBSDContainerInfoV2("/", cadvisorapiv2.RequestOptions{}, func() (*cadvisorapiv2.ContainerInfo, error) { return nil, nil }); err == nil {
++		t.Fatal("accepted nil info")
++	}
++}
++func TestFreeBSDContainerInfoScopeActualHandler(t *testing.T) {
++	cc := &cadvisorClient{}
++	got, err := cc.ContainerInfoV2("/not-a-host-root", cadvisorapiv2.RequestOptions{IdType: cadvisorapiv2.TypeName})
++	if got != nil || !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("got %v %v", got, err)
++	}
++}
++
++func TestFreeBSDContainerInfoRecursiveRoot(t *testing.T) {
++	for _, recursive := range []bool{false, true} {
++		t.Run(fmt.Sprint(recursive), func(t *testing.T) {
++			calls := 0
++			cc := &cadvisorClient{rootCollector: func() (*cadvisorapiv2.ContainerInfo, error) { calls++; return &cadvisorapiv2.ContainerInfo{}, nil }}
++			got, err := cc.ContainerInfoV2("/", cadvisorapiv2.RequestOptions{IdType: cadvisorapiv2.TypeName, Recursive: recursive})
++			if err != nil || len(got) != 1 || calls != 1 {
++				t.Fatalf("root result: %v %v calls=%d", got, err, calls)
++			}
++			if _, ok := got["/"]; !ok {
++				t.Fatal("missing root")
++			}
++		})
++	}
++}
+--- /dev/null
++++ pkg/kubelet/cadvisor/scope_seam_freebsd.go
+@@ -0,0 +1,10 @@
++//go:build freebsd && scopefixture
++
++package cadvisor
++
++import v2 "github.com/google/cadvisor/info/v2"
++
++// TestSetRootCollector is present only in this test overlay.
++func TestSetRootCollector(c Interface, f func() (*v2.ContainerInfo, error)) {
++	c.(*cadvisorClient).rootCollector = f
++}
+--- /dev/null
++++ pkg/kubelet/stats/scope_caller_freebsd_test.go
+@@ -0,0 +1,32 @@
++//go:build freebsd && scopefixture
++
++package stats
++
++import (
++	"errors"
++	cadvisorapiv2 "github.com/google/cadvisor/info/v2"
++	"k8s.io/klog/v2"
++	"k8s.io/kubernetes/pkg/kubelet/cadvisor"
++	"os"
++	"testing"
++)
++
++func TestFreeBSDNonRootCgroupRejectsHostStats(t *testing.T) {
++	ca, err := cadvisor.New(klog.Background(), nil, "/", nil, false, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	calls := 0
++	cadvisor.TestSetRootCollector(ca, func() (*cadvisorapiv2.ContainerInfo, error) {
++		calls++
++		return &cadvisorapiv2.ContainerInfo{Spec: cadvisorapiv2.ContainerSpec{HasCpu: true}}, nil
++	})
++	info, err := getCgroupInfo(ca, "/pod/not-root", false)
++	if info != nil || !errors.Is(err, os.ErrNotExist) || calls != 0 {
++		t.Fatalf("non-root got %v %v collector calls=%d", info, err, calls)
++	}
++	root, err := getCgroupInfo(ca, "/", false)
++	if err != nil || root == nil || !root.Spec.HasCpu || calls != 1 {
++		t.Fatalf("root got %v %v collector calls=%d", root, err, calls)
++	}
++}
