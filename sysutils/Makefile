@@ -653,6 +653,7 @@
     SUBDIR += kubeadm
     SUBDIR += kubectl
     SUBDIR += kubelet
+    SUBDIR += kubernetes-control-plane
     SUBDIR += kubetail
     SUBDIR += kubie
     SUBDIR += kubo-go
