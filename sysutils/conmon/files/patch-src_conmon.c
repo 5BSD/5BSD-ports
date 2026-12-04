@@ -1,6 +1,23 @@
 --- src/conmon.c.orig
 +++ src/conmon.c
-@@ -492,6 +492,22 @@
+@@ -23,6 +23,7 @@
+ 
+ #include <sys/stat.h>
+ #include <locale.h>
++#include <stdint.h>
+ 
+ static void disconnect_std_streams(int dev_null_r, int dev_null_w)
+ {
+@@ -402,7 +403,7 @@
+ 	}
+ 
+ 	container_pid = atoi(contents);
+-	ndebugf("container PID: %d", container_pid);
++	ndebugf("container PID: %jd", (intmax_t)container_pid);
+ 
+ 	g_hash_table_insert(pid_to_handler, (pid_t *)&container_pid, container_exit_cb);
+ 
+@@ -492,6 +493,22 @@
  			kill(-process_group, SIGKILL);
  		else
  			kill(container_pid, SIGKILL);
