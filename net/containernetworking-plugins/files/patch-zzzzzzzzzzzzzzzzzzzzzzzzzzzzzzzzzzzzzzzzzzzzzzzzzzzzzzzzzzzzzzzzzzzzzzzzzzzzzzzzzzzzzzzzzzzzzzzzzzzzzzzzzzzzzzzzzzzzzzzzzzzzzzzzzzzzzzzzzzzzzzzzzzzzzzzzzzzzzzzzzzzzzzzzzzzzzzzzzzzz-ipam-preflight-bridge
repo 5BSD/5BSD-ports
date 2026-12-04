@@ -1,0 +1,25 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -145,7 +145,10 @@
+ 	gwsV4 := &gwInfo{}
+ 	gwsV6 := &gwInfo{}
+ 
+-	for _, ipc := range result.IPs {
++	for i, ipc := range result.IPs {
++		if ipc == nil {
++			return nil, nil, fmt.Errorf("IPAM result IP entry %d is nil", i)
++		}
+ 
+ 		// Determine if this config is IPv4 or IPv6
+ 		var gws *gwInfo
+@@ -617,6 +620,10 @@
+ 			return errors.New("IPAM plugin returned missing IP config")
+ 		}
+ 
++		if err := ipam.ValidateIPAMResult(result); err != nil {
++			return fmt.Errorf("invalid IPAM result: %w", err)
++		}
++
+ 		// Gather gateway information for each IP family
+ 		gwsV4, gwsV6, err := calcGateways(result, n)
+ 		if err != nil {
