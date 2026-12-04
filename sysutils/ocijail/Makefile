@@ -31,6 +31,12 @@ post-extract:
 	${TAR} -xf ${WRKSRC}/distfiles/v2.3.2.zip -C ${WRKDIR}/headers
 	${TAR} -xf ${WRKSRC}/distfiles/include.zip -C ${WRKDIR}/headers
 
+do-test:
+	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		${FILESDIR}/tests/process-env.cpp ${WRKSRC}/ocijail/process.cpp \
+		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-process-env
+	${WRKDIR}/test-process-env
+
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin
 

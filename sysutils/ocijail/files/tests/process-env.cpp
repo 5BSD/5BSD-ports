@@ -28,8 +28,20 @@ int main() {
     check(nullptr, false);
     auto input = config; input["env"] = json::array({"PATH=/bin", "HOME="});
     ocijail::process p(input, std::nullopt, false, 0);
+    if (!p.getenv("HOME") || *p.getenv("HOME") != "") ++failures;
     p.setenv("HOME", "/");
     if (!p.getenv("HOME") || *p.getenv("HOME") != "/") ++failures;
+    input["env"] = json::array({"HOME=/chosen", "HOME=/second"});
+    ocijail::process duplicate(input, std::nullopt, false, 0);
+    if (!duplicate.getenv("HOME") || *duplicate.getenv("HOME") != "/chosen") ++failures;
+    duplicate.setenv("HOME", "/changed");
+    if (duplicate.env_.size() != 2 || duplicate.env_[0] != "HOME=/changed" ||
+        duplicate.env_[1] != "HOME=/second") ++failures;
+    input["env"] = json::array({"PATH=/bin"});
+    ocijail::process absent(input, std::nullopt, false, 0);
+    if (absent.getenv("HOME")) ++failures;
+    absent.setenv("HOME", "/");
+    if (!absent.getenv("HOME") || *absent.getenv("HOME") != "/") ++failures;
     pid_t child = fork();
     if (child == 0) {
         auto malformed = config; malformed["env"] = json::array({"BROKEN"});
