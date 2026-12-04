@@ -1,0 +1,54 @@
+--- /dev/null
++++ plugins/ipam/host-local/backend/disk/lease_fragment_test.go
+@@ -0,0 +1,51 @@
++package disk
++
++import (
++	"io"
++	"math/rand"
++	"strings"
++	"testing"
++)
++
++type frag struct {
++	b []byte
++	n int
++}
++
++func (f *frag) Read(p []byte) (int, error) {
++	if len(f.b) == 0 {
++		return 0, io.EOF
++	}
++	n := f.n
++	if n > len(f.b) {
++		n = len(f.b)
++	}
++	if n > len(p) {
++		n = len(p)
++	}
++	copy(p, f.b[:n])
++	f.b = f.b[n:]
++	return n, nil
++}
++func TestFragmentedMatcherDifferential(t *testing.T) {
++	r := rand.New(rand.NewSource(554))
++	for i := 0; i < 2000; i++ {
++		b := make([]byte, r.Intn(500))
++		r.Read(b)
++		if i%2 == 0 {
++			b = []byte(strings.Repeat("x", r.Intn(400)) + " \u2003" + string(b))
++		}
++		targets := []string{strings.TrimSpace(string(b)), "x", "", string(b), "a b"}
++		for _, n := range []int{1, 2, 3, 7, 64, 4096} {
++			got, e := matchLeaseReader(&frag{append([]byte(nil), b...), n}, targets)
++			if e != nil {
++				t.Fatal(e)
++			}
++			for j, v := range targets {
++				if got[j] != (strings.TrimSpace(string(b)) == v) {
++					t.Fatalf("case %d frag %d", i, n)
++				}
++			}
++		}
++	}
++}
