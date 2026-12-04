@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	50
+PORTREVISION=	51
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -35,6 +35,10 @@ do-test:
 		GOPROXY=off CRIO_PORTS_SAMPLE=${FILESDIR}/crio.conf.sample \
 		${GO_CMD} test ${GO_TESTFLAGS} -tags=containers_image_openpgp,containers_image_ostree_stub \
 		-run '^TestPortsSampleConfig$$' ./pkg/config)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestRequestedPodOSRequiresMatchingHandler|TestRequiredImageSandboxReceiptRestartAndForgery)$$' ./server)
 
 post-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/etc/crio
