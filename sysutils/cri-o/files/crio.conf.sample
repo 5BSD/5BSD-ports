@@ -9,6 +9,15 @@ conmon = "%%PREFIX%%/bin/conmon"
 # The system boot PATH does not include the ports prefix.
 runtime_path = "%%PREFIX%%/bin/ocijail"
 
+# Select this explicitly with a Kubernetes RuntimeClass whose handler is
+# "linux-jail". Nodes also need the 5BSD Linux compatibility environment.
+# This selects Linux images; it is not a security boundary or proof that every
+# Linux workload is supported. Test workloads and apply normal cluster policy.
+[crio.runtime.runtimes.linux-jail]
+runtime_path = "%%PREFIX%%/bin/ocijail"
+runtime_type = "oci"
+required_image_os = "linux"
+
 [crio.network]
 network_dir = "%%PREFIX%%/etc/cni/net.d/"
 plugin_dirs = ["%%PREFIX%%/libexec/cni/"]
