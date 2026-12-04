@@ -1,0 +1,107 @@
+--- src/conmon.c
++++ src/conmon.c
+@@ -17,6 +17,7 @@
+ #include "config.h"
+ #include "parent_pipe_fd.h"
+ #include "ctr_exit.h"
++#include "pid_map.h"
+ #include "close_fds.h"
+ #include "seccomp_notify.h"
+ #include "runtime_args.h"
+@@ -309,8 +310,10 @@
+ 		pexit("Failed to unblock signals");
+ 
+ 	/* Map pid to its handler.  */
+-	_cleanup_(hashtable_free_cleanup) GHashTable *pid_to_handler = g_hash_table_new(g_int_hash, g_int_equal);
+-	g_hash_table_insert(pid_to_handler, (pid_t *)&create_pid, runtime_exit_cb);
++	_cleanup_(hashtable_free_cleanup) GHashTable *pid_to_handler = g_hash_table_new(pid_hash, pid_equal);
++	pid_t create_key = (pid_t)create_pid;
++	pid_t container_key;
++	g_hash_table_insert(pid_to_handler, &create_key, runtime_exit_cb);
+ 
+ 	/* Register a handler via signalfd for handling SIGCHLD */
+ 	struct pid_check_data data = {
+@@ -342,7 +345,7 @@
+ 		g_unix_fd_add(console_socket_fd, G_IO_IN, terminal_accept_cb, csname);
+ 		/* Process any SIGCHLD we may have missed before the signal handler was in place.  */
+ 		if (!opt_exec || !opt_terminal || container_status < 0) {
+-			GHashTable *exit_status_cache = g_hash_table_new_full(g_int_hash, g_int_equal, g_free, g_free);
++			GHashTable *exit_status_cache = g_hash_table_new_full(pid_hash, pid_equal, g_free, g_free);
+ 			data.exit_status_cache = exit_status_cache;
+ 			g_idle_add(check_child_processes_cb, &data);
+ 			g_main_loop_run(main_loop);
+@@ -363,6 +366,9 @@
+ 		}
+ 	}
+ 
++	/* The runtime has exited; its PID may be reused by the container. */
++	g_hash_table_remove(pid_to_handler, &create_key);
++
+ 	/* For exec operations, a non-zero runtime exit status reflects the exit status of the exec'd command,
+ 	 * which is expected behavior, not a runtime failure. Only treat non-zero exit as failure for create/run operations. */
+ 	if (!opt_exec && (!WIFEXITED(runtime_status) || WEXITSTATUS(runtime_status) != 0)) {
+@@ -404,7 +410,8 @@
+ 	container_pid = atoi(contents);
+ 	ndebugf("container PID: %jd", (intmax_t)container_pid);
+ 
+-	g_hash_table_insert(pid_to_handler, (pid_t *)&container_pid, container_exit_cb);
++	container_key = (pid_t)container_pid;
++	g_hash_table_insert(pid_to_handler, &container_key, container_exit_cb);
+ 
+ 	/* Send the container pid back to parent
+ 	 * Only send this pid back if we are using the current exec API. Old consumers expect
+@@ -438,8 +445,10 @@
+ 			pid_t *k = (pid_t *)key;
+ 			int *v = (int *)value;
+ 			void (*cb)(GPid, int, gpointer) = g_hash_table_lookup(pid_to_handler, k);
+-			if (cb)
++			if (cb) {
++				g_hash_table_remove(pid_to_handler, k);
+ 				cb(*k, *v, 0);
++			}
+ 		}
+ 		g_hash_table_destroy(data.exit_status_cache);
+ 		data.exit_status_cache = NULL;
+--- src/ctr_exit.c
++++ src/ctr_exit.c
+@@ -1,6 +1,7 @@
+ #define _GNU_SOURCE
+ 
+ #include "ctr_exit.h"
++#include "pid_map.h"
+ #include "cli.h" // opt_exit_command, opt_exit_delay, opt_socket_path, opt_cuuid
+ #include "utils.h"
+ #include "parent_pipe_fd.h"
+@@ -77,6 +78,7 @@
+ 		/* If we got here, pid > 0, so we have a valid pid to check.  */
+ 		void (*cb)(GPid, int, gpointer) = g_hash_table_lookup(pid_to_handler, &pid);
+ 		if (cb) {
++			g_hash_table_remove(pid_to_handler, &pid);
+ 			cb(pid, status, 0);
+ 		} else if (cache) {
+ 			pid_t *k = g_malloc(sizeof(pid_t));
+--- /dev/null
++++ src/pid_map.h
+@@ -0,0 +1,22 @@
++#ifndef PID_MAP_H
++#define PID_MAP_H
++#include <stdint.h>
++#include <sys/types.h>
++#include <glib.h>
++
++/* Hash the value, never the representation or width of a sig_atomic_t. */
++static inline guint pid_hash(gconstpointer key)
++{
++	uintmax_t value = (uintmax_t)*(const pid_t *)key;
++	guint hash = 0;
++	for (size_t i = 0; i < sizeof(value); i++) {
++		hash = hash * 33u + (guint)(value & 0xffu);
++		value >>= 8;
++	}
++	return hash;
++}
++static inline gboolean pid_equal(gconstpointer a, gconstpointer b)
++{
++	return *(const pid_t *)a == *(const pid_t *)b;
++}
++#endif
