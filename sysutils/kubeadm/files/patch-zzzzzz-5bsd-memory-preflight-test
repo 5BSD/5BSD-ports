@@ -1,0 +1,13 @@
+--- cmd/kubeadm/app/preflight/checks_test.go.orig
++++ cmd/kubeadm/app/preflight/checks_test.go
+@@ -874,8 +874,8 @@
+ }
+ 
+ func TestMemCheck(t *testing.T) {
+-	// skip this test, if OS in not Linux, since it will ONLY pass on Linux.
+-	if runtime.GOOS != "linux" {
++	// The memory check is implemented on Linux and FreeBSD.
++	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
+ 		t.Skip("unsupported OS for memory check test ")
+ 	}
+ 

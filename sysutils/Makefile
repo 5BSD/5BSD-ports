@@ -650,6 +650,7 @@
     SUBDIR += kshutdown
     SUBDIR += ksystemlog
     SUBDIR += kube-proxy
+    SUBDIR += kubeadm
     SUBDIR += kubectl
     SUBDIR += kubelet
     SUBDIR += kubetail
