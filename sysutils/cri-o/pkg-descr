@@ -1,0 +1,3 @@
+Experimental FreeBSD CRI-O fork providing the Kubernetes Container Runtime
+Interface through conmon and ocijail. Requires explicit network, storage,
+pause-image and cluster configuration. No services are enabled by installation.

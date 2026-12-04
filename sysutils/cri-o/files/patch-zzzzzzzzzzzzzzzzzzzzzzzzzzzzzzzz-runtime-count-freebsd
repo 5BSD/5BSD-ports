@@ -1,0 +1,28 @@
+--- pkg/config/config_test.go
++++ pkg/config/config_test.go
+@@ -1456,7 +1456,11 @@
+ 
+ 			// Then
+ 			Expect(err).ToNot(HaveOccurred())
+-			Expect(sut.Runtimes).To(HaveLen(2))
++			expectedRuntimes := 2
++			if runtime.GOOS == "freebsd" {
++				expectedRuntimes = 3 // ocijail is an additional platform default
++			}
++			Expect(sut.Runtimes).To(HaveLen(expectedRuntimes))
+ 			Expect(sut.Runtimes).To(HaveKey("foo"))
+ 			Expect(sut.Runtimes).To(HaveKey(config.DefaultRuntime))
+ 		})
+@@ -1477,7 +1481,11 @@
+ 
+ 			// Then
+ 			Expect(err).ToNot(HaveOccurred())
+-			Expect(sut.Runtimes).To(HaveLen(2))
++			expectedRuntimes := 2
++			if runtime.GOOS == "freebsd" {
++				expectedRuntimes = 3 // ocijail is an additional platform default
++			}
++			Expect(sut.Runtimes).To(HaveLen(expectedRuntimes))
+ 			Expect(sut.Runtimes).To(HaveKey("foo"))
+ 			Expect(sut.Runtimes).To(HaveKey(config.DefaultRuntime))
+ 			Expect(sut.Runtimes["foo"].InheritDefaultRuntime).To(BeTrue())

@@ -1,0 +1,29 @@
+--- internal/lib/statsserver/stats_server_freebsd.go.orig
++++ internal/lib/statsserver/stats_server_freebsd.go
+@@ -30,10 +30,9 @@
+ 	}
+ 
+ 	// Sandbox metrics are to fulfill the CRI metrics endpoint.
+-	sandboxMetrics, exists := ss.sboxMetrics[sb.ID()]
+-	if !exists {
+-		sandboxMetrics = NewSandboxMetrics(sb)
+-	}
++	// The prior snapshot may already be serialized after leaving ss.mutex.
++	// Always construct a new one instead of mutating a published object.
++	sandboxMetrics := NewSandboxMetrics(sb)
+ 
+ 	// Sandbox stats are to fulfill the Kubelet's /stats/summary endpoint.
+ 	sandboxStats := &types.PodSandboxStats{
+@@ -245,10 +244,8 @@
+ 		return nil
+ 	}
+ 
+-	sm, exists := ss.sboxMetrics[sb.ID()]
+-	if !exists {
+-		sm = NewSandboxMetrics(sb)
+-	}
++	// A prior snapshot can be in use by a concurrent response serializer.
++	sm := NewSandboxMetrics(sb)
+ 	// Network metrics are collected at the pod level.
+ 	if slices.Contains(ss.Config().IncludedPodMetrics, "network") {
+ 		podMetrics := ss.GenerateNetworkMetrics(sb)

@@ -1,0 +1,127 @@
+--- /dev/null
++++ internal/config/racct/racct_freebsd_test.go
+@@ -0,0 +1,124 @@
++package racct
++
++import (
++	"errors"
++	"strings"
++	"syscall"
++	"testing"
++)
++
++func TestReadRacctRetriesAndParses(t *testing.T) {
++	calls := 0
++	result, err := readRacct(func(buf []byte) error {
++		calls++
++		if len(buf) == 1024 {
++			return syscall.ERANGE
++		}
++		copy(buf, "memoryuse=123,cputime=9")
++		return nil
++	})
++	if err != nil || calls != 2 || result["memoryuse"] != 123 || result["cputime"] != 9 {
++		t.Fatalf("result=%v calls=%d err=%v", result, calls, err)
++	}
++}
++
++func TestReadRacctRejectsInvalidResponses(t *testing.T) {
++	for _, input := range []string{"memoryuse=x", "memoryuse=-1", "memoryuse=18446744073709551616", "foo", "=12", "x=1,x=2", "x=1,"} {
++		t.Run(input, func(t *testing.T) {
++			got, err := readRacct(func(buf []byte) error { copy(buf, "memoryuse=0,cputime=0,"+input); return nil })
++			if err == nil || got != nil {
++				t.Fatalf("got %v err %v", got, err)
++			}
++		})
++	}
++	_, err := readRacct(func(buf []byte) error { copy(buf, strings.Repeat("x", len(buf))); return nil })
++	if err == nil {
++		t.Fatal("unterminated response accepted")
++	}
++}
++
++func TestReadRacctErrors(t *testing.T) {
++	calls := 0
++	_, err := readRacct(func(buf []byte) error { calls++; return syscall.ERANGE })
++	if !errors.Is(err, syscall.ERANGE) || calls != 11 {
++		t.Fatalf("calls=%d err=%v", calls, err)
++	}
++	calls = 0
++	_, err = readRacct(func(buf []byte) error { calls++; return syscall.EPERM })
++	if !errors.Is(err, syscall.EPERM) || calls != 1 {
++		t.Fatalf("calls=%d err=%v", calls, err)
++	}
++}
++
++func TestReadRacctAcceptsUnknownFields(t *testing.T) {
++	got, err := readRacct(func(buf []byte) error { copy(buf, "memoryuse=0,cputime=0,future=12"); return nil })
++	if err != nil || got["future"] != 12 {
++		t.Fatalf("got %v err %v", got, err)
++	}
++}
++
++func TestReadRacctRejectsMissingAndOverflow(t *testing.T) {
++	for _, input := range []string{"", "cputime=1", "memoryuse=1", "memoryuse=1,cputime=18446744074"} {
++		t.Run(input, func(t *testing.T) {
++			got, err := readRacct(func(buf []byte) error { copy(buf, input); return nil })
++			if err == nil || got != nil {
++				t.Fatalf("got %v err %v", got, err)
++			}
++		})
++	}
++}
++
++// This represents the ordered fields emitted by rctl_racct_to_sbuf for a
++// jail in the matched 5BSD kernel. Values and ordering are not API promises.
++func TestReadRacctKernelJailShape(t *testing.T) {
++	const response = "cputime=12,datasize=34,stacksize=0,coredumpsize=0,memoryuse=567,memorylocked=0,maxproc=3,openfiles=9,vmemoryuse=1000,pseudoterminals=0,swapuse=0,nthr=4,msgqqueued=0,msgqsize=0,nmsgq=0,nsem=0,nsemop=0,nshm=0,shmsize=0,wallclock=99,pcpu=1,readbps=0,writebps=0,readiops=0,writeiops=0"
++	got, err := readRacct(func(buf []byte) error { copy(buf, response); return nil })
++	if err != nil || len(got) != 25 || got["cputime"] != 12 || got["memoryuse"] != 567 || got["maxproc"] != 3 {
++		t.Fatalf("unexpected kernel shape: got %v err %v", got, err)
++	}
++}
++
++func TestReadRacctIndependentBadFields(t *testing.T) {
++	for _, input := range []string{
++		"memoryuse=x,cputime=1", "memoryuse=-1,cputime=1",
++		"memoryuse=18446744073709551616,cputime=1", "memoryuse=1,cputime=x",
++		"memoryuse=1,cputime=1,memoryuse=0", "memoryuse=1,cputime=1,cputime=0",
++	} {
++		t.Run(input, func(t *testing.T) {
++			result, err := readRacct(func(buf []byte) error { copy(buf, input); return nil })
++			if err == nil || result != nil {
++				t.Fatalf("result=%v err=%v", result, err)
++			}
++		})
++	}
++}
++
++func TestReadRacctExactCPUOverflowBoundary(t *testing.T) {
++	for _, tc := range []struct {
++		input  string
++		wantOK bool
++	}{
++		{"memoryuse=0,cputime=18446744073", true},
++		{"memoryuse=0,cputime=18446744074", false},
++	} {
++		result, err := readRacct(func(buf []byte) error { copy(buf, tc.input); return nil })
++		if (err == nil) != tc.wantOK {
++			t.Fatalf("input=%s result=%v err=%v", tc.input, result, err)
++		}
++	}
++}
++
++func TestReadRacctTerminatorAtBufferEnd(t *testing.T) {
++	got, err := readRacct(func(buf []byte) error {
++		prefix := "memoryuse=0,cputime=0,padding="
++		copy(buf, prefix)
++		for i := len(prefix); i < len(buf)-1; i++ {
++			buf[i] = '0'
++		}
++		buf[len(buf)-1] = 0
++		return nil
++	})
++	if err != nil || got["memoryuse"] != 0 {
++		t.Fatalf("result=%v err=%v", got, err)
++	}
++}

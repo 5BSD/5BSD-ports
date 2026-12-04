@@ -1,0 +1,112 @@
+--- internal/oci/runtime_oci.go
++++ internal/oci/runtime_oci.go
+@@ -607,6 +607,22 @@
+ 		return "", nil, nil, nil, nil, err
+ 	}
+ 	return pidFile, parent, child, startChild, startParent, nil
++}
++
++// decodeExecExit requires an explicit exit code. A null or incomplete
++// monitor response must not be interpreted as success.
++func decodeExecExit(r io.Reader) (*exitCodeInfo, error) {
++	var wire *struct {
++		ExitCode *int32 `json:"exit_code"`
++		Message  string `json:"message,omitempty"`
++	}
++	if err := json.NewDecoder(r).Decode(&wire); err != nil {
++		return nil, err
++	}
++	if wire == nil || wire.ExitCode == nil {
++		return nil, errors.New("monitor response has no exit code")
++	}
++	return &exitCodeInfo{ExitCode: *wire.ExitCode, Message: wire.Message}, nil
+ }
+ 
+ // ExecSyncContainer execs a command in a container and returns it's stdout, stderr and return code.
+@@ -819,9 +835,7 @@
+ 	// regardless of what is in waitErr
+ 	// we should attempt to decode the output of the parent pipe
+ 	// this allows us to catch TimedOutMessage, which will cause waitErr to not be nil
+-	var ec *exitCodeInfo
+-
+-	decodeErr := json.NewDecoder(parentPipe).Decode(&ec)
++	ec, decodeErr := decodeExecExit(parentPipe)
+ 	if decodeErr == nil {
+ 		log.Debugf(ctx, "Received container exit code: %v, message: %s", ec.ExitCode, ec.Message)
+ 
+--- /dev/null
++++ internal/oci/execsync_result_test.go
+@@ -0,0 +1,73 @@
++package oci
++
++import (
++	"os"
++	"strings"
++	"testing"
++)
++
++func TestExecSyncExitResponse(t *testing.T) {
++	cases := []struct {
++		name, body string
++		ok         bool
++		code       int32
++		message    string
++	}{
++		{"success", `{"exit_code":0}`, true, 0, ""},
++		{"failure", `{"exit_code":42,"message":"failed"}`, true, 42, "failed"},
++		{"timeout", `{"exit_code":-1,"message":"timed out"}`, true, -1, "timed out"},
++		{"future field", `{"exit_code":1,"future":true}`, true, 1, ""},
++		{"null", `null`, false, 0, ""},
++		{"empty object", `{}`, false, 0, ""},
++		{"missing code", `{"message":"failed"}`, false, 0, ""},
++		{"null code", `{"exit_code":null}`, false, 0, ""},
++		{"invalid code", `{"exit_code":"0"}`, false, 0, ""},
++		{"overflow", `{"exit_code":2147483648}`, false, 0, ""},
++		{"truncated", `{"exit_code":`, false, 0, ""},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			got, err := decodeExecExit(strings.NewReader(tc.body))
++			if !tc.ok {
++				if err == nil || got != nil {
++					t.Fatalf("accepted invalid monitor result: %+v, %v", got, err)
++				}
++				return
++			}
++			if err != nil || got == nil || got.ExitCode != tc.code || got.Message != tc.message {
++				t.Fatalf("got %+v, %v", got, err)
++			}
++		})
++	}
++}
++
++func TestExecSyncExitResponsePipe(t *testing.T) {
++	for _, tc := range []struct {
++		name, body string
++		valid      bool
++	}{
++		{"valid", `{"exit_code":0}`, true}, {"missing", `{}`, false}, {"null", `null`, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			rd, wr, err := os.Pipe()
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer rd.Close()
++			if _, err := wr.WriteString(tc.body); err != nil {
++				t.Fatal(err)
++			}
++			if err := wr.Close(); err != nil {
++				t.Fatal(err)
++			}
++			value, err := decodeExecExit(rd)
++			if tc.valid {
++				if err != nil || value == nil || value.ExitCode != 0 {
++					t.Fatalf("value=%+v err=%v", value, err)
++				}
++			} else if err == nil || value != nil {
++				t.Fatalf("accepted invalid pipe result %+v %v", value, err)
++			}
++		})
++	}
++}
