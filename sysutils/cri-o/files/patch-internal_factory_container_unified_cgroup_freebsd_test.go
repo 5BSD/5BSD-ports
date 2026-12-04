@@ -1,6 +1,6 @@
 --- internal/factory/container/container_test.go
 +++ internal/factory/container/container_test.go
-@@ -374,6 +374,10 @@
+@@ -373,6 +373,10 @@
  
  			// When
  			Expect(sut.SetConfig(config, sboxConfig)).To(Succeed())
@@ -11,7 +11,7 @@
  			Expect(sut.AddUnifiedResourcesFromAnnotations(annotationsMap)).To(Succeed())
  
  			// Then
-@@ -401,6 +405,10 @@
+@@ -402,6 +406,10 @@
  
  			// Then
  			spec := sut.Spec()
@@ -21,3 +21,4 @@
 +			}
  			Expect(spec).To(Not(BeNil()))
  			Expect(spec.Config.Linux.Resources.Unified["memory.max"]).To(Equal(""))
+ 			Expect(spec.Config.Linux.Resources.Unified["memory.min"]).To(Equal(""))

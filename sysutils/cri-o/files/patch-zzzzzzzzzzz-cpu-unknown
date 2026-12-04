@@ -167,17 +167,17 @@
  		testContainer.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
  		addContainerAndSandbox()
  		sut.Runtime().SetImagePolicyTestRuntime(testContainer, ociRuntimeMock)
-@@ -61,7 +61,7 @@
+@@ -53,7 +53,7 @@
  	})
- 	It("preserves an acknowledged positive memory limit while changing CPU", func() {
+ 	It("preserves an acknowledged positive memory limit during a neutral CPU update", func() {
  		spec := testContainer.Spec()
 -		spec.Annotations = map[string]string{"io.5bsd.resources.rss.max": "67108864"}
 +		spec.Annotations = map[string]string{"io.5bsd.resources.rss.max": "67108864", "pod-linux-overhead.crio.io": "null"}
  		testContainer.SetSpec(&spec)
  		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}, nil)
  		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
-@@ -87,6 +87,42 @@
- 		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(1024)))
+@@ -79,6 +79,42 @@
+ 		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(2)))
  	})
  
 +	It("refuses overhead-only updates when pod resources are unknown", func() {

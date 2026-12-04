@@ -1,6 +1,7 @@
---- server/container_events_test.go.orig
+--- server/container_events_test.go
 +++ server/container_events_test.go
-@@ -26,11 +26,12 @@
+@@ -26,12 +26,13 @@
+ 	BeforeEach(func() {
  		beforeEach()
  		setupSUT()
 +		eventsChan := sut.ContainerEventsChan
@@ -12,3 +13,5 @@
 -			close(sut.ContainerEventsChan)
 +			close(eventsChan)
  		}()
+ 	})
+ 
