@@ -1,0 +1,69 @@
+--- /dev/null
++++ plugins/freebsd/meta/portmap/wildcard_test.go
+@@ -0,0 +1,66 @@
++package main
++
++import (
++	"fmt"
++	"github.com/containernetworking/cni/pkg/skel"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestPortmapExplicitWildcardUsesHostDestinations(t *testing.T) {
++	for _, tc := range []struct{ host, family, target string }{
++		{"0.0.0.0", "inet", "10.0.0.2"},
++		{"::ffff:0.0.0.0", "inet", "10.0.0.2"},
++		{"::ffff:0:0", "inet", "10.0.0.2"},
++		{"::", "inet6", "fd00::2"},
++		{"0:0:0:0:0:0:0:0", "inet6", "fd00::2"},
++	} {
++		t.Run(tc.host, func(t *testing.T) {
++			dir := t.TempDir()
++			rules := filepath.Join(dir, "rules")
++			if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte("#!/bin/sh\n/bin/cat > \"$RULES\"\n"), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", dir)
++			t.Setenv("RULES", rules)
++			cfg := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"portmap","snat":false,"runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp","hostIP":%q}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail"}],"ips":[{"address":"10.0.0.2/24","interface":0},{"address":"fd00::2/64","interface":0}]}}`, tc.host)
++			if err := cmdAdd(&skel.CmdArgs{ContainerID: "container", IfName: "eth0", StdinData: []byte(cfg)}); err != nil {
++				t.Fatal(err)
++			}
++			b, err := os.ReadFile(rules)
++			if err != nil {
++				t.Fatal(err)
++			}
++			s := string(b)
++			if strings.Count(s, " to self port 8080 ") != 2 || strings.Count(s, "rdr-to "+tc.target+" port 80") != 2 || strings.Count(s, " "+tc.family+" proto tcp ") != 2 {
++				t.Fatalf("wrong family, destination or rule count: %q", s)
++			}
++		})
++	}
++}
++
++func TestPortmapExplicitWildcardWithoutMatchingFamilyFailsBeforePF(t *testing.T) {
++	for _, tc := range []struct{ host, ip string }{
++		{"0.0.0.0", "fd00::2/64"}, {"::ffff:0.0.0.0", "fd00::2/64"}, {"::", "10.0.0.2/24"},
++	} {
++		t.Run(tc.host, func(t *testing.T) {
++			dir := t.TempDir()
++			marker := filepath.Join(dir, "called")
++			if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte("#!/bin/sh\n: > \"$MARKER\"\n"), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", dir)
++			t.Setenv("MARKER", marker)
++			cfg := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"portmap","snat":false,"runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp","hostIP":%q}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail"}],"ips":[{"address":%q,"interface":0}]}}`, tc.host, tc.ip)
++			err := cmdAdd(&skel.CmdArgs{ContainerID: "container", IfName: "eth0", StdinData: []byte(cfg)})
++			if err == nil || !strings.Contains(err.Error(), "no container IP matching") {
++				t.Fatalf("expected family error, got %v", err)
++			}
++			if _, err := os.Stat(marker); !os.IsNotExist(err) {
++				t.Fatalf("pfctl ran or stat failed: %v", err)
++			}
++		})
++	}
++}
