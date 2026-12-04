@@ -1,0 +1,51 @@
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -15,6 +15,7 @@
+ #include "ocijail/create.h"
+ #include "ocijail/create_channel.h"
+ #include "ocijail/start_token.h"
++#include "ocijail/start_fifo.h"
+ #include "ocijail/hook.h"
+ #include "ocijail/jail.h"
+ #include "ocijail/mount.h"
+@@ -623,10 +624,7 @@
+             if (channel.receive() != 1)
+                 throw std::runtime_error("invalid create release byte");
+             std::tie(stdin_fd, stdout_fd, stderr_fd) = proc.pre_start();
+-            start_wait_fd = ::open(start_wait.c_str(), O_RDWR | O_CLOEXEC);
+-            if (start_wait_fd < 0)
+-                throw std::system_error(errno, std::system_category(),
+-                                        "open start fifo");
++            start_wait_fd = open_start_fifo(start_wait.c_str());
+             // Place the jail before entering it or executing container hooks.
+             if (cpu_mask && ::cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL,
+                     j.jid(), sizeof(*cpu_mask), &*cpu_mask) < 0)
+--- /dev/null
++++ ocijail/start_fifo.h
+@@ -0,0 +1,26 @@
++#pragma once
++#include <sys/stat.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <cerrno>
++#include <stdexcept>
++#include <system_error>
++namespace ocijail {
++// Opens the waiting endpoint, rejecting symlinks and non-FIFO files. The
++// caller owns the returned fd. This does not authenticate the writer.
++inline int open_start_fifo(const char* path) {
++ int fd;
++ do { fd=::open(path,O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK); } while(fd<0 && errno==EINTR);
++ if(fd<0) throw std::system_error(errno,std::system_category(),"open start fifo");
++ struct stat st{};
++ if(::fstat(fd,&st)<0) {int error=errno;::close(fd);throw std::system_error(error,std::system_category(),"stat start fifo");}
++ if(!S_ISFIFO(st.st_mode)){::close(fd);throw std::runtime_error("start release path is not a FIFO");}
++ int flags;
++ do { flags=::fcntl(fd,F_GETFL); } while(flags<0 && errno==EINTR);
++ if(flags<0){int error=errno;::close(fd);throw std::system_error(error,std::system_category(),"get start fifo flags");}
++ int result;
++ do { result=::fcntl(fd,F_SETFL,flags & ~O_NONBLOCK); } while(result<0 && errno==EINTR);
++ if(result<0){int error=errno;::close(fd);throw std::system_error(error,std::system_category(),"set start fifo blocking");}
++ return fd;
++}
++}

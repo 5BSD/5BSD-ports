@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	17
+PORTREVISION=	19
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -39,6 +39,15 @@ do-test:
 	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/start-token.cpp \
 		${LDFLAGS} -o ${WRKDIR}/test-start-token
 	${WRKDIR}/test-start-token
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/start-fifo.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-start-fifo
+	${WRKDIR}/test-start-fifo
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/exec-fds.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-exec-fds
+	${WRKDIR}/test-exec-fds
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/exec-fds-failures.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-exec-fds-failures
+	${WRKDIR}/test-exec-fds-failures
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin
