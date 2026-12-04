@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	19
+PORTREVISION=	20
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -48,6 +48,13 @@ do-test:
 	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/exec-fds-failures.cpp \
 		${LDFLAGS} -o ${WRKDIR}/test-exec-fds-failures
 	${WRKDIR}/test-exec-fds-failures
+
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/wait-devfs.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-wait-devfs
+	${WRKDIR}/test-wait-devfs
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/wait-devfs-inject.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-wait-devfs-inject
+	${WRKDIR}/test-wait-devfs-inject
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin
