@@ -649,6 +649,7 @@
     SUBDIR += krename
     SUBDIR += kshutdown
     SUBDIR += ksystemlog
+    SUBDIR += kube-proxy
     SUBDIR += kubectl
     SUBDIR += kubelet
     SUBDIR += kubetail
