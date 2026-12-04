@@ -1,0 +1,26 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -43,6 +43,7 @@
+ var debugPostIPAMError error
+ 
+ // External operations are replaceable in tests of cmdAdd's lifecycle.
++var addStatPF = os.Stat
+ var addSetupBridge = setupBridge
+ var addFindJail = gojail.JailGetByName
+ var addSetupEpair = setupEpair
+@@ -519,9 +520,12 @@
+ 	}
+ 
+ 	if n.IPMasq {
+-		_, err := os.Stat("/dev/pf")
+-		if err != nil && errors.Is(err, fs.ErrNotExist) {
+-			return fmt.Errorf("The pf kernel module must be loaded to support ipMasq networks")
++		_, err := addStatPF("/dev/pf")
++		if err != nil {
++			if errors.Is(err, fs.ErrNotExist) {
++				return fmt.Errorf("The pf kernel module must be loaded to support ipMasq networks")
++			}
++			return fmt.Errorf("inspect /dev/pf for ipMasq: %w", err)
+ 		}
+ 	}
+ 
