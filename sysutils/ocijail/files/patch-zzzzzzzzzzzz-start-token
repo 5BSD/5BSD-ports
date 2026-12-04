@@ -1,0 +1,51 @@
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include "ocijail/create.h"
+ #include "ocijail/create_channel.h"
++#include "ocijail/start_token.h"
+ #include "ocijail/hook.h"
+ #include "ocijail/jail.h"
+ #include "ocijail/mount.h"
+@@ -677,14 +678,7 @@
+         }
+ 
+         // A complete start token is required before running any start hooks.
+-        char ch;
+-        ssize_t n;
+-        do { n = ::read(start_wait_fd, &ch, 1); } while (n < 0 && errno == EINTR);
+-        const int error = errno;
+-        ::close(start_wait_fd);
+-        if (n < 0)
+-            throw std::system_error(error, std::system_category(), "read from start fifo");
+-        if (n != 1) throw std::runtime_error("EOF before container start");
++        wait_start_token(start_wait_fd);
+ 
+         // Run startContainer hooks inside the jail.
+         hook::run_hooks(app_, config_hooks, "startContainer", state);
+--- /dev/null
++++ ocijail/start_token.h
+@@ -0,0 +1,22 @@
++#pragma once
++#include <cerrno>
++#include <stdexcept>
++#include <system_error>
++#include <unistd.h>
++
++namespace ocijail {
++// Consumes and closes the FIFO descriptor, even on failure.
++inline void wait_start_token(int fd) {
++    char token;
++    ssize_t n;
++    do { n = ::read(fd, &token, 1); } while (n < 0 && errno == EINTR);
++    const int error = errno;
++    ::close(fd);
++    if (n < 0)
++        throw std::system_error(error, std::system_category(), "read from start fifo");
++    if (n != 1)
++        throw std::runtime_error("EOF before container start");
++    if (token != 0)
++        throw std::runtime_error("invalid container start token");
++}
++}

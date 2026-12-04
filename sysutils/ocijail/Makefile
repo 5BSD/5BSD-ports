@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	16
+PORTREVISION=	17
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -36,6 +36,9 @@ do-test:
 		${FILESDIR}/tests/process-env.cpp ${WRKSRC}/ocijail/process.cpp \
 		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-process-env
 	${WRKDIR}/test-process-env
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/start-token.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-start-token
+	${WRKDIR}/test-start-token
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin
