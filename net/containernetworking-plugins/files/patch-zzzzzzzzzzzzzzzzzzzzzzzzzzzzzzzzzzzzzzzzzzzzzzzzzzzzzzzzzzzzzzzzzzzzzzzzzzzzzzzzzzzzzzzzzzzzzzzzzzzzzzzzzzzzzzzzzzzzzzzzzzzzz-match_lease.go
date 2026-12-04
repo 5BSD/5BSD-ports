@@ -1,6 +1,6 @@
 --- /dev/null
 +++ plugins/ipam/host-local/backend/disk/match_lease.go
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,135 @@
 +package disk
 +
 +import (
@@ -37,6 +37,44 @@
 +	r := bufio.NewReader(input)
 +	started := false
 +	for {
++		// Fast-path a buffered run of printable ASCII. None of these bytes can
++		// be trimmed or begin a multi-byte rune; matching the complete run at
++		// once preserves the per-rune state machine without per-byte overhead.
++		if started && r.Buffered() > 0 {
++			chunk, err := r.Peek(r.Buffered())
++			if err != nil {
++				return nil, err
++			}
++			n := 0
++			for n < len(chunk) && chunk[n] >= 0x21 && chunk[n] <= 0x7e {
++				n++
++			}
++			if n > 1 {
++				live := 0
++				for i := range states {
++					state := &states[i]
++					if state.bad {
++						continue
++					}
++					if n > len(state.expected)-state.at || state.expected[state.at:state.at+n] != string(chunk[:n]) {
++						state.bad = true
++						continue
++					}
++					state.at += n
++					live++
++				}
++				if _, err = r.Discard(n); err != nil {
++					return nil, err
++				}
++				if live == 0 {
++					if _, err := io.Copy(io.Discard, r); err != nil {
++						return nil, err
++					}
++					break
++				}
++				continue
++			}
++		}
 +		ch, size, err := r.ReadRune()
 +		if err == io.EOF {
 +			break
