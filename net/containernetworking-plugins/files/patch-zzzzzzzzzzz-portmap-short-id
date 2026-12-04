@@ -1,0 +1,47 @@
+--- plugins/freebsd/meta/portmap/portmap.go.orig
++++ plugins/freebsd/meta/portmap/portmap.go
+@@ -160,6 +160,18 @@
+ 	return nil
+ }
+ 
++// portmapAnchor preserves legacy names for IDs of at least 32 bytes.
++// Short CNI-valid IDs previously panicked before any anchor was installed.
++func portmapAnchor(id string) (string, error) {
++	if id == "" {
++		return "", fmt.Errorf("empty container ID")
++	}
++	if len(id) > 32 {
++		id = id[:32]
++	}
++	return "cni-rdr/" + id, nil
++}
++
+ func cmdAdd(args *skel.CmdArgs) error {
+ 	netConf, _, err := parseConfig(args.StdinData, args.IfName)
+ 	if err != nil {
+@@ -198,7 +210,11 @@
+ 	rules = append(rules, "")
+ 
+ 	input := strings.Join(rules, "\n")
+-	cmd := exec.Command("pfctl", "-a", "cni-rdr/"+args.ContainerID[:32], "-f", "-")
++	anchor, err := portmapAnchor(args.ContainerID)
++	if err != nil {
++		return err
++	}
++	cmd := exec.Command("pfctl", "-a", anchor, "-f", "-")
+ 	cmd.Stdin = strings.NewReader(input)
+ 	//fmt.Fprintf(os.Stderr, "cmd=%v", cmd)
+ 	output, err := cmd.CombinedOutput()
+@@ -222,7 +238,11 @@
+ 
+ 	// OpenBSD pfctl has no "nat" flush modifier; the anchor's
+ 	// translation rules are its filter rules.
+-	cmd := exec.Command("pfctl", "-a", "cni-rdr/"+args.ContainerID[:32], "-F", "rules")
++	anchor, err := portmapAnchor(args.ContainerID)
++	if err != nil {
++		return err
++	}
++	cmd := exec.Command("pfctl", "-a", anchor, "-F", "rules")
+ 	return cmd.Run()
+ }
+ 

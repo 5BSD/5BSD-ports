@@ -1,0 +1,418 @@
+--- plugins/ipam/host-local/backend/store.go
++++ plugins/ipam/host-local/backend/store.go
+@@ -23,5 +23,5 @@
+ 	Reserve(id string, ifname string, ip net.IP, rangeID string) (bool, error)
+ 	LastReservedIP(rangeID string) (net.IP, error)
+ 	ReleaseByID(id string, ifname string) error
+-	GetByID(id string, ifname string) []net.IP
++	GetByID(id string, ifname string) ([]net.IP, error)
+ }
+--- plugins/ipam/host-local/backend/testing/fake_store.go
++++ plugins/ipam/host-local/backend/testing/fake_store.go
+@@ -76,14 +76,14 @@
+ 	return nil
+ }
+ 
+-func (s *FakeStore) GetByID(id string, ifname string) []net.IP {
++func (s *FakeStore) GetByID(id string, ifname string) ([]net.IP, error) {
+ 	var ips []net.IP
+ 	for k, v := range s.ipMap {
+ 		if v == id {
+ 			ips = append(ips, net.ParseIP(k))
+ 		}
+ 	}
+-	return ips
++	return ips, nil
+ }
+ 
+ func (s *FakeStore) SetIPMap(m map[string]string) {
+--- plugins/ipam/host-local/backend/allocator/allocator.go
++++ plugins/ipam/host-local/backend/allocator/allocator.go
+@@ -79,7 +79,10 @@
+ 		// try to get allocated IPs for this given id, if exists, just return error
+ 		// because duplicate allocation is not allowed in SPEC
+ 		// https://github.com/containernetworking/cni/blob/master/SPEC.md
+-		allocatedIPs := a.store.GetByID(id, ifname)
++		allocatedIPs, err := a.store.GetByID(id, ifname)
++		if err != nil {
++			return nil, fmt.Errorf("failed to inspect existing allocations: %w", err)
++		}
+ 		for _, allocatedIP := range allocatedIPs {
+ 			// check whether the existing IP belong to this range set
+ 			if _, err := a.rangeset.RangeFor(allocatedIP); err == nil {
+--- /dev/null
++++ plugins/ipam/host-local/backend/allocator/scan_failure_test.go
+@@ -0,0 +1,27 @@
++package allocator
++
++import (
++	"errors"
++	"github.com/containernetworking/plugins/plugins/ipam/host-local/backend"
++	"net"
++	"testing"
++)
++
++type scanFailureStore struct {
++	backend.Store
++	err      error
++	unlocked bool
++}
++
++func (s *scanFailureStore) Lock() error                              { return nil }
++func (s *scanFailureStore) Unlock() error                            { s.unlocked = true; return nil }
++func (s *scanFailureStore) GetByID(string, string) ([]net.IP, error) { return nil, s.err }
++func TestGetScanFailureDoesNotAllocate(t *testing.T) {
++	e := errors.New("incomplete lease scan")
++	s := &scanFailureStore{err: e}
++	a := NewIPAllocator(nil, s, 0)
++	_, err := a.Get("container", "eth0", nil)
++	if !errors.Is(err, e) || !s.unlocked {
++		t.Fatalf("error=%v unlocked=%v", err, s.unlocked)
++	}
++}
+--- plugins/ipam/host-local/backend/disk/backend.go
++++ plugins/ipam/host-local/backend/disk/backend.go
+@@ -93,24 +93,57 @@
+ 	return net.ParseIP(string(data)), nil
+ }
+ 
++// leaseIP recognizes the platform-specific spelling used by GetEscapedPath.
++// The platform argument also makes the Windows encoding independently testable.
++func leaseIP(name, platform string) net.IP {
++	if platform == "windows" {
++		name = strings.ReplaceAll(name, "_", ":")
++	}
++	return net.ParseIP(name)
++}
++
++// scanLeases visits direct-child regular lease files only. The store directory
++// must be protected from uncooperative mutation; the type check and ReadFile
++// are not an atomic no-follow operation.
++func (s *Store) scanLeases(visit func(string, net.IP, []byte) error) error {
++	entries, err := os.ReadDir(s.dataDir)
++	if err != nil {
++		return fmt.Errorf("read lease directory %s: %w", s.dataDir, err)
++	}
++	var first error
++	for _, entry := range entries {
++		ip := leaseIP(entry.Name(), runtime.GOOS)
++		if ip == nil {
++			continue
++		}
++		path := filepath.Join(s.dataDir, entry.Name())
++		info, err := entry.Info()
++		if err == nil && !info.Mode().IsRegular() {
++			err = fmt.Errorf("not a regular lease file")
++		}
++		if err == nil {
++			var data []byte
++			data, err = ioutil.ReadFile(path)
++			if err == nil {
++				err = visit(path, ip, data)
++			}
++		}
++		if err != nil && first == nil {
++			first = fmt.Errorf("lease %s: %w", path, err)
++		}
++	}
++	return first
++}
++
+ func (s *Store) FindByKey(id string, ifname string, match string) (bool, error) {
+ 	found := false
+-
+-	err := filepath.Walk(s.dataDir, func(path string, info os.FileInfo, err error) error {
+-		if err != nil || info.IsDir() {
+-			return nil
+-		}
+-		data, err := ioutil.ReadFile(path)
+-		if err != nil {
+-			return nil
+-		}
++	err := s.scanLeases(func(_ string, _ net.IP, data []byte) error {
+ 		if strings.TrimSpace(string(data)) == match {
+ 			found = true
+ 		}
+ 		return nil
+ 	})
+ 	return found, err
+-
+ }
+ 
+ func (s *Store) FindByID(id string, ifname string) (bool, error) {
+@@ -134,28 +167,20 @@
+ 
+ func (s *Store) ReleaseByKey(id string, ifname string, match string) (bool, error) {
+ 	found := false
+-	err := filepath.Walk(s.dataDir, func(path string, info os.FileInfo, err error) error {
+-		if err != nil || info.IsDir() {
++	err := s.scanLeases(func(path string, _ net.IP, data []byte) error {
++		if strings.TrimSpace(string(data)) != match {
+ 			return nil
+ 		}
+-		data, err := ioutil.ReadFile(path)
+-		if err != nil {
+-			return nil
+-		}
+-		if strings.TrimSpace(string(data)) == match {
+-			if err := os.Remove(path); err != nil {
+-				return nil
+-			}
+-			found = true
+-		}
++		if err := os.Remove(path); err != nil {
++			return err
++		}
++		found = true
+ 		return nil
+ 	})
+ 	return found, err
+-
+-}
+-
+-// N.B. This function eats errors to be tolerant and
+-// release as much as possible
++}
++
++// Release as much as possible while reporting an incomplete scan or removal.
+ func (s *Store) ReleaseByID(id string, ifname string) error {
+ 	found := false
+ 	match := strings.TrimSpace(id) + LineBreak + ifname
+@@ -170,32 +195,18 @@
+ }
+ 
+ // GetByID returns the IPs which have been allocated to the specific ID
+-func (s *Store) GetByID(id string, ifname string) []net.IP {
++func (s *Store) GetByID(id string, ifname string) ([]net.IP, error) {
+ 	var ips []net.IP
+-
+ 	match := strings.TrimSpace(id) + LineBreak + ifname
+-	// matchOld for backwards compatibility
+ 	matchOld := strings.TrimSpace(id)
+-
+-	// walk through all ips in this network to get the ones which belong to a specific ID
+-	_ = filepath.Walk(s.dataDir, func(path string, info os.FileInfo, err error) error {
+-		if err != nil || info.IsDir() {
+-			return nil
+-		}
+-		data, err := ioutil.ReadFile(path)
+-		if err != nil {
+-			return nil
+-		}
+-		if strings.TrimSpace(string(data)) == match || strings.TrimSpace(string(data)) == matchOld {
+-			_, ipString := filepath.Split(path)
+-			if ip := net.ParseIP(ipString); ip != nil {
+-				ips = append(ips, ip)
+-			}
++	err := s.scanLeases(func(_ string, ip net.IP, data []byte) error {
++		value := strings.TrimSpace(string(data))
++		if value == match || value == matchOld {
++			ips = append(ips, ip)
+ 		}
+ 		return nil
+ 	})
+-
+-	return ips
++	return ips, err
+ }
+ 
+ func GetEscapedPath(dataDir string, fname string) string {
+--- /dev/null
++++ plugins/ipam/host-local/backend/disk/io_failure_test.go
+@@ -0,0 +1,71 @@
++package disk
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestStoreScanReportsFailureAndContinues(t *testing.T) {
++	d := t.TempDir()
++	s := &Store{dataDir: d}
++	target := "container\r\neth0"
++	if err := os.Symlink(filepath.Join(d, "missing"), filepath.Join(d, "192.0.2.1")); err != nil {
++		t.Fatal(err)
++	}
++	good := filepath.Join(d, "192.0.2.2")
++	if err := os.WriteFile(good, []byte(target), 0600); err != nil {
++		t.Fatal(err)
++	}
++	found, err := s.FindByKey("container", "eth0", target)
++	if !found || err == nil {
++		t.Fatalf("find found=%v err=%v", found, err)
++	}
++	ips, err := s.GetByID("container", "eth0")
++	if len(ips) != 1 || err == nil {
++		t.Fatalf("get ips=%v err=%v", ips, err)
++	}
++	found, err = s.ReleaseByKey("container", "eth0", target)
++	if !found || err == nil {
++		t.Fatalf("release found=%v err=%v", found, err)
++	}
++	if _, err = os.Stat(good); !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("matching lease remained: %v", err)
++	}
++}
++func TestStoreMissingDirectoryReportsFailure(t *testing.T) {
++	s := &Store{dataDir: filepath.Join(t.TempDir(), "missing")}
++	if _, err := s.FindByKey("x", "eth0", "x"); !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("find: %v", err)
++	}
++	if _, err := s.GetByID("x", "eth0"); !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("get: %v", err)
++	}
++	if _, err := s.ReleaseByKey("x", "eth0", "x"); !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("release: %v", err)
++	}
++}
++
++func TestReleaseReportsRemoveFailure(t *testing.T) {
++	if os.Geteuid() == 0 {
++		t.Skip("requires unprivileged process for directory permissions")
++	}
++	d := t.TempDir()
++	s := &Store{dataDir: d}
++	lease := filepath.Join(d, "192.0.2.8")
++	if err := os.WriteFile(lease, []byte("container\r\neth0"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Chmod(d, 0500); err != nil {
++		t.Fatal(err)
++	}
++	defer os.Chmod(d, 0700)
++	found, err := s.ReleaseByKey("container", "eth0", "container\r\neth0")
++	if found || !errors.Is(err, os.ErrPermission) {
++		t.Fatalf("found=%v err=%v", found, err)
++	}
++	if _, err := os.Stat(lease); err != nil {
++		t.Fatalf("lease missing: %v", err)
++	}
++}
+--- /dev/null
++++ plugins/ipam/host-local/backend/disk/lease_filter_test.go
+@@ -0,0 +1,99 @@
++package disk
++
++import (
++	"errors"
++	"net"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestUnreadableLeaseReportsErrorAndContinues(t *testing.T) {
++	if os.Geteuid() == 0 {
++		t.Skip("requires unprivileged process")
++	}
++	d := t.TempDir()
++	s := &Store{dataDir: d}
++	bad := filepath.Join(d, "192.0.2.1")
++	if err := os.WriteFile(bad, []byte("owner\r\neth0"), 0000); err != nil {
++		t.Fatal(err)
++	}
++	defer os.Chmod(bad, 0600)
++	if err := os.WriteFile(filepath.Join(d, "192.0.2.2"), []byte("owner\r\neth0"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	found, err := s.ReleaseByKey("owner", "eth0", "owner\r\neth0")
++	if !found || !errors.Is(err, os.ErrPermission) {
++		t.Fatalf("found=%v err=%v", found, err)
++	}
++}
++
++func TestLeaseFilenamePlatform(t *testing.T) {
++	for _, tc := range []struct{ name, platform, want string }{
++		{"192.0.2.1", "freebsd", "192.0.2.1"},
++		{"2001:db8::1", "freebsd", "2001:db8::1"},
++		{"2001_db8__1", "windows", "2001:db8::1"},
++		{"last_reserved_ip.0", "windows", ""},
++		{"2001_db8__1", "freebsd", ""},
++	} {
++		got := leaseIP(tc.name, tc.platform)
++		if tc.want == "" && got != nil || tc.want != "" && !got.Equal(net.ParseIP(tc.want)) {
++			t.Fatalf("leaseIP(%q,%q)=%v", tc.name, tc.platform, got)
++		}
++	}
++}
++
++func TestScanIgnoresNonLeasesAndKeepsLegacySemantics(t *testing.T) {
++	d := t.TempDir()
++	s := &Store{dataDir: d}
++	for name, data := range map[string]string{"192.0.2.1": "owner\r\neth0", "192.0.2.2": "owner", "unrelated": "owner", "last_reserved_ip.0": "owner", ".last_reserved_ip.temporary": "owner"} {
++		if err := os.WriteFile(filepath.Join(d, name), []byte(data), 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := os.Mkdir(filepath.Join(d, "nested"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(d, "nested", "192.0.2.3"), []byte("owner"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink("missing", filepath.Join(d, "unrelated-link")); err != nil {
++		t.Fatal(err)
++	}
++	ips, err := s.GetByID("owner", "eth0")
++	if err != nil || len(ips) != 2 {
++		t.Fatalf("ips=%v err=%v", ips, err)
++	}
++	if err := s.ReleaseByID("owner", "eth0"); err != nil {
++		t.Fatal(err)
++	}
++	for _, name := range []string{"192.0.2.2", "unrelated", "last_reserved_ip.0", ".last_reserved_ip.temporary", "nested/192.0.2.3"} {
++		if _, err := os.Stat(filepath.Join(d, name)); err != nil {
++			t.Fatalf("%s: %v", name, err)
++		}
++	}
++	if err := s.ReleaseByID("owner", "eth0"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Stat(filepath.Join(d, "192.0.2.2")); !os.IsNotExist(err) {
++		t.Fatalf("legacy remained: %v", err)
++	}
++}
++
++func TestLeaseSpecialFileFailsAndOtherReleaseContinues(t *testing.T) {
++	d := t.TempDir()
++	s := &Store{dataDir: d}
++	if err := os.Mkdir(filepath.Join(d, "192.0.2.1"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(d, "192.0.2.2"), []byte("owner\r\neth0"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	found, err := s.ReleaseByKey("owner", "eth0", "owner\r\neth0")
++	if !found || err == nil {
++		t.Fatalf("found=%v err=%v", found, err)
++	}
++	if _, err := os.Stat(filepath.Join(d, "192.0.2.2")); !os.IsNotExist(err) {
++		t.Fatalf("good lease remained: %v", err)
++	}
++}
+--- /dev/null
++++ plugins/ipam/host-local/backend/disk/lease_fifo_unix_test.go
+@@ -0,0 +1,20 @@
++//go:build !windows
++
++package disk
++
++import (
++	"path/filepath"
++	"syscall"
++	"testing"
++)
++
++func TestLeaseFIFORejectedWithoutRead(t *testing.T) {
++	d := t.TempDir()
++	if err := syscall.Mkfifo(filepath.Join(d, "192.0.2.1"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	s := &Store{dataDir: d}
++	if _, err := s.GetByID("owner", "eth0"); err == nil {
++		t.Fatal("FIFO accepted")
++	}
++}

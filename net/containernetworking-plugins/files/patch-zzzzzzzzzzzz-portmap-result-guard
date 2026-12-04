@@ -1,0 +1,127 @@
+--- plugins/freebsd/meta/portmap/portmap.go.orig
++++ plugins/freebsd/meta/portmap/portmap.go
+@@ -170,10 +170,33 @@
+ 		id = id[:32]
+ 	}
+ 	return "cni-rdr/" + id, nil
++}
++
++// Validate every reference before installing any rules. DEL intentionally
++// does not require usable addresses: it only needs the anchor identity.
++func validateResultReferences(result *current.Result) error {
++	for i, intf := range result.Interfaces {
++		if intf == nil {
++			return fmt.Errorf("prevResult interface %d is null", i)
++		}
++	}
++	for i, ip := range result.IPs {
++		if ip == nil {
++			return fmt.Errorf("prevResult IP %d is null", i)
++		}
++		if ip.Interface == nil {
++			continue
++		}
++		n := *ip.Interface
++		if n < 0 || n >= len(result.Interfaces) || result.Interfaces[n] == nil {
++			return fmt.Errorf("prevResult IP %d has invalid interface reference %d", i, n)
++		}
++	}
++	return nil
+ }
+ 
+ func cmdAdd(args *skel.CmdArgs) error {
+-	netConf, _, err := parseConfig(args.StdinData, args.IfName)
++	netConf, result, err := parseConfig(args.StdinData, args.IfName, true)
+ 	if err != nil {
+ 		return fmt.Errorf("failed to parse config: %v", err)
+ 	}
+@@ -186,6 +209,9 @@
+ 		return types.PrintResult(netConf.PrevResult, netConf.CNIVersion)
+ 	}
+ 
++	if err := validateResultReferences(result); err != nil {
++		return err
++	}
+ 	if err := validateForwardTargets(netConf); err != nil {
+ 		return err
+ 	}
+@@ -227,7 +253,7 @@
+ }
+ 
+ func cmdDel(args *skel.CmdArgs) error {
+-	netConf, _, err := parseConfig(args.StdinData, args.IfName)
++	netConf, _, err := parseConfig(args.StdinData, args.IfName, false)
+ 	if err != nil {
+ 		return fmt.Errorf("failed to parse config: %v", err)
+ 	}
+@@ -251,7 +277,7 @@
+ }
+ 
+ func cmdCheck(args *skel.CmdArgs) error {
+-	conf, result, err := parseConfig(args.StdinData, args.IfName)
++	conf, result, err := parseConfig(args.StdinData, args.IfName, true)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -283,7 +309,7 @@
+ }
+ 
+ // parseConfig parses the supplied configuration (and prevResult) from stdin.
+-func parseConfig(stdin []byte, ifName string) (*PortMapConf, *current.Result, error) {
++func parseConfig(stdin []byte, ifName string, parsePrev bool) (*PortMapConf, *current.Result, error) {
+ 	conf := PortMapConf{}
+ 
+ 	if err := json.Unmarshal(stdin, &conf); err != nil {
+@@ -292,7 +318,18 @@
+ 
+ 	// Parse previous result.
+ 	var result *current.Result
+-	if conf.RawPrevResult != nil {
++	if parsePrev && conf.RawPrevResult != nil {
++		// The CNI 0.4-to-1.0 converter dereferences null entries.
++		// Reject them before conversion, rather than allowing a panic.
++		for _, field := range []string{"interfaces", "ips"} {
++			if entries, ok := conf.RawPrevResult[field].([]interface{}); ok {
++				for i, entry := range entries {
++					if entry == nil {
++						return nil, nil, fmt.Errorf("prevResult %s %d is null", field, i)
++					}
++				}
++			}
++		}
+ 		var err error
+ 		if err = version.ParsePrevResult(&conf.NetConf); err != nil {
+ 			return nil, nil, fmt.Errorf("could not parse prevResult: %v", err)
+@@ -333,10 +370,13 @@
+ 	}
+ 
+ 	if conf.PrevResult != nil {
+-		if len(result.Interfaces) > 0 {
++		if len(result.Interfaces) > 0 && result.Interfaces[0] != nil {
+ 			conf.BrName = result.Interfaces[0].Name
+ 		}
+ 		for _, ip := range result.IPs {
++			if ip == nil {
++				continue
++			}
+ 			isIPv4 := ip.Address.IP.To4() != nil
+ 			if !isIPv4 && conf.ContIPv6.IP != nil {
+ 				continue
+@@ -347,12 +387,13 @@
+ 			// Skip known non-sandbox interfaces
+ 			if ip.Interface != nil {
+ 				intIdx := *ip.Interface
+-				if intIdx >= 0 &&
+-					intIdx < len(result.Interfaces) &&
+-					(result.Interfaces[intIdx].Name != ifName ||
+-						result.Interfaces[intIdx].Sandbox == "") {
++				if intIdx < 0 || intIdx >= len(result.Interfaces) || result.Interfaces[intIdx] == nil {
+ 					continue
+ 				}
++				if result.Interfaces[intIdx].Name != ifName ||
++					result.Interfaces[intIdx].Sandbox == "" {
++					continue
++				}
+ 			}
+ 			if ip.Address.IP.To4() != nil {
+ 				conf.ContIPv4 = ip.Address

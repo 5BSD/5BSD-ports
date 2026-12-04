@@ -1,0 +1,92 @@
+--- /dev/null
++++ plugins/freebsd/meta/portmap/protocol_guard_test.go
+@@ -0,0 +1,89 @@
++package main
++
++import (
++	"encoding/json"
++	"fmt"
++	"github.com/containernetworking/cni/pkg/skel"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestProtocolTokenGuardADDAndDEL(t *testing.T) {
++	cases := []struct {
++		protocol string
++		valid    bool
++	}{
++		{"tcp", true}, {"udp", true}, {"sctp", true}, {"", false}, {"tcp from any to any\npass out all #", false}, {"tcp;pass", false}, {"tcp#comment", false}, {"tcp\tudp", false},
++	}
++	for _, tc := range cases {
++		t.Run(fmt.Sprintf("%q", tc.protocol), func(t *testing.T) {
++			dir := t.TempDir()
++			marker := filepath.Join(dir, "called")
++			script := "#!/bin/sh\n: > \"$PF_MARKER\"\n/bin/cat >/dev/null\n"
++			if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte(script), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", dir)
++			t.Setenv("PF_MARKER", marker)
++			encoded, _ := json.Marshal(tc.protocol)
++			config := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":%s}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail"}],"ips":[{"address":"10.0.0.2/24","interface":0}]}}`, encoded)
++			args := &skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)}
++			err := cmdAdd(args)
++			if (err == nil) != tc.valid {
++				t.Fatalf("ADD valid=%v err=%v", tc.valid, err)
++			}
++			_, err = os.Stat(marker)
++			if (err == nil) != tc.valid {
++				t.Fatalf("ADD PF call: %v", err)
++			}
++			if err := cmdDel(args); err != nil {
++				t.Fatalf("DEL must still flush: %v", err)
++			}
++			if _, err := os.Stat(marker); err != nil {
++				t.Fatalf("DEL did not call PF: %v", err)
++			}
++		})
++	}
++}
++
++func TestBridgeTokenGuardADDAndDEL(t *testing.T) {
++	cases := []struct {
++		name        string
++		valid, snat bool
++	}{
++		{"bridge0", true, true}, {"br-foo_1.2", true, true}, {"abcdefghijklmno", true, true}, {"abcdefghijklmnop", false, true},
++		{"", false, true}, {"1bridge", false, true}, {"br:network", false, true}, {"br)\npass out all #", false, true}, {"br x", false, true}, {"br#x", false, true},
++		{"br)\npass out all #", true, false},
++	}
++	for _, tc := range cases {
++		t.Run(fmt.Sprintf("%q-snat-%v", tc.name, tc.snat), func(t *testing.T) {
++			dir := t.TempDir()
++			marker := filepath.Join(dir, "called")
++			script := "#!/bin/sh\n: > \"$PF_MARKER\"\n/bin/cat >/dev/null\n"
++			if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte(script), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", dir)
++			t.Setenv("PF_MARKER", marker)
++			name, _ := json.Marshal(tc.name)
++			config := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"portmap","snat":%v,"runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":%s},{"name":"eth0","sandbox":"jail"}],"ips":[{"address":"10.0.0.2/24","interface":1}]}}`, tc.snat, name)
++			args := &skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)}
++			err := cmdAdd(args)
++			if (err == nil) != tc.valid {
++				t.Fatalf("ADD valid=%v err=%v", tc.valid, err)
++			}
++			_, err = os.Stat(marker)
++			if (err == nil) != tc.valid {
++				t.Fatalf("ADD PF call: %v", err)
++			}
++			if err := cmdDel(args); err != nil {
++				t.Fatalf("DEL must flush: %v", err)
++			}
++			if _, err := os.Stat(marker); err != nil {
++				t.Fatalf("DEL did not call PF: %v", err)
++			}
++		})
++	}
++}

@@ -1,0 +1,40 @@
+--- plugins/freebsd/meta/portmap/portmap.go.orig
++++ plugins/freebsd/meta/portmap/portmap.go
+@@ -135,6 +135,27 @@
+ 	return res, nil
+ }
+ 
++// validateForwardTargets prevents a successful ADD that silently installs no
++// rule for a requested host address family.
++func validateForwardTargets(config *PortMapConf) error {
++	for _, mapping := range config.RuntimeConfig.PortMaps {
++		if mapping.HostIP == "" {
++			if config.ContIPv4.IP == nil && config.ContIPv6.IP == nil {
++				return fmt.Errorf("no container IP for host port %d", mapping.HostPort)
++			}
++			continue
++		}
++		host := net.ParseIP(mapping.HostIP)
++		if host == nil {
++			return fmt.Errorf("invalid host IP: %s", mapping.HostIP)
++		}
++		if (host.To4() != nil && config.ContIPv4.IP == nil) || (host.To4() == nil && config.ContIPv6.IP == nil) {
++			return fmt.Errorf("no container IP matching host IP %s", mapping.HostIP)
++		}
++	}
++	return nil
++}
++
+ func unforwardPorts(config *PortMapConf) error {
+ 	return nil
+ }
+@@ -153,6 +174,9 @@
+ 		return types.PrintResult(netConf.PrevResult, netConf.CNIVersion)
+ 	}
+ 
++	if err := validateForwardTargets(netConf); err != nil {
++		return err
++	}
+ 	netConf.ContainerID = args.ContainerID
+ 	var rules []string
+ 
