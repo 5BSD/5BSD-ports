@@ -1,0 +1,96 @@
+--- plugins/freebsd/main/bridge/bridge.go.orig
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -222,7 +222,7 @@
+ 		}
+ 	}
+ 
+-	return addAddr(br, ipn)
++	return addAddrOrVerify(ipn, func() error { return addAddr(br, ipn) }, br.Addrs)
+ 	/*
+ 		// Set the bridge's MAC to itself. Otherwise, the bridge will take the
+ 		// lowest-numbered mac on the bridge, and will change as ifs churn
+@@ -231,6 +231,25 @@
+ 		}*/
+ }
+ 
++// Concurrent ADDs may both observe a missing gateway. A failed alias command
++// is acceptable only if a fresh lookup shows the exact requested address.
++func addAddrOrVerify(ipn *net.IPNet, add func() error, addresses func() ([]net.Addr, error)) error {
++	err := add()
++	if err == nil {
++		return nil
++	}
++	addrs, lookupErr := addresses()
++	if lookupErr != nil {
++		return fmt.Errorf("add address: %v; verify address: %w", err, lookupErr)
++	}
++	for _, addr := range addrs {
++		if n, ok := addr.(*net.IPNet); ok && n.String() == ipn.String() {
++			return nil
++		}
++	}
++	return err
++}
++
+ func addAddr(br *net.Interface, ipn *net.IPNet) error {
+ 	var fam string
+ 	if ipn.IP.To4() == nil {
+@@ -266,11 +285,57 @@
+ 	return br, nil
+ }
+ 
++// createBridge handles two simultaneous ADDs racing to create the same
++// bridge. Do not treat a failed create as success unless the named interface
++// can be looked up and the kernel identifies it as a bridge.
++func createBridge(name string, create func() error, lookup func(string) (*net.Interface, error), verify func(*net.Interface) error) error {
++	if err := create(); err != nil {
++		iface, lookupErr := lookup(name)
++		if lookupErr != nil || iface == nil || iface.Name != name {
++			return fmt.Errorf("create bridge %q: %w", name, err)
++		}
++		if verifyErr := verify(iface); verifyErr != nil {
++			return fmt.Errorf("create bridge %q: %v; verify bridge type: %w", name, err, verifyErr)
++		}
++		again, lookupErr := lookup(name)
++		if lookupErr != nil || again == nil || again.Index != iface.Index {
++			return fmt.Errorf("create bridge %q: %v; interface changed during verification", name, err)
++		}
++		return nil
++	}
++	return nil
++}
++
++// Query the kernel interface type by index; interface groups can be changed
++// independently by an administrator and do not establish the actual type.
++func verifyBridgeType(iface *net.Interface) error {
++	rib, err := syscall.RouteRIB(syscall.NET_RT_IFLIST, iface.Index)
++	if err != nil {
++		return err
++	}
++	messages, err := syscall.ParseRoutingMessage(rib)
++	if err != nil {
++		return err
++	}
++	for _, message := range messages {
++		if info, ok := message.(*syscall.InterfaceMessage); ok && int(info.Header.Index) == iface.Index {
++			if info.Header.Data.Type == syscall.IFT_BRIDGE {
++				return nil
++			}
++			return fmt.Errorf("interface %q has type %d, not bridge", iface.Name, info.Header.Data.Type)
++		}
++	}
++	return fmt.Errorf("interface %q absent from routing table", iface.Name)
++}
++
+ func ensureBridge(brName string, mtu int, promiscMode, vlanFiltering bool) (*net.Interface, error) {
+ 	br, err := bridgeByName(brName)
+ 
+ 	if err != nil {
+-		if err = exec.Command("ifconfig", "bridge", "create", "name", brName).Run(); err != nil {
++		if err = createBridge(brName,
++			func() error { return exec.Command("ifconfig", "bridge", "create", "name", brName).Run() },
++			bridgeByName,
++			verifyBridgeType); err != nil {
+ 			return nil, err
+ 		}
+ 	}

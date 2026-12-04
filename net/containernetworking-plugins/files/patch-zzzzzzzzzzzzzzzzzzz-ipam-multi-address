@@ -1,0 +1,33 @@
+--- pkg/ipam/ipam_freebsd.go
++++ pkg/ipam/ipam_freebsd.go
+@@ -48,8 +48,8 @@
+ 		} else {
+ 			fam = "inet"
+ 		}
+-		if err := utils.RunCommandInJail(contNS, "ifconfig", ifName, fam, ipc.Address.String()); err != nil {
+-			return fmt.Errorf("failed to add address %q: %v", ipc.String(), err)
++		if err := utils.RunCommandInJail(contNS, "ifconfig", ifName, fam, ipc.Address.String(), "alias"); err != nil {
++			return fmt.Errorf("failed to add address %q: %w", ipc.String(), err)
+ 		}
+ 
+ 		gwIsV4 := ipc.Gateway.To4() != nil
+@@ -84,9 +84,17 @@
+ 		} else {
+ 			fam = "-6"
+ 		}
+-		if err := utils.RunCommandInJail(contNS, "route", fam, "add", "-net", r.Dst.String(), gw.String()); err != nil {
+-			return fmt.Errorf("failed to add route from %s to %s: %v", r.Dst.String(), gw.String(), err)
++		args := []string{fam, "add", "-net", r.Dst.String()}
++		if gw == nil {
++			// No gateway means the destination is directly reachable through
++			// the container interface, not through the string "<nil>".
++			args = append(args, "-iface", ifName)
++		} else {
++			args = append(args, gw.String())
+ 		}
++		if err := utils.RunCommandInJail(contNS, "route", args...); err != nil {
++			return fmt.Errorf("failed to add route %s: %w", r.Dst.String(), err)
++		}
+ 	}
+ 
+ 	return nil
