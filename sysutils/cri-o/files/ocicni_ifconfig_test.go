@@ -56,6 +56,7 @@ func TestGetContainerDetailsIfconfig(t *testing.T) {
 [ "$1" = -j ] && [ "$2" = sandbox ] && [ "$3" = -f ] && [ "$5" = epair0b ] || exit 3
 case "$6" in
 inet) printf 'epair0b: flags=1 mtu 1500\n\tinet 192.0.2.4/24\n';;
+inet6) printf 'epair0b: flags=1 mtu 1500\n\tinet6 fe80::1%%epair0b/64\n\tinet6 2001:db8::4/64\n';;
 ether) printf 'epair0b: flags=1 mtu 1500\n\tlladdr 02:00:00:00:00:01\n';;
 *) exit 4;; esac
 `
@@ -66,5 +67,9 @@ ether) printf 'epair0b: flags=1 mtu 1500\n\tlladdr 02:00:00:00:00:01\n';;
 	ip, mac, err := getContainerDetails(nil, "sandbox", "epair0b", "-4")
 	if err != nil || ip.String() != "192.0.2.4/24" || mac.String() != "02:00:00:00:00:01" {
 		t.Fatalf("got %v %v %v", ip, mac, err)
+	}
+	ip, mac, err = getContainerDetails(nil, "sandbox", "epair0b", "-6")
+	if err != nil || ip.String() != "2001:db8::4/64" || mac.String() != "02:00:00:00:00:01" {
+		t.Fatalf("IPv6 got %v %v %v", ip, mac, err)
 	}
 }
