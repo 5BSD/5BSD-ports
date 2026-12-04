@@ -1,0 +1,30 @@
+--- pkg/ip/cidr.go
++++ pkg/ip/cidr.go
+@@ -20,8 +20,25 @@
+ )
+ 
+ // NextIP returns IP incremented by 1
+-func NextIP(ip net.IP) net.IP {
+-	i := ipToInt(ip)
++func NextIP(addr net.IP) net.IP {
++	var src net.IP
++	if v4 := addr.To4(); v4 != nil {
++		src = v4
++	} else {
++		src = addr.To16()
++	}
++	if src == nil {
++		i := ipToInt(addr)
++		return intToIP(i.Add(i, big.NewInt(1)))
++	}
++	next := append(net.IP(nil), src...)
++	for i := len(next) - 1; i >= 0; i-- {
++		next[i]++
++		if next[i] != 0 {
++			return next
++		}
++	}
++	i := ipToInt(addr)
+ 	return intToIP(i.Add(i, big.NewInt(1)))
+ }
+ 
