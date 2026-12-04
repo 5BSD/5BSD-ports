@@ -1,0 +1,39 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -145,6 +145,20 @@
+ 	gwsV4 := &gwInfo{}
+ 	gwsV6 := &gwInfo{}
+ 
++	// To16 normalizes both IPv4 representations to the same key, matching
++	// net.IP.Equal without rescanning all addresses for each gateway.
++	var assignedIPs map[string]struct{}
++	if n.IsGW {
++		assignedIPs = make(map[string]struct{}, len(result.IPs))
++		for _, assigned := range result.IPs {
++			if assigned != nil {
++				if normalized := assigned.Address.IP.To16(); normalized != nil {
++					assignedIPs[string(normalized)] = struct{}{}
++				}
++			}
++		}
++	}
++
+ 	for i, ipc := range result.IPs {
+ 		if ipc == nil {
+ 			return nil, nil, fmt.Errorf("IPAM result IP entry %d is nil", i)
+@@ -174,7 +188,14 @@
+ 		// If not provided, calculate the gateway address corresponding
+ 		// to the selected IP address
+ 		if ipc.Gateway == nil && n.IsGW {
+-			ipc.Gateway = calcGatewayIP(&ipc.Address)
++			gateway := calcGatewayIP(&ipc.Address)
++			if gateway.To16() == nil || (gateway.To4() != nil) != (ipc.Address.IP.To4() != nil) || !ipc.Address.Contains(gateway) || gateway.Equal(ipc.Address.IP) {
++				return nil, nil, fmt.Errorf("cannot infer a distinct in-subnet gateway for %s", ipc.Address.String())
++			}
++			if _, exists := assignedIPs[string(gateway.To16())]; exists {
++				return nil, nil, fmt.Errorf("inferred gateway %s conflicts with an assigned container address", gateway)
++			}
++			ipc.Gateway = gateway
+ 		}
+ 
+ 		// Add a default route for this family using the current
