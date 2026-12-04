@@ -1,0 +1,10 @@
+# CRI-O uses its FreeBSD defaults for runtime and storage unless overridden.
+# Configure a CNI network separately before starting Kubernetes workloads.
+# Host port mappings are disabled by default on FreeBSD.
+[crio.runtime]
+default_runtime = "ocijail"
+conmon = "%%PREFIX%%/bin/conmon"
+
+[crio.network]
+network_dir = "%%PREFIX%%/etc/cni/net.d/"
+plugin_dirs = ["%%PREFIX%%/libexec/cni/"]

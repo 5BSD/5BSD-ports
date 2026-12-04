@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	46
+PORTREVISION=	47
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -24,6 +24,14 @@ GO_TARGET=	./cmd/crio
 GO_ENV+=	GOTOOLCHAIN=local
 GO_LDFLAGS=	-X github.com/cri-o/cri-o/internal/version.buildCommit=${GH_TAGNAME}
 GO_BUILDFLAGS+=	-tags=containers_image_openpgp,containers_image_ostree_stub
-PLIST_FILES=	bin/crio
+PLIST_FILES=	bin/crio \
+		@sample\ etc/crio/crio.conf.sample
+
+post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/etc/crio
+	${SED} -e 's|%%PREFIX%%|${PREFIX}|g' ${FILESDIR}/crio.conf.sample \
+		> ${WRKDIR}/crio.conf.sample
+	${INSTALL_DATA} ${WRKDIR}/crio.conf.sample \
+		${STAGEDIR}${PREFIX}/etc/crio/crio.conf.sample
 
 .include <bsd.port.mk>
