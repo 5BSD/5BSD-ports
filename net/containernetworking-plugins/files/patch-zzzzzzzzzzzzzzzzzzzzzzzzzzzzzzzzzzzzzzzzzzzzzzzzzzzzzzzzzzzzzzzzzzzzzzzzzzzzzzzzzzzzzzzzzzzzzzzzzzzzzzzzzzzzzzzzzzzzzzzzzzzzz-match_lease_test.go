@@ -1,6 +1,6 @@
 --- /dev/null
 +++ plugins/ipam/host-local/backend/disk/match_lease_test.go
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,95 @@
 +package disk
 +
 +import (
@@ -24,6 +24,10 @@
 +		cases = append(cases, string(b))
 +	}
 +	targets := []string{"", "owner", "owner\r\neth0", " x ", "\u2003owner\u2003", string([]byte{0xff, 'x', 0xfe}), strings.Repeat("x", 2<<20)}
++	cases = append(cases, strings.Repeat("a", 4095)+"\u2003"+strings.Repeat("b", 4100), "\u2003"+strings.Repeat("c", 8193)+"\u2003", strings.Repeat("a", 4095)+string([]byte{0xff})+strings.Repeat("b", 4100))
++	for _, data := range cases {
++		targets = append(targets, strings.TrimSpace(data))
++	}
 +	for _, data := range cases {
 +		if err := os.WriteFile(p, []byte(data), 0600); err != nil {
 +			t.Fatal(err)
