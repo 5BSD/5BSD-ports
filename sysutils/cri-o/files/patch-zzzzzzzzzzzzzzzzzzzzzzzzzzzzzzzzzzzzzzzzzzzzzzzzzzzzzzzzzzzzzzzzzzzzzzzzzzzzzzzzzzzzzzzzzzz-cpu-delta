@@ -1,0 +1,48 @@
+--- internal/lib/statsserver/stats_server.go
++++ internal/lib/statsserver/stats_server.go
+@@ -3,6 +3,7 @@
+ import (
+ 	"context"
+ 	"fmt"
++	"math/bits"
+ 	"sync"
+ 	"time"
+ 
+@@ -93,18 +94,29 @@
+ // updateUsageNanoCores calculates the usage nano cores by averaging the CPU usage between the timestamps
+ // of the old usage and the recently gathered usage.
+ func updateUsageNanoCores(old, current *types.CpuUsage) {
+-	if old == nil || current == nil || old.GetUsageCoreNanoSeconds() == nil || current.GetUsageCoreNanoSeconds() == nil {
++	if current == nil {
+ 		return
+ 	}
++	current.UsageNanoCores = nil
++	if old == nil || old.GetUsageCoreNanoSeconds() == nil || current.GetUsageCoreNanoSeconds() == nil {
++		return
++	}
+ 
+-	nanoSeconds := current.GetTimestamp() - old.GetTimestamp()
+-
+-	usageNanoCores := uint64(float64(current.GetUsageCoreNanoSeconds().GetValue()-old.GetUsageCoreNanoSeconds().GetValue()) /
+-		float64(nanoSeconds) * float64(time.Second/time.Nanosecond))
+-
+-	current.UsageNanoCores = &types.UInt64Value{
+-		Value: usageNanoCores,
++	// A restarted counter or a non-increasing wall clock cannot describe an
++	// interval. Leave the optional instantaneous value unset; recovery requires
++	// the caller to use a later sample as the next baseline.
++	if old.GetTimestamp() <= 0 || current.GetTimestamp() <= old.GetTimestamp() || current.GetUsageCoreNanoSeconds().GetValue() < old.GetUsageCoreNanoSeconds().GetValue() {
++		return
+ 	}
++	elapsed := uint64(current.GetTimestamp()) - uint64(old.GetTimestamp())
++	delta := current.GetUsageCoreNanoSeconds().GetValue() - old.GetUsageCoreNanoSeconds().GetValue()
++	hi, lo := bits.Mul64(delta, uint64(time.Second/time.Nanosecond))
++	// Div64 would overflow a uint64 result when hi >= elapsed.
++	if hi >= elapsed {
++		return
++	}
++	usageNanoCores, _ := bits.Div64(hi, lo, elapsed)
++	current.UsageNanoCores = &types.UInt64Value{Value: usageNanoCores}
+ }
+ 
+ // populateWritableLayer attempts to populate the container stats writable layer.

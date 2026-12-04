@@ -1,0 +1,102 @@
+--- internal/factory/container/container_test.go
++++ internal/factory/container/container_test.go
+@@ -35,7 +35,12 @@
+ 		sboxConfig *types.PodSandboxConfig
+ 	)
+ 
+-	const defaultMounts = 6
++	var defaultMounts = func() int {
++	if runtime.GOOS == "freebsd" {
++		return 2 // devfs /dev and fdescfs /dev/fd
++	}
++	return 6
++}()
+ 
+ 	BeforeEach(func() {
+ 		config = &types.ContainerConfig{
+@@ -345,8 +350,12 @@
+ 
+ 			// Then
+ 			labels, err := sut.SelinuxLabel("")
++			Expect(err).ToNot(HaveOccurred())
++			if runtime.GOOS == "freebsd" {
++				Expect(labels).To(BeEmpty())
++				return
++			}
+ 			Expect(labels).To(HaveLen(4))
+-			Expect(err).ToNot(HaveOccurred())
+ 		})
+ 		It("should not be empty when specified in sandbox", func() {
+ 			// Given
+@@ -356,8 +365,12 @@
+ 
+ 			// Then
+ 			labels, err := sut.SelinuxLabel("a_u:a_t:a_r")
++			Expect(err).ToNot(HaveOccurred())
++			if runtime.GOOS == "freebsd" {
++				Expect(labels).To(BeEmpty())
++				return
++			}
+ 			Expect(labels).To(HaveLen(3))
+-			Expect(err).ToNot(HaveOccurred())
+ 		})
+ 	})
+ 	t.Describe("AddUnifiedResourcesFromAnnotations", func() {
+@@ -591,6 +604,11 @@
+ 		})
+ 	})
+ 	t.Describe("SpecSetupCapabilities", func() {
++		BeforeEach(func() {
++			if runtime.GOOS == "freebsd" {
++				Skip("Linux capability-set construction is unsupported; FreeBSD rejection tests cover this path")
++			}
++		})
+ 		verifyCapValues := func(caps *rspec.LinuxCapabilities, expected int) {
+ 			Expect(caps.Bounding).To(HaveLen(expected))
+ 			Expect(caps.Effective).To(HaveLen(expected))
+@@ -681,6 +699,11 @@
+ 		})
+ 	})
+ 	t.Describe("SpecSetPrivileges", func() {
++		BeforeEach(func() {
++			if runtime.GOOS == "freebsd" {
++				Skip("Linux capability privilege expansion is unsupported on FreeBSD")
++			}
++		})
+ 		It("Non privileged container should get selected capabilities", func() {
+ 			// Given
+ 			sc := &types.LinuxContainerSecurityContext{
+@@ -775,6 +798,11 @@
+ 		})
+ 	})
+ 	t.Describe("SpecSetLinuxContainerResources", func() {
++		BeforeEach(func() {
++			if runtime.GOOS == "freebsd" {
++				Skip("Linux cgroup-to-OCI resource mapping is unsupported; FreeBSD fail-closed tests cover this path")
++			}
++		})
+ 		It("Sets all fields to their expected values", func() {
+ 			// Given
+ 			resources := &types.LinuxContainerResources{
+--- internal/factory/container/namespaces_test.go
++++ internal/factory/container/namespaces_test.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"os"
++	"runtime"
+ 
+ 	. "github.com/onsi/ginkgo/v2"
+ 	. "github.com/onsi/gomega"
+@@ -16,6 +17,11 @@
+ )
+ 
+ var _ = t.Describe("Container:SpecAddNamespaces", func() {
++	BeforeEach(func() {
++		if runtime.GOOS == "freebsd" {
++			Skip("these cases exercise Linux namespace descriptors; FreeBSD jail-parent tests cover the platform path")
++		}
++	})
+ 	It("should inherit pod namespaces", func() {
+ 		// Given
+ 		ctrConfig := &types.ContainerConfig{

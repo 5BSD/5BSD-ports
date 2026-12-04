@@ -1,0 +1,167 @@
+--- internal/oci/runtime_oci.go
++++ internal/oci/runtime_oci.go
+@@ -592,24 +592,37 @@
+ 	return cmdErr
+ }
+ 
++// prepareExecSyncPipes owns the first pipe and pid file until the second
++// pipe is successfully created. The caller owns all returned resources.
++func prepareExecSyncPipes(first func() (string, *os.File, *os.File, error), second func() (*os.File, *os.File, error)) (string, *os.File, *os.File, *os.File, *os.File, error) {
++	pidFile, parent, child, err := first()
++	if err != nil {
++		return "", nil, nil, nil, nil, err
++	}
++	startChild, startParent, err := second()
++	if err != nil {
++		parent.Close()
++		child.Close()
++		os.Remove(pidFile)
++		return "", nil, nil, nil, nil, err
++	}
++	return pidFile, parent, child, startChild, startParent, nil
++}
++
+ // ExecSyncContainer execs a command in a container and returns it's stdout, stderr and return code.
+ func (r *runtimeOCI) ExecSyncContainer(ctx context.Context, c *Container, command []string, timeout int64) (*types.ExecSyncResponse, error) {
++	return r.execSyncContainer(ctx, c, command, timeout, newPipe)
++}
++
++func (r *runtimeOCI) execSyncContainer(ctx context.Context, c *Container, command []string, timeout int64, startPipe func() (*os.File, *os.File, error)) (*types.ExecSyncResponse, error) {
+ 	ctx, span := log.StartSpan(ctx)
+ 	defer span.End()
+ 
+ 	if c.Spoofed() {
+ 		return nil, nil
+-	}
+-
+-	pidFile, parentPipe, childPipe, err := prepareExec()
+-	if err != nil {
+-		return nil, &ExecSyncError{
+-			ExitCode: -1,
+-			Err:      err,
+-		}
+ 	}
+ 
+-	childStartPipe, parentStartPipe, err := newPipe()
++	pidFile, parentPipe, childPipe, childStartPipe, parentStartPipe, err := prepareExecSyncPipes(prepareExec, startPipe)
+ 	if err != nil {
+ 		return nil, &ExecSyncError{
+ 			ExitCode: -1,
+@@ -618,6 +631,8 @@
+ 	}
+ 
+ 	defer parentPipe.Close()
++	defer childPipe.Close()
++	defer childStartPipe.Close()
+ 	defer parentStartPipe.Close()
+ 	defer func() {
+ 		if e := os.Remove(pidFile); e != nil {
+--- /dev/null
++++ internal/oci/execsync_cleanup_test.go
+@@ -0,0 +1,106 @@
++package oci
++
++import (
++	"context"
++	"errors"
++	"os"
++	"testing"
++)
++
++func TestExecSyncPipePreparation(t *testing.T) {
++	t.Run("second pipe failure closes first pipe and removes pid file", func(t *testing.T) {
++		var name string
++		var rd, wr *os.File
++		first := func() (string, *os.File, *os.File, error) {
++			var err error
++			name, rd, wr, err = prepareExec()
++			return name, rd, wr, err
++		}
++		failure := errors.New("second pipe failed")
++		_, _, _, _, _, err := prepareExecSyncPipes(first, func() (*os.File, *os.File, error) { return nil, nil, failure })
++		if !errors.Is(err, failure) {
++			t.Fatalf("unexpected error %v", err)
++		}
++		if _, err = os.Stat(name); !errors.Is(err, os.ErrNotExist) {
++			t.Fatalf("pid file still exists: %v", err)
++		}
++		if _, err = rd.Stat(); !errors.Is(err, os.ErrClosed) {
++			t.Fatalf("parent pipe not closed: %v", err)
++		}
++		if _, err = wr.Stat(); !errors.Is(err, os.ErrClosed) {
++			t.Fatalf("child pipe not closed: %v", err)
++		}
++	})
++	t.Run("success transfers ownership", func(t *testing.T) {
++		name, rd, wr, sr, sw, err := prepareExecSyncPipes(prepareExec, newPipe)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer os.Remove(name)
++		defer rd.Close()
++		defer wr.Close()
++		defer sr.Close()
++		defer sw.Close()
++		for _, f := range []*os.File{rd, wr, sr, sw} {
++			if _, err := f.Stat(); err != nil {
++				t.Fatal(err)
++			}
++		}
++		if _, err := os.Stat(name); err != nil {
++			t.Fatal(err)
++		}
++	})
++}
++
++func TestExecSyncSecondPipeFailureCleansResources(t *testing.T) {
++	dir := t.TempDir()
++	t.Setenv("TMPDIR", dir)
++	failure := errors.New("injected second pipe failure")
++	r := &runtimeOCI{}
++	c := &Container{}
++	_, err := r.execSyncContainer(context.Background(), c, nil, 0, func() (*os.File, *os.File, error) { return nil, nil, failure })
++	var execErr *ExecSyncError
++	if !errors.As(err, &execErr) || !errors.Is(execErr.Err, failure) {
++		t.Fatalf("got %v, want injected failure", err)
++	}
++	entries, err := os.ReadDir(dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(entries) != 0 {
++		t.Fatalf("temporary files leaked: %v", entries)
++	}
++}
++
++func TestExecSyncLogCreationFailureClosesChildPipes(t *testing.T) {
++	dir := t.TempDir()
++	t.Setenv("TMPDIR", dir)
++	var startChild, startParent *os.File
++	r := &runtimeOCI{}
++	_, err := r.execSyncContainer(context.Background(), &Container{}, nil, 0, func() (*os.File, *os.File, error) {
++		var err error
++		startChild, startParent, err = newPipe()
++		if err != nil {
++			return nil, nil, err
++		}
++		if err = os.Setenv("TMPDIR", dir+"/missing"); err != nil {
++			t.Fatal(err)
++		}
++		return startChild, startParent, nil
++	})
++	if err == nil {
++		t.Fatal("expected log creation failure")
++	}
++	for _, f := range []*os.File{startChild, startParent} {
++		if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
++			t.Fatalf("start pipe remains open: %v", err)
++		}
++	}
++	entries, err := os.ReadDir(dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(entries) != 0 {
++		t.Fatalf("temporary files leaked: %v", entries)
++	}
++}
