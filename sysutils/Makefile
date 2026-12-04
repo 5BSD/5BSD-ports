@@ -264,6 +264,7 @@
     SUBDIR += crate
     SUBDIR += createrepo_c
     SUBDIR += cri-o
+    SUBDIR += cri-tools
     SUBDIR += cronic
     SUBDIR += cronolog
     SUBDIR += cronolog-devel
