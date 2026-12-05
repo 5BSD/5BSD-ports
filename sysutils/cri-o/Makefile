@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	61
+PORTREVISION=	62
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -28,6 +28,7 @@ PLIST_FILES=	bin/crio \
 		@sample\ etc/crio/crio.conf.sample
 
 post-patch:
+	${CP} ${FILESDIR}/ocicni_pipe_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_pipe_test.go
 	${CP} ${FILESDIR}/platform_guards_linux.go ${WRKSRC}/server/platform_guards_linux.go
 	${CP} ${FILESDIR}/platform_guards_linux_test.go ${WRKSRC}/server/platform_guards_linux_test.go
 	${CP} ${FILESDIR}/address_portable_test.go ${WRKSRC}/server/address_portable_test.go
@@ -44,7 +45,7 @@ post-patch:
 do-test-ocicni:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
-		-run '^(TestIfconfigParsing|TestGetContainerDetailsIfconfig|TestGetContainerDetailsCanceled|TestGetContainerDetailsCancelInFlight|TestGetContainerDetailsCancelDuringMAC|TestCheckNetworkCacheMissCancelAfterIPv4|TestCheckNetworkCachedResultCanceled)$$' ./vendor/github.com/cri-o/ocicni/pkg/ocicni)
+		-run '^(TestIfconfigCancelClosesInheritedOutput|TestIfconfigExitedChildRetainsOutputIsError|TestIfconfigParsing|TestGetContainerDetailsIfconfig|TestGetContainerDetailsCanceled|TestGetContainerDetailsCancelInFlight|TestGetContainerDetailsCancelDuringMAC|TestCheckNetworkCacheMissCancelAfterIPv4|TestCheckNetworkCachedResultCanceled)$$' ./vendor/github.com/cri-o/ocicni/pkg/ocicni)
 
 do-test: do-test-ocicni
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
