@@ -1,0 +1,201 @@
+--- pkg/state/state.go
++++ pkg/state/state.go
+@@ -22,6 +22,7 @@
+ 	"encoding/json"
+ 	"errors"
+ 	"os"
++	"path/filepath"
+ 	"slices"
+ 	"sort"
+ 
+@@ -163,6 +164,7 @@
+ 	resources
+ 
+ 	statefilePath string
++	committed     resources
+ }
+ 
+ // Copies keep callers from mutating saved state before a successful update.
+@@ -197,17 +199,78 @@
+ 		statefilePath: statefilePath,
+ 	}
+ 
+-	return s, s.restore()
++	if err := s.restore(); err != nil {
++		return nil, err
++	}
++	s.committed = cloneResources(s.resources)
++	return s, nil
+ }
+ 
+-func (s *state) dump() error {
++// cloneResources snapshots all mutable nested state for rollback on pre-rename failure.
++func cloneResources(r resources) resources {
++	out := resources{Volumes: make([]Volume, len(r.Volumes)), Snapshots: make([]Snapshot, len(r.Snapshots)), GroupSnapshots: make([]GroupSnapshot, len(r.GroupSnapshots))}
++	for i, v := range r.Volumes {
++		out.Volumes[i] = cloneVolume(v)
++	}
++	for i, v := range r.Snapshots {
++		out.Snapshots[i] = cloneSnapshot(v)
++	}
++	for i, v := range r.GroupSnapshots {
++		out.GroupSnapshots[i] = cloneGroupSnapshot(v)
++	}
++	return out
++}
++
++// Publish a complete state file atomically. If rename succeeded but directory
++// sync fails, keep the visible new state in memory and return the sync error:
++// the caller must treat durability as uncertain, not assume rollback.
++func (s *state) dump() (err error) {
++	published := false
++	defer func() {
++		if !published {
++			s.resources = cloneResources(s.committed)
++		}
++	}()
+ 	data, err := json.Marshal(&s.resources)
+ 	if err != nil {
+-		return status.Errorf(codes.Internal, "error encoding volumes and snapshots: %v", err)
++		return status.Errorf(codes.Internal, "encode state: %v", err)
+ 	}
+-	if err := os.WriteFile(s.statefilePath, data, 0600); err != nil {
+-		return status.Errorf(codes.Internal, "error writing state file: %v", err)
++	if s.statefilePath == "" {
++		s.committed = cloneResources(s.resources)
++		published = true
++		return nil
+ 	}
++	dir := filepath.Dir(s.statefilePath)
++	f, err := os.CreateTemp(dir, ".csi-state-*")
++	if err != nil {
++		return status.Errorf(codes.Internal, "create state temporary: %v", err)
++	}
++	tmp := f.Name()
++	defer os.Remove(tmp)
++	if _, err = f.Write(data); err != nil {
++		f.Close()
++		return status.Errorf(codes.Internal, "write state: %v", err)
++	}
++	if err = f.Sync(); err != nil {
++		f.Close()
++		return status.Errorf(codes.Internal, "sync state: %v", err)
++	}
++	if err = f.Close(); err != nil {
++		return status.Errorf(codes.Internal, "close state: %v", err)
++	}
++	if err = os.Rename(tmp, s.statefilePath); err != nil {
++		return status.Errorf(codes.Internal, "publish state: %v", err)
++	}
++	published = true
++	s.committed = cloneResources(s.resources)
++	d, err := os.Open(dir)
++	if err != nil {
++		return status.Errorf(codes.Internal, "open state directory after publish: %v", err)
++	}
++	defer d.Close()
++	if err = d.Sync(); err != nil {
++		return status.Errorf(codes.Internal, "sync state directory after publish: %v", err)
++	}
+ 	return nil
+ }
+ 
+--- /dev/null
++++ pkg/state/state_durability_test.go
+@@ -0,0 +1,83 @@
++package state
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestStateFailedPublishRollsBackMemoryAndPreservesFile(t *testing.T) {
++	root := t.TempDir()
++	dir := filepath.Join(root, "state")
++	if err := os.Mkdir(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	path := filepath.Join(dir, "db.json")
++	s, err := New(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = s.UpdateSnapshot(Snapshot{Id: "first", Name: "first"}); err != nil {
++		t.Fatal(err)
++	}
++	before, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	moved := filepath.Join(root, "moved")
++	if err = os.Rename(dir, moved); err != nil {
++		t.Fatal(err)
++	}
++	if err = s.UpdateSnapshot(Snapshot{Id: "second", Name: "second"}); err == nil {
++		t.Fatal("publish should fail")
++	}
++	if _, err = s.GetSnapshotByID("second"); err == nil {
++		t.Fatal("failed snapshot present in memory")
++	}
++	if _, err = s.GetSnapshotByID("first"); err != nil {
++		t.Fatal(err)
++	}
++	after, err := os.ReadFile(filepath.Join(moved, "db.json"))
++	if err != nil || string(after) != string(before) {
++		t.Fatalf("prior state changed: %v", err)
++	}
++	if err = os.Rename(moved, dir); err != nil {
++		t.Fatal(err)
++	}
++	if err = s.UpdateSnapshot(Snapshot{Id: "second", Name: "second"}); err != nil {
++		t.Fatal(err)
++	}
++	restored, err := New(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err = restored.GetSnapshotByID("second"); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestStateReplacementIsCompleteAndPrivate(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "db")
++	s, err := New(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = s.UpdateSnapshot(Snapshot{Id: "x", Name: "x"}); err != nil {
++		t.Fatal(err)
++	}
++	info, err := os.Stat(path)
++	if err != nil || info.Mode().Perm() != 0600 {
++		t.Fatalf("mode: %v %v", info, err)
++	}
++	if err = s.UpdateSnapshot(Snapshot{Id: "x", Name: "updated"}); err != nil {
++		t.Fatal(err)
++	}
++	s2, err := New(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	v, err := s2.GetSnapshotByID("x")
++	if err != nil || v.Name != "updated" {
++		t.Fatalf("restored: %+v %v", v, err)
++	}
++}
+--- pkg/hostpath/platform_mount_freebsd_test.go
++++ pkg/hostpath/platform_mount_freebsd_test.go
+@@ -144,8 +144,8 @@
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if !retry.Published.Has(target) {
+-		t.Fatal("fixture failed to simulate memory-before-dump")
++	if retry.Published.Has(target) {
++		t.Fatal("failed state update must roll back memory")
+ 	}
+ 	st.fail = false
+ 	if err := hp.platformReusePublishedVolume(retry, target, false, m); err != nil {
