@@ -1,0 +1,72 @@
+--- pkg/hostpath/hostpath.go
++++ pkg/hostpath/hostpath.go
+@@ -426,6 +426,11 @@
+ 	if !snapshot.ReadyToUse {
+ 		return fmt.Errorf("snapshot %v is not yet ready to use", snapshotId)
+ 	}
++	// Check the artifact at use time as well as on snapshot observation.
++	// This is a point-in-time check and does not fence a concurrent writer.
++	if err := hp.validateReadySnapshot(snapshot); err != nil {
++		return err
++	}
+ 	if snapshot.SizeBytes > size {
+ 		return status.Errorf(codes.InvalidArgument, "snapshot %v size %v is greater than requested volume size %v", snapshotId, snapshot.SizeBytes, size)
+ 	}
+--- /dev/null
++++ pkg/hostpath/clone_snapshot_artifact_test.go
+@@ -0,0 +1,55 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"testing"
++)
++
++func TestCloneRejectsMissingOrSubstitutedSnapshotArtifact(t *testing.T) {
++	for _, kind := range []string{"missing", "directory", "symlink"} {
++		t.Run(kind, func(t *testing.T) {
++			cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096}
++			hp, err := NewHostPathDriver(cfg)
++			if err != nil {
++				t.Fatal(err)
++			}
++			path := hp.getSnapshotPath("snap")
++			sentinel := filepath.Join(t.TempDir(), "sentinel")
++			if err = os.WriteFile(sentinel, []byte("untouched"), 0600); err != nil {
++				t.Fatal(err)
++			}
++			switch kind {
++			case "directory":
++				err = os.Mkdir(path, 0700)
++			case "symlink":
++				archive := filepath.Join(t.TempDir(), "valid.tar.gz")
++				if out, e := exec.Command("tar", "czf", archive, "-C", filepath.Dir(sentinel), filepath.Base(sentinel)).CombinedOutput(); e != nil {
++					t.Fatalf("prepare archive: %v %s", e, out)
++				}
++				err = os.Symlink(archive, path)
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err = hp.state.UpdateSnapshot(state.Snapshot{Id: "snap", Path: path, ReadyToUse: true, SizeBytes: 1024}); err != nil {
++				t.Fatal(err)
++			}
++			if _, err = hp.CreateVolume(context.Background(), sourceReq("clone", ssource("snap"))); status.Code(err) != codes.FailedPrecondition {
++				t.Fatalf("clone: %v", err)
++			}
++			if _, err = hp.state.GetVolumeByName("clone"); status.Code(err) != codes.NotFound {
++				t.Fatalf("failed clone retained volume state: %v", err)
++			}
++			data, err := os.ReadFile(sentinel)
++			if err != nil || string(data) != "untouched" {
++				t.Fatalf("sentinel changed: %q %v", data, err)
++			}
++		})
++	}
++}
