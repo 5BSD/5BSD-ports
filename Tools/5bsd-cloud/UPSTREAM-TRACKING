@@ -1,0 +1,24 @@
+Kubernetes upstream tracking
+===========================
+Run with Python 3.12 from this directory:
+
+  python3.12 check-upstreams.py
+  python3.12 check-releases.py
+
+The manifests record reviewed branch pins and stable release baselines.
+Add --fetch-root /usr/obj/5BSD-cloud-upstream-cache to cache observed objects.
+Fetches do not merge changes, update port pins, install packages or restart
+services. New caches use depth 1; existing caches retain their history.
+A shallow cache is not proof of ancestry or of unrelated histories.
+
+Both tools emit JSON. Exit 0 means unchanged; exit 1 means an update is
+available; exit 2 means at least one observation failed. Inspect every row.
+Release tracking covers stable patches within each baseline minor series,
+not supported-lifetime, vulnerability or newer-minor assessment. A fetched
+commit is not a signature, build, compatibility or runtime qualification.
+Save each report and its manifest before reviewing or adopting an update.
+
+Offline tests (temporary local Git repositories only):
+
+  python3.12 test-check-releases.py
+  python3.12 test-upstream-cache-history.py
