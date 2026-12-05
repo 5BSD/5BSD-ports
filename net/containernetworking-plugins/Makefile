@@ -1,7 +1,7 @@
 PORTNAME=	containernetworking-plugins
 DISTVERSIONPREFIX=	freebsd-v
 DISTVERSION=	0.6
-PORTREVISION=	70
+PORTREVISION=	71
 CATEGORIES=	net
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -43,6 +43,9 @@ do-test:
 
 	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
 		${GO_CMD} test -mod=vendor -count=1 -run '^(TestCmdCheckConfiguredAddress|TestCmdCheckConfiguredAddressLegacy04|TestConfiguredAddressGatewayArg|TestGatewayArgKeepsRuntimeOverride|TestInvalidAddressStillRejected|TestGatewayArgKeepsArgsOverride|TestCmdCheckGatewayFromCNIArgs)$$' ./plugins/ipam/static
+
+	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
+		${GO_CMD} test -mod=vendor -count=1 -run '^(TestCheckReportsUnverifiedPFMappings|TestCheckRejectsMalformedPrevResult)$$' ./plugins/freebsd/meta/portmap
 
 do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/libexec/cni
