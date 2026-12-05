@@ -1,24 +1,13 @@
 Kubernetes upstream tracking
 ===========================
-Run with Python 3.12 from this directory:
+Run check-upstreams.py or check-releases.py with Python 3.12 to query remote
+refs. These commands contact the configured GitHub remotes; they do not merge
+changes, update port pins, install packages or restart services. They output
+JSON; exit 0 means unchanged, 1 means an update, 2 means an observation error.
+The imported manifests record historical reviewed pins, not current status.
+Release checks cover stable patches in the baseline minor only, not security
+advisories, supported lifetime, compatibility, or newer minor versions.
 
-  python3.12 check-upstreams.py
-  python3.12 check-releases.py
-
-The manifests record reviewed branch pins and stable release baselines.
-Add --fetch-root /usr/obj/5BSD-cloud-upstream-cache to cache observed objects.
-Fetches do not merge changes, update port pins, install packages or restart
-services. New caches use depth 1; existing caches retain their history.
-A shallow cache is not proof of ancestry or of unrelated histories.
-
-Both tools emit JSON. Exit 0 means unchanged; exit 1 means an update is
-available; exit 2 means at least one observation failed. Inspect every row.
-Release tracking covers stable patches within each baseline minor series,
-not supported-lifetime, vulnerability or newer-minor assessment. A fetched
-commit is not a signature, build, compatibility or runtime qualification.
-Save each report and its manifest before reviewing or adopting an update.
-
-Offline tests (temporary local Git repositories only):
-
-  python3.12 test-check-releases.py
-  python3.12 test-upstream-cache-history.py
+The optional --fetch-root cache is disabled and explicitly rejected before
+network or filesystem access. Secure cache retention needs a separate design.
+Offline tests: python3.12 test-check-releases.py and test-disabled-cache.py.

@@ -51,6 +51,8 @@ def select_release(text, baseline):
             'status': 'UPDATE_AVAILABLE' if latest > current else 'UNCHANGED'}
 
 def check(record, fetch_root=None):
+    if fetch_root is not None:
+        raise ValueError("fetch cache is disabled pending secure cache design")
     started = datetime.now(timezone.utc).isoformat()
     name, url, baseline = record['name'], record['url'], record['baseline']
     if not re.fullmatch(r'[a-z0-9-]+', name) or not re.fullmatch(r'https://github.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git', url):
@@ -64,28 +66,6 @@ def check(record, fetch_root=None):
               'scope': 'stable patches in the baseline minor series only; no EOL/advisory assessment or automatic merge'}
     if record.get('pinned_baseline_commit') and result['baseline_commit'] != record['pinned_baseline_commit']:
         raise ValueError('baseline tag no longer matches reviewed commit')
-    if fetch_root is not None:
-        repo = fetch_root / (name + '-releases.git')
-        new_cache = not repo.exists()
-        if new_cache:
-            subprocess.run(['git', 'init', '--bare', str(repo)], check=True, capture_output=True)
-        def git(*args):
-            return subprocess.check_output(['git', '--no-replace-objects', '-C', str(repo), *args], text=True).strip()
-        if git('rev-parse','--is-bare-repository') != 'true':
-            raise ValueError('release cache must be a bare repository')
-        refs = {baseline: result['baseline_commit'], result['latest_tag']: result['latest_commit']}
-        retained = {tag:'refs/5bsd/release-observations/'+tag+'/'+commit for tag,commit in refs.items()}
-        refspecs = [commit + ':' + retained[tag] for tag,commit in sorted(refs.items())]
-        subprocess.run(['git', '--no-replace-objects', '-C', str(repo), 'fetch', '--atomic', '--no-tags', *(['--depth=1'] if new_cache else []), url, *refspecs], check=True, capture_output=True, timeout=300)
-        for label in ['baseline', 'latest']:
-            commit = result[label + '_commit']
-            tag = baseline if label == 'baseline' else result['latest_tag']
-            actual = git('rev-parse', '--verify', retained[tag] + '^{commit}')
-            if actual != commit:
-                raise ValueError('fetched object is not the selected commit')
-        result.update(fetched_repository=str(repo), retained_refs=retained,
-                      cached_commits=refs, shallow_repository=git('rev-parse','--is-shallow-repository')=='true',
-                      ancestry='NOT_ASSESSED',compatibility='NOT_TESTED')
     result.update(observation_started_at=started, observation_finished_at=datetime.now(timezone.utc).isoformat(),
                   baseline_identity='MATCHES_REVIEWED_COMMIT' if record.get('pinned_baseline_commit') else 'UNPINNED_DISCOVERY_ONLY')
     return result
@@ -96,10 +76,7 @@ def main():
     parser.add_argument('--fetch-root', type=Path)
     args = parser.parse_args()
     if args.fetch_root is not None:
-        args.fetch_root = args.fetch_root.resolve()
-        if not args.fetch_root.is_relative_to('/usr/obj'):
-            parser.error('fetch staging must be under /usr/obj')
-        args.fetch_root.mkdir(parents=True, exist_ok=True)
+        parser.error("fetch cache is disabled pending secure cache design")
     results = []
     for record in json.loads(args.manifest.read_text()):
         try:
