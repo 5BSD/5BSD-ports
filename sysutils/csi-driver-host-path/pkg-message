@@ -16,6 +16,14 @@ CreateVolume and a static PV bound to that volume ID and node. Blocks and
 explicit mount flags are refused; expansion is disabled by the rc defaults.
 Compilation and guest registration/mount/PVC persistence must be qualified
 before treating this candidate as working storage support.
+Multi-node access modes are refused because this driver uses node-local data.
+Existing multi-node stage or publish retries will also be refused after upgrade.
+EOM
+}
+{ type: upgrade
+  message: <<EOM
+Multi-node access modes are now refused because this driver uses node-local
+data. Existing multi-node stage or publish retries will also be refused.
 EOM
 }
 ]
