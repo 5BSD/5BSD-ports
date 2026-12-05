@@ -24,6 +24,12 @@ EOM
   message: <<EOM
 Multi-node access modes are now refused because this driver uses node-local
 data. Existing multi-node stage or publish retries will also be refused.
+
+CSI topology requests are now validated. When topology is disabled,
+CreateVolume accessibility requirements and GetCapacity accessible topology
+are rejected; earlier versions ignored them. Clients must omit these fields
+unless topology support is enabled and advertised. Malformed topology terms
+are also rejected.
 EOM
 }
 ]
