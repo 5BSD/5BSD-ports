@@ -1,7 +1,7 @@
 PORTNAME=	containernetworking-plugins
 DISTVERSIONPREFIX=	freebsd-v
 DISTVERSION=	0.6
-PORTREVISION=	63
+PORTREVISION=	64
 CATEGORIES=	net
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -32,6 +32,9 @@ do-test:
 		${GO_CMD} test -mod=vendor -count=1 -v \
 		-run '^(TestAddStopsWhenJailAttachFails|TestAttachJailReportsLookupAndAttach|TestAddReturnsMissingLoopbackError|TestDeleteDoesNotAttachOrChangeNetwork)$$' \
 		./plugins/freebsd/main/loopback
+	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
+		${GO_CMD} test -mod=vendor -count=1 -v -run '^TestBridgeCheckMalformed$$' \
+		./plugins/freebsd/main/bridge
 
 do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/libexec/cni
