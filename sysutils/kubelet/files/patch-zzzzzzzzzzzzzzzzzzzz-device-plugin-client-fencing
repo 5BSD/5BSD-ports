@@ -1,0 +1,323 @@
+--- pkg/kubelet/cm/devicemanager/plugin/v1beta1/client.go.orig
++++ pkg/kubelet/cm/devicemanager/plugin/v1beta1/client.go
+@@ -51,6 +51,9 @@
+ 	grpc     *grpc.ClientConn
+ 	handler  ClientHandler
+ 	client   api.DevicePluginClient
++	// withCurrent serializes callbacks with client replacement and suppresses
++	// callbacks from a client that no longer owns this resource.
++	withCurrent func(func()) bool
+ }
+ 
+ // NewPluginClient returns an initialized device plugin client.
+@@ -74,7 +77,15 @@
+ 	c.grpc = conn
+ 	c.client = client
+ 	c.mutex.Unlock()
+-	return c.handler.PluginConnected(ctx, c.resource, c)
++	var callbackErr error
++	if !c.runIfCurrent(func() {
++		callbackErr = c.handler.PluginConnected(ctx, c.resource, c)
++	}) {
++		// A newer registration already owns this resource. Treat the old
++		// connection as superseded rather than asking plugin discovery to retry.
++		return nil
++	}
++	return callbackErr
+ }
+ 
+ // Run is for running the device plugin gRPC client.
+@@ -95,7 +106,11 @@
+ 			return
+ 		}
+ 		logger.V(2).Info("State pushed for device plugin", "resource", c.resource, "resourceCapacity", len(response.Devices))
+-		c.handler.PluginListAndWatchReceiver(logger, c.resource, response)
++		if !c.runIfCurrent(func() {
++			c.handler.PluginListAndWatchReceiver(logger, c.resource, response)
++		}) {
++			return
++		}
+ 	}
+ }
+ 
+@@ -109,12 +124,22 @@
+ 		c.grpc = nil
+ 	}
+ 	c.mutex.Unlock()
+-	c.handler.PluginDisconnected(logger, c.resource)
++	c.runIfCurrent(func() {
++		c.handler.PluginDisconnected(logger, c.resource)
++	})
+ 
+ 	logger.V(2).Info("Device plugin disconnected", "resource", c.resource)
+ 	return nil
+ }
+ 
++func (c *client) runIfCurrent(callback func()) bool {
++	if c.withCurrent == nil {
++		callback()
++		return true
++	}
++	return c.withCurrent(callback)
++}
++
+ func (c *client) Resource() string {
+ 	return c.resource
+ }
+--- pkg/kubelet/cm/devicemanager/plugin/v1beta1/handler.go.orig
++++ pkg/kubelet/cm/devicemanager/plugin/v1beta1/handler.go
+@@ -20,6 +20,7 @@
+ 	"context"
+ 	"fmt"
+ 	"os"
++	"sync"
+ 	"time"
+ 
+ 	core "k8s.io/api/core/v1"
+@@ -83,15 +84,41 @@
+ func (s *server) connectClient(ctx context.Context, name string, socketPath string) error {
+ 	logger := klog.FromContext(ctx)
+ 	c := NewPluginClient(name, socketPath, s.chandler)
++	pluginClient := c.(*client)
++	pluginClient.withCurrent = func(callback func()) bool {
++		return s.withCurrentClient(name, c, callback)
++	}
+ 
+-	s.registerClient(logger, name, c)
++	oldClient := s.registerClient(logger, name, c)
++	if oldClient != nil {
++		// Replacing a plugin must stop its ListAndWatch stream. Its callbacks
++		// are already fenced because the new client now owns the resource.
++		if err := oldClient.Disconnect(logger); err != nil {
++			logger.Error(err, "Unable to disconnect replaced device plugin", "resource", name)
++		}
++	}
+ 	if err := c.Connect(ctx); err != nil {
+-		s.deregisterClient(logger, name)
++		// The previous client was disconnected when this registration took
++		// ownership. If the replacement cannot connect, mark that endpoint
++		// unhealthy before removing this client, but only while it still owns
++		// the resource.
++		s.withCurrentClient(name, c, func() {
++			s.chandler.PluginDisconnected(logger, name)
++		})
++		s.deregisterClient(logger, name, c)
+ 		logger.Error(err, "Failed to connect to new client", "resource", name)
+ 		return err
+ 	}
+ 
+ 	logger.V(2).Info("Connected to new client", "resource", name)
++	if !s.isCurrentClient(name, c) {
++		// A later registration may have replaced this client while Connect
++		// was completing. Do not start a stale ListAndWatch stream.
++		if err := c.Disconnect(logger); err != nil {
++			logger.Error(err, "Unable to disconnect superseded device plugin", "resource", name)
++		}
++		return nil
++	}
+ 	go func() {
+ 		s.runClient(ctx, name, c)
+ 	}()
+@@ -100,34 +127,69 @@
+ }
+ 
+ func (s *server) disconnectClient(logger klog.Logger, name string, c Client) error {
+-	s.deregisterClient(logger, name)
+-	return c.Disconnect(logger)
++	err := c.Disconnect(logger)
++	s.deregisterClient(logger, name, c)
++	return err
+ }
+-func (s *server) registerClient(logger klog.Logger, name string, c Client) {
++func (s *server) registerClient(logger klog.Logger, name string, c Client) Client {
++	callbackMutex := s.callbackMutex(name)
++	callbackMutex.Lock()
++	defer callbackMutex.Unlock()
+ 	s.mutex.Lock()
+ 	defer s.mutex.Unlock()
+ 
++	old := s.clients[name]
+ 	s.clients[name] = c
+ 	logger.V(2).Info("Registered client", "name", name)
++	return old
+ }
+ 
+-func (s *server) deregisterClient(logger klog.Logger, name string) {
++func (s *server) deregisterClient(logger klog.Logger, name string, c Client) {
++	callbackMutex := s.callbackMutex(name)
++	callbackMutex.Lock()
++	defer callbackMutex.Unlock()
+ 	s.mutex.Lock()
+ 	defer s.mutex.Unlock()
+ 
+-	delete(s.clients, name)
+-	logger.V(2).Info("Deregistered client", "name", name)
++	if s.clients[name] == c {
++		delete(s.clients, name)
++		logger.V(2).Info("Deregistered client", "name", name)
++	}
+ }
+ 
++func (s *server) withCurrentClient(name string, c Client, callback func()) bool {
++	callbackMutex := s.callbackMutex(name)
++	callbackMutex.Lock()
++	defer callbackMutex.Unlock()
++	s.mutex.Lock()
++	current := s.clients[name] == c
++	s.mutex.Unlock()
++	if !current {
++		return false
++	}
++	callback()
++	return true
++}
++
++func (s *server) isCurrentClient(name string, c Client) bool {
++	s.mutex.Lock()
++	defer s.mutex.Unlock()
++	return s.clients[name] == c
++}
++
++func (s *server) callbackMutex(name string) *sync.Mutex {
++	s.mutex.Lock()
++	defer s.mutex.Unlock()
++	if s.callbackMutexes[name] == nil {
++		s.callbackMutexes[name] = &sync.Mutex{}
++	}
++	return s.callbackMutexes[name]
++}
++
+ func (s *server) runClient(ctx context.Context, name string, c Client) {
+ 	logger := klog.FromContext(ctx)
+ 	c.Run(ctx)
+ 
+-	c = s.getClient(name)
+-	if c == nil {
+-		return
+-	}
+-
+ 	if err := s.disconnectClient(logger, name, c); err != nil {
+ 		logger.Error(err, "Unable to disconnect client", "resource", name, "client", c)
+ 	}
+--- pkg/kubelet/cm/devicemanager/plugin/v1beta1/server.go.orig
++++ pkg/kubelet/cm/devicemanager/plugin/v1beta1/server.go
+@@ -48,14 +48,15 @@
+ }
+ 
+ type server struct {
+-	socketName string
+-	socketDir  string
+-	mutex      sync.Mutex
+-	wg         sync.WaitGroup
+-	grpc       *grpc.Server
+-	rhandler   RegistrationHandler
+-	chandler   ClientHandler
+-	clients    map[string]Client
++	socketName      string
++	socketDir       string
++	mutex           sync.Mutex
++	callbackMutexes map[string]*sync.Mutex
++	wg              sync.WaitGroup
++	grpc            *grpc.Server
++	rhandler        RegistrationHandler
++	chandler        ClientHandler
++	clients         map[string]Client
+ 
+ 	// lastError records the last runtime error. A server is considered healthy till an actual error occurs.
+ 	lastError error
+@@ -73,11 +74,12 @@
+ 
+ 	logger.V(2).Info("Creating device plugin registration server", "version", api.Version, "socket", socketPath)
+ 	s := &server{
+-		socketName: name,
+-		socketDir:  dir,
+-		rhandler:   rh,
+-		chandler:   ch,
+-		clients:    make(map[string]Client),
++		socketName:      name,
++		socketDir:       dir,
++		rhandler:        rh,
++		chandler:        ch,
++		clients:         make(map[string]Client),
++		callbackMutexes: make(map[string]*sync.Mutex),
+ 	}
+ 
+ 	return s, nil
+--- pkg/kubelet/cm/devicemanager/manager_test.go.orig
++++ pkg/kubelet/cm/devicemanager/manager_test.go
+@@ -239,13 +239,31 @@
+ 	case <-time.After(5 * time.Second):
+ 		t.FailNow()
+ 	}
++	waitForDevices := func(expected ...string) {
++		require.Eventually(t, func() bool {
++			manager := m.(*wrappedManagerImpl).ManagerImpl
++			manager.mutex.Lock()
++			defer manager.mutex.Unlock()
++			devices, ok := manager.allDevices[testResourceName]
++			if !ok || len(devices) != len(expected) { return false }
++			for _, id := range expected {
++				if _, ok := devices[id]; !ok { return false }
++			}
++			return true
++		}, 5*time.Second, 10*time.Millisecond)
++	}
++	waitForDevices("Dev1", "Dev2")
+ 	capacity, allocatable, _ := m.GetCapacity()
+ 	resourceCapacity := capacity[v1.ResourceName(testResourceName)]
+ 	resourceAllocatable := allocatable[v1.ResourceName(testResourceName)]
+ 	require.Equal(t, resourceCapacity.Value(), resourceAllocatable.Value(), "capacity should equal to allocatable")
+ 	require.Equal(t, int64(2), resourceAllocatable.Value(), "Devices are not updated.")
+ 
+-	p2 := plugin.NewDevicePluginStub(logger, devs, pluginSocketName+".new", testResourceName, false, false)
++	replacementDevs := []*pluginapi.Device{
++		{ID: "Dev4", Health: pluginapi.Healthy},
++		{ID: "Dev5", Health: pluginapi.Healthy},
++	}
++	p2 := plugin.NewDevicePluginStub(logger, replacementDevs, pluginSocketName+".new", testResourceName, false, false)
+ 	err = p2.Start(tCtx)
+ 	require.NoError(t, err)
+ 	// Wait for the second callback to be issued.
+@@ -254,6 +272,7 @@
+ 	case <-time.After(5 * time.Second):
+ 		t.FailNow()
+ 	}
++	waitForDevices("Dev4", "Dev5")
+ 
+ 	capacity, allocatable, _ = m.GetCapacity()
+ 	resourceCapacity = capacity[v1.ResourceName(testResourceName)]
+@@ -261,6 +280,13 @@
+ 	require.Equal(t, resourceCapacity.Value(), resourceAllocatable.Value(), "capacity should equal to allocatable")
+ 	require.Equal(t, int64(2), resourceAllocatable.Value(), "Devices are not updated.")
+ 
++	// The probe manager discovers every socket in its directory. Retire the
++	// previous endpoints so this tests sequential re-registration rather than
++	// competing plugins advertising the same resource.
++	err = p1.Stop(logger)
++	require.NoError(t, err)
++	err = p2.Stop(logger)
++	require.NoError(t, err)
+ 	// Test the scenario that a plugin re-registers with different devices.
+ 	p3 := plugin.NewDevicePluginStub(logger, devsForRegistration, pluginSocketName+".third", testResourceName, false, false)
+ 	err = p3.Start(tCtx)
+@@ -271,6 +297,7 @@
+ 	case <-time.After(5 * time.Second):
+ 		t.FailNow()
+ 	}
++	waitForDevices("Dev3")
+ 
+ 	require.Eventually(t, func() bool {
+ 		capacity, allocatable, _ := m.GetCapacity()
+@@ -285,11 +312,9 @@
+ 	resourceAllocatable = allocatable[v1.ResourceName(testResourceName)]
+ 	require.Equal(t, resourceCapacity.Value(), resourceAllocatable.Value(), "capacity should equal to allocatable")
+ 	require.Equal(t, int64(1), resourceAllocatable.Value(), "Devices of previous registered should be removed")
+-	err = p2.Stop(logger)
+-	require.NoError(t, err)
+ 	err = p3.Stop(logger)
+ 	require.NoError(t, err)
+-	err = cleanup(logger, m, p1)
++	err = m.Stop(logger)
+ 	require.NoError(t, err)
+ }
+ 

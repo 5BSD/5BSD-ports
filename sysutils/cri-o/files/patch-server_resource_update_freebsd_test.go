@@ -1,6 +1,6 @@
 --- /dev/null
 +++ server/resource_update_freebsd_test.go
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,44 @@
 +package server
 +
 +import (
@@ -18,8 +18,13 @@
 +		{name: "absent"},
 +		{name: "empty", linux: &types.LinuxContainerResources{}},
 +		{name: "cpu affinity", linux: &types.LinuxContainerResources{CpusetCpus: "0-1"}},
-+		{name: "runtime validates memory", linux: &types.LinuxContainerResources{MemoryLimitInBytes: 123}},
-+		{name: "runtime validates quota", linux: &types.LinuxContainerResources{CpuQuota: 1000}},
++		{name: "memory node affinity", linux: &types.LinuxContainerResources{CpusetMems: "0"}, reject: true},
++		{name: "positive memory limit", linux: &types.LinuxContainerResources{MemoryLimitInBytes: 123}, reject: true},
++		{name: "negative memory limit", linux: &types.LinuxContainerResources{MemoryLimitInBytes: -1}, reject: true},
++		{name: "neutral CPU defaults", linux: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}},
++		{name: "nondefault CPU shares", linux: &types.LinuxContainerResources{CpuShares: 1024}, reject: true},
++		{name: "finite CPU quota", linux: &types.LinuxContainerResources{CpuQuota: 1000, CpuPeriod: 100000}, reject: true},
++		{name: "nondefault CPU period", linux: &types.LinuxContainerResources{CpuPeriod: 200000}, reject: true},
 +		{name: "positive oom", linux: &types.LinuxContainerResources{OomScoreAdj: 123}, reject: true},
 +		{name: "negative oom", linux: &types.LinuxContainerResources{OomScoreAdj: -1000}, reject: true},
 +		{name: "hugepages", linux: &types.LinuxContainerResources{HugepageLimits: []*types.HugepageLimit{{PageSize: "2MB", Limit: 1}}}, reject: true},

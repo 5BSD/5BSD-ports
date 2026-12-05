@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	33
+PORTREVISION=	64
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -24,6 +24,119 @@ GO_TARGET=	./cmd/crio
 GO_ENV+=	GOTOOLCHAIN=local
 GO_LDFLAGS=	-X github.com/cri-o/cri-o/internal/version.buildCommit=${GH_TAGNAME}
 GO_BUILDFLAGS+=	-tags=containers_image_openpgp,containers_image_ostree_stub
-PLIST_FILES=	bin/crio
+PLIST_FILES=	bin/crio \
+		@sample\ etc/crio/crio.conf.sample
+
+post-patch:
+	${CP} ${FILESDIR}/ocicni_pipe_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_pipe_test.go
+	${CP} ${FILESDIR}/platform_guards_linux.go ${WRKSRC}/server/platform_guards_linux.go
+	${CP} ${FILESDIR}/platform_guards_linux_test.go ${WRKSRC}/server/platform_guards_linux_test.go
+	${CP} ${FILESDIR}/address_portable_test.go ${WRKSRC}/server/address_portable_test.go
+	${CP} ${FILESDIR}/address_validation_test.go ${WRKSRC}/server/address_validation_test.go
+	${CP} ${FILESDIR}/legacy_result_test.go ${WRKSRC}/server/legacy_result_test.go
+	${CP} ${FILESDIR}/nil_ip_test.go ${WRKSRC}/server/nil_ip_test.go
+	${CP} ${FILESDIR}/empty_status_test.go ${WRKSRC}/server/empty_status_test.go
+	${CP} ${FILESDIR}/pod_ip_selection_test.go ${WRKSRC}/server/pod_ip_selection_test.go
+	${CP} ${FILESDIR}/ports_sample_test.go ${WRKSRC}/pkg/config/ports_sample_test.go
+	${CP} ${FILESDIR}/ocicni_ifconfig_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_ifconfig_test.go
+	${CP} ${FILESDIR}/ocicni_cache_cancel_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_cache_cancel_test.go
+	${CP} ${FILESDIR}/ocicni_checknetwork_cancel_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_checknetwork_cancel_test.go
+
+do-test-ocicni:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-run '^(TestIfconfigCancelClosesInheritedOutput|TestIfconfigExitedChildRetainsOutputIsError|TestIfconfigParsing|TestGetContainerDetailsIfconfig|TestGetContainerDetailsCanceled|TestGetContainerDetailsCancelInFlight|TestGetContainerDetailsCancelDuringMAC|TestCheckNetworkCacheMissCancelAfterIPv4|TestCheckNetworkCachedResultCanceled)$$' ./vendor/github.com/cri-o/ocicni/pkg/ocicni)
+
+do-test: do-test-ocicni
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off CRIO_PORTS_SAMPLE=${FILESDIR}/crio.conf.sample \
+		${GO_CMD} test ${GO_TESTFLAGS} -tags=containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestPortsSampleConfig$$' ./pkg/config)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestRequestedPodOSRequiresMatchingHandler|TestRequiredImageSandboxReceiptRestartAndForgery)$$' ./server)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestServer$$' -count=1 ./server -ginkgo.focus='Pod OS real CRI transport')
+
+# Focused store identity regression; the other server specs are filtered.
+do-test-resource-identity:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestServer$$' ./server -ginkgo.focus='resource update container store identity')
+
+do-test: do-test-resource-identity
+
+do-test-pod-ip-selection:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestSandboxIPSelectionRealCalls|TestSandboxIPsLegacyResult|TestSandboxIPsOnlyLoopback|TestSandboxStartOnlyLoopbackHasNoHostport)$$' ./server)
+
+do-test: do-test-pod-ip-selection
+
+do-test-empty-status:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestNetworkEmptyStatus|TestGetSandboxIPsRejectsEmptyStatus|TestGetSandboxIPsValidStatus)' ./server)
+
+do-test: do-test-empty-status
+
+do-test-nil-ip:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestNetworkNilIPResultIsErrorAndCleansUp|TestGetSandboxIPsRejectsNilIPResult|TestNetworkNilIPAfterValidDoesNotMapHostport)$$' ./server)
+
+do-test: do-test-nil-ip
+
+do-test-legacy-result:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestLegacy(MalformedNetworkResults|ValidConversion|MalformedCleanupCanRetry)|TestCNIConcreteResultVersions|TestCustomCNIResultHandling)$$' ./server)
+
+do-test: do-test-legacy-result
+
+do-test-address-validation:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestAddressValidationPortable|TestCNIAddressValidation|TestCNIAddressJSONFamilyConsistency|TestNetworkMissingAddressCleansUp|TestGetSandboxIPsRejectsMissingAddress|TestGetSandboxIPsMappedAddressUsesIPv4|TestNetworkMappedAddressUsesIPv4HostportFamily|TestNetworkMalformedLaterAddressHasNoHostportEffects)$$' ./server)
+
+do-test: do-test-address-validation
+
+# Optional cross-platform check. Running the resulting Linux binary requires
+# Linux binary compatibility or a Linux host. See files/README.linux-tests.
+do-test-linux-compile:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+		${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,exclude_graphdriver_btrfs,exclude_graphdriver_devicemapper,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestAddressValidationPortable|TestLinuxPlatformGuardsPreserveResourceInputs)$$' \
+		-c -o ${WRKDIR}/crio-server-linux.test ./server)
+
+do-test-linux-run: do-test-linux-compile
+	${WRKDIR}/crio-server-linux.test -test.v \
+		-test.run '^(TestAddressValidationPortable|TestLinuxPlatformGuardsPreserveResourceInputs)$$'
+
+do-test-pod-resource-update:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestServer$$' ./server -ginkgo.focus='FreeBSD (pod CPU ancestor updates|recovered pod memory limits)')
+
+do-test: do-test-pod-resource-update
+
+post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/etc/crio
+	${SED} -e 's|%%PREFIX%%|${PREFIX}|g' ${FILESDIR}/crio.conf.sample \
+		> ${WRKDIR}/crio.conf.sample
+	${INSTALL_DATA} ${WRKDIR}/crio.conf.sample \
+		${STAGEDIR}${PREFIX}/etc/crio/crio.conf.sample
 
 .include <bsd.port.mk>

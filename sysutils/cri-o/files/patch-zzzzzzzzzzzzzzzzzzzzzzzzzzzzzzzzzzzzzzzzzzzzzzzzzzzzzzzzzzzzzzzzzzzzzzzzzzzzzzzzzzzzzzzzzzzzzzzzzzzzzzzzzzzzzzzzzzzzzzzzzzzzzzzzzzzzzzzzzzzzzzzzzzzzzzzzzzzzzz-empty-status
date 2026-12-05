@@ -1,0 +1,52 @@
+--- server/sandbox_network.go
++++ server/sandbox_network.go
+@@ -6,6 +6,7 @@
+ 	"math"
+ 	"os"
+ 	"path/filepath"
++	"reflect"
+ 	"runtime"
+ 	"strings"
+ 	"time"
+@@ -24,6 +25,19 @@
+ const (
+ 	cacheDir = "/var/lib/cni/results"
+ )
++
++// missingCNIResult also detects typed nil values returned by a plugin.
++func missingCNIResult(r cnitypes.Result) bool {
++	if r == nil {
++		return true
++	}
++	v := reflect.ValueOf(r)
++	switch v.Kind() {
++	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
++		return v.IsNil()
++	}
++	return false
++}
+ 
+ // networkStart sets up the sandbox's network and returns the pod IP on success
+ // or an error.
+@@ -81,7 +95,10 @@
+ 		return nil, nil, fmt.Errorf("failed to get network status for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
+ 	}
+ 
+-	// only one cnitypes.Result is returned since newPodNetwork sets Networks list empty
++	// Only the default network result is expected.
++	if len(podNetworkStatus) == 0 || missingCNIResult(podNetworkStatus[0].Result) {
++		return nil, nil, fmt.Errorf("network status for pod sandbox %s(%s) contains no result", sb.Name(), sb.ID())
++	}
+ 	result = podNetworkStatus[0].Result
+ 	log.Debugf(ctx, "CNI setup result: %v", result)
+ 
+@@ -157,6 +174,9 @@
+ 		return nil, fmt.Errorf("failed to get network status for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
+ 	}
+ 
++	if len(podNetworkStatus) == 0 || missingCNIResult(podNetworkStatus[0].Result) {
++		return nil, fmt.Errorf("network status for pod sandbox %s(%s) contains no result", sb.Name(), sb.ID())
++	}
+ 	res, err := cnicurrent.GetResult(podNetworkStatus[0].Result)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to get network JSON for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)

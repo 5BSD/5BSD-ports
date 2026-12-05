@@ -1,0 +1,12 @@
+FreeBSD CNI status ifconfig handling
+
+Address and MAC lookups use context-aware subprocesses. When an ifconfig
+process exits, or its request is canceled, Go's one-second WaitDelay bounds
+waiting for the subprocess and output-pipe drains. If descendants retain the
+pipe after a successful direct process exit, the lookup returns an error rather
+than accepting potentially incomplete output; cancellation remains reported
+as the context error. This adds no time limit to a still-running process whose
+context has no deadline, and does not kill or reap descendants. Scheduling
+and kernel stalls can delay return beyond one second. Output is not bounded.
+The port's do-test-ocicni target exercises inherited output on both lookup
+phases, failed pipe drain after direct exit, and normal and canceled lookups.

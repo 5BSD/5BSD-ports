@@ -1,0 +1,132 @@
+--- /dev/null
++++ pkg/ipam/ipam_freebsd_alias_test.go
+@@ -0,0 +1,129 @@
++package ipam
++
++import (
++	"errors"
++	"net"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/types"
++	current "github.com/containernetworking/cni/pkg/types/100"
++	"github.com/gizahNL/gojail"
++)
++
++type aliasJail struct{}
++
++func (aliasJail) Name() string                                                { return "pod" }
++func (aliasJail) ID() gojail.JailID                                           { return 1 }
++func (aliasJail) Attach() error                                               { return nil }
++func (aliasJail) RunIn() error                                                { return nil }
++func (aliasJail) Destroy() error                                              { return nil }
++func (aliasJail) CreateChildJail(map[string]interface{}) (gojail.Jail, error) { return nil, nil }
++func aliasAddress(t *testing.T, s string) net.IPNet {
++	t.Helper()
++	ip, n, e := net.ParseCIDR(s)
++	if e != nil {
++		t.Fatal(e)
++	}
++	n.IP = ip
++	return *n
++}
++func TestConfigureIfaceUsesAdditiveAddressAssignments(t *testing.T) {
++	d := t.TempDir()
++	log := filepath.Join(d, "calls")
++	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$JAIL_COMMAND_LOG\"\n"
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("JAIL_COMMAND_LOG", log)
++	idx := 0
++	r := &current.Result{Interfaces: []*current.Interface{{Name: "eth0"}}, IPs: []*current.IPConfig{{Interface: &idx, Address: aliasAddress(t, "192.0.2.10/24")}, {Interface: &idx, Address: aliasAddress(t, "192.0.2.11/24")}, {Interface: &idx, Address: aliasAddress(t, "2001:db8::1/64")}, {Interface: &idx, Address: aliasAddress(t, "2001:db8::2/64")}}}
++	if err := ConfigureIface(aliasJail{}, "eth0", r); err != nil {
++		t.Fatal(err)
++	}
++	out, err := os.ReadFile(log)
++	if err != nil {
++		t.Fatal(err)
++	}
++	want := "-j pod eth0 inet 192.0.2.10/24 alias\n-j pod eth0 inet 192.0.2.11/24 alias\n-j pod eth0 inet6 2001:db8::1/64 alias\n-j pod eth0 inet6 2001:db8::2/64 alias\n-j pod eth0 up\n"
++	if string(out) != want {
++		t.Fatalf("commands:\n%s\nwant:\n%s", out, want)
++	}
++}
++func TestConfigureIfaceStopsAfterAliasFailure(t *testing.T) {
++	d := t.TempDir()
++	log := filepath.Join(d, "calls")
++	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$JAIL_COMMAND_LOG\"\nexit 23\n"
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("JAIL_COMMAND_LOG", log)
++	idx := 0
++	r := &current.Result{Interfaces: []*current.Interface{{Name: "eth0"}}, IPs: []*current.IPConfig{{Interface: &idx, Address: aliasAddress(t, "192.0.2.10/24")}, {Interface: &idx, Address: aliasAddress(t, "192.0.2.11/24")}}}
++	err := ConfigureIface(aliasJail{}, "eth0", r)
++	var exit *exec.ExitError
++	if !strings.Contains(err.Error(), "failed to add address") || !errors.As(err, &exit) || exit.ExitCode() != 23 {
++		t.Fatalf("error %v", err)
++	}
++	out, e := os.ReadFile(log)
++	if e != nil || strings.Count(string(out), "\n") != 1 {
++		t.Fatalf("calls %q %v", out, e)
++	}
++}
++
++func TestConfigureIfaceDirectAndGatewayRoutes(t *testing.T) {
++	for _, tc := range []struct {
++		name  string
++		ips   []*current.IPConfig
++		route *types.Route
++		want  string
++	}{
++		{"direct ipv4", nil, &types.Route{Dst: aliasAddress(t, "198.51.100.0/24")}, "-j pod -4 add -net 198.51.100.0/24 -iface eth0"},
++		{"direct ipv6", nil, &types.Route{Dst: aliasAddress(t, "2001:db8:1::/64")}, "-j pod -6 add -net 2001:db8:1::/64 -iface eth0"},
++		{"explicit gateway", nil, &types.Route{Dst: aliasAddress(t, "198.51.100.0/24"), GW: net.ParseIP("192.0.2.1")}, "-j pod -4 add -net 198.51.100.0/24 192.0.2.1"},
++		{"fallback gateway", []*current.IPConfig{{Interface: current.Int(0), Address: aliasAddress(t, "192.0.2.10/24"), Gateway: net.ParseIP("192.0.2.1")}}, &types.Route{Dst: aliasAddress(t, "198.51.100.0/24")}, "-j pod -4 add -net 198.51.100.0/24 192.0.2.1"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			d := t.TempDir()
++			log := filepath.Join(d, "route-log")
++			if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
++				t.Fatal(err)
++			}
++			if err := os.WriteFile(filepath.Join(d, "route"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$ROUTE_LOG\"\n"), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", d)
++			t.Setenv("ROUTE_LOG", log)
++			r := &current.Result{Interfaces: []*current.Interface{{Name: "eth0"}}, IPs: tc.ips, Routes: []*types.Route{tc.route}}
++			if err := ConfigureIface(aliasJail{}, "eth0", r); err != nil {
++				t.Fatal(err)
++			}
++			got, err := os.ReadFile(log)
++			if err != nil || strings.TrimSpace(string(got)) != tc.want {
++				t.Fatalf("got %q %v; want %q", got, err, tc.want)
++			}
++		})
++	}
++}
++
++func TestConfigureIfaceDirectRouteFailure(t *testing.T) {
++	d := t.TempDir()
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(d, "route"), []byte("#!/bin/sh\nexit 19\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	r := &current.Result{Interfaces: []*current.Interface{{Name: "eth0"}}, Routes: []*types.Route{{Dst: aliasAddress(t, "198.51.100.0/24")}}}
++	err := ConfigureIface(aliasJail{}, "eth0", r)
++	var exit *exec.ExitError
++	if err == nil || !errors.As(err, &exit) || exit.ExitCode() != 19 {
++		t.Fatalf("lost route error: %v", err)
++	}
++}

@@ -1,0 +1,62 @@
+--- plugins/freebsd/main/bridge/cleanup_regression_test.go.orig
++++ plugins/freebsd/main/bridge/cleanup_regression_test.go
+@@ -74,3 +74,59 @@
+ 		t.Fatalf("expected both errors, got %v", err)
+ 	}
+ }
++
++func TestDeleteReportsExistingInterfaceDestroyFailure(t *testing.T) {
++	d := t.TempDir()
++	log := filepath.Join(d, "calls")
++	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$COMMAND_LOG\"\ncase \"$*\" in *destroy) exit 7;; *) exit 0;; esac\n"
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("COMMAND_LOG", log)
++	args := &skel.CmdArgs{ContainerID: "test-container", IfName: "eth0", Netns: "test-jail", StdinData: []byte(`{"cniVersion":"0.4.0","name":"test","type":"bridge","prevResult":{"cniVersion":"0.4.0","interfaces":[{"name":"bridge0"},{"name":"lo0"}]}}`)}
++	if err := cmdDel(args); err == nil {
++		t.Fatal("destroy failure with interface still present must be reported")
++	}
++}
++
++func TestDeleteIgnoresAlreadyRemovedInterface(t *testing.T) {
++	d := t.TempDir()
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	args := &skel.CmdArgs{ContainerID: "test-container", IfName: "eth0", Netns: "test-jail", StdinData: []byte(`{"cniVersion":"0.4.0","name":"test","type":"bridge","prevResult":{"cniVersion":"0.4.0","interfaces":[{"name":"bridge0"},{"name":"vnettest"}]}}`)}
++	if err := cmdDel(args); err != nil {
++		t.Fatalf("missing interface should be idempotent: %v", err)
++	}
++}
++
++func TestDeleteShortPreviousResultDoesNotPanicAndReleasesIPAM(t *testing.T) {
++	d := t.TempDir()
++	marker := filepath.Join(d, "del")
++	if err := os.WriteFile(filepath.Join(d, "fakeipam"), []byte("#!/bin/sh\n: > \"$MARKER\"\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("CNI_PATH", d)
++	t.Setenv("MARKER", marker)
++	args := &skel.CmdArgs{ContainerID: "test-container", IfName: "eth0", Netns: "test-jail", StdinData: []byte(`{"cniVersion":"0.4.0","name":"test","type":"bridge","ipam":{"type":"fakeipam"},"prevResult":{"cniVersion":"0.4.0","interfaces":[{"name":"bridge0"}]}}`)}
++	if err := cmdDel(args); err == nil {
++		t.Fatal("invalid previous result must report error")
++	}
++	if _, err := os.Stat(marker); err != nil {
++		t.Fatalf("IPAM DEL was not called: %v", err)
++	}
++}
++
++func TestDeleteShortPreviousResultReportsIPAMFailure(t *testing.T) {
++	d := t.TempDir()
++	if err := os.WriteFile(filepath.Join(d, "fakeipam"), []byte("#!/bin/sh\nexit 7\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("CNI_PATH", d)
++	args := &skel.CmdArgs{ContainerID: "test-container", IfName: "eth0", Netns: "test-jail", StdinData: []byte(`{"cniVersion":"0.4.0","name":"test","type":"bridge","ipam":{"type":"fakeipam"},"prevResult":{"cniVersion":"0.4.0","interfaces":[{"name":"bridge0"}]}}`)}
++	if err := cmdDel(args); err == nil || !strings.Contains(err.Error(), "IPAM cleanup") {
++		t.Fatalf("expected both failures, got %v", err)
++	}
++}

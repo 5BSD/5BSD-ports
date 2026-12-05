@@ -1,0 +1,74 @@
+--- server/sandbox_network.go.orig
++++ server/sandbox_network.go
+@@ -12,6 +12,8 @@
+ 	"time"
+ 
+ 	cnitypes "github.com/containernetworking/cni/pkg/types"
++	cniv02 "github.com/containernetworking/cni/pkg/types/020"
++	cnilegacy "github.com/containernetworking/cni/pkg/types/040"
+ 	cnicurrent "github.com/containernetworking/cni/pkg/types/100"
+ 	"github.com/cri-o/ocicni/pkg/ocicni"
+ 	"k8s.io/apimachinery/pkg/api/resource"
+@@ -37,6 +39,44 @@
+ 		return v.IsNil()
+ 	}
+ 	return false
++}
++
++// convertNetworkResult rejects malformed legacy entries before CNI's
++// conversion dereferences them. Unknown result implementations keep their
++// normal conversion semantics.
++func convertNetworkResult(r cnitypes.Result) (*cnicurrent.Result, error) {
++	// Built-in result versions choose converters which type-assert their input.
++	// Reject inconsistent version/type pairs instead of letting them panic.
++	switch v := r.(type) {
++	case *cniv02.Result:
++		if v == nil || (v.CNIVersion != "" && v.CNIVersion != "0.1.0" && v.CNIVersion != "0.2.0") {
++			return nil, fmt.Errorf("invalid CNI 0.2 result version")
++		}
++	case *cnilegacy.Result:
++		if v == nil || (v.CNIVersion != "" && v.CNIVersion != "0.3.0" && v.CNIVersion != "0.3.1" && v.CNIVersion != "0.4.0") {
++			return nil, fmt.Errorf("invalid CNI 0.4 result version")
++		}
++	case *cnicurrent.Result:
++		if v == nil || (v.CNIVersion != "" && v.CNIVersion != "1.0.0" && v.CNIVersion != "1.1.0") {
++			return nil, fmt.Errorf("invalid CNI 1.x result version")
++		}
++	}
++	if legacy, ok := r.(*cnilegacy.Result); ok {
++		if legacy == nil {
++			return nil, fmt.Errorf("nil legacy CNI result")
++		}
++		for i, intf := range legacy.Interfaces {
++			if intf == nil {
++				return nil, fmt.Errorf("legacy CNI result contains nil interface entry at index %d", i)
++			}
++		}
++		for i, ip := range legacy.IPs {
++			if ip == nil {
++				return nil, fmt.Errorf("legacy CNI result contains nil IP entry at index %d", i)
++			}
++		}
++	}
++	return cnicurrent.GetResult(r)
+ }
+ 
+ // validateNetworkIPs checks the full converted result before side effects.
+@@ -115,7 +155,7 @@
+ 	result = podNetworkStatus[0].Result
+ 	log.Debugf(ctx, "CNI setup result: %v", result)
+ 
+-	network, err := cnicurrent.GetResult(result)
++	network, err := convertNetworkResult(result)
+ 	if err != nil {
+ 		return nil, nil, fmt.Errorf("failed to get network JSON for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
+ 	}
+@@ -194,7 +234,7 @@
+ 	if len(podNetworkStatus) == 0 || missingCNIResult(podNetworkStatus[0].Result) {
+ 		return nil, fmt.Errorf("network status for pod sandbox %s(%s) contains no result", sb.Name(), sb.ID())
+ 	}
+-	res, err := cnicurrent.GetResult(podNetworkStatus[0].Result)
++	res, err := convertNetworkResult(podNetworkStatus[0].Result)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to get network JSON for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
+ 	}

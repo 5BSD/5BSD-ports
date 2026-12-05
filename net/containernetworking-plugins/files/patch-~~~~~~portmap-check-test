@@ -1,0 +1,41 @@
+--- plugins/freebsd/meta/portmap/check_failclosed_test.go.orig
++++ plugins/freebsd/meta/portmap/check_failclosed_test.go
+@@ -0,0 +1,38 @@
++package main
++
++import (
++	"github.com/containernetworking/cni/pkg/skel"
++	"strings"
++	"testing"
++)
++
++func TestCheckReportsUnverifiedPFMappings(t *testing.T) {
++	for _, tc := range []struct {
++		name, mappings, ips string
++		wantError           bool
++	}{
++		{"ipv4", `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, `[{"address":"10.0.0.2/24","interface":0}]`, true},
++		{"ipv6", `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, `[{"address":"2001:db8::2/64","interface":0}]`, true},
++		{"no address", `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, `[]`, true},
++		{"no mappings", `[]`, `[{"address":"10.0.0.2/24","interface":0}]`, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			config := `{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":` + tc.mappings + `},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail"}],"ips":` + tc.ips + `}}`
++			err := cmdCheck(&skel.CmdArgs{ContainerID: "test", IfName: "eth0", StdinData: []byte(config)})
++			if tc.wantError && (err == nil || !strings.Contains(err.Error(), "CHECK is not supported")) {
++				t.Fatalf("expected unsupported error, got %v", err)
++			}
++			if !tc.wantError && err != nil {
++				t.Fatal(err)
++			}
++		})
++	}
++}
++
++func TestCheckRejectsMalformedPrevResult(t *testing.T) {
++	config := `{"cniVersion":"1.0.0","name":"test","type":"portmap","prevResult":{"cniVersion":"1.0.0","ips":[{"address":"not-an-ip"}]}}`
++	err := cmdCheck(&skel.CmdArgs{ContainerID: "test", IfName: "eth0", StdinData: []byte(config)})
++	if err == nil {
++		t.Fatal("malformed prevResult accepted")
++	}
++}

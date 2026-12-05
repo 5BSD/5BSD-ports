@@ -1,0 +1,94 @@
+--- pkg/ipam/ipam_freebsd.go
++++ pkg/ipam/ipam_freebsd.go
+@@ -18,6 +18,7 @@
+ 	"fmt"
+ 	"net"
+ 
++	"github.com/containernetworking/cni/pkg/types"
+ 	current "github.com/containernetworking/cni/pkg/types/100"
+ 	"github.com/containernetworking/plugins/pkg/utils"
+ 
+@@ -55,6 +56,51 @@
+ 	return (gw.To4() != nil) == (address.To4() != nil)
+ }
+ 
++func validateIPAddress(ipc *current.IPConfig, i int) error {
++	if !validConfiguredNetwork(ipc.Address) {
++		return fmt.Errorf("invalid address for IP config %d", i)
++	}
++	if !validGateway(ipc.Gateway, ipc.Address.IP) {
++		return fmt.Errorf("invalid gateway for IP config %d", i)
++	}
++	return nil
++}
++
++func validateRoute(route *types.Route, i int) error {
++	if route == nil {
++		return fmt.Errorf("null route at index %d", i)
++	}
++	if !validConfiguredNetwork(route.Dst) {
++		return fmt.Errorf("invalid destination for route %d", i)
++	}
++	if !validGateway(route.GW, route.Dst.IP) {
++		return fmt.Errorf("invalid gateway for route %d", i)
++	}
++	return nil
++}
++
++// ValidateIPAMResult validates every address and route before callers make
++// gateway or packet-filter changes. Interface assignment is validated later.
++func ValidateIPAMResult(res *current.Result) error {
++	if res == nil {
++		return fmt.Errorf("nil IPAM result")
++	}
++	for i, ipc := range res.IPs {
++		if ipc == nil {
++			return fmt.Errorf("null IP config at index %d", i)
++		}
++		if err := validateIPAddress(ipc, i); err != nil {
++			return err
++		}
++	}
++	for i, route := range res.Routes {
++		if err := validateRoute(route, i); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
+ // ConfigureIface takes the result of IPAM plugin and
+ // applies to the ifName interface
+ func ConfigureIface(contNS gojail.Jail, ifName string, res *current.Result) error {
+@@ -71,27 +117,18 @@
+ 		if ipc.Interface == nil {
+ 			continue
+ 		}
+-		if !validConfiguredNetwork(ipc.Address) {
+-			return fmt.Errorf("invalid address for IP config %d", i)
++		if err := validateIPAddress(ipc, i); err != nil {
++			return err
+ 		}
+-		if !validGateway(ipc.Gateway, ipc.Address.IP) {
+-			return fmt.Errorf("invalid gateway for IP config %d", i)
+-		}
+ 		idx := *ipc.Interface
+ 		if idx < 0 || idx >= len(res.Interfaces) || res.Interfaces[idx] == nil || res.Interfaces[idx].Name != ifName {
+ 			return fmt.Errorf("invalid interface reference %d for IP config %d", idx, i)
+ 		}
+ 	}
+ 	for i, route := range res.Routes {
+-		if route == nil {
+-			return fmt.Errorf("null route at index %d", i)
++		if err := validateRoute(route, i); err != nil {
++			return err
+ 		}
+-		if !validConfiguredNetwork(route.Dst) {
+-			return fmt.Errorf("invalid destination for route %d", i)
+-		}
+-		if !validGateway(route.GW, route.Dst.IP) {
+-			return fmt.Errorf("invalid gateway for route %d", i)
+-		}
+ 	}
+ 
+ 	var v4gw, v6gw net.IP

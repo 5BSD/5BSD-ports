@@ -1,0 +1,56 @@
+--- pkg/kubelet/lifecycle/predicate.go
++++ pkg/kubelet/lifecycle/predicate.go
+@@ -300,11 +300,20 @@
+ // TODO: Relax this restriction when we start supporting LCOW in kubernetes where podOS may not match
+ // node's OS.
+ func rejectPodAdmissionBasedOnOSField(pod *v1.Pod) bool {
++	return rejectPodAdmissionBasedOnOSFieldForOS(pod, runtime.GOOS)
++}
++
++// rejectPodAdmissionBasedOnOSFieldForOS recognizes Linux containers hosted by
++// FreeBSD's Linux ABI while retaining rejection for other cross-OS requests.
++func rejectPodAdmissionBasedOnOSFieldForOS(pod *v1.Pod, nodeOS string) bool {
+ 	if pod.Spec.OS == nil {
+ 		return false
+ 	}
+-	// If the pod OS doesn't match runtime.GOOS return false
+-	return string(pod.Spec.OS.Name) != runtime.GOOS
++	podOS := string(pod.Spec.OS.Name)
++	if nodeOS == "freebsd" && podOS == "linux" {
++		return false
++	}
++	return podOS != nodeOS
+ }
+ 
+ // rejectPodAdmissionBasedOnSupplementalGroupsPolicy rejects pod only if
+--- pkg/kubelet/lifecycle/predicate_test.go
++++ pkg/kubelet/lifecycle/predicate_test.go
+@@ -693,6 +693,28 @@
+ 	}
+ }
+ 
++func TestRejectPodAdmissionBasedOnOSFieldForOS(t *testing.T) {
++	for _, test := range []struct {
++		name string
++		nodeOS string
++		podOS v1.OSName
++		wantReject bool
++	}{
++		{"FreeBSD admits Linuxulator pod", "freebsd", v1.Linux, false},
++		{"FreeBSD rejects Windows pod", "freebsd", v1.Windows, true},
++		{"Linux admits Linux pod", "linux", v1.Linux, false},
++		{"Linux rejects Windows pod", "linux", v1.Windows, true},
++		{"FreeBSD rejects unknown pod OS", "freebsd", v1.OSName("plan9"), true},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			pod := &v1.Pod{Spec: v1.PodSpec{OS: &v1.PodOS{Name: test.podOS}}}
++			if got := rejectPodAdmissionBasedOnOSFieldForOS(pod, test.nodeOS); got != test.wantReject {
++				t.Fatalf("rejectPodAdmissionBasedOnOSFieldForOS(%s, %s) = %v, want %v", test.nodeOS, test.podOS, got, test.wantReject)
++			}
++		})
++	}
++}
++
+ func TestRejectPodAdmissionBasedOnOSField(t *testing.T) {
+ 	tests := []struct {
+ 		name            string

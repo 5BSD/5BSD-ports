@@ -1,0 +1,39 @@
+--- /dev/null
++++ plugins/ipam/host-local/backend/allocator/low_address_test.go
+@@ -0,0 +1,36 @@
++package allocator
++
++import (
++	"net"
++	"testing"
++)
++
++func TestLowNetworkDefaultGatewayAndAllocation(t *testing.T) {
++	for _, tc := range []struct {
++		name, network, gateway, first string
++		size                          int
++	}{
++		{"ipv4", "0.0.0.0/30", "0.0.0.1", "0.0.0.2", 4},
++		{"ipv6", "::/126", "::1", "::2", 16},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			r := Range{Subnet: mustSubnet(tc.network)}
++			if err := r.Canonicalize(); err != nil {
++				t.Fatal(err)
++			}
++			gw := net.ParseIP(tc.gateway)
++			if len(r.Gateway) != tc.size || !r.Gateway.Equal(gw) {
++				t.Fatalf("gateway %v len %d", r.Gateway, len(r.Gateway))
++			}
++			if len(r.RangeStart) != tc.size || !r.RangeStart.Equal(gw) {
++				t.Fatalf("start %v len %d", r.RangeStart, len(r.RangeStart))
++			}
++			rs := RangeSet{r}
++			iter := RangeIter{rangeset: &rs}
++			addr, gotGW := iter.Next()
++			if addr == nil || len(addr.IP) != tc.size || !addr.IP.Equal(net.ParseIP(tc.first)) || !gotGW.Equal(gw) {
++				t.Fatalf("addr %v gateway %v", addr, gotGW)
++			}
++		})
++	}
++}

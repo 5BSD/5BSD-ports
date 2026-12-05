@@ -464,7 +464,7 @@
  func (g *resourceUpdateGuard) lock() func() {
 --- /dev/null
 +++ server/sandbox_cpu_freebsd.go
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,63 @@
 +//go:build freebsd
 +
 +package server
@@ -484,7 +484,7 @@
 +		if r == nil {
 +			continue
 +		}
-+		if err := validatePlatformResourceUpdate(r, nil); err != nil {
++		if err := validatePlatformPodResourceInputs(r, nil); err != nil {
 +			return nil, err
 +		}
 +		if r.CpusetMems != "" || r.CpusetCpus != "" {
@@ -503,36 +503,11 @@
 +			return nil, fmt.Errorf("finite pod quota requires explicit period")
 +		}
 +	}
-+	shares := resources.GetCpuShares()
-+	// A minimum clamp is applied after adding overhead, not once per empty
-+	// component. Nil overhead contributes no fabricated minimum entitlement.
-+	shares += overhead.GetCpuShares()
-+	if shares < 2 {
-+		shares = 2
-+	}
-+	if shares > 262144 {
-+		shares = 262144
-+	}
-+	period := resources.GetCpuPeriod()
-+	if period == 0 {
-+		period = overhead.GetCpuPeriod()
-+	}
-+	if period == 0 {
-+		period = 100000
-+	}
-+	if overhead.GetCpuPeriod() != 0 && overhead.GetCpuPeriod() != period {
-+		return nil, fmt.Errorf("pod and overhead CPU periods differ")
-+	}
++	// The only supported CPU-share value is CRI-O's neutral default. Do not
++	// aggregate two neutral defaults into a nondefault value.
++	shares := int64(2)
++	period := int64(100000)
 +	quota := int64(-1)
-+	if resources.GetCpuQuota() > 0 {
-+		quota = resources.GetCpuQuota()
-+		if overhead.GetCpuQuota() > 0 {
-+			if quota > math.MaxInt64-overhead.GetCpuQuota() {
-+				return nil, fmt.Errorf("pod aggregate CPU quota overflow")
-+			}
-+			quota += overhead.GetCpuQuota()
-+		}
-+	}
 +	memory := resources.GetMemoryLimitInBytes()
 +	if memory > 0 {
 +		if memory > math.MaxInt64-overhead.GetMemoryLimitInBytes() {
@@ -555,7 +530,7 @@
 +}
 --- /dev/null
 +++ server/sandbox_cpu_semantics_freebsd_test.go
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,63 @@
 +//go:build freebsd
 +
 +package server
@@ -563,7 +538,6 @@
 +import (
 +	"github.com/opencontainers/runtime-tools/generate"
 +	types "k8s.io/cri-api/pkg/apis/runtime/v1"
-+	"math"
 +	"testing"
 +)
 +
@@ -576,13 +550,12 @@
 +	}{
 +		{name: "nil best effort", shares: 2, quota: -1, period: 100000},
 +		{name: "explicit minimum", r: &types.LinuxContainerResources{CpuShares: 2}, shares: 2, quota: -1, period: 100000},
-+		{name: "request is not quota", r: &types.LinuxContainerResources{CpuShares: 1024}, shares: 1024, quota: -1, period: 100000},
-+		{name: "aggregate overhead", r: &types.LinuxContainerResources{CpuShares: 1024, CpuQuota: 100000, CpuPeriod: 100000, MemoryLimitInBytes: 100}, h: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000, MemoryLimitInBytes: 10}, shares: 1126, quota: 110000, period: 100000, memory: 110},
-+		{name: "unlimited pod stays unlimited", r: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, h: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000, MemoryLimitInBytes: 10}, shares: 104, quota: -1, period: 100000},
-+		{name: "weight saturation", r: &types.LinuxContainerResources{CpuShares: 262144}, h: &types.LinuxContainerResources{CpuShares: 262144}, shares: 262144, quota: -1, period: 100000},
-+		{name: "mismatched periods", r: &types.LinuxContainerResources{CpuQuota: 10000, CpuPeriod: 100000}, h: &types.LinuxContainerResources{CpuQuota: 10000, CpuPeriod: 200000}, bad: true},
-+		{name: "unknown quota period", r: &types.LinuxContainerResources{CpuQuota: 10000}, bad: true},
-+		{name: "overflow", r: &types.LinuxContainerResources{CpuQuota: math.MaxInt64, CpuPeriod: 100000}, h: &types.LinuxContainerResources{CpuQuota: 1, CpuPeriod: 100000}, bad: true},
++		{name: "nondefault shares rejected", r: &types.LinuxContainerResources{CpuShares: 1024}, bad: true},
++		{name: "finite quota rejected", r: &types.LinuxContainerResources{CpuQuota: 100000, CpuPeriod: 100000}, bad: true},
++		{name: "nondefault period rejected", r: &types.LinuxContainerResources{CpuPeriod: 200000}, bad: true},
++		{name: "neutral defaults", r: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, h: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, shares: 2, quota: -1, period: 100000},
++		{name: "memory overhead aggregation", r: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000, MemoryLimitInBytes: 100}, h: &types.LinuxContainerResources{MemoryLimitInBytes: 10}, shares: 2, quota: -1, period: 100000, memory: 110},
++		{name: "invalid quota", r: &types.LinuxContainerResources{CpuQuota: -2}, bad: true},
 +		{name: "negative shares", r: &types.LinuxContainerResources{CpuShares: -1}, bad: true},
 +		{name: "negative memory", r: &types.LinuxContainerResources{MemoryLimitInBytes: -1}, bad: true},
 +	} {
@@ -605,7 +578,7 @@
 +}
 +
 +func TestFreeBSDPodCPUGenerator(t *testing.T) {
-+	cpu, err := freeBSDPodCPU(&types.LinuxContainerResources{CpuShares: 1024, CpuQuota: 100000, CpuPeriod: 100000, MemoryLimitInBytes: 67108864}, nil)
++	cpu, err := freeBSDPodCPU(&types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, nil)
 +	if err != nil {
 +		t.Fatal(err)
 +	}
@@ -617,13 +590,13 @@
 +	if err := applyFreeBSDPodCPU(&g, cpu); err != nil {
 +		t.Fatal(err)
 +	}
-+	if *g.Config.Linux.Resources.CPU.Shares != 1024 || *g.Config.Linux.Resources.CPU.Quota != 100000 || *g.Config.Linux.Resources.CPU.Period != 100000 || g.Config.Annotations["io.5bsd.resources.rss.max"] != "67108864" {
++	if *g.Config.Linux.Resources.CPU.Shares != 2 || *g.Config.Linux.Resources.CPU.Quota != -1 || *g.Config.Linux.Resources.CPU.Period != 100000 {
 +		t.Fatalf("incorrect parent generator %+v", g.Config)
 +	}
 +}
 --- /dev/null
 +++ server/sandbox_cpu_update_freebsd_test.go
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,88 @@
 +//go:build freebsd
 +
 +package server_test
@@ -660,21 +633,13 @@
 +		}
 +		afterEach()
 +	})
-+	It("dispatches the actual standard sandbox API to infra runtime and publishes only on success", func() {
-+		req := &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 1024, CpuQuota: 100000, CpuPeriod: 100000}, Overhead: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000}}
-+		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
-+			Expect(*r.CPU.Shares).To(Equal(uint64(1126)))
-+			Expect(*r.CPU.Quota).To(Equal(int64(110000)))
-+			Expect(testSandbox.PodLinuxResources()).To(BeNil())
-+			return nil
-+		})
++	It("rejects unsupported pod CPU quota before calling runtime or publishing state", func() {
++		req := &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 100000, CpuPeriod: 100000}}
 +		response, err := sut.UpdatePodSandboxResources(context.Background(), req)
-+		Expect(err).NotTo(HaveOccurred())
-+		Expect(response).NotTo(BeNil())
-+		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(1024)))
-+		Expect(*testContainer.Spec().Linux.Resources.CPU.Quota).To(Equal(int64(110000)))
-+		req.Resources.CpuShares = 2
-+		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(1024)))
++		Expect(err).To(MatchError(ContainSubstring("CPU quota enforcement is unsupported")))
++		Expect(response).To(BeNil())
++		Expect(testSandbox.PodLinuxResources()).To(BeNil())
++		Expect(testContainer.Spec().Linux.Resources.CPU.Quota).To(BeNil())
 +	})
 +	It("returns actual runtime failure without publishing desired pod resources", func() {
 +		sentinel := errors.New("native resource transaction rejected")
@@ -685,32 +650,32 @@
 +		Expect(testSandbox.PodLinuxResources()).To(BeNil())
 +		Expect(testContainer.Spec().Linux.Resources.CPU.Shares).To(BeNil())
 +	})
-+	It("preserves an acknowledged positive memory limit while changing CPU", func() {
++	It("preserves an acknowledged positive memory limit during a neutral CPU update", func() {
 +		spec := testContainer.Spec()
 +		spec.Annotations = map[string]string{"io.5bsd.resources.rss.max": "67108864"}
 +		testContainer.SetSpec(&spec)
 +		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}, nil)
 +		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
-+			Expect(*r.CPU.Shares).To(Equal(uint64(512)))
++			Expect(*r.CPU.Shares).To(Equal(uint64(2)))
 +			Expect(r.Memory.Limit).To(BeNil())
 +			return nil
 +		})
-+		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 512, MemoryLimitInBytes: 67108864}})
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}})
 +		Expect(err).NotTo(HaveOccurred())
 +		Expect(response).NotTo(BeNil())
 +		Expect(testSandbox.PodLinuxResources().MemoryLimitInBytes).To(Equal(int64(67108864)))
 +		Expect(testContainer.Spec().Annotations["io.5bsd.resources.rss.max"]).To(Equal("67108864"))
 +	})
 +	It("merges an omitted resource component from acknowledged metadata", func() {
-+		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 1024, CpuQuota: 100000, CpuPeriod: 100000}, nil)
++		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, nil)
 +		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
-+			Expect(*r.CPU.Shares).To(Equal(uint64(1126)))
-+			Expect(*r.CPU.Quota).To(Equal(int64(110000)))
++			Expect(*r.CPU.Shares).To(Equal(uint64(2)))
++			Expect(*r.CPU.Quota).To(Equal(int64(-1)))
 +			return nil
 +		})
-+		_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 102, CpuQuota: 10000, CpuPeriod: 100000}})
++		_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}})
 +		Expect(err).NotTo(HaveOccurred())
-+		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(1024)))
++		Expect(testSandbox.PodLinuxResources().CpuShares).To(Equal(int64(2)))
 +	})
 +
 +	It("refuses changed memory before calling runtime instead of dropping it", func() {

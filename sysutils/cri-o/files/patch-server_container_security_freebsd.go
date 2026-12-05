@@ -1,6 +1,6 @@
 --- /dev/null
 +++ server/container_security_freebsd.go
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,49 @@
 +package server
 +
 +import (
@@ -12,12 +12,22 @@
 +// profiles are discarded. Jails do not implement seccomp or AppArmor profiles.
 +func validatePlatformSecurityContext(config *types.ContainerConfig) error {
 +	sc := config.GetLinux().GetSecurityContext()
++	if hasFreeBSDSELinuxLabel(sc.GetSelinuxOptions()) {
++		return fmt.Errorf("SELinux labeling is unsupported on FreeBSD")
++	}
 +	return validateFreeBSDSecurityProfiles(sc.GetSeccomp(), sc.GetApparmor(), sc.GetSeccompProfilePath(), sc.GetApparmorProfile())
 +}
 +
 +func validatePlatformSandboxSecurityContext(config *types.PodSandboxConfig) error {
 +	sc := config.GetLinux().GetSecurityContext()
++	if hasFreeBSDSELinuxLabel(sc.GetSelinuxOptions()) {
++		return fmt.Errorf("SELinux labeling is unsupported on FreeBSD")
++	}
 +	return validateFreeBSDSecurityProfiles(sc.GetSeccomp(), sc.GetApparmor(), sc.GetSeccompProfilePath(), "")
++}
++
++func hasFreeBSDSELinuxLabel(options *types.SELinuxOption) bool {
++	return options != nil && (options.GetUser() != "" || options.GetRole() != "" || options.GetType() != "" || options.GetLevel() != "")
 +}
 +
 +func validateFreeBSDSecurityProfiles(seccomp, apparmor *types.SecurityProfile, legacySeccomp, legacyApparmor string) error {

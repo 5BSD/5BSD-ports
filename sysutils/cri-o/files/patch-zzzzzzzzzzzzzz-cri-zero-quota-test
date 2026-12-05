@@ -1,0 +1,28 @@
+--- internal/factory/container/container_test.go.orig
++++ internal/factory/container/container_test.go
+@@ -7,5 +7,6 @@
+ 	"context"
+ 	"encoding/json"
+ 	"fmt"
++	"runtime"
+ 	"strconv"
+ 	"time"
+@@ -787,3 +788,18 @@
+ 			Expect(sut.Spec().Config.Linux.Resources.CPU.Mems).To(Equal(resources.GetCpusetMems()))
+ 		})
++		It("maps CRI zero quota to OCI unlimited on FreeBSD", func() {
++			resources := &types.LinuxContainerResources{
++				CpuPeriod: 100000,
++				CpuShares: 2,
++			}
++			Expect(sut.SpecSetLinuxContainerResources(resources, 0)).To(Succeed())
++			quota := sut.Spec().Config.Linux.Resources.CPU.Quota
++			if runtime.GOOS == "freebsd" {
++				Expect(quota).NotTo(BeNil())
++				Expect(*quota).To(Equal(int64(-1)))
++			} else {
++				Expect(quota).NotTo(BeNil())
++				Expect(*quota).To(Equal(int64(0)))
++			}
++		})
+ 		It("Fails to set memory limit if invalid", func() {

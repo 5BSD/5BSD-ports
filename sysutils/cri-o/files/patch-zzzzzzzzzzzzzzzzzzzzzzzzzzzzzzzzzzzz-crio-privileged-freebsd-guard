@@ -1,0 +1,66 @@
+--- server/container_security_freebsd.go
++++ server/container_security_freebsd.go
+@@ -9,6 +9,9 @@
+ // profiles are discarded. Jails do not implement seccomp or AppArmor profiles.
+ func validatePlatformSecurityContext(config *types.ContainerConfig) error {
+ 	sc := config.GetLinux().GetSecurityContext()
++	if sc.GetPrivileged() {
++		return fmt.Errorf("privileged containers are unsupported on FreeBSD")
++	}
+ 	if hasFreeBSDSELinuxLabel(sc.GetSelinuxOptions()) {
+ 		return fmt.Errorf("SELinux labeling is unsupported on FreeBSD")
+ 	}
+@@ -17,6 +20,9 @@
+ 
+ func validatePlatformSandboxSecurityContext(config *types.PodSandboxConfig) error {
+ 	sc := config.GetLinux().GetSecurityContext()
++	if sc.GetPrivileged() {
++		return fmt.Errorf("privileged pod sandboxes are unsupported on FreeBSD")
++	}
+ 	if hasFreeBSDSELinuxLabel(sc.GetSelinuxOptions()) {
+ 		return fmt.Errorf("SELinux labeling is unsupported on FreeBSD")
+ 	}
+--- server/container_security_freebsd_test.go
++++ server/container_security_freebsd_test.go
+@@ -38,10 +38,9 @@
+ 					if err := validatePlatformSecurityContext(config); (err != nil) != tc.reject {
+ 						t.Fatalf("error = %v, want rejection %v", err, tc.reject)
+ 					}
+-					// Privilege must not silently turn an unsupported explicit request into success.
+ 					sc.Privileged = true
+-					if err := validatePlatformSecurityContext(config); (err != nil) != tc.reject {
+-						t.Fatalf("privileged error = %v, want rejection %v", err, tc.reject)
++					if err := validatePlatformSecurityContext(config); err == nil || !strings.Contains(err.Error(), "privileged containers are unsupported on FreeBSD") {
++						t.Fatalf("privileged error = %v, want explicit rejection", err)
+ 					}
+ 				})
+ 			}
+@@ -78,7 +77,12 @@
+ 				config := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: sc}}
+ 				for _, privileged := range []bool{false, true} {
+ 					sc.Privileged = privileged
+-					if err := validatePlatformSandboxSecurityContext(config); (err != nil) != tc.reject {
++					err := validatePlatformSandboxSecurityContext(config)
++					if privileged {
++						if err == nil || !strings.Contains(err.Error(), "privileged pod sandboxes are unsupported on FreeBSD") {
++							t.Fatalf("privileged=%v error=%v, want explicit rejection", privileged, err)
++						}
++					} else if (err != nil) != tc.reject {
+ 						t.Fatalf("privileged=%v error=%v, want rejection %v", privileged, err, tc.reject)
+ 					}
+ 				}
+@@ -124,3 +128,14 @@
+ 		})
+ 	}
+ }
++
++func TestPlatformRejectsPrivilegedRequests(t *testing.T) {
++	containerConfig := &types.ContainerConfig{Linux: &types.LinuxContainerConfig{SecurityContext: &types.LinuxContainerSecurityContext{Privileged: true}}}
++	if err := validatePlatformSecurityContext(containerConfig); err == nil || !strings.Contains(err.Error(), "privileged containers are unsupported on FreeBSD") {
++		t.Fatalf("container error=%v, want explicit privileged rejection", err)
++	}
++	sandboxConfig := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{Privileged: true}}}
++	if err := validatePlatformSandboxSecurityContext(sandboxConfig); err == nil || !strings.Contains(err.Error(), "privileged pod sandboxes are unsupported on FreeBSD") {
++		t.Fatalf("sandbox error=%v, want explicit privileged rejection", err)
++	}
++}

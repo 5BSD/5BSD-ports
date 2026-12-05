@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	12
+PORTREVISION=	25
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -30,6 +30,59 @@ post-extract:
 	${MKDIR} ${WRKDIR}/headers
 	${TAR} -xf ${WRKSRC}/distfiles/v2.3.2.zip -C ${WRKDIR}/headers
 	${TAR} -xf ${WRKSRC}/distfiles/include.zip -C ${WRKDIR}/headers
+
+do-test:
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/rlimits-infinity.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-rlimits-infinity
+	${WRKDIR}/test-rlimits-infinity
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/rlimits.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-rlimits
+	${WRKDIR}/test-rlimits
+	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		${FILESDIR}/tests/rlimits-process.cpp ${WRKSRC}/ocijail/process.cpp \
+		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-rlimits-process
+	${WRKDIR}/test-rlimits-process
+	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		${FILESDIR}/tests/rlimits-exec.cpp ${WRKSRC}/ocijail/process.cpp \
+		${LDFLAGS} -Wl,--gc-sections,--wrap=setgroups,--wrap=setgid,--wrap=setuid \
+		-o ${WRKDIR}/test-rlimits-exec
+	${WRKDIR}/test-rlimits-exec
+	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		${FILESDIR}/tests/rlimits-pty.cpp ${WRKSRC}/ocijail/process.cpp \
+		${LDFLAGS} -Wl,--gc-sections,--wrap=setgroups,--wrap=setgid,--wrap=setuid \
+		-lutil -o ${WRKDIR}/test-rlimits-pty
+	${WRKDIR}/test-rlimits-pty
+	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		${FILESDIR}/tests/process-env.cpp ${WRKSRC}/ocijail/process.cpp \
+		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-process-env
+	${WRKDIR}/test-process-env
+	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		${FILESDIR}/tests/process-strings.cpp ${WRKSRC}/ocijail/process.cpp \
+		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-process-strings
+	${WRKDIR}/test-process-strings
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/start-token.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-start-token
+	${WRKDIR}/test-start-token
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/start-fifo.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-start-fifo
+	${WRKDIR}/test-start-fifo
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/exec-fds.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-exec-fds
+	${WRKDIR}/test-exec-fds
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/exec-fds-failures.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-exec-fds-failures
+	${WRKDIR}/test-exec-fds-failures
+
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/wait-devfs.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-wait-devfs
+	${WRKDIR}/test-wait-devfs
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/wait-devfs-inject.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-wait-devfs-inject
+	${WRKDIR}/test-wait-devfs-inject
+
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/tmpcopyup-directory.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-tmpcopyup-directory
+	${WRKDIR}/test-tmpcopyup-directory
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin

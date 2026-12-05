@@ -1,0 +1,46 @@
+--- plugins/freebsd/main/bridge/bridge.go.orig
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -635,22 +635,35 @@
+ 		return ipamDel()
+ 	}
+ 
++	if len(result.Interfaces) < 2 || result.Interfaces[1] == nil || result.Interfaces[1].Name == "" {
++		if ipamErr := ipamDel(); ipamErr != nil {
++			return fmt.Errorf("previous result lacks host interface; IPAM cleanup: %w", ipamErr)
++		}
++		return errors.New("previous result lacks host interface")
++	}
++
+ 	// There is a netns so try to clean up. Delete can be called multiple times
+ 	// so don't return an error if the device is already removed.
+ 	// If the device isn't there then don't try to clean up IP masq either.
+ 	hostEpair := result.Interfaces[1]
+-	if err := exec.Command("ifconfig", hostEpair.Name, "destroy").Run(); err != nil {
+-		err = fmt.Errorf("failed to delete interface %s: %v", hostEpair.Name, err)
++	if err = exec.Command("ifconfig", hostEpair.Name, "destroy").Run(); err != nil {
++		err = fmt.Errorf("failed to delete interface %s: %w", hostEpair.Name, err)
+ 	}
+ 
+ 	if err != nil {
+-		// Check to see if the interface exists at all and if so, ignore
+-		// the error.
+-		if err2 := exec.Command("ifconfig", hostEpair.Name).Run(); err2 != nil {
+-			err = nil
+-		} else {
+-			return err
++		// A failed ifconfig lookup can mean more than an absent interface.
++		// Enumerate interfaces and ignore the error only when absence is
++		// established; never report success when enumeration itself fails.
++		interfaces, listErr := net.Interfaces()
++		if listErr != nil {
++			return fmt.Errorf("%v; cannot verify interface absence: %w", err, listErr)
+ 		}
++		for _, iface := range interfaces {
++			if iface.Name == hostEpair.Name {
++				return err
++			}
++		}
++		err = nil
+ 	}
+ 
+ 	// call ipam.ExecDel after clean up device in netns

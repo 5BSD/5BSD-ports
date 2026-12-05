@@ -1,0 +1,147 @@
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/util_freebsd.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/util_freebsd.go
+@@ -12,6 +12,94 @@
+ 
+ type nsManager struct{}
+ 
++// ifconfig output varies by interface and OS: locate the labelled entry
++// instead of relying on a fixed line number.
++func validateInterface(output []byte, name string) error {
++	if name == "" || strings.ContainsAny(name, " \t\r\n:") {
++		return fmt.Errorf("invalid interface name")
++	}
++	lines := strings.Split(string(output), "\n")
++	if len(lines) == 0 || !strings.HasPrefix(lines[0], name+": ") {
++		return fmt.Errorf("unexpected interface header")
++	}
++	for _, line := range lines[1:] {
++		if line != "" && line[0] != ' ' && line[0] != '\t' {
++			return fmt.Errorf("multiple interface blocks")
++		}
++	}
++	return nil
++}
++
++func parseAddress(output []byte, name, family string) (*net.IPNet, error) {
++	if err := validateInterface(output, name); err != nil {
++		return nil, err
++	}
++	for _, line := range strings.Split(string(output), "\n") {
++		fields := strings.Fields(line)
++		if len(fields) < 2 || fields[0] != family {
++			continue
++		}
++		unusable := false
++		for _, f := range fields[2:] {
++			if f == "tentative" || f == "duplicated" || f == "detached" {
++				unusable = true
++			}
++		}
++		if unusable {
++			continue
++		}
++		address := fields[1]
++		if family == "inet6" {
++			// net.IPNet cannot represent a scope zone, but can represent the
++			// address and prefix that ifconfig prints alongside it.
++			if zone := strings.IndexByte(address, '%'); zone >= 0 {
++				slash := strings.IndexByte(address[zone:], '/')
++				if slash < 0 {
++					return nil, fmt.Errorf("invalid scoped address %q", address)
++				}
++				address = address[:zone] + address[zone+slash:]
++			}
++		}
++		ip, network, err := net.ParseCIDR(address)
++		if err != nil {
++			return nil, fmt.Errorf("invalid %s address %q: %w", family, address, err)
++		}
++		if (family == "inet" && ip.To4() == nil) || (family == "inet6" && ip.To4() != nil) {
++			return nil, fmt.Errorf("wrong address family %q", address)
++		}
++		// Match the Linux global-scope lookup rather than reporting a
++		// link-local address as the pod's routable address.
++		if !ip.IsGlobalUnicast() {
++			continue
++		}
++		if family == "inet" {
++			network.IP = ip.To4()
++		} else {
++			network.IP = ip
++		}
++		return network, nil
++	}
++	return nil, fmt.Errorf("missing %s address", family)
++}
++
++func parseMAC(output []byte, name string) (*net.HardwareAddr, error) {
++	if err := validateInterface(output, name); err != nil {
++		return nil, err
++	}
++	for _, line := range strings.Split(string(output), "\n") {
++		fields := strings.Fields(line)
++		if len(fields) < 2 || (fields[0] != "ether" && fields[0] != "lladdr") {
++			continue
++		}
++		mac, err := net.ParseMAC(fields[1])
++		if err != nil {
++			return nil, fmt.Errorf("invalid MAC address %q: %w", fields[1], err)
++		}
++		return &mac, nil
++	}
++	return nil, fmt.Errorf("missing MAC address")
++}
++
+ func (nsm *nsManager) init() error {
+ 	return nil
+ }
+@@ -32,23 +120,10 @@
+ 		return nil, nil, fmt.Errorf("Unexpected command output %s with error: %v", output, err)
+ 	}
+ 
+-	lines := strings.Split(string(output), "\n")
+-	if len(lines) < 3 {
+-		return nil, nil, fmt.Errorf("Unexpected command output %s", output)
+-	}
+-	fields := strings.Fields(strings.TrimSpace(lines[2]))
+-	if len(fields) < 2 {
+-		return nil, nil, fmt.Errorf("Unexpected address output %s ", lines[0])
+-	}
+-	ip, ipNet, err := net.ParseCIDR(fields[1])
++	ipNet, err := parseAddress(output, interfaceName, addrType)
+ 	if err != nil {
+-		return nil, nil, fmt.Errorf("CNI failed to parse ip from output %s due to %v", output, err)
++		return nil, nil, fmt.Errorf("CNI failed to parse address: %w", err)
+ 	}
+-	if ip.To4() == nil {
+-		ipNet.IP = ip
+-	} else {
+-		ipNet.IP = ip.To4()
+-	}
+ 
+ 	// Try to retrieve MAC inside container network namespace
+ 	output, err = exec.Command(
+@@ -59,20 +134,11 @@
+ 		return nil, nil, fmt.Errorf("unexpected ifconfig command output %s with error: %v", output, err)
+ 	}
+ 
+-	lines = strings.Split(string(output), "\n")
+-	if len(lines) < 3 {
+-		return nil, nil, fmt.Errorf("unexpected ifconfig command output %s", output)
+-	}
+-	fields = strings.Fields(strings.TrimSpace(lines[2]))
+-	if len(fields) < 2 {
+-		return nil, nil, fmt.Errorf("unexpected ether output %s ", lines[0])
+-	}
+-	mac, err := net.ParseMAC(fields[1])
++	mac, err := parseMAC(output, interfaceName)
+ 	if err != nil {
+-		return nil, nil, fmt.Errorf("failed to parse MAC from output %s due to %v", output, err)
++		return nil, nil, fmt.Errorf("failed to parse MAC: %w", err)
+ 	}
+-
+-	return ipNet, &mac, nil
++	return ipNet, mac, nil
+ }
+ 
+ func bringUpLoopback(netns string) error {

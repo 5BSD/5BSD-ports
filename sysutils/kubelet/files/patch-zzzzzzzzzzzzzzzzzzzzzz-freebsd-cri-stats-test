@@ -1,0 +1,26 @@
+--- pkg/kubelet/stats/cri_stats_provider_test.go.orig
++++ pkg/kubelet/stats/cri_stats_provider_test.go
+@@ -884,10 +884,22 @@
+ 		fakeRuntimeService = critest.NewFakeRuntimeService()
+ 		fakeImageService   = critest.NewFakeImageService()
+ 	)
+-	mockCadvisor.EXPECT().GetDirFsInfo(imageFsMountpoint).Return(imageFsInfo, nil)
++	if runtime.GOOS == "freebsd" {
++		imageFsMountpoint = t.TempDir()
++		imageFsUsage = makeFakeImageFsUsage(imageFsMountpoint)
++		mockCadvisor.EXPECT().GetDirFsInfo(imageFsMountpoint).Return(imageFsInfo, nil).Times(2)
++		mockCadvisor.EXPECT().RootFsInfo().Return(cadvisorapiv2.FsInfo{Mountpoint: "/"}, nil)
++	} else {
++		mockCadvisor.EXPECT().GetDirFsInfo(imageFsMountpoint).Return(imageFsInfo, nil)
++	}
+ 	fakeImageService.SetFakeFilesystemUsage([]*runtimeapi.FilesystemUsage{
+ 		imageFsUsage,
+ 	})
++	if runtime.GOOS == "freebsd" {
++		fakeImageService.SetFakeContainerFilesystemUsage([]*runtimeapi.FilesystemUsage{
++			imageFsUsage,
++		})
++	}
+ 
+ 	provider := NewCRIStatsProvider(
+ 		mockCadvisor,

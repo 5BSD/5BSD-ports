@@ -1,0 +1,382 @@
+--- pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
+@@ -32,6 +32,9 @@
+ 
+ // applyPlatformSpecificContainerConfig applies platform specific configurations to runtimeapi.ContainerConfig.
+ func (m *kubeGenericRuntimeManager) applyPlatformSpecificContainerConfig(ctx context.Context, config *runtimeapi.ContainerConfig, container *v1.Container, pod *v1.Pod, uid *int64, username string, nsTarget *kubecontainer.ContainerID) error {
++	if err := validateFreeBSDCPUIntent(pod, container); err != nil {
++		return err
++	}
+ 	// CRI does not advertise targeted PID namespace support. Older FreeBSD
+ 	// runtimes may silently ignore TARGET, so do not start an untargeted
+ 	// debugger while claiming it targets a specific container.
+@@ -52,11 +55,83 @@
+ 
+ // generateContainerResources generates platform specific container resources config for runtime
+ func (m *kubeGenericRuntimeManager) generateContainerResources(_ context.Context, pod *v1.Pod, container *v1.Container) *runtimeapi.ContainerResources {
++	if validateFreeBSDPodCPUIntent(pod) != nil || validateFreeBSDCPUIntent(nil, container) != nil {
++		return nil
++	}
+ 	return &runtimeapi.ContainerResources{Linux: m.generateFreeBSDContainerResources(pod, container)}
++}
++
++// CRI shares collapse zero, 1m and 2m CPU requests to the same value. Check
++// the original quantities before conversion; shares=2 does not enforce weight.
++// These rejections must remain until a native CPU controller is qualified.
++func validateFreeBSDCPUIntent(pod *v1.Pod, container *v1.Container) error {
++	if container != nil && (!container.Resources.Requests.Cpu().IsZero() || !container.Resources.Limits.Cpu().IsZero()) {
++		return fmt.Errorf("FreeBSD CPU requests and limits are unsupported")
++	}
++	if pod != nil {
++		if !pod.Spec.Overhead.Cpu().IsZero() {
++			return fmt.Errorf("FreeBSD pod CPU overhead is unsupported")
++		}
++		if pod.Spec.Resources != nil && (!pod.Spec.Resources.Requests.Cpu().IsZero() || !pod.Spec.Resources.Limits.Cpu().IsZero()) {
++			return fmt.Errorf("FreeBSD pod CPU requests and limits are unsupported")
++		}
++	}
++	return nil
++}
++
++func validateFreeBSDPodCPUIntent(pod *v1.Pod) error {
++	if pod == nil {
++		return fmt.Errorf("missing pod for FreeBSD CPU validation")
++	}
++	if err := validateFreeBSDCPUIntent(pod, nil); err != nil {
++		return err
++	}
++	for i := range pod.Spec.Containers {
++		if err := validateFreeBSDCPUIntent(nil, &pod.Spec.Containers[i]); err != nil {
++			return err
++		}
++	}
++	for i := range pod.Spec.InitContainers {
++		if err := validateFreeBSDCPUIntent(nil, &pod.Spec.InitContainers[i]); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func validatePlatformContainerResize(pod *v1.Pod, updates []containerToUpdateInfo) error {
++	if err := validateFreeBSDPodCPUIntent(pod); err != nil {
++		return err
++	}
++	for _, update := range updates {
++		if update.currentContainerResources == nil {
++			return fmt.Errorf("missing current FreeBSD CPU resources for resize")
++		}
++		if update.currentContainerResources.cpuRequest != 0 || update.currentContainerResources.cpuLimit != 0 ||
++			update.desiredContainerResources.cpuRequest != 0 || update.desiredContainerResources.cpuLimit != 0 {
++			return fmt.Errorf("FreeBSD CPU requests and limits are unsupported")
++		}
++	}
++	return nil
++}
++
++func validatePlatformPodResize(pod *v1.Pod, actions podActions) error {
++	if err := validateFreeBSDPodCPUIntent(pod); err != nil {
++		return err
++	}
++	for _, updates := range actions.ContainersToUpdate {
++		if err := validatePlatformContainerResize(pod, updates); err != nil {
++			return err
++		}
++	}
++	return nil
+ }
+ 
+ // generateUpdatePodSandboxResourcesRequest generates platform specific podsandox resources config for runtime
+ func (m *kubeGenericRuntimeManager) generateUpdatePodSandboxResourcesRequest(sandboxID string, pod *v1.Pod, podResources *cm.ResourceConfig) *runtimeapi.UpdatePodSandboxResourcesRequest {
++	if validateFreeBSDPodCPUIntent(pod) != nil {
++		return nil
++	}
+ 	// CRI's scalar fields lose presence. Refuse unknown and partial observed
+ 	// aggregates, which may be old rollback values, rather than reset controls.
+ 	if podResources == nil || podResources.CPUShares == nil || podResources.CPUQuota == nil || podResources.CPUPeriod == nil || podResources.Memory == nil {
+@@ -86,7 +161,9 @@
+ 				cpuLimit = resource.NewMilliQuantity(milliCPU, resource.DecimalSI)
+ 			}
+ 		}
+-		if runtimeStatusResources.CpuShares > 0 {
++		// CRI's minimum shares value is also used for a zero request. It
++		// cannot be decoded as a positive, actually enforced CPU request.
++		if runtimeStatusResources.CpuShares > int64(cm.MinShares) {
+ 			milliCPU := cm.SharesToMilliCPU(runtimeStatusResources.CpuShares)
+ 			if milliCPU > 0 {
+ 				cpuRequest = resource.NewMilliQuantity(milliCPU, resource.DecimalSI)
+--- pkg/kubelet/kuberuntime/kuberuntime_sandbox_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_sandbox_freebsd.go
+@@ -67,7 +67,9 @@
+ }
+ 
+ func (m *kubeGenericRuntimeManager) applySandboxResources(ctx context.Context, pod *v1.Pod, config *runtimeapi.PodSandboxConfig) error {
+-
++	if err := validateFreeBSDPodCPUIntent(pod); err != nil {
++		return err
++	}
+ 	if config.Linux == nil {
+ 		return nil
+ 	}
+--- pkg/kubelet/kuberuntime/kuberuntime_manager.go
++++ pkg/kubelet/kuberuntime/kuberuntime_manager.go
+@@ -1059,6 +1059,9 @@
+ 	currentPodResources, desiredPodResources *cm.ResourceConfig,
+ 	podContainerChanges podActions,
+ ) error {
++	if err := validatePlatformPodResize(pod, podContainerChanges); err != nil {
++		return err
++	}
+ 	if len(podContainerChanges.ContainersToUpdate[v1.ResourceMemory]) > 0 || podContainerChanges.UpdatePodResources {
+ 		return m.validateMemoryResizeAction(ctx, pod, podStatus, currentPodResources, desiredPodResources, podContainerChanges)
+ 	}
+@@ -1128,6 +1131,9 @@
+ }
+ 
+ func (m *kubeGenericRuntimeManager) updatePodContainerResources(ctx context.Context, pod *v1.Pod, resourceName v1.ResourceName, containersToUpdate []containerToUpdateInfo) error {
++	if err := validatePlatformContainerResize(pod, containersToUpdate); err != nil {
++		return err
++	}
+ 	logger := klog.FromContext(ctx)
+ 	logger.V(5).Info("Updating container resources", "pod", klog.KObj(pod))
+ 
+--- pkg/kubelet/kuberuntime/kuberuntime_cpu_freebsd_test.go
++++ pkg/kubelet/kuberuntime/kuberuntime_cpu_freebsd_test.go
+@@ -37,7 +37,7 @@
+ 			if tc.limit != "" {
+ 				c.Resources.Limits[v1.ResourceCPU] = resource.MustParse(tc.limit)
+ 			}
+-			got := m.generateContainerResources(context.Background(), &v1.Pod{}, &c).Linux
++			got := m.generateFreeBSDContainerResources(&v1.Pod{}, &c)
+ 			if got.CpuShares != tc.shares || got.CpuQuota != tc.quota || got.CpuPeriod != 100000 {
+ 				t.Fatalf("actual container envelope %+v; want shares=%d quota=%d period=100000", got, tc.shares, tc.quota)
+ 			}
+@@ -55,9 +55,8 @@
+ 	}
+ 	pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{c("250m"), c("500m")}, InitContainers: []v1.Container{c("2")}, Overhead: v1.ResourceList{v1.ResourceCPU: resource.MustParse("100m")}}}
+ 	cfg := &runtimeapi.PodSandboxConfig{Linux: &runtimeapi.LinuxPodSandboxConfig{}}
+-	if err := m.applySandboxResources(context.Background(), pod, cfg); err != nil {
+-		t.Fatal(err)
+-	}
++	cfg.Linux.Resources = m.calculateSandboxResources(context.Background(), pod)
++	cfg.Linux.Overhead = m.convertOverheadToLinuxResources(pod)
+ 	if cfg.Linux.Resources.CpuShares != 2048 || cfg.Linux.Resources.CpuQuota != 200000 {
+ 		t.Fatalf("init max, not ordinary sum: %+v", cfg.Linux.Resources)
+ 	}
+--- pkg/kubelet/kuberuntime/kuberuntime_manager_test.go
++++ pkg/kubelet/kuberuntime/kuberuntime_manager_test.go
+@@ -3966,6 +3966,18 @@
+ 
+ 			fakeRuntime.Called = []string{}
+ 			err := m.updatePodContainerResources(tCtx, pod, tc.resourceName, containersToUpdate)
++			if goruntime.GOOS == "freebsd" {
++				require.ErrorContains(t, err, "FreeBSD CPU requests and limits are unsupported", dsc)
++				assert.NotContains(t, fakeRuntime.Called, "UpdateContainerResources", dsc)
++				for idx := range containersToUpdate {
++					current := containersToUpdate[idx].currentContainerResources
++					assert.Equal(t, tc.apiStatusResources[idx].Limits.Memory().Value(), current.memoryLimit, dsc)
++					assert.Equal(t, tc.apiStatusResources[idx].Requests.Memory().Value(), current.memoryRequest, dsc)
++					assert.Equal(t, tc.apiStatusResources[idx].Limits.Cpu().MilliValue(), current.cpuLimit, dsc)
++					assert.Equal(t, tc.apiStatusResources[idx].Requests.Cpu().MilliValue(), current.cpuRequest, dsc)
++				}
++				continue
++			}
+ 			require.NoError(t, err, dsc)
+ 
+ 			if tc.invokeUpdateResources {
+--- /dev/null
++++ pkg/kubelet/kuberuntime/cpu_resize_nonfreebsd.go
+@@ -0,0 +1,11 @@
++//go:build !freebsd
++
++package kuberuntime
++
++import v1 "k8s.io/api/core/v1"
++
++func validatePlatformContainerResize(_ *v1.Pod, _ []containerToUpdateInfo) error {
++	return nil
++}
++
++func validatePlatformPodResize(_ *v1.Pod, _ podActions) error { return nil }
+--- /dev/null
++++ pkg/kubelet/kuberuntime/cpu_intent_freebsd_test.go
+@@ -0,0 +1,179 @@
++//go:build freebsd
++
++package kuberuntime
++
++import (
++	"context"
++	"github.com/stretchr/testify/mock"
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/api/resource"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/kubernetes/pkg/kubelet/cm"
++	cmtesting "k8s.io/kubernetes/pkg/kubelet/cm/testing"
++	kubecontainer "k8s.io/kubernetes/pkg/kubelet/container"
++	"k8s.io/kubernetes/test/utils/ktesting"
++	"strings"
++	"testing"
++)
++
++func cpuList(s string) v1.ResourceList { return v1.ResourceList{v1.ResourceCPU: resource.MustParse(s)} }
++
++func TestFreeBSDCPUIntentBeforeCreateAndResize(t *testing.T) {
++	ctx := ktesting.Init(t)
++	fake, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	tests := []struct {
++		name      string
++		container v1.Container
++		pod       v1.Pod
++		reject    bool
++	}{
++		{name: "no resources"},
++		{name: "explicit zero", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("0")}}},
++		{name: "minimum 1m", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("1m")}}, reject: true},
++		{name: "minimum 2m", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("2m")}}, reject: true},
++		{name: "larger request", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("250m")}}, reject: true},
++		{name: "limit without request", container: v1.Container{Resources: v1.ResourceRequirements{Limits: cpuList("1m")}}, reject: true},
++		{name: "pod request", pod: v1.Pod{Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Requests: cpuList("1m")}}}, reject: true},
++		{name: "pod limit", pod: v1.Pod{Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Limits: cpuList("1m")}}}, reject: true},
++		{name: "overhead", pod: v1.Pod{Spec: v1.PodSpec{Overhead: cpuList("1m")}}, reject: true},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			cfg := &runtimeapi.ContainerConfig{}
++			err := m.applyPlatformSpecificContainerConfig(ctx, cfg, &tc.container, &tc.pod, nil, "", nil)
++			tc.pod.Spec.Containers = []v1.Container{tc.container}
++			sandbox := &runtimeapi.PodSandboxConfig{Linux: &runtimeapi.LinuxPodSandboxConfig{}}
++			sandboxErr := m.applySandboxResources(ctx, &tc.pod, sandbox)
++			if tc.reject {
++				if sandboxErr == nil || sandbox.Linux.Resources != nil {
++					t.Fatalf("sandbox accepted: err=%v config=%+v", sandboxErr, sandbox)
++				}
++				if err == nil || cfg.Linux != nil {
++					t.Fatalf("create accepted: err=%v cfg=%+v", err, cfg)
++				}
++				before := len(fake.GetCalls())
++				err = m.updateContainerResources(context.Background(), &tc.pod, &tc.container, kubecontainer.ContainerID{Type: "cri-o", ID: "id"})
++				if err == nil {
++					t.Fatal("resize accepted")
++				}
++				if len(fake.GetCalls()) != before {
++					t.Fatalf("resize called CRI: %v", fake.GetCalls()[before:])
++				}
++			} else if err != nil || cfg.Linux == nil || sandboxErr != nil {
++				t.Fatalf("create error=%v cfg=%+v sandbox error=%v", err, cfg, sandboxErr)
++			}
++		})
++	}
++}
++
++func TestFreeBSDPodResizeRejectsQuantizedCPUIntent(t *testing.T) {
++	shares, quota, period, memory := uint64(2), int64(-1), uint64(100000), int64(0)
++	resources := &cm.ResourceConfig{CPUShares: &shares, CPUQuota: &quota, CPUPeriod: &period, Memory: &memory}
++	m := &kubeGenericRuntimeManager{}
++	for _, tc := range []struct {
++		name   string
++		pod    v1.Pod
++		reject bool
++	}{
++		{name: "zero"},
++		{name: "pod", pod: v1.Pod{Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Requests: cpuList("1m")}}}, reject: true},
++		{name: "container", pod: v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{{Resources: v1.ResourceRequirements{Requests: cpuList("1m")}}}}}, reject: true},
++		{name: "init", pod: v1.Pod{Spec: v1.PodSpec{InitContainers: []v1.Container{{Resources: v1.ResourceRequirements{Requests: cpuList("1m")}}}}}, reject: true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			got := m.generateUpdatePodSandboxResourcesRequest("s", &tc.pod, resources)
++			if (got == nil) != tc.reject {
++				t.Fatalf("request=%+v reject=%v", got, tc.reject)
++			}
++		})
++	}
++}
++
++func TestFreeBSDMultiContainerResizePreflight(t *testing.T) {
++	ctx := ktesting.Init(t)
++	fake, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	pod := newTestPod()
++	pod.Spec.Containers = []v1.Container{
++		{Name: "first"},
++		{Name: "second", Resources: v1.ResourceRequirements{Requests: cpuList("1m")}},
++	}
++	changes := []containerToUpdateInfo{
++		{container: &pod.Spec.Containers[0], kubeContainerID: kubecontainer.ContainerID{Type: "cri-o", ID: "a"}, currentContainerResources: &resourceRequirements{}},
++		{container: &pod.Spec.Containers[1], kubeContainerID: kubecontainer.ContainerID{Type: "cri-o", ID: "b"}, currentContainerResources: &resourceRequirements{}, desiredContainerResources: resourceRequirements{cpuRequest: 1}},
++	}
++	before := len(fake.GetCalls())
++	if err := m.updatePodContainerResources(ctx, pod, v1.ResourceCPU, changes); err == nil {
++		t.Fatal("resize unexpectedly succeeded")
++	}
++	if len(fake.GetCalls()) != before {
++		t.Fatalf("runtime called before rejecting pod: %v", fake.GetCalls()[before:])
++	}
++}
++
++func TestFreeBSDMinimumSharesStatusIsNotPositiveRequest(t *testing.T) {
++	status := &runtimeapi.ContainerResources{Linux: &runtimeapi.LinuxContainerResources{CpuShares: 2}}
++	if got := toKubeContainerResources(status); got != nil && got.CPURequest != nil {
++		t.Fatalf("minimum shares misreported as request: %+v", got.CPURequest)
++	}
++}
++
++func TestFreeBSDLegacyCPUResizePreflightBeforeCRI(t *testing.T) {
++	ctx := ktesting.Init(t)
++	fake, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	pod := newTestPod()
++	pod.Spec.Containers = []v1.Container{{Name: "first"}, {Name: "second"}}
++	changes := []containerToUpdateInfo{
++		{container: &pod.Spec.Containers[0], kubeContainerID: kubecontainer.ContainerID{Type: "cri-o", ID: "a"}, currentContainerResources: &resourceRequirements{}},
++		{container: &pod.Spec.Containers[1], kubeContainerID: kubecontainer.ContainerID{Type: "cri-o", ID: "b"}, currentContainerResources: &resourceRequirements{cpuRequest: 1}},
++	}
++	before := len(fake.GetCalls())
++	if err := m.updatePodContainerResources(ctx, pod, v1.ResourceCPU, changes); err == nil {
++		t.Fatal("legacy CPU resize unexpectedly succeeded")
++	}
++	if len(fake.GetCalls()) != before {
++		t.Fatalf("runtime called before rejecting legacy CPU: %v", fake.GetCalls()[before:])
++	}
++}
++
++func TestFreeBSDDoPodResizePreflightBeforeAnyMutation(t *testing.T) {
++	ctx := ktesting.Init(t)
++	fake, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	mockCM := cmtesting.NewMockContainerManager(t)
++	mockPCM := cmtesting.NewMockPodContainerManager(t)
++	mockCM.EXPECT().NewPodContainerManager().Return(mockPCM)
++	mockCM.EXPECT().PodHasExclusiveCPUs(mock.Anything).Return(false).Maybe()
++	mockCM.EXPECT().ContainerHasExclusiveCPUs(mock.Anything, mock.Anything).Return(false).Maybe()
++	memoryLimit, quota, period, shares := int64(0), int64(-1), uint64(100000), uint64(2)
++	mockPCM.EXPECT().GetPodCgroupConfig(mock.Anything, v1.ResourceMemory).Return(&cm.ResourceConfig{Memory: &memoryLimit}, nil)
++	mockPCM.EXPECT().GetPodCgroupConfig(mock.Anything, v1.ResourceCPU).Return(&cm.ResourceConfig{CPUShares: &shares, CPUQuota: &quota, CPUPeriod: &period}, nil)
++	m.containerManager = mockCM
++	pod := newTestPod()
++	pod.Spec.Containers = []v1.Container{{Name: "first"}, {Name: "legacy"}}
++	memory := containerToUpdateInfo{container: &pod.Spec.Containers[0], kubeContainerID: kubecontainer.ContainerID{Type: "cri-o", ID: "a"}, currentContainerResources: &resourceRequirements{}, desiredContainerResources: resourceRequirements{memoryRequest: 4096}}
++	legacy := containerToUpdateInfo{container: &pod.Spec.Containers[1], kubeContainerID: kubecontainer.ContainerID{Type: "cri-o", ID: "b"}, currentContainerResources: &resourceRequirements{cpuRequest: 1}}
++	actions := podActions{SandboxID: "sandbox", UpdatePodResources: true, ContainersToUpdate: map[v1.ResourceName][]containerToUpdateInfo{v1.ResourceMemory: {memory}, v1.ResourceCPU: {legacy}}}
++	before := len(fake.GetCalls())
++	result := m.doPodResizeAction(ctx, pod, &kubecontainer.PodStatus{}, actions)
++	if result.Error == nil {
++		t.Fatalf("resize succeeded: %+v", result)
++	}
++	if !strings.Contains(result.Message, "FreeBSD CPU requests and limits are unsupported") {
++		t.Fatalf("resize failed for unexpected reason: error=%v message=%q", result.Error, result.Message)
++	}
++	if len(fake.GetCalls()) != before {
++		t.Fatalf("runtime mutated before rejecting: %v", fake.GetCalls()[before:])
++	}
++	// No SetPodCgroupConfig expectation is registered, so a call fails the test.
++}

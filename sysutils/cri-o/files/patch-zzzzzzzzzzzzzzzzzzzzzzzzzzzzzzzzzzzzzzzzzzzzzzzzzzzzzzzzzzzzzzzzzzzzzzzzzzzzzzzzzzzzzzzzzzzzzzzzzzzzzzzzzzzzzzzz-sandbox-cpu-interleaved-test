@@ -1,0 +1,121 @@
+--- /dev/null
++++ internal/lib/statsserver/cpu_interleaved_freebsd_test.go
+@@ -0,0 +1,118 @@
++//go:build freebsd && criostats_test
++
++package statsserver
++
++import (
++	"context"
++	"github.com/cri-o/cri-o/internal/hostport"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	"github.com/cri-o/cri-o/internal/lib/stats"
++	"github.com/cri-o/cri-o/internal/memorystore"
++	"github.com/cri-o/cri-o/internal/oci"
++	"github.com/cri-o/cri-o/pkg/config"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"testing"
++	"time"
++)
++
++func TestCPUInterleavedSandboxContainerAndPeriodicCache(t *testing.T) {
++	for _, period := range []time.Duration{0, time.Second} {
++		t.Run(period.String(), func(t *testing.T) {
++			b := sandbox.NewBuilder()
++			b.SetID("pod")
++			b.SetName("pod")
++			b.SetLogDir("test")
++			b.SetShmPath("test")
++			b.SetCreatedAt(time.Now())
++			b.SetNamespace("")
++			b.SetKubeName("")
++			b.SetMountLabel("")
++			b.SetProcessLabel("")
++			b.SetCgroupParent("")
++			b.SetRuntimeHandler("")
++			b.SetResolvPath("")
++			b.SetHostname("")
++			b.SetPortMappings([]*hostport.PortMapping{})
++			b.SetHostNetwork(false)
++			b.SetUsernsMode("")
++			b.SetPodLinuxOverhead(nil)
++			b.SetPodLinuxResources(nil)
++			b.SetPrivileged(false)
++			b.SetContainers(memorystore.New[*oci.Container]())
++			if err := b.SetCRISandbox(b.ID(), nil, nil, &types.PodSandboxMetadata{}); err != nil {
++				t.Fatal(err)
++			}
++			sb, err := b.GetSandbox()
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err = sb.SetInfraContainer(oci.NewSpoofedContainer("pod", "infra", nil, "pod", time.Now(), "")); err != nil {
++				t.Fatal(err)
++			}
++			c := oci.NewSpoofedContainer("child", "child", nil, sb.ID(), time.Now(), "")
++			c.StateNoLock().Status = oci.ContainerStateRunning
++			sb.AddContainer(context.Background(), c)
++			p := &cacheParent{sb: sb}
++			p.cfg.ContainerAttachSocketDir = t.TempDir()
++			p.cfg.DefaultRuntime = "test"
++			p.cfg.Runtimes = config.Runtimes{"test": &config.RuntimeHandler{}}
++			p.runtime, err = oci.New(&p.cfg)
++			if err != nil {
++				t.Fatal(err)
++			}
++			sample := func(ts int64, v uint64) *stats.CgroupStats {
++				s := &stats.CgroupStats{SystemNano: ts}
++				s.CpuStats.CpuUsage.TotalUsage = v
++				return s
++			}
++			f := &cpuRuntimeFixture{samples: []*stats.CgroupStats{sample(100, 100), sample(200, 200), sample(300, 300)}}
++			p.runtime.InstallStatsFixture(c.ID(), f)
++			ss := &StatsServer{ctx: context.Background(), parentServerIface: p, ctrStats: map[string]*types.ContainerStats{}, sboxStats: map[string]*types.PodSandboxStats{}, sboxMetrics: map[string]*SandboxMetrics{}}
++
++			ss.collectionPeriod = period
++			check := func(label string, sample *types.ContainerStats, cumulative uint64, wantRate bool) {
++				t.Helper()
++				if sample == nil || sample.Cpu == nil || sample.Cpu.UsageCoreNanoSeconds == nil {
++					t.Fatalf("%s: missing CPU", label)
++				}
++				if sample.Cpu.UsageCoreNanoSeconds.Value != cumulative {
++					t.Fatalf("%s: cumulative=%d", label, sample.Cpu.UsageCoreNanoSeconds.Value)
++				}
++				rate := sample.Cpu.UsageNanoCores
++				if wantRate {
++					if rate == nil || rate.Value != 1000000000 {
++						t.Fatalf("%s: rate=%v", label, rate)
++					}
++				} else if rate != nil {
++					t.Fatalf("%s: unexpected rate=%v", label, rate)
++				}
++			}
++			pod := ss.StatsForSandbox(sb)
++			if pod == nil || pod.Linux == nil || len(pod.Linux.Containers) != 1 {
++				t.Fatal("missing pod container")
++			}
++			check("pod first", pod.Linux.Containers[0], 100, false)
++			if period == 0 {
++				check("container second", ss.StatsForContainer(c, sb), 200, true)
++				pod = ss.StatsForSandbox(sb)
++				if pod == nil || pod.Linux == nil || len(pod.Linux.Containers) != 1 {
++					t.Fatal("missing pod container")
++				}
++				check("pod third", pod.Linux.Containers[0], 300, true)
++				if f.at != 3 {
++					t.Fatalf("unexpected collections %d", f.at)
++				}
++			} else {
++				check("cached container", ss.StatsForContainer(c, sb), 100, false)
++				if f.at != 1 {
++					t.Fatalf("cache miss: calls=%d", f.at)
++				}
++				ss.update()
++				check("periodic refresh", ss.StatsForContainer(c, sb), 200, true)
++				if f.at != 2 {
++					t.Fatalf("unexpected refresh calls=%d", f.at)
++				}
++			}
++		})
++	}
++}

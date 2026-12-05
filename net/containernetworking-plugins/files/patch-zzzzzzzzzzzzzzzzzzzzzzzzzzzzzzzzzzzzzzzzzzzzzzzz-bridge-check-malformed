@@ -1,0 +1,133 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -859,14 +859,10 @@
+ 	skel.PluginMain(cmdAdd, cmdCheck, cmdDel, version.All, bv.BuildString("TODO"))
+ }
+ 
++var checkIPAM = ipam.ExecCheck
++
+ func cmdCheck(args *skel.CmdArgs) error {
+ 	n, _, err := loadNetConf(args.StdinData, args.Args)
+-	if err != nil {
+-		return err
+-	}
+-
+-	// run the IPAM plugin and get back the config to apply
+-	err = ipam.ExecCheck(n.IPAM.Type, args.StdinData)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -880,20 +876,46 @@
+ 		return err
+ 	}
+ 
++	if previous, ok := n.PrevResult.(*legacy.Result); ok {
++		for i, iface := range previous.Interfaces {
++			if iface == nil {
++				return fmt.Errorf("previous result has null interface at index %d", i)
++			}
++		}
++		for i, ipc := range previous.IPs {
++			if ipc == nil {
++				return fmt.Errorf("previous result has null IP at index %d", i)
++			}
++		}
++	}
+ 	result, err := current.NewResultFromResult(n.PrevResult)
+ 	if err != nil {
+ 		return err
+ 	}
+ 
++	for i, ipc := range result.IPs {
++		if ipc == nil {
++			return fmt.Errorf("previous result has null IP at index %d", i)
++		}
++	}
++
+ 	var contMap current.Interface
++	foundContainer := false
+ 
+ 	// Find interfaces for names whe know, CNI Bridge and container
+-	for _, intf := range result.Interfaces {
++	for i, intf := range result.Interfaces {
++		if intf == nil {
++			return fmt.Errorf("previous result has null interface at index %d", i)
++		}
+ 		/*if n.BrName == intf.Name {
+ 			brMap = *intf
+ 			continue
+ 		} else*/if args.IfName == intf.Name {
+ 			if args.Netns == intf.Sandbox {
++				if foundContainer {
++					return fmt.Errorf("previous result has duplicate container interface")
++				}
++				foundContainer = true
+ 				contMap = *intf
+ 				continue
+ 			}
+@@ -906,9 +928,13 @@
+ 	}*/
+ 
+ 	// The namespace must be the same as what was configured
+-	if args.Netns != contMap.Sandbox {
++	if args.Netns == "" || args.IfName == "" || !foundContainer || args.Netns != contMap.Sandbox {
+ 		return fmt.Errorf("Sandbox in prevResult %s doesn't match configured netns: %s",
+ 			contMap.Sandbox, args.Netns)
++	}
++
++	if err = checkIPAM(n.IPAM.Type, args.StdinData); err != nil {
++		return err
+ 	}
+ 
+ 	// Check interface against values found in the container
+--- /dev/null
++++ plugins/freebsd/main/bridge/check_malformed_test.go
+@@ -0,0 +1,48 @@
++package main
++
++import (
++	"github.com/containernetworking/cni/pkg/skel"
++	"strings"
++	"testing"
++)
++
++func TestBridgeCheckMalformed(t *testing.T) {
++	old := checkIPAM
++	defer func() { checkIPAM = old }()
++	calls := 0
++	checkIPAM = func(string, []byte) error { calls++; return nil }
++	base := `{"cniVersion":"0.4.0","name":"n","type":"bridge","prevResult":{"cniVersion":"0.4.0","interfaces":[{"name":"eth0","sandbox":"jail1"}]}}`
++	tests := []struct {
++		name, config, netns, ifname string
++		fail                        bool
++	}{
++		{"valid", base, "jail1", "eth0", false},
++		{"valid current", strings.Replace(base, `0.4.0`, `1.0.0`, -1), "jail1", "eth0", false},
++		{"null interface", strings.Replace(base, `{"name":"eth0","sandbox":"jail1"}`, `null`, 1), "jail1", "eth0", true},
++		{"null IP", strings.Replace(base, `"interfaces":`, `"ips":[null],"interfaces":`, 1), "jail1", "eth0", true},
++		{"chained interface", strings.Replace(base, `{"name":"eth0"`, `{"name":"other"},{"name":"eth0"`, 1), "jail1", "eth0", false},
++		{"current null interface", strings.Replace(strings.Replace(base, `0.4.0`, `1.0.0`, -1), `{"name":"eth0","sandbox":"jail1"}`, `null`, 1), "jail1", "eth0", true},
++		{"current null IP", strings.Replace(strings.Replace(base, `0.4.0`, `1.0.0`, -1), `"interfaces":`, `"ips":[null],"interfaces":`, 1), "jail1", "eth0", true},
++		{"other sandbox", strings.Replace(base, `{"name":"eth0"`, `{"name":"eth0","sandbox":"other"},{"name":"eth0"`, 1), "jail1", "eth0", false},
++		{"other interface", strings.Replace(base, `{"name":"eth0"`, `{"name":"eth1","sandbox":"jail1"},{"name":"eth0"`, 1), "jail1", "eth0", false},
++		{"duplicate", strings.Replace(base, `{"name":"eth0","sandbox":"jail1"}`, `{"name":"eth0","sandbox":"jail1"},{"name":"eth0","sandbox":"jail1"}`, 1), "jail1", "eth0", true},
++		{"absent", strings.Replace(base, `eth0`, `eth9`, 1), "jail1", "eth0", true},
++		{"empty namespace", base, "", "eth0", true},
++		{"empty interface", base, "jail1", "", true},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			before := calls
++			err := cmdCheck(&skel.CmdArgs{Netns: tt.netns, IfName: tt.ifname, StdinData: []byte(tt.config)})
++			if tt.fail && calls != before {
++				t.Fatal("IPAM called for invalid result")
++			}
++			if !tt.fail && calls != before+1 {
++				t.Fatal("IPAM not called for valid result")
++			}
++			if (err != nil) != tt.fail {
++				t.Fatalf("error=%v", err)
++			}
++		})
++	}
++}

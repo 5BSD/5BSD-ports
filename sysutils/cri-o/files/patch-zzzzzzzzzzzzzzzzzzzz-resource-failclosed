@@ -1,11 +1,14 @@
 --- server/container_create.go
 +++ server/container_create.go
-@@ -407,6 +407,15 @@
+@@ -407,5 +407,17 @@
  	if req.GetSandboxConfig().GetMetadata() == nil {
  		return nil, errors.New("sandbox config metadata is nil")
  	}
 +	if runtime.GOOS == "freebsd" {
 +		resources := req.GetConfig().GetLinux().GetResources()
++		if err := validatePlatformResourceCreate(resources); err != nil {
++			return nil, err
++		}
 +		if len(resources.GetHugepageLimits()) != 0 {
 +			return nil, errors.New("hugepage resource limits are unsupported on FreeBSD")
 +		}
@@ -57,7 +60,7 @@
  }
 --- /dev/null
 +++ server/resource_create_freebsd_test.go
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,62 @@
 +//go:build freebsd
 +
 +package server
@@ -81,6 +84,16 @@
 +		r    *types.LinuxContainerResources
 +		want string
 +	}{
++		{"positive memory", &types.LinuxContainerResources{MemoryLimitInBytes: 67108864}, "FreeBSD hard memory limits are unsupported"},
++		{"negative memory", &types.LinuxContainerResources{MemoryLimitInBytes: -1}, "negative FreeBSD memory limit"},
++		{"memory swap", &types.LinuxContainerResources{MemorySwapLimitInBytes: 1024}, "FreeBSD memory-swap limits are unsupported"},
++		{"unlimited memory swap", &types.LinuxContainerResources{MemorySwapLimitInBytes: -1}, "FreeBSD memory-swap limits are unsupported"},
++		{"oom adjustment", &types.LinuxContainerResources{OomScoreAdj: 100}, "FreeBSD OOM-score adjustment is unsupported"},
++		{"memory node affinity", &types.LinuxContainerResources{CpusetMems: "0"}, "FreeBSD NUMA memory-node affinity is unsupported"},
++		{"CPU weight", &types.LinuxContainerResources{CpuShares: 1024}, "FreeBSD CPU weight enforcement is unsupported"},
++		{"CPU shares one invalid", &types.LinuxContainerResources{CpuShares: 1}, "invalid FreeBSD CPU shares"},
++		{"CPU quota", &types.LinuxContainerResources{CpuQuota: 100000, CpuPeriod: 100000}, "FreeBSD CPU quota enforcement is unsupported"},
++		{"CPU period", &types.LinuxContainerResources{CpuPeriod: 200000}, "FreeBSD CPU period enforcement is unsupported"},
 +		{"hugepages", &types.LinuxContainerResources{HugepageLimits: []*types.HugepageLimit{{PageSize: "2MB", Limit: 2097152}}}, "hugepage resource limits are unsupported on FreeBSD"},
 +		{"hugepage nil element", &types.LinuxContainerResources{HugepageLimits: []*types.HugepageLimit{nil}}, "hugepage resource limits are unsupported on FreeBSD"},
 +		{"unified", &types.LinuxContainerResources{Unified: map[string]string{"memory.high": "1024"}}, "unified cgroup resources are unsupported on FreeBSD"},
@@ -94,9 +107,6 @@
 +				if resp != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
 +					t.Fatalf("resp=%v err=%v want=%q", resp, err, tc.want)
 +				}
-+				if err := validatePlatformResourceUpdate(tc.r, nil); err == nil {
-+					t.Fatal("resource update must also reject")
-+				}
 +			})
 +		}
 +	}
@@ -105,7 +115,7 @@
 +func TestFreeBSDCreateEmptyResourcesPassGuard(t *testing.T) {
 +	s := &Server{}
 +	s.config.PidsLimit = -1
-+	for _, r := range []*types.LinuxContainerResources{nil, {}, {HugepageLimits: []*types.HugepageLimit{}, Unified: map[string]string{}}} {
++	for _, r := range []*types.LinuxContainerResources{nil, {}, {CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, {HugepageLimits: []*types.HugepageLimit{}, Unified: map[string]string{}}, {MemorySwapLimitInBytes: 0, OomScoreAdj: 0, CpusetMems: ""}} {
 +		req := &types.CreateContainerRequest{Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: "ordinary"}, Linux: &types.LinuxContainerConfig{Resources: r}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
 +		_, err := s.CreateContainer(context.Background(), req)
 +		if err == nil || !strings.Contains(err.Error(), "PodSandboxId should not be empty") {
