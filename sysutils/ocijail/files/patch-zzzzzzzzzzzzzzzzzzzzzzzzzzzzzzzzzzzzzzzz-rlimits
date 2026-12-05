@@ -1,0 +1,146 @@
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -43,6 +43,7 @@
+     if (!process_json.is_object()) {
+         malformed_config("process must be an object");
+     }
++    rlimits_ = parse_rlimits(process_json);
+ 
+     if (!process_json.contains("cwd")) {
+         malformed_config("no process.cwd");
+@@ -327,12 +328,22 @@
+         }
+     }
+ 
++    // With limits, establish stdio before limiting descriptor allocation, and
++    // retain privilege while applying requested hard limits.
++    if (!rlimits_.empty()) {
++        prepare_stdio(stdin_fd, stdout_fd, stderr_fd);
++        checked_close_range(first_cloexec_fd(preserve_fds_));
++        apply_rlimits(rlimits_);
++    }
++
+     // Set the uid, gid etc.
+     set_uid_gid();
+ 
+-    // Setup stdin, stdout and stderr. Close everything else.
+-    prepare_stdio(stdin_fd, stdout_fd, stderr_fd);
+-    checked_close_range(first_cloexec_fd(preserve_fds_));
++    // Keep the original credential order when no limits were requested.
++    if (rlimits_.empty()) {
++        prepare_stdio(stdin_fd, stdout_fd, stderr_fd);
++        checked_close_range(first_cloexec_fd(preserve_fds_));
++    }
+ 
+     // exec the requested command.
+     ::execvp(argv[0], &argv[0]);
+--- ocijail/process.h
++++ ocijail/process.h
+@@ -3,6 +3,7 @@
+ #include "nlohmann/json.hpp"
+ 
+ #include "ocijail/main.h"
++#include "ocijail/rlimits.h"
+ 
+ namespace ocijail {
+ 
+@@ -40,6 +41,7 @@
+     std::string cwd_;
+     std::vector<std::string> args_;
+     std::vector<std::string> env_;
++    std::vector<process_limit> rlimits_;
+     std::vector<gid_t> gids_;
+     uid_t uid_;
+     gid_t gid_;
+--- /dev/null
++++ ocijail/rlimits.h
+@@ -0,0 +1,89 @@
++#pragma once
++#include <sys/resource.h>
++#include <cerrno>
++#include <cstdint>
++#include <limits>
++#include <set>
++#include <stdexcept>
++#include <string>
++#include <system_error>
++#include <vector>
++#include "nlohmann/json.hpp"
++
++namespace ocijail {
++struct process_limit { int resource; struct rlimit value; };
++inline std::vector<process_limit> parse_rlimits(const nlohmann::json& process) {
++    if (!process.contains("rlimits")) return {};
++    const auto& list = process.at("rlimits");
++    if (!list.is_array()) throw std::invalid_argument("process.rlimits must be an array");
++    std::vector<process_limit> result;
++    std::set<int> seen;
++    for (const auto& entry : list) {
++        if (!entry.is_object() || !entry.contains("type") || !entry.at("type").is_string() ||
++            !entry.contains("soft") || !entry.contains("hard"))
++            throw std::invalid_argument("malformed process.rlimits entry");
++        const auto name = entry.at("type").get<std::string>();
++        const std::pair<const char*, int> names[] = {
++            {"RLIMIT_CPU", RLIMIT_CPU}, {"RLIMIT_FSIZE", RLIMIT_FSIZE},
++            {"RLIMIT_DATA", RLIMIT_DATA}, {"RLIMIT_STACK", RLIMIT_STACK},
++            {"RLIMIT_CORE", RLIMIT_CORE}, {"RLIMIT_RSS", RLIMIT_RSS},
++            {"RLIMIT_MEMLOCK", RLIMIT_MEMLOCK},
++            {"RLIMIT_NPROC", RLIMIT_NPROC}, {"RLIMIT_NOFILE", RLIMIT_NOFILE},
++            {"RLIMIT_AS", RLIMIT_AS},
++#ifdef RLIMIT_VMEM
++            {"RLIMIT_VMEM", RLIMIT_VMEM},
++#endif
++#ifdef RLIMIT_SBSIZE
++            {"RLIMIT_SBSIZE", RLIMIT_SBSIZE},
++#endif
++#ifdef RLIMIT_NPTS
++            {"RLIMIT_NPTS", RLIMIT_NPTS},
++#endif
++#ifdef RLIMIT_SWAP
++            {"RLIMIT_SWAP", RLIMIT_SWAP},
++#endif
++#ifdef RLIMIT_KQUEUES
++            {"RLIMIT_KQUEUES", RLIMIT_KQUEUES},
++#endif
++#ifdef RLIMIT_UMTXP
++            {"RLIMIT_UMTXP", RLIMIT_UMTXP},
++#endif
++#ifdef RLIMIT_PIPEBUF
++            {"RLIMIT_PIPEBUF", RLIMIT_PIPEBUF},
++#endif
++#ifdef RLIMIT_VMM
++            {"RLIMIT_VMM", RLIMIT_VMM},
++#endif
++        };
++        int resource = -1;
++        for (const auto& item : names) if (name == item.first) resource = item.second;
++        if (resource < 0 || !seen.insert(resource).second)
++            throw std::invalid_argument("unsupported or duplicate process.rlimits type: " + name);
++        auto value = [&](const char* key) -> rlim_t {
++            const auto& j = entry.at(key);
++            if (!j.is_number_unsigned() && (!j.is_number_integer() || j.get<int64_t>() < 0))
++                throw std::invalid_argument("invalid process.rlimits value");
++            const auto n = j.get<uint64_t>();
++            if (n >= static_cast<uint64_t>(RLIM_INFINITY))
++                throw std::invalid_argument("process.rlimits value is not representable");
++            return static_cast<rlim_t>(n);
++        };
++        struct rlimit limit{value("soft"), value("hard")};
++        if (limit.rlim_cur > limit.rlim_max)
++            throw std::invalid_argument("process.rlimits soft exceeds hard");
++        result.push_back({resource, limit});
++    }
++    return result;
++}
++inline void apply_rlimits(const std::vector<process_limit>& limits) {
++    for (const auto& limit : limits) {
++        if (::setrlimit(limit.resource, &limit.value) < 0)
++            throw std::system_error(errno, std::system_category(), "setting process.rlimits");
++        struct rlimit actual;
++        if (::getrlimit(limit.resource, &actual) < 0)
++            throw std::system_error(errno, std::system_category(), "reading process.rlimits");
++        if (actual.rlim_cur != limit.value.rlim_cur || actual.rlim_max != limit.value.rlim_max)
++            throw std::runtime_error("kernel changed requested process.rlimits value");
++    }
++}
++}

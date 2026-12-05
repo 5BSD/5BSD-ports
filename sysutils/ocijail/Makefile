@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	21
+PORTREVISION=	22
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -32,6 +32,23 @@ post-extract:
 	${TAR} -xf ${WRKSRC}/distfiles/include.zip -C ${WRKDIR}/headers
 
 do-test:
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/rlimits.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-rlimits
+	${WRKDIR}/test-rlimits
+	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		${FILESDIR}/tests/rlimits-process.cpp ${WRKSRC}/ocijail/process.cpp \
+		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-rlimits-process
+	${WRKDIR}/test-rlimits-process
+	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		${FILESDIR}/tests/rlimits-exec.cpp ${WRKSRC}/ocijail/process.cpp \
+		${LDFLAGS} -Wl,--gc-sections,--wrap=setgroups,--wrap=setgid,--wrap=setuid \
+		-o ${WRKDIR}/test-rlimits-exec
+	${WRKDIR}/test-rlimits-exec
+	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		${FILESDIR}/tests/rlimits-pty.cpp ${WRKSRC}/ocijail/process.cpp \
+		${LDFLAGS} -Wl,--gc-sections,--wrap=setgroups,--wrap=setgid,--wrap=setuid \
+		-lutil -o ${WRKDIR}/test-rlimits-pty
+	${WRKDIR}/test-rlimits-pty
 	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
 		${FILESDIR}/tests/process-env.cpp ${WRKSRC}/ocijail/process.cpp \
 		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-process-env
