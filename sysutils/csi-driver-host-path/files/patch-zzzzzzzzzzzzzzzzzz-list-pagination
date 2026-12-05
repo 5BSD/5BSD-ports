@@ -15,7 +15,7 @@
  
  	"github.com/pborman/uuid"
  	"google.golang.org/grpc/codes"
-@@ -442,53 +443,46 @@
+@@ -447,53 +448,46 @@
  		Entries: []*csi.ListVolumesResponse_Entry{},
  	}
  
@@ -103,7 +103,7 @@
  	}
  
  	klog.V(5).Infof("Volumes are: %+v", volumeRes)
-@@ -710,104 +704,53 @@
+@@ -715,104 +709,53 @@
  	hp.mutex.Lock()
  	defer hp.mutex.Unlock()
  

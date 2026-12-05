@@ -15,7 +15,7 @@
  	if !vol.Published.Has(target) {
 --- pkg/hostpath/platform_mount_freebsd_test.go
 +++ pkg/hostpath/platform_mount_freebsd_test.go
-@@ -87,7 +87,7 @@
+@@ -94,7 +94,7 @@
  	return hp, v, target, m, st
  }
  func TestFreeBSDCSIPublishedTargetIdentity(t *testing.T) {
@@ -24,7 +24,7 @@
  		t.Run(kind, func(t *testing.T) {
  			hp, v, target, m, st := nativePublishFixture(t)
  			points, _ := m.List()
-@@ -112,8 +112,14 @@
+@@ -119,8 +119,14 @@
  				m.listErr = errors.New("inventory unavailable")
  			}
  			m.FakeMounter = mount.NewFakeMounter(points)
