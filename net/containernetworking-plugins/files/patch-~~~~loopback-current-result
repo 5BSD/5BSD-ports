@@ -1,0 +1,68 @@
+--- plugins/freebsd/main/loopback/loopback.go
++++ plugins/freebsd/main/loopback/loopback.go
+@@ -78,6 +78,26 @@
+ 			}
+ 		}
+ 	}
++	if v, ok := result.(*current.Result); ok {
++		if v == nil {
++			return fmt.Errorf("prevResult is nil")
++		}
++		for i, iface := range v.Interfaces {
++			if iface == nil {
++				return fmt.Errorf("prevResult has null interface at index %d", i)
++			}
++		}
++		for i, ip := range v.IPs {
++			if ip == nil {
++				return fmt.Errorf("prevResult has null IP at index %d", i)
++			}
++		}
++		for i, route := range v.Routes {
++			if route == nil {
++				return fmt.Errorf("prevResult has null route at index %d", i)
++			}
++		}
++	}
+ 	return nil
+ }
+ 
+--- /dev/null
++++ plugins/freebsd/main/loopback/current_result_test.go
+@@ -0,0 +1,36 @@
++package main
++
++import (
++	"fmt"
++	"github.com/containernetworking/cni/pkg/skel"
++	"strings"
++	"testing"
++)
++
++func TestLoopbackRejectsMalformedCurrentPrevResult(t *testing.T) {
++	for _, tc := range []struct{ name, result, want string }{
++		{"interface", `{"interfaces":[null]}`, "null interface"},
++		{"ip", `{"ips":[null]}`, "null IP"},
++		{"route", `{"routes":[null]}`, "null route"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			old := lookupJail
++			defer func() { lookupJail = old }()
++			called := false
++			lookupJail = func(string) (jailAttacher, error) { called = true; return nil, fmt.Errorf("unexpected attach") }
++			config := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"loopback","prevResult":%s}`, tc.result)
++			err := cmdAdd(&skel.CmdArgs{Netns: "test-jail", IfName: "lo0", StdinData: []byte(config)})
++			if err == nil || !strings.Contains(err.Error(), tc.want) || called {
++				t.Fatalf("err=%v lookup=%v", err, called)
++			}
++		})
++	}
++}
++
++func TestLoopbackPrevResultValidCurrent(t *testing.T) {
++	config := []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback","prevResult":{"interfaces":[{"name":"eth0"}],"ips":[{"interface":0,"address":"192.0.2.3/24"}]}}`)
++	conf, err := parseNetConf(config)
++	if err != nil || conf.PrevResult == nil {
++		t.Fatalf("result=%+v err=%v", conf, err)
++	}
++}

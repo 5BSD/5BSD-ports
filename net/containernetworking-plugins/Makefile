@@ -1,7 +1,7 @@
 PORTNAME=	containernetworking-plugins
 DISTVERSIONPREFIX=	freebsd-v
 DISTVERSION=	0.6
-PORTREVISION=	67
+PORTREVISION=	68
 CATEGORIES=	net
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -30,7 +30,7 @@ do-build:
 do-test:
 	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
 		${GO_CMD} test -mod=vendor -count=1 -v \
-		-run '^(TestAddStopsWhenJailAttachFails|TestAttachJailReportsLookupAndAttach|TestAddReturnsMissingLoopbackError|TestDeleteDoesNotAttachOrChangeNetwork|TestLoopbackRejectsMalformedPrevResultBeforeAttach|TestLoopbackPrevResultValidLegacy)$$' \
+		-run '^(TestAddStopsWhenJailAttachFails|TestAttachJailReportsLookupAndAttach|TestAddReturnsMissingLoopbackError|TestDeleteDoesNotAttachOrChangeNetwork|TestLoopbackRejectsMalformedPrevResultBeforeAttach|TestLoopbackPrevResultValidLegacy|TestLoopbackRejectsMalformedCurrentPrevResult|TestLoopbackPrevResultValidCurrent)$$' \
 		./plugins/freebsd/main/loopback
 	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
 		${GO_CMD} test -mod=vendor -count=1 -v -run '^(TestBridgeCheckMalformed|TestAddLegacyIPAMConversion|TestBridgeLookupDistinguishesEnumerationFailure|TestEnsureBridgeNeverCreatesOnLookupFailure|TestEnsureBridgeCreatesOnlyAfterConfirmedAbsence)$$' \
