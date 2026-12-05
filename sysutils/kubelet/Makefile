@@ -40,5 +40,8 @@ do-test:
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
 		-run '^(TestCreatePodSandboxRequestedOSBinding|TestRequestedPodOS|TestRequestedPodOSCapability|TestCreatePodSandbox_RuntimeClass|TestFreeBSDCPUIntentBeforeCreateAndResize|TestFreeBSDPodResizeRejectsQuantizedCPUIntent|TestFreeBSDMultiContainerResizePreflight|TestFreeBSDMinimumSharesStatusIsNotPositiveRequest|TestFreeBSDLegacyCPUResizePreflightBeforeCRI|TestFreeBSDDoPodResizePreflightBeforeAnyMutation)$$' \
 		./pkg/kubelet/kuberuntime)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-run '^TestFreeBSDResourcePolicies$$' ./pkg/kubelet/cm)
 
 .include <bsd.port.mk>
