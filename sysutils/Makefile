@@ -263,6 +263,7 @@
     SUBDIR += crashme
     SUBDIR += crate
     SUBDIR += createrepo_c
+    SUBDIR += cri-tools
     SUBDIR += cronic
     SUBDIR += cronolog
     SUBDIR += cronolog-devel
@@ -649,6 +650,7 @@
     SUBDIR += kshutdown
     SUBDIR += ksystemlog
     SUBDIR += kubectl
+    SUBDIR += kubelet
     SUBDIR += kubetail
     SUBDIR += kubie
     SUBDIR += kubo-go

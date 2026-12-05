@@ -1,0 +1,1895 @@
+--- /dev/null
++++ pkg/kubelet/eviction/bound_summary_freebsd_test.go
+@@ -0,0 +1,58 @@
++//go:build freebsd
++
++package eviction
++
++import (
++	"context"
++	"errors"
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/client-go/tools/record"
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++	evictionapi "k8s.io/kubernetes/pkg/kubelet/eviction/api"
++	summarystats "k8s.io/kubernetes/pkg/kubelet/server/stats"
++	testingclock "k8s.io/utils/clock/testing"
++	"testing"
++	"time"
++)
++
++type boundDisk struct{ topologyProvider }
++
++func (*boundDisk) RequiresBoundFilesystemTopology() {}
++func (*boundDisk) CaptureRootFilesystem() (func() error, error) {
++	return func() error { return nil }, nil
++}
++
++type boundSummary struct {
++	result *statsapi.Summary
++	calls  int
++	failAt int
++}
++
++func (s *boundSummary) Get(ctx context.Context, _ bool) (*statsapi.Summary, error) {
++	summarystats.SetFilesystemCapture(ctx, func() (bool, bool, error) {
++		s.calls++
++		if s.failAt > 0 && s.calls >= s.failAt {
++			return false, false, errors.New("changed mount")
++		}
++		return false, false, nil
++	})
++	return s.result, nil
++}
++func (s *boundSummary) GetCPUAndMemoryStats(context.Context) (*statsapi.Summary, error) {
++	return s.result, nil
++}
++func TestFreeBSDSummaryBoundTopologyRejectsChange(t *testing.T) {
++	disk := &boundDisk{}
++	gc := &mockDiskGC{}
++	killer := &mockPodKiller{}
++	pod, ps := makePodWithDiskStats("logs", 0, newResourceList("", "", "1Mi"), newResourceList("", "", "100Mi"), "1Gi", "101Mi", "0", nil)
++	summary := &boundSummary{failAt: 3, result: makeDiskStats(diskStats{rootFsAvailableBytes: "10Gi", imageFsAvailableBytes: "10Gi", podStats: map[*v1.Pod]statsapi.PodStats{pod: ps}})}
++	m := &managerImpl{clock: testingclock.NewFakeClock(time.Now()), imageGC: gc, containerGC: gc, killPodFunc: killer.killPodNow, recorder: &record.FakeRecorder{}, summaryProvider: summary, nodeRef: &v1.ObjectReference{}, localStorageCapacityIsolation: true, nodeConditionsLastObservedAt: nodeConditionsObservedAt{}, thresholdsFirstObservedAt: thresholdsObservedAt{}, config: Config{Thresholds: []evictionapi.Threshold{}}}
++	got, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return []*v1.Pod{pod} })
++	if err != nil || len(got) != 0 || killer.pod != nil || !m.containerFSUnknown {
++		t.Fatalf("got=%v err=%v killed=%v unknown=%v calls=%d", got, err, killer.pod, m.containerFSUnknown, summary.calls)
++	}
++	if disk.calls != 0 {
++		t.Fatal("separate topology query used")
++	}
++}
+--- /dev/null
++++ pkg/kubelet/eviction/containerfs_freebsd.go
+@@ -0,0 +1,79 @@
++//go:build freebsd
++
++package eviction
++
++import "context"
++import "fmt"
++import summarystats "k8s.io/kubernetes/pkg/kubelet/server/stats"
++import v1 "k8s.io/api/core/v1"
++import evictionapi "k8s.io/kubernetes/pkg/kubelet/eviction/api"
++
++func retryUnknownContainerFS() bool { return true }
++func safeUnknownFSThresholds(in []evictionapi.Threshold) []evictionapi.Threshold {
++	out := make([]evictionapi.Threshold, 0, len(in))
++	for _, t := range in {
++		switch t.Signal {
++		case evictionapi.SignalImageFsAvailable, evictionapi.SignalImageFsInodesFree, evictionapi.SignalContainerFsAvailable, evictionapi.SignalContainerFsInodesFree:
++			continue
++		}
++		out = append(out, t)
++	}
++	return out
++}
++
++func setUnknownFSReclaimAndRank(r map[evictionapi.Signal]rankFunc, g map[evictionapi.Signal]nodeReclaimFuncs) {
++	r[evictionapi.SignalNodeFsAvailable] = rankDiskPressureFunc([]fsStatsType{fsStatsLogs, fsStatsLocalVolumeSource}, v1.ResourceEphemeralStorage)
++	r[evictionapi.SignalNodeFsInodesFree] = rankDiskPressureFunc([]fsStatsType{fsStatsLogs, fsStatsLocalVolumeSource}, resourceInodes)
++	g[evictionapi.SignalNodeFsAvailable] = nodeReclaimFuncs{}
++	g[evictionapi.SignalNodeFsInodesFree] = nodeReclaimFuncs{}
++}
++
++// The real stats provider supplies one coherent runtime observation. The fallback
++// preserves compatibility with external DiskInfoProvider implementations.
++func prepareFilesystemSummary(ctx context.Context, d DiskInfoProvider) context.Context {
++	ctx, capture := summarystats.WithFilesystemCapture(ctx)
++	if p, ok := d.(interface{ CaptureRootFilesystem() (func() error, error) }); ok {
++		check, err := p.CaptureRootFilesystem()
++		if err != nil {
++			capture.CheckRoot = func() error { return err }
++		} else {
++			capture.CheckRoot = check
++		}
++	}
++	return ctx
++}
++
++func validateSummaryFilesystem(ctx context.Context, d DiskInfoProvider) error {
++	if _, ok := d.(interface{ RequiresBoundFilesystemTopology() }); !ok {
++		return nil
++	}
++	c := summarystats.GetFilesystemCapture(ctx)
++	if c == nil || c.Validate == nil || c.CheckRoot == nil {
++		return fmt.Errorf("summary filesystem identity unavailable")
++	}
++	if err := c.CheckRoot(); err != nil {
++		return err
++	}
++	_, _, err := c.Validate()
++	return err
++}
++
++func filesystemTopology(ctx context.Context, d DiskInfoProvider) (bool, bool, error, error) {
++	if _, ok := d.(interface{ RequiresBoundFilesystemTopology() }); ok {
++		if err := validateSummaryFilesystem(ctx, d); err != nil {
++			return false, false, err, err
++		}
++		c := summarystats.GetFilesystemCapture(ctx)
++		image, split, err := c.Validate()
++		return image, split, err, err
++	}
++	if p, ok := d.(interface {
++		FilesystemTopology(context.Context) (bool, bool, error)
++	}); ok {
++		image, split, err := p.FilesystemTopology(ctx)
++		return image, split, err, err
++	}
++	image, ie := d.HasDedicatedImageFs(ctx)
++	split, se := d.HasDedicatedContainerFs(ctx)
++	return image, split, ie, se
++}
+--- /dev/null
++++ pkg/kubelet/eviction/containerfs_freebsd_test.go
+@@ -0,0 +1,155 @@
++//go:build freebsd
++
++package eviction
++
++import (
++	"context"
++	"errors"
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/client-go/tools/record"
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++	evictionapi "k8s.io/kubernetes/pkg/kubelet/eviction/api"
++	testingclock "k8s.io/utils/clock/testing"
++	"testing"
++	"time"
++)
++
++type failingContainerFS struct {
++	imageCalls, containerCalls int
++	ready                      bool
++	imageFail                  bool
++}
++
++func (f *failingContainerFS) HasDedicatedImageFs(context.Context) (bool, error) {
++	f.imageCalls++
++	if f.imageFail {
++		return false, errors.New("image fs unavailable")
++	}
++	return false, nil
++}
++func (f *failingContainerFS) HasDedicatedContainerFs(context.Context) (bool, error) {
++	f.containerCalls++
++	if f.ready {
++		return false, nil
++	}
++	return false, errors.New("not ready")
++}
++func TestFreeBSDUnknownContainerFSStillHandlesMemory(t *testing.T) {
++	disk := &failingContainerFS{}
++	gc := &mockDiskGC{}
++	m := &managerImpl{clock: testingclock.NewFakeClock(time.Now()), imageGC: gc, containerGC: gc, config: Config{PressureTransitionPeriod: time.Minute, Thresholds: []evictionapi.Threshold{{Signal: evictionapi.SignalMemoryAvailable, Operator: evictionapi.OpLessThan, Value: evictionapi.ThresholdValue{Quantity: quantityMustParse("2Gi")}}}}, recorder: &record.FakeRecorder{}, summaryProvider: &fakeSummaryProvider{result: makeMemoryStats("1500Mi", map[*v1.Pod]statsapi.PodStats{})}, nodeRef: &v1.ObjectReference{}, nodeConditionsLastObservedAt: nodeConditionsObservedAt{}, thresholdsFirstObservedAt: thresholdsObservedAt{}}
++	for i := 0; i < 2; i++ {
++		_, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return nil })
++		if err != nil {
++			t.Fatal(err)
++		}
++		if !m.IsUnderMemoryPressure() {
++			t.Fatal("memory pressure lost")
++		}
++		if !m.containerFSUnknown {
++			t.Fatal("topology incorrectly marked known")
++		}
++	}
++	if disk.imageCalls != 2 || disk.containerCalls != 2 {
++		t.Fatalf("detection was not retried: %+v", disk)
++	}
++	disk.ready = true
++	if _, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return nil }); err != nil {
++		t.Fatal(err)
++	}
++	if m.containerFSUnknown || disk.containerCalls != 3 || !m.IsUnderMemoryPressure() {
++		t.Fatal("topology recovery did not complete")
++	}
++}
++func TestFreeBSDUnknownImageFSStillHandlesMemory(t *testing.T) {
++	disk := &failingContainerFS{imageFail: true}
++	gc := &mockDiskGC{}
++	m := &managerImpl{clock: testingclock.NewFakeClock(time.Now()), imageGC: gc, containerGC: gc, config: Config{PressureTransitionPeriod: time.Minute, Thresholds: []evictionapi.Threshold{{Signal: evictionapi.SignalMemoryAvailable, Operator: evictionapi.OpLessThan, Value: evictionapi.ThresholdValue{Quantity: quantityMustParse("2Gi")}}}}, recorder: &record.FakeRecorder{}, summaryProvider: &fakeSummaryProvider{result: makeMemoryStats("1500Mi", map[*v1.Pod]statsapi.PodStats{})}, nodeRef: &v1.ObjectReference{}, nodeConditionsLastObservedAt: nodeConditionsObservedAt{}, thresholdsFirstObservedAt: thresholdsObservedAt{}}
++	for i := 0; i < 2; i++ {
++		_, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return nil })
++		if err != nil {
++			t.Fatal(err)
++		}
++		if !m.IsUnderMemoryPressure() {
++			t.Fatal("memory pressure lost")
++		}
++		if !m.containerFSUnknown {
++			t.Fatal("topology incorrectly marked known")
++		}
++	}
++	if disk.imageCalls != 2 || disk.containerCalls != 2 {
++		t.Fatalf("detection was not retried: %+v", disk)
++	}
++	disk.ready = true
++	disk.imageFail = false
++	if _, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return nil }); err != nil {
++		t.Fatal(err)
++	}
++	if m.containerFSUnknown || disk.containerCalls != 3 || !m.IsUnderMemoryPressure() {
++		t.Fatal("topology recovery did not complete")
++	}
++}
++func TestFreeBSDUnknownContainerFSThresholds(t *testing.T) {
++	in := []evictionapi.Threshold{{Signal: evictionapi.SignalNodeFsAvailable}, {Signal: evictionapi.SignalMemoryAvailable}, {Signal: evictionapi.SignalImageFsAvailable}, {Signal: evictionapi.SignalContainerFsAvailable}}
++	out := safeUnknownFSThresholds(in)
++	if len(out) != 2 || out[0].Signal != evictionapi.SignalNodeFsAvailable || out[1].Signal != evictionapi.SignalMemoryAvailable {
++		t.Fatal(out)
++	}
++}
++func TestFreeBSDUnknownContainerFSStillHandlesNodeDisk(t *testing.T) {
++	disk := &failingContainerFS{}
++	gc := &mockDiskGC{}
++	m := &managerImpl{clock: testingclock.NewFakeClock(time.Now()), imageGC: gc, containerGC: gc, config: Config{PressureTransitionPeriod: time.Minute, Thresholds: []evictionapi.Threshold{{Signal: evictionapi.SignalNodeFsAvailable, Operator: evictionapi.OpLessThan, Value: evictionapi.ThresholdValue{Quantity: quantityMustParse("2Gi")}}}}, recorder: &record.FakeRecorder{}, summaryProvider: &fakeSummaryProvider{result: makeDiskStats(diskStats{rootFsAvailableBytes: "1Gi", imageFsAvailableBytes: "10Gi"})}, nodeRef: &v1.ObjectReference{}, nodeConditionsLastObservedAt: nodeConditionsObservedAt{}, thresholdsFirstObservedAt: thresholdsObservedAt{}}
++	_, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return nil })
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !m.IsUnderDiskPressure() {
++		t.Fatal("nodefs pressure lost")
++	}
++	if !m.containerFSUnknown {
++		t.Fatal("topology incorrectly marked known")
++	}
++}
++func TestFreeBSDUnknownFSRanksNodeLogsAndAvoidsGC(t *testing.T) {
++	disk := &failingContainerFS{}
++	gc := &mockDiskGC{}
++	killer := &mockPodKiller{}
++	requests := newResourceList("", "", "100Mi")
++	limits := newResourceList("", "", "10Gi")
++	logPod, logStats := makePodWithDiskStats("log-heavy", 0, requests, limits, "1Mi", "800Mi", "0", nil)
++	rootPod, rootStats := makePodWithDiskStats("root-heavy", 0, requests, limits, "8Gi", "1Mi", "0", nil)
++	pods := []*v1.Pod{rootPod, logPod}
++	podStats := map[*v1.Pod]statsapi.PodStats{rootPod: rootStats, logPod: logStats}
++	m := &managerImpl{clock: testingclock.NewFakeClock(time.Now()), imageGC: gc, containerGC: gc, killPodFunc: killer.killPodNow, config: Config{PressureTransitionPeriod: time.Minute, Thresholds: []evictionapi.Threshold{{Signal: evictionapi.SignalNodeFsAvailable, Operator: evictionapi.OpLessThan, Value: evictionapi.ThresholdValue{Quantity: quantityMustParse("2Gi")}}}}, recorder: &record.FakeRecorder{}, summaryProvider: &fakeSummaryProvider{result: makeDiskStats(diskStats{rootFsAvailableBytes: "1Gi", imageFsAvailableBytes: "10Gi", podStats: podStats})}, nodeRef: &v1.ObjectReference{}, nodeConditionsLastObservedAt: nodeConditionsObservedAt{}, thresholdsFirstObservedAt: thresholdsObservedAt{}}
++	_, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return pods })
++	if err != nil {
++		t.Fatal(err)
++	}
++	if killer.pod != logPod {
++		t.Fatalf("wrong pod selected: %v", killer.pod)
++	}
++	if gc.imageGCInvoked || gc.containerGCInvoked {
++		t.Fatal("unknown topology triggered inappropriate GC")
++	}
++}
++func TestFreeBSDUnknownFSStillEnforcesEmptyDir(t *testing.T) {
++	disk := &failingContainerFS{}
++	gc := &mockDiskGC{}
++	killer := &mockPodKiller{}
++	empty, emptyStats := makePodWithLocalStorageCapacityIsolationOpen("empty-dir", 0, newResourceList("", "900Mi", ""), newResourceList("", "1Gi", ""), "")
++	ephemeral, ephStats := makePodWithLocalStorageCapacityIsolationOpen("container-ephemeral-storage-limit", 0, newResourceList("", "", "900Mi"), newResourceList("", "", "800Mi"), "")
++	pods := []*v1.Pod{empty, ephemeral}
++	podStats := map[*v1.Pod]statsapi.PodStats{empty: emptyStats, ephemeral: ephStats}
++	m := &managerImpl{clock: testingclock.NewFakeClock(time.Now()), imageGC: gc, containerGC: gc, killPodFunc: killer.killPodNow, config: Config{PressureTransitionPeriod: time.Minute}, recorder: &record.FakeRecorder{}, summaryProvider: &fakeSummaryProvider{result: makeDiskStats(diskStats{rootFsAvailableBytes: "10Gi", imageFsAvailableBytes: "10Gi", podStats: podStats})}, nodeRef: &v1.ObjectReference{}, localStorageCapacityIsolation: true, nodeConditionsLastObservedAt: nodeConditionsObservedAt{}, thresholdsFirstObservedAt: thresholdsObservedAt{}}
++	evicted, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return pods })
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !m.containerFSUnknown {
++		t.Fatal("expected unknown filesystem")
++	}
++	if len(evicted) != 1 || evicted[0] != empty || killer.pod != empty {
++		t.Fatalf("wrong evictions: %v, %v", evicted, killer.pod)
++	}
++}
+--- /dev/null
++++ pkg/kubelet/eviction/containerfs_other.go
+@@ -0,0 +1,21 @@
++//go:build !freebsd
++
++package eviction
++
++import "context"
++import evictionapi "k8s.io/kubernetes/pkg/kubelet/eviction/api"
++
++func retryUnknownContainerFS() bool                                              { return false }
++func safeUnknownFSThresholds(in []evictionapi.Threshold) []evictionapi.Threshold { return in }
++
++func setUnknownFSReclaimAndRank(map[evictionapi.Signal]rankFunc, map[evictionapi.Signal]nodeReclaimFuncs) {
++}
++
++func filesystemTopology(ctx context.Context, d DiskInfoProvider) (bool, bool, error, error) {
++	image, ie := d.HasDedicatedImageFs(ctx)
++	split, se := d.HasDedicatedContainerFs(ctx)
++	return image, split, ie, se
++}
++
++func prepareFilesystemSummary(ctx context.Context, _ DiskInfoProvider) context.Context { return ctx }
++func validateSummaryFilesystem(context.Context, DiskInfoProvider) error                { return nil }
+--- pkg/kubelet/eviction/eviction_manager.go.orig
++++ pkg/kubelet/eviction/eviction_manager.go
+@@ -21,6 +21,7 @@
+ 	"fmt"
+ 	"runtime"
+ 	"sort"
++	"strconv"
+ 	"sync"
+ 	"time"
+ 
+@@ -99,7 +100,10 @@
+ 	// dedicatedImageFs indicates if imagefs is on a separate device from the rootfs
+ 	dedicatedImageFs *bool
+ 	// splitContainerImageFs indicates if containerfs is on a separate device from imagefs
+-	splitContainerImageFs *bool
++	splitContainerImageFs   *bool
++	containerFSUnknown      bool
++	originalFSThresholds    []evictionapi.Threshold
++	originalFSThresholdsSet bool
+ 	// thresholdNotifiers is a list of memory threshold notifiers which each notify for a memory eviction threshold
+ 	thresholdNotifiers []ThresholdNotifier
+ 	// thresholdsLastUpdated is the last time the thresholdNotifiers were updated.
+@@ -254,22 +258,45 @@
+ 	}
+ 
+ 	logger.V(3).Info("Eviction manager: synchronize housekeeping")
++	ctx = prepareFilesystemSummary(ctx, diskInfoProvider)
++	activePods := podFunc()
++	summary, err := m.summaryProvider.Get(ctx, true)
++	if err != nil {
++		logger.Error(err, "Eviction manager: failed to get summary stats")
++		return nil, nil
++	}
++
+ 	// build the ranking functions (if not yet known)
+ 	// TODO: have a function in cadvisor that lets us know if global housekeeping has completed
+-	if m.dedicatedImageFs == nil {
+-		hasImageFs, imageFsErr := diskInfoProvider.HasDedicatedImageFs(ctx)
++	if m.dedicatedImageFs == nil || m.containerFSUnknown || retryUnknownContainerFS() {
++		if retryUnknownContainerFS() && !m.originalFSThresholdsSet {
++			m.originalFSThresholds = append([]evictionapi.Threshold(nil), m.config.Thresholds...)
++			m.originalFSThresholdsSet = true
++		}
++		wasUnknown := m.containerFSUnknown
++		oldImage, oldSplit := m.dedicatedImageFs, m.splitContainerImageFs
++		hasImageFs, splitContainerImageFs, imageFsErr, splitErr := filesystemTopology(ctx, diskInfoProvider)
+ 		if imageFsErr != nil {
+-			// TODO: This should be refactored to log an error and retry the HasDedicatedImageFs
+-			// If we have a transient error this will never be retried and we will not set eviction signals
+ 			logger.Error(imageFsErr, "Eviction manager: failed to get HasDedicatedImageFs")
+-			return nil, fmt.Errorf("eviction manager: failed to get HasDedicatedImageFs: %w", imageFsErr)
+-		}
+-		m.dedicatedImageFs = &hasImageFs
+-		splitContainerImageFs, splitErr := diskInfoProvider.HasDedicatedContainerFs(ctx)
++			if !retryUnknownContainerFS() {
++				return nil, fmt.Errorf("eviction manager: failed to get HasDedicatedImageFs: %w", imageFsErr)
++			}
++		}
++		if imageFsErr != nil && splitErr == nil {
++			splitErr = imageFsErr
++		}
+ 		if splitErr != nil {
++			if retryUnknownContainerFS() {
++				m.containerFSUnknown = true
++				thresholds = safeUnknownFSThresholds(thresholds)
++			}
+ 			// A common error case is when there is no split filesystem
+ 			// there is an error finding the split filesystem label and we want to ignore these errors
+-			logger.Error(splitErr, "eviction manager: failed to check if we have separate container filesystem. Ignoring.")
++			logger.Error(splitErr, "eviction manager: filesystem topology unavailable")
++		}
++
++		if splitErr == nil {
++			m.containerFSUnknown = false
+ 		}
+ 
+ 		// If we are a split filesystem but the feature is turned off
+@@ -279,24 +306,43 @@
+ 			splitDiskError := fmt.Errorf("KubeletSeparateDiskGC is turned off but we still have a split filesystem")
+ 			return nil, splitDiskError
+ 		}
+-		thresholds, err := UpdateContainerFsThresholds(m.config.Thresholds, hasImageFs, splitContainerImageFs)
+-		m.config.Thresholds = thresholds
+-		if err != nil {
+-			logger.Error(err, "eviction manager: found conflicting containerfs eviction. Ignoring.")
+-		}
++		if !m.containerFSUnknown {
++			source := m.config.Thresholds
++			if retryUnknownContainerFS() {
++				source = append([]evictionapi.Threshold(nil), m.originalFSThresholds...)
++			}
++			updated, err := UpdateContainerFsThresholds(source, hasImageFs, splitContainerImageFs)
++			m.config.Thresholds = updated
++			if retryUnknownContainerFS() {
++				thresholds = updated
++			}
++			if err != nil {
++				logger.Error(err, "eviction manager: found conflicting containerfs eviction. Ignoring.")
++			}
++		}
++		if retryUnknownContainerFS() {
++			changed := oldImage != nil && oldSplit != nil && (*oldImage != hasImageFs || *oldSplit != splitContainerImageFs)
++			if m.containerFSUnknown || wasUnknown || changed {
++				m.thresholdsMet = safeUnknownFSThresholds(m.thresholdsMet)
++			}
++			if m.recorder != nil && m.nodeRef != nil && wasUnknown != m.containerFSUnknown {
++				if m.containerFSUnknown {
++					m.recorder.Event(m.nodeRef, v1.EventTypeWarning, "FilesystemTopologyUnknown", "Container filesystem topology unavailable; filesystem-specific pressure checks are limited")
++				} else {
++					m.recorder.Event(m.nodeRef, v1.EventTypeNormal, "FilesystemTopologyRecovered", "Container filesystem topology is available")
++				}
++			}
++		}
++		m.dedicatedImageFs = &hasImageFs
+ 		m.splitContainerImageFs = &splitContainerImageFs
+ 		m.signalToRankFunc = buildSignalToRankFunc(hasImageFs, splitContainerImageFs)
+ 		m.signalToNodeReclaimFuncs = buildSignalToNodeReclaimFuncs(m.imageGC, m.containerGC, hasImageFs, splitContainerImageFs)
++		if m.containerFSUnknown {
++			setUnknownFSReclaimAndRank(m.signalToRankFunc, m.signalToNodeReclaimFuncs)
++		}
+ 	}
+ 
+ 	logger.V(3).Info("FileSystem detection", "DedicatedImageFs", m.dedicatedImageFs, "SplitImageFs", m.splitContainerImageFs)
+-	activePods := podFunc()
+-	updateStats := true
+-	summary, err := m.summaryProvider.Get(ctx, updateStats)
+-	if err != nil {
+-		logger.Error(err, "Eviction manager: failed to get summary stats")
+-		return nil, nil
+-	}
+ 
+ 	if m.clock.Since(m.thresholdsLastUpdated) > notifierRefreshInterval {
+ 		m.thresholdsLastUpdated = m.clock.Now()
+@@ -344,6 +390,19 @@
+ 	// determine the set of thresholds we need to drive eviction behavior (i.e. all grace periods are met)
+ 	thresholds = thresholdsMetGracePeriod(logger, thresholdsFirstObservedAt, now)
+ 	debugLogThresholdsWithObservation(logger, "thresholds - grace periods satisfied", thresholds, observations)
++
++	// Fail this cycle before any reclaim if the summary identities changed.
++	// This is a detector, not an atomic remount barrier.
++	if !m.containerFSUnknown {
++		if err := validateSummaryFilesystem(ctx, diskInfoProvider); err != nil {
++			logger.Error(err, "filesystem changed before eviction action; retrying")
++			m.containerFSUnknown = true
++			if m.recorder != nil && m.nodeRef != nil {
++				m.recorder.Event(m.nodeRef, v1.EventTypeWarning, "FilesystemTopologyUnknown", "Filesystem identity changed while collecting usage; retrying eviction")
++			}
++			return nil, nil
++		}
++	}
+ 
+ 	// update internal state
+ 	m.Lock()
+@@ -379,6 +438,14 @@
+ 		return nil, nil
+ 	}
+ 	logger.Info("Eviction manager: attempting to reclaim", "resourceName", resourceToReclaim)
++
++	if !m.containerFSUnknown {
++		if err := validateSummaryFilesystem(ctx, diskInfoProvider); err != nil {
++			m.containerFSUnknown = true
++			logger.Error(err, "filesystem changed before reclaim")
++			return nil, nil
++		}
++	}
+ 
+ 	// record an event about the resources we are now attempting to reclaim via eviction
+ 	m.recorder.Eventf(m.nodeRef, v1.EventTypeWarning, "EvictionThresholdMet", "Attempting to reclaim %s", resourceToReclaim)
+@@ -435,6 +502,13 @@
+ 			Status:             v1.ConditionTrue,
+ 			Reason:             v1.PodReasonTerminationByKubelet,
+ 			Message:            message,
++		}
++		if !m.containerFSUnknown {
++			if err := validateSummaryFilesystem(ctx, diskInfoProvider); err != nil {
++				m.containerFSUnknown = true
++				logger.Error(err, "filesystem changed before pod eviction")
++				return nil, nil
++			}
+ 		}
+ 		if m.evictPod(logger, pod, gracePeriodOverride, message, annotations, condition) {
+ 			metrics.Evictions.WithLabelValues(string(thresholdToReclaim.Signal)).Inc()
+@@ -518,6 +592,13 @@
+ 			continue
+ 		}
+ 
++		if m.containerFSUnknown {
++			if m.knownLogsLimitEviction(logger, podStats, pod) {
++				evicted = append(evicted, pod)
++			}
++			continue
++		}
++
+ 		if m.podEphemeralStorageLimitEviction(logger, podStats, pod) {
+ 			evicted = append(evicted, pod)
+ 			continue
+@@ -529,6 +610,64 @@
+ 	}
+ 
+ 	return evicted
++}
++
++// When the filesystem layout is unknown, logs alone are a conservative
++// lower bound. Do not treat missing logs or an incomplete bound as total usage.
++func (m *managerImpl) knownLogsLimitEviction(logger klog.Logger, stats statsapi.PodStats, pod *v1.Pod) bool {
++	byName := make(map[string]resource.Quantity)
++	declared := make(map[string]bool)
++	ambiguous := make(map[string]bool)
++	seen := make(map[string]bool)
++	for _, c := range pod.Spec.Containers {
++		declared[c.Name] = true
++	}
++	for _, c := range pod.Spec.InitContainers {
++		declared[c.Name] = true
++	}
++	for _, c := range stats.Containers {
++		if !declared[c.Name] || ambiguous[c.Name] {
++			continue
++		}
++		if seen[c.Name] {
++			delete(byName, c.Name)
++			ambiguous[c.Name] = true
++			continue
++		}
++		seen[c.Name] = true
++		if c.Logs == nil || c.Logs.UsedBytes == nil {
++			continue
++		}
++		byName[c.Name] = resource.MustParse(strconv.FormatUint(*c.Logs.UsedBytes, 10))
++	}
++	total := resource.MustParse("0")
++	for _, q := range byName {
++		total.Add(q)
++	}
++	limits := resourcehelper.PodLimits(pod, resourcehelper.PodResourcesOptions{})
++	if limit, ok := limits[v1.ResourceEphemeralStorage]; ok && total.Cmp(limit) > 0 {
++		if m.evictPod(logger, pod, immediateEvictionGracePeriodSeconds, fmt.Sprintf(podEphemeralStorageMessageFmt, limit.String()), nil, nil) {
++			metrics.Evictions.WithLabelValues(signalEphemeralPodFsLimit).Inc()
++			return true
++		}
++		return false
++	}
++	for _, c := range pod.Spec.Containers {
++		limit, ok := c.Resources.Limits[v1.ResourceEphemeralStorage]
++		if !ok || limit.IsZero() {
++			continue
++		}
++		usage, ok := byName[c.Name]
++		if !ok || usage.Cmp(limit) <= 0 {
++			continue
++		}
++		if m.evictPod(logger, pod, immediateEvictionGracePeriodSeconds, fmt.Sprintf(containerEphemeralStorageMessageFmt, c.Name, limit.String()), nil, nil) {
++			metrics.Evictions.WithLabelValues(signalEphemeralContainerFsLimit).Inc()
++			return true
++		}
++		return false
++	}
++	return false
+ }
+ 
+ func (m *managerImpl) emptyDirLimitEviction(logger klog.Logger, podStats statsapi.PodStats, pod *v1.Pod) bool {
+--- /dev/null
++++ pkg/kubelet/eviction/topology_refresh_freebsd_test.go
+@@ -0,0 +1,131 @@
++//go:build freebsd
++
++package eviction
++
++import (
++	"context"
++	"errors"
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/client-go/tools/record"
++	"k8s.io/klog/v2"
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++	evictionapi "k8s.io/kubernetes/pkg/kubelet/eviction/api"
++	testingclock "k8s.io/utils/clock/testing"
++	"strings"
++	"testing"
++	"time"
++)
++
++type topologyProvider struct {
++	image, split bool
++	err          error
++	calls        int
++}
++
++func (p *topologyProvider) FilesystemTopology(context.Context) (bool, bool, error) {
++	p.calls++
++	return p.image, p.split, p.err
++}
++func (*topologyProvider) HasDedicatedImageFs(context.Context) (bool, error) {
++	panic("independent image query")
++}
++func (*topologyProvider) HasDedicatedContainerFs(context.Context) (bool, error) {
++	panic("independent container query")
++}
++
++func TestFreeBSDTopologyRefreshAndEvent(t *testing.T) {
++	disk := &topologyProvider{}
++	rec := record.NewFakeRecorder(8)
++	gc := &mockDiskGC{}
++	m := &managerImpl{clock: testingclock.NewFakeClock(time.Now()), imageGC: gc, containerGC: gc, config: Config{Thresholds: []evictionapi.Threshold{{Signal: evictionapi.SignalMemoryAvailable, Operator: evictionapi.OpLessThan, Value: evictionapi.ThresholdValue{Quantity: quantityMustParse("2Gi")}}}}, recorder: rec, summaryProvider: &fakeSummaryProvider{result: makeMemoryStats("1500Mi", map[*v1.Pod]statsapi.PodStats{})}, nodeRef: &v1.ObjectReference{}, nodeConditionsLastObservedAt: nodeConditionsObservedAt{}, thresholdsFirstObservedAt: thresholdsObservedAt{}}
++	run := func() {
++		t.Helper()
++		if _, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return nil }); err != nil {
++			t.Fatal(err)
++		}
++	}
++	run()
++	drain := func() []string {
++		var out []string
++		for len(rec.Events) > 0 {
++			out = append(out, <-rec.Events)
++		}
++		return out
++	}
++	contains := func(events []string, text string) bool {
++		for _, event := range events {
++			if strings.Contains(event, text) {
++				return true
++			}
++		}
++		return false
++	}
++	drain()
++	if m.containerFSUnknown || disk.calls != 1 {
++		t.Fatal("initial classification")
++	}
++	disk.err = errors.New("mount changed")
++	run()
++	if !m.containerFSUnknown || disk.calls != 2 {
++		t.Fatal("failure was cached")
++	}
++	if !contains(drain(), "FilesystemTopologyUnknown") {
++		t.Fatal("warning missing")
++	}
++	run()
++	if contains(drain(), "FilesystemTopologyUnknown") {
++		t.Fatal("warning duplicated")
++	}
++	disk.err = nil
++	disk.image = true
++	run()
++	if m.containerFSUnknown || !*m.dedicatedImageFs || !contains(drain(), "FilesystemTopologyRecovered") {
++		t.Fatal("recovery not applied")
++	}
++}
++
++func TestFreeBSDUnknownFSLogsLimit(t *testing.T) {
++	disk := &topologyProvider{err: errors.New("unknown")}
++	gc := &mockDiskGC{}
++	killer := &mockPodKiller{}
++	pod, ps := makePodWithDiskStats("logs", 0, newResourceList("", "", "1Mi"), newResourceList("", "", "100Mi"), "1Gi", "101Mi", "0", nil)
++	m := &managerImpl{clock: testingclock.NewFakeClock(time.Now()), imageGC: gc, containerGC: gc, killPodFunc: killer.killPodNow, recorder: &record.FakeRecorder{}, summaryProvider: &fakeSummaryProvider{result: makeDiskStats(diskStats{rootFsAvailableBytes: "10Gi", imageFsAvailableBytes: "10Gi", podStats: map[*v1.Pod]statsapi.PodStats{pod: ps}})}, nodeRef: &v1.ObjectReference{}, localStorageCapacityIsolation: true, nodeConditionsLastObservedAt: nodeConditionsObservedAt{}, thresholdsFirstObservedAt: thresholdsObservedAt{}}
++	evicted, err := m.synchronize(context.Background(), disk, func() []*v1.Pod { return []*v1.Pod{pod} })
++	if err != nil || len(evicted) != 1 || evicted[0] != pod {
++		t.Fatalf("evicted=%v err=%v", evicted, err)
++	}
++}
++
++func TestFreeBSDUnknownLogsConservative(t *testing.T) {
++	for _, tc := range []struct {
++		name, logs          string
++		duplicate, missing  bool
++		nilFirst, nilSecond bool
++		want                bool
++	}{
++		{name: "above", logs: "101Mi", want: true}, {name: "below", logs: "99Mi"},
++		{name: "duplicate", logs: "101Mi", duplicate: true}, {name: "duplicate-nil-first", logs: "101Mi", duplicate: true, nilFirst: true}, {name: "duplicate-nil-second", logs: "101Mi", duplicate: true, nilSecond: true}, {name: "missing", logs: "101Mi", missing: true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			pod, ps := makePodWithDiskStats("logs", 0, newResourceList("", "", "1Mi"), newResourceList("", "", "100Mi"), "1Gi", tc.logs, "0", nil)
++			if tc.duplicate {
++				ps.Containers = append(ps.Containers, ps.Containers[0])
++				if tc.nilFirst {
++					ps.Containers[0].Logs = nil
++				}
++				if tc.nilSecond {
++					ps.Containers[1].Logs = nil
++				}
++			}
++			if tc.missing {
++				ps.Containers[0].Logs = nil
++			}
++			killer := &mockPodKiller{}
++			m := &managerImpl{killPodFunc: killer.killPodNow, recorder: &record.FakeRecorder{}}
++			got := m.knownLogsLimitEviction(klog.Background(), ps, pod)
++			if got != tc.want {
++				t.Fatalf("got eviction %v, want %v", got, tc.want)
++			}
++		})
++	}
++}
+--- /dev/null
++++ pkg/kubelet/server/stats/fs_capture.go
+@@ -0,0 +1,23 @@
++package stats
++
++import "context"
++
++type FilesystemCapture struct {
++	Validate  func() (bool, bool, error)
++	CheckRoot func() error
++}
++type filesystemCaptureKey struct{}
++
++func WithFilesystemCapture(ctx context.Context) (context.Context, *FilesystemCapture) {
++	c := &FilesystemCapture{}
++	return context.WithValue(ctx, filesystemCaptureKey{}, c), c
++}
++func GetFilesystemCapture(ctx context.Context) *FilesystemCapture {
++	c, _ := ctx.Value(filesystemCaptureKey{}).(*FilesystemCapture)
++	return c
++}
++func SetFilesystemCapture(ctx context.Context, validate func() (bool, bool, error)) {
++	if c := GetFilesystemCapture(ctx); c != nil {
++		c.Validate = validate
++	}
++}
+--- /dev/null
++++ pkg/kubelet/server/stats/runtimefs_freebsd.go
+@@ -0,0 +1,5 @@
++//go:build freebsd
++
++package stats
++
++func allowMissingRuntimeFS() bool { return true }
+--- /dev/null
++++ pkg/kubelet/server/stats/runtimefs_other.go
+@@ -0,0 +1,5 @@
++//go:build !freebsd
++
++package stats
++
++func allowMissingRuntimeFS() bool { return false }
+--- pkg/kubelet/server/stats/summary.go.orig
++++ pkg/kubelet/server/stats/summary.go
+@@ -87,7 +87,10 @@
+ 	}
+ 	imageFsStats, containerFsStats, err := sp.provider.ImageFsStats(ctx)
+ 	if err != nil {
+-		return nil, fmt.Errorf("failed to get imageFs stats: %v", err)
++		if !allowMissingRuntimeFS() {
++			return nil, fmt.Errorf("failed to get imageFs stats: %v", err)
++		}
++		imageFsStats, containerFsStats = nil, nil
+ 	}
+ 	var podStats []statsapi.PodStats
+ 	if updateStats {
+--- pkg/kubelet/server/stats/summary_test.go.orig
++++ pkg/kubelet/server/stats/summary_test.go
+@@ -20,6 +20,8 @@
+ 
+ import (
+ 	"context"
++	"fmt"
++	"runtime"
+ 	"testing"
+ 	"time"
+ 
+@@ -63,6 +65,12 @@
+ 			VolumeStats: []statsapi.VolumeStats{*getVolumeStats()},
+ 		},
+ 	}
++	// The FreeBSD implementation aggregates pod CPU and memory directly.
++	var nanoSeconds, nanoCores, available, used, working uint64 = 12, 13, 14, 15, 16
++	if runtime.GOOS == "freebsd" {
++		podStats[0].CPU = &statsapi.CPUStats{UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores}
++		podStats[0].Memory = &statsapi.MemoryStats{AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working}
++	}
+ 	cgroupStatsMap := map[string]struct {
+ 		cs *statsapi.ContainerStats
+ 		ns *statsapi.NetworkStats
+@@ -78,17 +86,21 @@
+ 
+ 	mockStatsProvider.EXPECT().GetNode(ctx).Return(node, nil)
+ 	mockStatsProvider.EXPECT().GetNodeConfig().Return(nodeConfig)
+-	mockStatsProvider.EXPECT().GetPodCgroupRoot().Return(cgroupRoot)
++	if runtime.GOOS != "freebsd" {
++		mockStatsProvider.EXPECT().GetPodCgroupRoot().Return(cgroupRoot)
++	}
+ 	mockStatsProvider.EXPECT().ListPodStats(ctx).Return(podStats, nil).Maybe()
+ 	mockStatsProvider.EXPECT().ListPodStatsAndUpdateCPUNanoCoreUsage(ctx).Return(podStats, nil)
+ 	mockStatsProvider.EXPECT().ImageFsStats(ctx).Return(imageFsStats, imageFsStats, nil)
+ 	mockStatsProvider.EXPECT().RootFsStats().Return(rootFsStats, nil)
+ 	mockStatsProvider.EXPECT().RlimitStats().Return(rlimitStats, nil)
+ 	mockStatsProvider.EXPECT().GetCgroupStats("/", true).Return(cgroupStatsMap["/"].cs, cgroupStatsMap["/"].ns, nil)
+-	mockStatsProvider.EXPECT().GetCgroupStats("/runtime", false).Return(cgroupStatsMap["/runtime"].cs, cgroupStatsMap["/runtime"].ns, nil)
+-	mockStatsProvider.EXPECT().GetCgroupStats("/misc", false).Return(cgroupStatsMap["/misc"].cs, cgroupStatsMap["/misc"].ns, nil)
+-	mockStatsProvider.EXPECT().GetCgroupStats("/kubelet", false).Return(cgroupStatsMap["/kubelet"].cs, cgroupStatsMap["/kubelet"].ns, nil)
+-	mockStatsProvider.EXPECT().GetCgroupStats("/kubepods", true).Return(cgroupStatsMap["/pods"].cs, cgroupStatsMap["/pods"].ns, nil)
++	if runtime.GOOS != "freebsd" {
++		mockStatsProvider.EXPECT().GetCgroupStats("/runtime", false).Return(cgroupStatsMap["/runtime"].cs, cgroupStatsMap["/runtime"].ns, nil)
++		mockStatsProvider.EXPECT().GetCgroupStats("/misc", false).Return(cgroupStatsMap["/misc"].cs, cgroupStatsMap["/misc"].ns, nil)
++		mockStatsProvider.EXPECT().GetCgroupStats("/kubelet", false).Return(cgroupStatsMap["/kubelet"].cs, cgroupStatsMap["/kubelet"].ns, nil)
++		mockStatsProvider.EXPECT().GetCgroupStats("/kubepods", true).Return(cgroupStatsMap["/pods"].cs, cgroupStatsMap["/pods"].ns, nil)
++	}
+ 
+ 	kubeletCreationTime := metav1.Now()
+ 	systemBootTime := metav1.Now()
+@@ -106,51 +118,64 @@
+ 	assert.Equal(summary.Node.Fs, rootFsStats)
+ 	assert.Equal(&statsapi.RuntimeStats{ContainerFs: imageFsStats, ImageFs: imageFsStats}, summary.Node.Runtime)
+ 
+-	assert.Len(summary.Node.SystemContainers, 4)
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:               "kubelet",
+-		StartTime:          kubeletCreationTime,
+-		CPU:                cgroupStatsMap["/kubelet"].cs.CPU,
+-		Memory:             cgroupStatsMap["/kubelet"].cs.Memory,
+-		Accelerators:       cgroupStatsMap["/kubelet"].cs.Accelerators,
+-		UserDefinedMetrics: cgroupStatsMap["/kubelet"].cs.UserDefinedMetrics,
+-		Swap:               cgroupStatsMap["/kubelet"].cs.Swap,
+-		IO:                 cgroupStatsMap["/kubelet"].cs.IO,
+-	})
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:               "misc",
+-		StartTime:          cgroupStatsMap["/misc"].cs.StartTime,
+-		CPU:                cgroupStatsMap["/misc"].cs.CPU,
+-		Memory:             cgroupStatsMap["/misc"].cs.Memory,
+-		Accelerators:       cgroupStatsMap["/misc"].cs.Accelerators,
+-		UserDefinedMetrics: cgroupStatsMap["/misc"].cs.UserDefinedMetrics,
+-		Swap:               cgroupStatsMap["/misc"].cs.Swap,
+-		IO:                 cgroupStatsMap["/misc"].cs.IO,
+-	})
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:               "runtime",
+-		StartTime:          cgroupStatsMap["/runtime"].cs.StartTime,
+-		CPU:                cgroupStatsMap["/runtime"].cs.CPU,
+-		Memory:             cgroupStatsMap["/runtime"].cs.Memory,
+-		Accelerators:       cgroupStatsMap["/runtime"].cs.Accelerators,
+-		UserDefinedMetrics: cgroupStatsMap["/runtime"].cs.UserDefinedMetrics,
+-		Swap:               cgroupStatsMap["/runtime"].cs.Swap,
+-		IO:                 cgroupStatsMap["/runtime"].cs.IO,
+-	})
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:               "pods",
+-		StartTime:          cgroupStatsMap["/pods"].cs.StartTime,
+-		CPU:                cgroupStatsMap["/pods"].cs.CPU,
+-		Memory:             cgroupStatsMap["/pods"].cs.Memory,
+-		Accelerators:       cgroupStatsMap["/pods"].cs.Accelerators,
+-		UserDefinedMetrics: cgroupStatsMap["/pods"].cs.UserDefinedMetrics,
+-		Swap:               cgroupStatsMap["/pods"].cs.Swap,
+-		IO:                 cgroupStatsMap["/pods"].cs.IO,
+-	})
++	if runtime.GOOS == "freebsd" {
++		if assert.Len(summary.Node.SystemContainers, 1) {
++			actual := summary.Node.SystemContainers[0]
++			assert.False(actual.StartTime.IsZero())
++			assert.Equal(statsapi.ContainerStats{
++				Name: statsapi.SystemContainerPods, StartTime: actual.StartTime,
++				CPU:    &statsapi.CPUStats{Time: actual.StartTime, UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores},
++				Memory: &statsapi.MemoryStats{Time: actual.StartTime, AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working},
++			}, actual)
++		}
++	} else {
++		assert.Len(summary.Node.SystemContainers, 4)
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:               "kubelet",
++			StartTime:          kubeletCreationTime,
++			CPU:                cgroupStatsMap["/kubelet"].cs.CPU,
++			Memory:             cgroupStatsMap["/kubelet"].cs.Memory,
++			Accelerators:       cgroupStatsMap["/kubelet"].cs.Accelerators,
++			UserDefinedMetrics: cgroupStatsMap["/kubelet"].cs.UserDefinedMetrics,
++			Swap:               cgroupStatsMap["/kubelet"].cs.Swap,
++			IO:                 cgroupStatsMap["/kubelet"].cs.IO,
++		})
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:               "misc",
++			StartTime:          cgroupStatsMap["/misc"].cs.StartTime,
++			CPU:                cgroupStatsMap["/misc"].cs.CPU,
++			Memory:             cgroupStatsMap["/misc"].cs.Memory,
++			Accelerators:       cgroupStatsMap["/misc"].cs.Accelerators,
++			UserDefinedMetrics: cgroupStatsMap["/misc"].cs.UserDefinedMetrics,
++			Swap:               cgroupStatsMap["/misc"].cs.Swap,
++			IO:                 cgroupStatsMap["/misc"].cs.IO,
++		})
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:               "runtime",
++			StartTime:          cgroupStatsMap["/runtime"].cs.StartTime,
++			CPU:                cgroupStatsMap["/runtime"].cs.CPU,
++			Memory:             cgroupStatsMap["/runtime"].cs.Memory,
++			Accelerators:       cgroupStatsMap["/runtime"].cs.Accelerators,
++			UserDefinedMetrics: cgroupStatsMap["/runtime"].cs.UserDefinedMetrics,
++			Swap:               cgroupStatsMap["/runtime"].cs.Swap,
++			IO:                 cgroupStatsMap["/runtime"].cs.IO,
++		})
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:               "pods",
++			StartTime:          cgroupStatsMap["/pods"].cs.StartTime,
++			CPU:                cgroupStatsMap["/pods"].cs.CPU,
++			Memory:             cgroupStatsMap["/pods"].cs.Memory,
++			Accelerators:       cgroupStatsMap["/pods"].cs.Accelerators,
++			UserDefinedMetrics: cgroupStatsMap["/pods"].cs.UserDefinedMetrics,
++			Swap:               cgroupStatsMap["/pods"].cs.Swap,
++			IO:                 cgroupStatsMap["/pods"].cs.IO,
++		})
++	}
++
+ 	assert.Equal(summary.Pods, podStats)
+ }
+ 
+-func TestSummaryProviderGetStatsSplitImageFs(t *testing.T) {
++func TestSummaryProviderGetStatsMissingContainerFs(t *testing.T) {
+ 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.KubeletPSI, true)
+ 	ctx := context.Background()
+ 	assert := assert.New(t)
+@@ -179,16 +204,146 @@
+ 
+ 	mockStatsProvider.EXPECT().GetNode(ctx).Return(node, nil)
+ 	mockStatsProvider.EXPECT().GetNodeConfig().Return(nodeConfig)
+-	mockStatsProvider.EXPECT().GetPodCgroupRoot().Return(cgroupRoot)
++	mockStatsProvider.EXPECT().GetPodCgroupRoot().Return(cgroupRoot).Maybe()
++	mockStatsProvider.EXPECT().ListPodStats(ctx).Return(podStats, nil).Maybe()
++	mockStatsProvider.EXPECT().ListPodStatsAndUpdateCPUNanoCoreUsage(ctx).Return(podStats, nil)
++	mockStatsProvider.EXPECT().ImageFsStats(ctx).Return(imageFsStats, nil, nil)
++	mockStatsProvider.EXPECT().RootFsStats().Return(rootFsStats, nil)
++	mockStatsProvider.EXPECT().RlimitStats().Return(rlimitStats, nil)
++	mockStatsProvider.EXPECT().GetCgroupStats("/", true).Return(cgroupStatsMap["/"].cs, cgroupStatsMap["/"].ns, nil)
++	mockStatsProvider.EXPECT().GetCgroupStats("/runtime", false).Return(cgroupStatsMap["/runtime"].cs, cgroupStatsMap["/runtime"].ns, nil).Maybe()
++	mockStatsProvider.EXPECT().GetCgroupStats("/misc", false).Return(cgroupStatsMap["/misc"].cs, cgroupStatsMap["/misc"].ns, nil).Maybe()
++	mockStatsProvider.EXPECT().GetCgroupStats("/kubelet", false).Return(cgroupStatsMap["/kubelet"].cs, cgroupStatsMap["/kubelet"].ns, nil).Maybe()
++	mockStatsProvider.EXPECT().GetCgroupStats("/kubepods", true).Return(cgroupStatsMap["/pods"].cs, cgroupStatsMap["/pods"].ns, nil).Maybe()
++
++	kubeletCreationTime := metav1.Now()
++	systemBootTime := metav1.Now()
++	provider := summaryProviderImpl{kubeletCreationTime: kubeletCreationTime, systemBootTime: systemBootTime, provider: mockStatsProvider}
++	summary, err := provider.Get(ctx, true)
++	assert.NoError(err)
++
++	assert.Equal("test-node", summary.Node.NodeName)
++	assert.Equal(summary.Node.StartTime, systemBootTime)
++	assert.Equal(summary.Node.CPU, cgroupStatsMap["/"].cs.CPU)
++	assert.Equal(summary.Node.Memory, cgroupStatsMap["/"].cs.Memory)
++	assert.Equal(summary.Node.Swap, cgroupStatsMap["/"].cs.Swap)
++	assert.Equal(summary.Node.IO, cgroupStatsMap["/"].cs.IO)
++	assert.Equal(summary.Node.Network, cgroupStatsMap["/"].ns)
++	assert.Equal(summary.Node.Fs, rootFsStats)
++	assert.Equal(&statsapi.RuntimeStats{ContainerFs: nil, ImageFs: imageFsStats}, summary.Node.Runtime)
++
++	assert.Equal(summary.Pods, podStats)
++}
++
++func TestSummaryProviderGetStatsUnavailableRuntimeFs(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.KubeletPSI, true)
++	ctx := context.Background()
++	assert := assert.New(t)
++
++	podStats := []statsapi.PodStats{
++		{
++			PodRef:      statsapi.PodReference{Name: "test-pod", Namespace: "test-namespace", UID: "UID_test-pod"},
++			StartTime:   metav1.NewTime(time.Now()),
++			Containers:  []statsapi.ContainerStats{*getContainerStats()},
++			Network:     getNetworkStats(),
++			VolumeStats: []statsapi.VolumeStats{*getVolumeStats()},
++		},
++	}
++	cgroupStatsMap := map[string]struct {
++		cs *statsapi.ContainerStats
++		ns *statsapi.NetworkStats
++	}{
++		"/":        {cs: getContainerStats(), ns: getNetworkStats()},
++		"/runtime": {cs: getContainerStats(), ns: getNetworkStats()},
++		"/misc":    {cs: getContainerStats(), ns: getNetworkStats()},
++		"/kubelet": {cs: getContainerStats(), ns: getNetworkStats()},
++		"/pods":    {cs: getContainerStats(), ns: getNetworkStats()},
++	}
++
++	mockStatsProvider := statstest.NewMockProvider(t)
++
++	mockStatsProvider.EXPECT().GetNode(ctx).Return(node, nil)
++	mockStatsProvider.EXPECT().GetNodeConfig().Return(nodeConfig)
++	mockStatsProvider.EXPECT().GetPodCgroupRoot().Return(cgroupRoot).Maybe()
++	mockStatsProvider.EXPECT().ListPodStats(ctx).Return(podStats, nil).Maybe()
++	mockStatsProvider.EXPECT().ListPodStatsAndUpdateCPUNanoCoreUsage(ctx).Return(podStats, nil)
++	mockStatsProvider.EXPECT().ImageFsStats(ctx).Return(nil, nil, fmt.Errorf("unavailable"))
++	mockStatsProvider.EXPECT().RootFsStats().Return(rootFsStats, nil)
++	mockStatsProvider.EXPECT().RlimitStats().Return(rlimitStats, nil)
++	mockStatsProvider.EXPECT().GetCgroupStats("/", true).Return(cgroupStatsMap["/"].cs, cgroupStatsMap["/"].ns, nil)
++	mockStatsProvider.EXPECT().GetCgroupStats("/runtime", false).Return(cgroupStatsMap["/runtime"].cs, cgroupStatsMap["/runtime"].ns, nil).Maybe()
++	mockStatsProvider.EXPECT().GetCgroupStats("/misc", false).Return(cgroupStatsMap["/misc"].cs, cgroupStatsMap["/misc"].ns, nil).Maybe()
++	mockStatsProvider.EXPECT().GetCgroupStats("/kubelet", false).Return(cgroupStatsMap["/kubelet"].cs, cgroupStatsMap["/kubelet"].ns, nil).Maybe()
++	mockStatsProvider.EXPECT().GetCgroupStats("/kubepods", true).Return(cgroupStatsMap["/pods"].cs, cgroupStatsMap["/pods"].ns, nil).Maybe()
++
++	kubeletCreationTime := metav1.Now()
++	systemBootTime := metav1.Now()
++	provider := summaryProviderImpl{kubeletCreationTime: kubeletCreationTime, systemBootTime: systemBootTime, provider: mockStatsProvider}
++	summary, err := provider.Get(ctx, true)
++	assert.NoError(err)
++
++	assert.Equal("test-node", summary.Node.NodeName)
++	assert.Equal(summary.Node.StartTime, systemBootTime)
++	assert.Equal(summary.Node.CPU, cgroupStatsMap["/"].cs.CPU)
++	assert.Equal(summary.Node.Memory, cgroupStatsMap["/"].cs.Memory)
++	assert.Equal(summary.Node.Swap, cgroupStatsMap["/"].cs.Swap)
++	assert.Equal(summary.Node.IO, cgroupStatsMap["/"].cs.IO)
++	assert.Equal(summary.Node.Network, cgroupStatsMap["/"].ns)
++	assert.Equal(summary.Node.Fs, rootFsStats)
++	assert.Equal(&statsapi.RuntimeStats{ContainerFs: nil, ImageFs: nil}, summary.Node.Runtime)
++
++	assert.Equal(summary.Pods, podStats)
++}
++
++func TestSummaryProviderGetStatsSplitImageFs(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.KubeletPSI, true)
++	ctx := context.Background()
++	assert := assert.New(t)
++
++	podStats := []statsapi.PodStats{
++		{
++			PodRef:      statsapi.PodReference{Name: "test-pod", Namespace: "test-namespace", UID: "UID_test-pod"},
++			StartTime:   metav1.NewTime(time.Now()),
++			Containers:  []statsapi.ContainerStats{*getContainerStats()},
++			Network:     getNetworkStats(),
++			VolumeStats: []statsapi.VolumeStats{*getVolumeStats()},
++		},
++	}
++	// The FreeBSD implementation aggregates pod CPU and memory directly.
++	var nanoSeconds, nanoCores, available, used, working uint64 = 12, 13, 14, 15, 16
++	if runtime.GOOS == "freebsd" {
++		podStats[0].CPU = &statsapi.CPUStats{UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores}
++		podStats[0].Memory = &statsapi.MemoryStats{AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working}
++	}
++	cgroupStatsMap := map[string]struct {
++		cs *statsapi.ContainerStats
++		ns *statsapi.NetworkStats
++	}{
++		"/":        {cs: getContainerStats(), ns: getNetworkStats()},
++		"/runtime": {cs: getContainerStats(), ns: getNetworkStats()},
++		"/misc":    {cs: getContainerStats(), ns: getNetworkStats()},
++		"/kubelet": {cs: getContainerStats(), ns: getNetworkStats()},
++		"/pods":    {cs: getContainerStats(), ns: getNetworkStats()},
++	}
++
++	mockStatsProvider := statstest.NewMockProvider(t)
++
++	mockStatsProvider.EXPECT().GetNode(ctx).Return(node, nil)
++	mockStatsProvider.EXPECT().GetNodeConfig().Return(nodeConfig)
++	if runtime.GOOS != "freebsd" {
++		mockStatsProvider.EXPECT().GetPodCgroupRoot().Return(cgroupRoot)
++	}
+ 	mockStatsProvider.EXPECT().ListPodStats(ctx).Return(podStats, nil).Maybe()
+ 	mockStatsProvider.EXPECT().ListPodStatsAndUpdateCPUNanoCoreUsage(ctx).Return(podStats, nil)
+ 	mockStatsProvider.EXPECT().RootFsStats().Return(rootFsStats, nil)
+ 	mockStatsProvider.EXPECT().RlimitStats().Return(rlimitStats, nil)
+ 	mockStatsProvider.EXPECT().GetCgroupStats("/", true).Return(cgroupStatsMap["/"].cs, cgroupStatsMap["/"].ns, nil)
+-	mockStatsProvider.EXPECT().GetCgroupStats("/runtime", false).Return(cgroupStatsMap["/runtime"].cs, cgroupStatsMap["/runtime"].ns, nil)
+-	mockStatsProvider.EXPECT().GetCgroupStats("/misc", false).Return(cgroupStatsMap["/misc"].cs, cgroupStatsMap["/misc"].ns, nil)
+-	mockStatsProvider.EXPECT().GetCgroupStats("/kubelet", false).Return(cgroupStatsMap["/kubelet"].cs, cgroupStatsMap["/kubelet"].ns, nil)
+-	mockStatsProvider.EXPECT().GetCgroupStats("/kubepods", true).Return(cgroupStatsMap["/pods"].cs, cgroupStatsMap["/pods"].ns, nil)
++	if runtime.GOOS != "freebsd" {
++		mockStatsProvider.EXPECT().GetCgroupStats("/runtime", false).Return(cgroupStatsMap["/runtime"].cs, cgroupStatsMap["/runtime"].ns, nil)
++		mockStatsProvider.EXPECT().GetCgroupStats("/misc", false).Return(cgroupStatsMap["/misc"].cs, cgroupStatsMap["/misc"].ns, nil)
++		mockStatsProvider.EXPECT().GetCgroupStats("/kubelet", false).Return(cgroupStatsMap["/kubelet"].cs, cgroupStatsMap["/kubelet"].ns, nil)
++		mockStatsProvider.EXPECT().GetCgroupStats("/kubepods", true).Return(cgroupStatsMap["/pods"].cs, cgroupStatsMap["/pods"].ns, nil)
++	}
+ 
+ 	mockStatsProvider.EXPECT().ImageFsStats(ctx).Return(imageFsStats, rootFsStats, nil)
+ 
+@@ -209,47 +364,60 @@
+ 	// Since we are a split filesystem we want root filesystem to be container fs and image to be image filesystem
+ 	assert.Equal(&statsapi.RuntimeStats{ContainerFs: rootFsStats, ImageFs: imageFsStats}, summary.Node.Runtime)
+ 
+-	assert.Len(summary.Node.SystemContainers, 4)
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:               "kubelet",
+-		StartTime:          kubeletCreationTime,
+-		CPU:                cgroupStatsMap["/kubelet"].cs.CPU,
+-		Memory:             cgroupStatsMap["/kubelet"].cs.Memory,
+-		Accelerators:       cgroupStatsMap["/kubelet"].cs.Accelerators,
+-		UserDefinedMetrics: cgroupStatsMap["/kubelet"].cs.UserDefinedMetrics,
+-		Swap:               cgroupStatsMap["/kubelet"].cs.Swap,
+-		IO:                 cgroupStatsMap["/kubelet"].cs.IO,
+-	})
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:               "misc",
+-		StartTime:          cgroupStatsMap["/misc"].cs.StartTime,
+-		CPU:                cgroupStatsMap["/misc"].cs.CPU,
+-		Memory:             cgroupStatsMap["/misc"].cs.Memory,
+-		Accelerators:       cgroupStatsMap["/misc"].cs.Accelerators,
+-		UserDefinedMetrics: cgroupStatsMap["/misc"].cs.UserDefinedMetrics,
+-		Swap:               cgroupStatsMap["/misc"].cs.Swap,
+-		IO:                 cgroupStatsMap["/misc"].cs.IO,
+-	})
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:               "runtime",
+-		StartTime:          cgroupStatsMap["/runtime"].cs.StartTime,
+-		CPU:                cgroupStatsMap["/runtime"].cs.CPU,
+-		Memory:             cgroupStatsMap["/runtime"].cs.Memory,
+-		Accelerators:       cgroupStatsMap["/runtime"].cs.Accelerators,
+-		UserDefinedMetrics: cgroupStatsMap["/runtime"].cs.UserDefinedMetrics,
+-		Swap:               cgroupStatsMap["/runtime"].cs.Swap,
+-		IO:                 cgroupStatsMap["/runtime"].cs.IO,
+-	})
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:               "pods",
+-		StartTime:          cgroupStatsMap["/pods"].cs.StartTime,
+-		CPU:                cgroupStatsMap["/pods"].cs.CPU,
+-		Memory:             cgroupStatsMap["/pods"].cs.Memory,
+-		Accelerators:       cgroupStatsMap["/pods"].cs.Accelerators,
+-		UserDefinedMetrics: cgroupStatsMap["/pods"].cs.UserDefinedMetrics,
+-		Swap:               cgroupStatsMap["/pods"].cs.Swap,
+-		IO:                 cgroupStatsMap["/pods"].cs.IO,
+-	})
++	if runtime.GOOS == "freebsd" {
++		if assert.Len(summary.Node.SystemContainers, 1) {
++			actual := summary.Node.SystemContainers[0]
++			assert.False(actual.StartTime.IsZero())
++			assert.Equal(statsapi.ContainerStats{
++				Name: statsapi.SystemContainerPods, StartTime: actual.StartTime,
++				CPU:    &statsapi.CPUStats{Time: actual.StartTime, UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores},
++				Memory: &statsapi.MemoryStats{Time: actual.StartTime, AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working},
++			}, actual)
++		}
++	} else {
++		assert.Len(summary.Node.SystemContainers, 4)
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:               "kubelet",
++			StartTime:          kubeletCreationTime,
++			CPU:                cgroupStatsMap["/kubelet"].cs.CPU,
++			Memory:             cgroupStatsMap["/kubelet"].cs.Memory,
++			Accelerators:       cgroupStatsMap["/kubelet"].cs.Accelerators,
++			UserDefinedMetrics: cgroupStatsMap["/kubelet"].cs.UserDefinedMetrics,
++			Swap:               cgroupStatsMap["/kubelet"].cs.Swap,
++			IO:                 cgroupStatsMap["/kubelet"].cs.IO,
++		})
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:               "misc",
++			StartTime:          cgroupStatsMap["/misc"].cs.StartTime,
++			CPU:                cgroupStatsMap["/misc"].cs.CPU,
++			Memory:             cgroupStatsMap["/misc"].cs.Memory,
++			Accelerators:       cgroupStatsMap["/misc"].cs.Accelerators,
++			UserDefinedMetrics: cgroupStatsMap["/misc"].cs.UserDefinedMetrics,
++			Swap:               cgroupStatsMap["/misc"].cs.Swap,
++			IO:                 cgroupStatsMap["/misc"].cs.IO,
++		})
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:               "runtime",
++			StartTime:          cgroupStatsMap["/runtime"].cs.StartTime,
++			CPU:                cgroupStatsMap["/runtime"].cs.CPU,
++			Memory:             cgroupStatsMap["/runtime"].cs.Memory,
++			Accelerators:       cgroupStatsMap["/runtime"].cs.Accelerators,
++			UserDefinedMetrics: cgroupStatsMap["/runtime"].cs.UserDefinedMetrics,
++			Swap:               cgroupStatsMap["/runtime"].cs.Swap,
++			IO:                 cgroupStatsMap["/runtime"].cs.IO,
++		})
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:               "pods",
++			StartTime:          cgroupStatsMap["/pods"].cs.StartTime,
++			CPU:                cgroupStatsMap["/pods"].cs.CPU,
++			Memory:             cgroupStatsMap["/pods"].cs.Memory,
++			Accelerators:       cgroupStatsMap["/pods"].cs.Accelerators,
++			UserDefinedMetrics: cgroupStatsMap["/pods"].cs.UserDefinedMetrics,
++			Swap:               cgroupStatsMap["/pods"].cs.Swap,
++			IO:                 cgroupStatsMap["/pods"].cs.IO,
++		})
++	}
++
+ 	assert.Equal(summary.Pods, podStats)
+ }
+ 
+--- /dev/null
++++ pkg/kubelet/stats/containerfs_freebsd.go
+@@ -0,0 +1,343 @@
++//go:build freebsd
++
++package stats
++
++import (
++	"context"
++	"fmt"
++	"golang.org/x/sys/unix"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/klog/v2"
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++	summarystats "k8s.io/kubernetes/pkg/kubelet/server/stats"
++	"path/filepath"
++	"time"
++)
++
++// RequiresBoundFilesystemTopology identifies a provider whose CRI summary must
++// be paired with its filesystem identities.
++func (p *Provider) RequiresBoundFilesystemTopology() {}
++
++// CaptureRootFilesystem binds checks to the configured kubelet root, which
++// may be a mount distinct from the process root directory.
++func (p *Provider) CaptureRootFilesystem() (func() error, error) {
++	before, err := p.cadvisor.RootFsInfo()
++	if err != nil {
++		return nil, err
++	}
++	var st unix.Statfs_t
++	if err = unix.Statfs(before.Mountpoint, &st); err != nil {
++		return nil, err
++	}
++	id := st.Fsid
++	if id == (unix.Fsid{}) {
++		return nil, fmt.Errorf("root identity unavailable")
++	}
++	return func() error {
++		after, err := p.cadvisor.RootFsInfo()
++		if err != nil {
++			return err
++		}
++		if after.Mountpoint != before.Mountpoint {
++			return fmt.Errorf("node filesystem mount changed")
++		}
++		var current unix.Statfs_t
++		if err = unix.Statfs(after.Mountpoint, &current); err != nil {
++			return err
++		}
++		if current.Fsid != id {
++			return fmt.Errorf("node filesystem identity changed")
++		}
++		return nil
++	}, nil
++}
++
++// FilesystemTopology samples both decisions from one CRI response. Two
++// identity passes detect changes during sampling, but not an ABA remount.
++func (p *Provider) FilesystemTopology(ctx context.Context) (bool, bool, error) {
++	cp, ok := p.containerStatsProvider.(*criStatsProvider)
++	if !ok {
++		return false, false, fmt.Errorf("filesystem identity requires CRI stats")
++	}
++	response, err := cp.imageService.ImageFsInfo(ctx)
++	if err != nil {
++		return false, false, err
++	}
++	root, err := p.cadvisor.RootFsInfo()
++	if err != nil {
++		return false, false, err
++	}
++	return classifyFilesystemTopology(response, root.Mountpoint, func(path string) (unix.Fsid, error) {
++		var st unix.Statfs_t
++		if err := unix.Statfs(path, &st); err != nil {
++			return unix.Fsid{}, err
++		}
++		return st.Fsid, nil
++	})
++}
++
++func classifyFilesystemTopology(response *runtimeapi.ImageFsInfoResponse, root string, stat func(string) (unix.Fsid, error)) (bool, bool, error) {
++	if response == nil || !filepath.IsAbs(root) || len(response.GetImageFilesystems()) != 1 || len(response.GetContainerFilesystems()) != 1 {
++		return false, false, fmt.Errorf("incomplete filesystem topology")
++	}
++	image := response.GetImageFilesystems()[0].GetFsId().GetMountpoint()
++	container := response.GetContainerFilesystems()[0].GetFsId().GetMountpoint()
++	if !filepath.IsAbs(image) || !filepath.IsAbs(container) {
++		return false, false, fmt.Errorf("invalid filesystem path")
++	}
++	paths := []string{root, image, container}
++	var ids [3]unix.Fsid
++	for pass := 0; pass < 2; pass++ {
++		for i, path := range paths {
++			id, err := stat(path)
++			if err != nil {
++				return false, false, fmt.Errorf("stat filesystem %q: %w", path, err)
++			}
++			if id == (unix.Fsid{}) {
++				return false, false, fmt.Errorf("filesystem identity unavailable")
++			}
++			if pass == 0 {
++				ids[i] = id
++			} else if ids[i] != id {
++				return false, false, fmt.Errorf("filesystem changed during sampling")
++			}
++		}
++	}
++	dedicated := ids[0] != ids[1]
++	split := ids[1] != ids[2]
++	if split && ids[0] != ids[2] {
++		return false, false, fmt.Errorf("unsupported separate container filesystem topology")
++	}
++	return dedicated, split, nil
++}
++
++func hasDedicatedContainerFs(ctx context.Context, p *Provider) (bool, error) {
++	cp, ok := p.containerStatsProvider.(*criStatsProvider)
++	if !ok {
++		return false, fmt.Errorf("container filesystem identity requires CRI stats")
++	}
++	response, err := cp.imageService.ImageFsInfo(ctx)
++	if err != nil {
++		return false, fmt.Errorf("query runtime filesystem info: %w", err)
++	}
++	root, err := p.cadvisor.RootFsInfo()
++	if err != nil {
++		return false, err
++	}
++	return compareCRITopology(response, root.Mountpoint, func(path string) (unix.Fsid, error) {
++		var stat unix.Statfs_t
++		if err := unix.Statfs(path, &stat); err != nil {
++			return unix.Fsid{}, err
++		}
++		return stat.Fsid, nil
++	})
++}
++func compareCRIFileSystems(response *runtimeapi.ImageFsInfoResponse, stat func(string) (unix.Fsid, error)) (bool, error) {
++	identify := func(files []*runtimeapi.FilesystemUsage) (unix.Fsid, error) {
++		var id unix.Fsid
++		if len(files) == 0 {
++			return id, fmt.Errorf("runtime filesystem list is empty")
++		}
++		for i, fs := range files {
++			path := fs.GetFsId().GetMountpoint()
++			if !filepath.IsAbs(path) {
++				return id, fmt.Errorf("runtime filesystem path is missing")
++			}
++			got, err := stat(path)
++			if err != nil {
++				return id, fmt.Errorf("stat runtime filesystem %q: %w", path, err)
++			}
++			if got == (unix.Fsid{}) {
++				return id, fmt.Errorf("filesystem identity unavailable")
++			}
++			if i > 0 && got != id {
++				return id, fmt.Errorf("multiple distinct filesystems are not supported")
++			}
++			id = got
++		}
++		return id, nil
++	}
++	if response == nil {
++		return false, fmt.Errorf("runtime filesystem response is missing")
++	}
++	image, err := identify(response.GetImageFilesystems())
++	if err != nil {
++		return false, err
++	}
++	container, err := identify(response.GetContainerFilesystems())
++	if err != nil {
++		return false, err
++	}
++	return image != container, nil
++}
++
++func platformCRIImageFsStats(ctx context.Context, p *criStatsProvider) (*statsapi.FsStats, *statsapi.FsStats, error) {
++	response, err := p.imageService.ImageFsInfo(ctx)
++	if err != nil {
++		return nil, nil, err
++	}
++	if response == nil {
++		return nil, nil, fmt.Errorf("runtime filesystem response missing")
++	}
++	// Capture IDs from the same response that supplies summary usage. Later
++	// validation detects persistent remounts during the rest of collection.
++	root, rootErr := p.cadvisor.RootFsInfo()
++	ids := make(map[string]unix.Fsid)
++	identity := func(path string) (unix.Fsid, error) {
++		var st unix.Statfs_t
++		if err := unix.Statfs(path, &st); err != nil {
++			return unix.Fsid{}, err
++		}
++		return st.Fsid, nil
++	}
++	recording := func(path string) (unix.Fsid, error) {
++		id, err := identity(path)
++		if err != nil {
++			return id, err
++		}
++		if old, ok := ids[path]; ok && old != id {
++			return id, fmt.Errorf("filesystem changed while capturing summary")
++		}
++		ids[path] = id
++		return id, nil
++	}
++	var dedicated, split bool
++	if rootErr == nil {
++		dedicated, split, rootErr = classifyFilesystemTopology(response, root.Mountpoint, recording)
++	}
++	summarystats.SetFilesystemCapture(ctx, func() (bool, bool, error) {
++		if rootErr != nil {
++			return false, false, rootErr
++		}
++		for path, want := range ids {
++			got, err := identity(path)
++			if err != nil {
++				return false, false, err
++			}
++			if got != want {
++				return false, false, fmt.Errorf("filesystem changed after summary")
++			}
++		}
++		return dedicated, split, nil
++	})
++	convert := func(items []*runtimeapi.FilesystemUsage) (*statsapi.FsStats, error) {
++		if len(items) != 1 || items[0] == nil || items[0].GetFsId() == nil || !filepath.IsAbs(items[0].GetFsId().GetMountpoint()) {
++			return nil, fmt.Errorf("expected one valid runtime filesystem")
++		}
++		fs := items[0]
++		result := &statsapi.FsStats{Time: metav1.NewTime(time.Unix(0, fs.Timestamp))}
++		if fs.UsedBytes != nil {
++			result.UsedBytes = &fs.UsedBytes.Value
++		}
++		if fs.InodesUsed != nil {
++			result.InodesUsed = &fs.InodesUsed.Value
++		}
++		info, err := p.getFsInfo(klog.FromContext(ctx), fs.FsId)
++		if err != nil {
++			return nil, err
++		}
++		if info == nil {
++			return nil, fmt.Errorf("runtime filesystem information unavailable")
++		}
++		result.AvailableBytes = &info.Available
++		result.CapacityBytes = &info.Capacity
++		result.InodesFree = info.InodesFree
++		result.Inodes = info.Inodes
++		return result, nil
++	}
++	image, err := convert(response.GetImageFilesystems())
++	if err != nil {
++		return nil, nil, err
++	}
++	if len(response.GetContainerFilesystems()) == 0 {
++		return image, nil, nil
++	}
++	container, err := convert(response.GetContainerFilesystems())
++	if err != nil {
++		klog.FromContext(ctx).V(2).Info("Container filesystem statistics unavailable", "err", err)
++		return image, nil, nil
++	}
++	return image, container, nil
++}
++
++func platformHasDedicatedImageFs(ctx context.Context, p *Provider) (bool, error) {
++	cp, ok := p.containerStatsProvider.(*criStatsProvider)
++	if !ok {
++		return false, fmt.Errorf("image filesystem identity requires CRI stats")
++	}
++	response, err := cp.imageService.ImageFsInfo(ctx)
++	if err != nil {
++		return false, err
++	}
++	root, err := p.cadvisor.RootFsInfo()
++	if err != nil {
++		return false, err
++	}
++	stat := func(path string) (unix.Fsid, error) {
++		var st unix.Statfs_t
++		if err := unix.Statfs(path, &st); err != nil {
++			return unix.Fsid{}, err
++		}
++		return st.Fsid, nil
++	}
++	imageDiff, err := compareCRIImageToRoot(response, root.Mountpoint, stat)
++	if err != nil {
++		return false, err
++	}
++	if imageDiff {
++		return true, nil
++	}
++	split, err := compareCRIFileSystems(response, stat)
++	if err != nil {
++		return false, nil
++	}
++	return split, nil
++}
++func compareCRIImageToRoot(response *runtimeapi.ImageFsInfoResponse, root string, stat func(string) (unix.Fsid, error)) (bool, error) {
++	if response == nil || len(response.GetImageFilesystems()) != 1 || response.GetImageFilesystems()[0] == nil {
++		return false, fmt.Errorf("expected one image filesystem")
++	}
++	image := response.GetImageFilesystems()[0].GetFsId().GetMountpoint()
++	if !filepath.IsAbs(root) || !filepath.IsAbs(image) {
++		return false, fmt.Errorf("invalid filesystem path")
++	}
++	a, err := stat(root)
++	if err != nil {
++		return false, err
++	}
++	b, err := stat(image)
++	if err != nil {
++		return false, err
++	}
++	if a == (unix.Fsid{}) || b == (unix.Fsid{}) {
++		return false, fmt.Errorf("filesystem identity unavailable")
++	}
++	return a != b, nil
++}
++
++func compareCRITopology(response *runtimeapi.ImageFsInfoResponse, root string, stat func(string) (unix.Fsid, error)) (bool, error) {
++	split, err := compareCRIFileSystems(response, stat)
++	if err != nil {
++		return false, err
++	}
++	if !split {
++		return false, nil
++	}
++	if !filepath.IsAbs(root) {
++		return false, fmt.Errorf("root mount path missing")
++	}
++	rootid, err := stat(root)
++	if err != nil {
++		return false, err
++	}
++	container := response.GetContainerFilesystems()[0].GetFsId().GetMountpoint()
++	cid, err := stat(container)
++	if err != nil {
++		return false, err
++	}
++	if rootid == (unix.Fsid{}) || cid != rootid {
++		return false, fmt.Errorf("unsupported separate container filesystem topology")
++	}
++	return true, nil
++}
+--- /dev/null
++++ pkg/kubelet/stats/containerfs_freebsd_test.go
+@@ -0,0 +1,149 @@
++//go:build freebsd
++
++package stats
++
++import (
++	"context"
++	"errors"
++	cadvisorapiv2 "github.com/google/cadvisor/info/v2"
++	"golang.org/x/sys/unix"
++	internalapi "k8s.io/cri-api/pkg/apis"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	cadvisor "k8s.io/kubernetes/pkg/kubelet/cadvisor"
++	"testing"
++)
++
++type imageFSReply struct {
++	internalapi.ImageManagerService
++	response *runtimeapi.ImageFsInfoResponse
++	err      error
++}
++
++func (f imageFSReply) ImageFsInfo(context.Context) (*runtimeapi.ImageFsInfoResponse, error) {
++	return f.response, f.err
++}
++func fsusage(path string) *runtimeapi.FilesystemUsage {
++	return &runtimeapi.FilesystemUsage{FsId: &runtimeapi.FilesystemIdentifier{Mountpoint: path}}
++}
++func TestFreeBSDContainerFSCRI(t *testing.T) {
++	a, b := unix.Fsid{Val: [2]int32{1, 2}}, unix.Fsid{Val: [2]int32{3, 4}}
++	stat := func(p string) (unix.Fsid, error) {
++		switch p {
++		case "/a", "/alias":
++			return a, nil
++		case "/b":
++			return b, nil
++		}
++		return unix.Fsid{}, errors.New("missing")
++	}
++	for _, tc := range []struct {
++		name      string
++		response  *runtimeapi.ImageFsInfoResponse
++		split, ok bool
++	}{
++		{"same", &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/a")}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/alias")}}, false, true},
++		{"split", &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/a")}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/b")}}, true, true},
++		{"missing-container", &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/a")}}, false, false},
++		{"relative", &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage("a")}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/b")}}, false, false},
++		{"multiple-distinct", &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/a"), fsusage("/b")}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/a")}}, false, false},
++		{"nil-entry", &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{nil}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/a")}}, false, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			split, err := compareCRIFileSystems(tc.response, stat)
++			if (err == nil) != tc.ok || split != tc.split {
++				t.Fatalf("split=%v error=%v", split, err)
++			}
++		})
++	}
++}
++func TestFreeBSDContainerFSActualProvider(t *testing.T) {
++	dir := t.TempDir()
++	p := &Provider{cadvisor: fakeFSAdvisor{root: dir}, containerStatsProvider: &criStatsProvider{imageService: imageFSReply{response: &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage(dir)}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage(dir)}}}}}
++	split, err := p.HasDedicatedContainerFs(context.Background())
++	if err != nil || split {
++		t.Fatalf("split=%v error=%v", split, err)
++	}
++}
++
++type fakeFSAdvisor struct {
++	cadvisor.Interface
++	root string
++}
++
++func (fakeFSAdvisor) GetDirFsInfo(path string) (cadvisorapiv2.FsInfo, error) {
++	switch path {
++	case "/image":
++		return cadvisorapiv2.FsInfo{Capacity: 100, Available: 50, Device: "root-device"}, nil
++	case "/container":
++		return cadvisorapiv2.FsInfo{Capacity: 200, Available: 70, Device: "container-device"}, nil
++	default:
++		return cadvisorapiv2.FsInfo{}, errors.New("missing")
++	}
++}
++func TestFreeBSDCRIImageFSStatsDistinctAndOptional(t *testing.T) {
++	response := &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{{FsId: &runtimeapi.FilesystemIdentifier{Mountpoint: "/image"}, UsedBytes: &runtimeapi.UInt64Value{Value: 11}}}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{{FsId: &runtimeapi.FilesystemIdentifier{Mountpoint: "/container"}}}}
++	p := &criStatsProvider{imageService: imageFSReply{response: response}, cadvisor: fakeFSAdvisor{}}
++	image, container, err := p.ImageFsStats(context.Background())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if *image.CapacityBytes != 100 || *image.UsedBytes != 11 || *container.CapacityBytes != 200 || container.UsedBytes != nil {
++		t.Fatalf("image=%+v container=%+v", image, container)
++	}
++	for _, bad := range [][]*runtimeapi.FilesystemUsage{{nil}, {fsusage("relative")}, {fsusage("/missing")}, {fsusage("/container"), fsusage("/container")}} {
++		response.ContainerFilesystems = bad
++		image, container, err = p.ImageFsStats(context.Background())
++		if err != nil || image == nil || container != nil {
++			t.Fatalf("optional bad container: image=%v container=%v err=%v", image, container, err)
++		}
++	}
++	response.ContainerFilesystems = nil
++	image, container, err = p.ImageFsStats(context.Background())
++	if err != nil || image == nil || container != nil {
++		t.Fatalf("legacy optional container stats: image=%v container=%v err=%v", image, container, err)
++	}
++}
++
++func (f fakeFSAdvisor) RootFsInfo() (cadvisorapiv2.FsInfo, error) {
++	return cadvisorapiv2.FsInfo{Device: "root-device", Mountpoint: f.root}, nil
++}
++func TestFreeBSDLegacyImageFSPathUsesCRI(t *testing.T) {
++	dir := t.TempDir()
++	response := &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage(dir)}}
++	p := &Provider{cadvisor: fakeFSAdvisor{root: dir}, containerStatsProvider: &criStatsProvider{imageService: imageFSReply{response: response}, cadvisor: fakeFSAdvisor{}}}
++	split, err := p.HasDedicatedImageFs(context.Background())
++	if err != nil || split {
++		t.Fatalf("split=%v err=%v", split, err)
++	}
++}
++
++func TestFreeBSDImageRootUsesFSID(t *testing.T) {
++	r := &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/image")}}
++	stat := func(path string) (unix.Fsid, error) {
++		if path == "/root" {
++			return unix.Fsid{Val: [2]int32{1, 2}}, nil
++		}
++		return unix.Fsid{Val: [2]int32{3, 4}}, nil
++	}
++	split, err := compareCRIImageToRoot(r, "/root", stat)
++	if err != nil || !split {
++		t.Fatalf("split=%v err=%v", split, err)
++	}
++}
++
++func TestFreeBSDCRITopologyLayouts(t *testing.T) {
++	ids := map[string]unix.Fsid{"/root": {Val: [2]int32{1, 1}}, "/image": {Val: [2]int32{2, 2}}, "/third": {Val: [2]int32{3, 3}}}
++	stat := func(p string) (unix.Fsid, error) { return ids[p], nil }
++	for _, tc := range []struct {
++		name, img, ctr string
++		split, ok      bool
++	}{{"shared", "/root", "/root", false, true}, {"image-separate", "/image", "/root", true, true}, {"three-distinct", "/image", "/third", false, false}, {"container-separate", "/root", "/third", false, false}} {
++		t.Run(tc.name, func(t *testing.T) {
++			r := &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage(tc.img)}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage(tc.ctr)}}
++			got, err := compareCRITopology(r, "/root", stat)
++			if got != tc.split || (err == nil) != tc.ok {
++				t.Fatalf("split=%v err=%v", got, err)
++			}
++		})
++	}
++}
+--- /dev/null
++++ pkg/kubelet/stats/containerfs_other.go
+@@ -0,0 +1,27 @@
++//go:build !freebsd
++
++package stats
++
++import (
++	"context"
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++)
++
++func hasDedicatedContainerFs(ctx context.Context, p *Provider) (bool, error) {
++	image, err := p.cadvisor.ImagesFsInfo(ctx)
++	if err != nil {
++		return false, err
++	}
++	container, err := p.cadvisor.ContainerFsInfo(ctx)
++	if err != nil {
++		return false, err
++	}
++	return image.Device != container.Device, nil
++}
++func platformCRIImageFsStats(ctx context.Context, p *criStatsProvider) (*statsapi.FsStats, *statsapi.FsStats, error) {
++	return p.imageFsStatsCommon(ctx)
++}
++
++func platformHasDedicatedImageFs(ctx context.Context, p *Provider) (bool, error) {
++	return p.hasDedicatedImageFsCommon(ctx)
++}
+--- pkg/kubelet/stats/cri_stats_provider.go.orig
++++ pkg/kubelet/stats/cri_stats_provider.go
+@@ -507,7 +507,11 @@
+ }
+ 
+ // ImageFsStats returns the stats of the image filesystem.
+-func (p *criStatsProvider) ImageFsStats(ctx context.Context) (imageFsRet *statsapi.FsStats, containerFsRet *statsapi.FsStats, errRet error) {
++func (p *criStatsProvider) ImageFsStats(ctx context.Context) (*statsapi.FsStats, *statsapi.FsStats, error) {
++	return platformCRIImageFsStats(ctx, p)
++}
++
++func (p *criStatsProvider) imageFsStatsCommon(ctx context.Context) (imageFsRet *statsapi.FsStats, containerFsRet *statsapi.FsStats, errRet error) {
+ 	resp, err := p.imageService.ImageFsInfo(ctx)
+ 	if err != nil {
+ 		return nil, nil, err
+--- pkg/kubelet/stats/provider.go.orig
++++ pkg/kubelet/stats/provider.go
+@@ -184,6 +184,10 @@
+ // HasDedicatedImageFs returns true if a dedicated image filesystem exists for storing images.
+ // KEP Issue Number 4191: Enhanced this to allow for the containers to be separate from images.
+ func (p *Provider) HasDedicatedImageFs(ctx context.Context) (bool, error) {
++	return platformHasDedicatedImageFs(ctx, p)
++}
++
++func (p *Provider) hasDedicatedImageFsCommon(ctx context.Context) (bool, error) {
+ 	device, err := p.containerStatsProvider.ImageFsDevice(ctx)
+ 	if err != nil {
+ 		return false, err
+@@ -209,15 +213,7 @@
+ // HasDedicatedImageFs returns true if a dedicated image filesystem exists for storing images.
+ // KEP Issue Number 4191: Enhanced this to allow for the containers to be separate from images.
+ func (p *Provider) HasDedicatedContainerFs(ctx context.Context) (bool, error) {
+-	imageFs, err := p.cadvisor.ImagesFsInfo(ctx)
+-	if err != nil {
+-		return false, err
+-	}
+-	containerFs, err := p.cadvisor.ContainerFsInfo(ctx)
+-	if err != nil {
+-		return false, err
+-	}
+-	return imageFs.Device != containerFs.Device, nil
++	return hasDedicatedContainerFs(ctx, p)
+ }
+ 
+ func equalFileSystems(a, b *statsapi.FsStats) bool {
+--- /dev/null
++++ pkg/kubelet/stats/summary_capture_freebsd_test.go
+@@ -0,0 +1,85 @@
++//go:build freebsd
++
++package stats
++
++import (
++	"context"
++	cadvisorapiv2 "github.com/google/cadvisor/info/v2"
++	internalapi "k8s.io/cri-api/pkg/apis"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	cadvisor "k8s.io/kubernetes/pkg/kubelet/cadvisor"
++	summarystats "k8s.io/kubernetes/pkg/kubelet/server/stats"
++	"os"
++	"testing"
++)
++
++type captureAdvisor struct {
++	cadvisor.Interface
++	root string
++}
++
++func (f captureAdvisor) RootFsInfo() (cadvisorapiv2.FsInfo, error) {
++	return cadvisorapiv2.FsInfo{Mountpoint: f.root}, nil
++}
++func (f captureAdvisor) GetDirFsInfo(string) (cadvisorapiv2.FsInfo, error) {
++	return cadvisorapiv2.FsInfo{Capacity: 100, Available: 50}, nil
++}
++
++type captureImageService struct {
++	internalapi.ImageManagerService
++	calls    int
++	response *runtimeapi.ImageFsInfoResponse
++}
++
++func (s *captureImageService) ImageFsInfo(context.Context) (*runtimeapi.ImageFsInfoResponse, error) {
++	s.calls++
++	return s.response, nil
++}
++func TestFreeBSDSummaryCapturesActualCRIResponse(t *testing.T) {
++	dir := t.TempDir()
++	response := &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage(dir)}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage(dir)}}
++	image := &captureImageService{response: response}
++	p := &criStatsProvider{imageService: image, cadvisor: captureAdvisor{root: dir}}
++	ctx, capture := summarystats.WithFilesystemCapture(context.Background())
++	a, b, err := p.ImageFsStats(ctx)
++	if err != nil || a == nil || b == nil || image.calls != 1 || capture.Validate == nil {
++		t.Fatalf("a=%v b=%v err=%v calls=%d", a, b, err, image.calls)
++	}
++	dedicated, split, err := capture.Validate()
++	if err != nil || dedicated || split {
++		t.Fatalf("dedicated=%v split=%v err=%v", dedicated, split, err)
++	}
++	if err := os.RemoveAll(dir); err != nil {
++		t.Fatal(err)
++	}
++	if _, _, err := capture.Validate(); err == nil {
++		t.Fatal("accepted vanished captured path")
++	}
++	if image.calls != 1 {
++		t.Fatal("validation repeated CRI query")
++	}
++}
++
++type changingRootAdvisor struct {
++	cadvisor.Interface
++	path string
++}
++
++func (a *changingRootAdvisor) RootFsInfo() (cadvisorapiv2.FsInfo, error) {
++	return cadvisorapiv2.FsInfo{Mountpoint: a.path}, nil
++}
++func TestFreeBSDNodeFilesystemRootChanges(t *testing.T) {
++	a := &changingRootAdvisor{path: t.TempDir()}
++	p := &Provider{cadvisor: a}
++	check, err := p.CaptureRootFilesystem()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = check(); err != nil {
++		t.Fatal(err)
++	}
++	a.path = t.TempDir()
++	if err = check(); err == nil {
++		t.Fatal("accepted changed configured-node mountpoint")
++	}
++}
+--- /dev/null
++++ pkg/kubelet/stats/topology_refresh_freebsd_test.go
+@@ -0,0 +1,43 @@
++//go:build freebsd
++
++package stats
++
++import (
++	"golang.org/x/sys/unix"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"testing"
++)
++
++func TestFreeBSDCoherentTopology(t *testing.T) {
++	ids := map[string]unix.Fsid{"/root": {Val: [2]int32{1, 1}}, "/image": {Val: [2]int32{2, 2}}, "/third": {Val: [2]int32{3, 3}}}
++	for _, tc := range []struct {
++		name, image, container string
++		dedicated, split, ok   bool
++	}{
++		{"shared", "/root", "/root", false, false, true},
++		{"image-container-shared", "/image", "/image", true, false, true},
++		{"image-separate", "/image", "/root", true, true, true},
++		{"three-fs", "/image", "/third", false, false, false},
++		{"container-separate", "/root", "/third", false, false, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			r := &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage(tc.image)}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage(tc.container)}}
++			d, s, e := classifyFilesystemTopology(r, "/root", func(p string) (unix.Fsid, error) { return ids[p], nil })
++			if d != tc.dedicated || s != tc.split || (e == nil) != tc.ok {
++				t.Fatalf("dedicated=%v split=%v err=%v", d, s, e)
++			}
++		})
++	}
++	r := &runtimeapi.ImageFsInfoResponse{ImageFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/image")}, ContainerFilesystems: []*runtimeapi.FilesystemUsage{fsusage("/root")}}
++	calls := 0
++	_, _, err := classifyFilesystemTopology(r, "/root", func(p string) (unix.Fsid, error) {
++		calls++
++		if calls > 3 && p == "/image" {
++			return ids["/third"], nil
++		}
++		return ids[p], nil
++	})
++	if err == nil {
++		t.Fatal("accepted a changed filesystem identity")
++	}
++}

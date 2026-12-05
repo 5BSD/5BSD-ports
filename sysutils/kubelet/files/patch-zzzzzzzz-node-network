@@ -1,0 +1,849 @@
+--- pkg/kubelet/stats/provider.go
++++ pkg/kubelet/stats/provider.go
+@@ -128,6 +128,10 @@
+ 	// Rootfs and imagefs doesn't make sense for raw cgroup.
+ 	s := cadvisorInfoToContainerStats(logger, cgroupName, info, nil, nil)
+ 	n := cadvisorInfoToNetworkStats(info)
++	n, err = nodeNetworkForCgroup(cgroupName, n)
++	if err != nil {
++		logger.Error(err, "Unable to collect node network statistics")
++	}
+ 	return s, n, nil
+ }
+ 
+--- /dev/null
++++ pkg/kubelet/stats/node_native_interfaces_freebsd.go
+@@ -0,0 +1,62 @@
++//go:build freebsd && cgo
++
++package stats
++
++/*
++#include <sys/types.h>
++#include <sys/socket.h>
++#include <net/if.h>
++#include <net/if_dl.h>
++#include <ifaddrs.h>
++#include <stdlib.h>
++#include <errno.h>
++static int net_get(struct ifaddrs **p) { return getifaddrs(p); }
++static int net_link(struct ifaddrs *p) {return p->ifa_addr && p->ifa_addr->sa_family == AF_LINK;}
++static unsigned int net_index(struct ifaddrs *p) {return ((struct sockaddr_dl*)p->ifa_addr)->sdl_index;}
++static struct if_data *net_data(struct ifaddrs *p) {return (struct if_data*)p->ifa_data;}
++*/
++import "C"
++import (
++	"fmt"
++	"sort"
++)
++
++type Interface struct {
++	Name                                    string
++	Index                                   uint32
++	RxBytes, RxPackets, RxErrors, RxDropped uint64
++	TxBytes, TxPackets, TxErrors, TxDropped uint64
++}
++
++func Collect() ([]Interface, error) {
++	var ptr *C.struct_ifaddrs
++	if rc, err := C.net_get(&ptr); rc != 0 {
++		return nil, fmt.Errorf("getifaddrs: %w", err)
++	}
++	defer C.freeifaddrs(ptr)
++	var raw []Interface
++	for p := ptr; p != nil; p = p.ifa_next {
++		if C.net_link(p) == 0 {
++			continue
++		}
++		if p.ifa_name == nil || C.net_data(p) == nil {
++			return nil, fmt.Errorf("interface link missing name/counters")
++		}
++		d := C.net_data(p)
++		raw = append(raw, Interface{Name: C.GoString(p.ifa_name), Index: uint32(C.net_index(p)), RxBytes: uint64(d.ifi_ibytes), RxPackets: uint64(d.ifi_ipackets), RxErrors: uint64(d.ifi_ierrors), RxDropped: uint64(d.ifi_iqdrops), TxBytes: uint64(d.ifi_obytes), TxPackets: uint64(d.ifi_opackets), TxErrors: uint64(d.ifi_oerrors), TxDropped: uint64(d.ifi_oqdrops)})
++	}
++	return canonical(raw)
++}
++func canonical(raw []Interface) ([]Interface, error) {
++	names := map[string]bool{}
++	indices := map[uint32]bool{}
++	for _, v := range raw {
++		if v.Name == "" || v.Index == 0 || names[v.Name] || indices[v.Index] {
++			return nil, fmt.Errorf("invalid or duplicate interface identity %q/%d", v.Name, v.Index)
++		}
++		names[v.Name] = true
++		indices[v.Index] = true
++	}
++	sort.Slice(raw, func(i, j int) bool { return raw[i].Name < raw[j].Name })
++	return raw, nil
++}
+--- /dev/null
++++ pkg/kubelet/stats/node_native_routes_freebsd.go
+@@ -0,0 +1,210 @@
++//go:build freebsd && cgo
++
++package stats
++
++/*
++#include <sys/types.h>
++#include <sys/socket.h>
++#include <sys/sysctl.h>
++#include <errno.h>
++#include <stddef.h>
++#include <net/route.h>
++#include <netinet/in.h>
++enum {
++ nhdr=sizeof(struct rt_msghdr), nflags=offsetof(struct rt_msghdr, rtm_flags),
++ naddrs=offsetof(struct rt_msghdr, rtm_addrs), nindex=offsetof(struct rt_msghdr, rtm_index),
++ nword=sizeof(long), ndst=RTAX_DST, nmask=RTAX_NETMASK, nmax=RTAX_MAX,
++ nversion=RTM_VERSION, nget=RTM_GET, nup=RTF_UP, nhost=RTF_HOST, nreject=RTF_REJECT, nblack=RTF_BLACKHOLE,
++ nipv4=AF_INET, nipv6=AF_INET6, nv4size=sizeof(struct sockaddr_in), nv6size=sizeof(struct sockaddr_in6), nv4off=offsetof(struct sockaddr_in,sin_addr), nv6off=offsetof(struct sockaddr_in6,sin6_addr)
++};
++static int current_fib(int *fib) { size_t n = sizeof(*fib); if (sysctlbyname("net.my_fibnum", fib, &n, NULL, 0) == -1) return errno; if (n != sizeof(*fib)) return EINVAL; return 0; }
++static int route_dump(void *buf, size_t *size) {
++ int mib[] = { CTL_NET, PF_ROUTE, 0, 0, NET_RT_DUMP, 0 };
++ if (sysctl(mib, 6, buf, size, NULL, 0) == -1) return errno;
++ return 0;
++}
++*/
++import "C"
++import (
++	"encoding/binary"
++	"fmt"
++	"syscall"
++	"unsafe"
++)
++
++const (
++	routeHdr     = int(C.nhdr)
++	routeFlags   = int(C.nflags)
++	routeAddrs   = int(C.naddrs)
++	routeIndex   = int(C.nindex)
++	routeWord    = int(C.nword)
++	routeVersion = byte(C.nversion)
++	routeGet     = byte(C.nget)
++	routeDST     = int(C.ndst)
++	routeMask    = int(C.nmask)
++	routeMax     = int(C.nmax)
++	routeV4      = int(C.nipv4)
++	routeV6      = int(C.nipv6)
++	routeV4size  = int(C.nv4size)
++	routeV6size  = int(C.nv6size)
++	routeV4off   = int(C.nv4off)
++	routeV6off   = int(C.nv6off)
++	routeUp      = uint32(C.nup)
++	routeHost    = uint32(C.nhost)
++	routeReject  = uint32(C.nreject)
++	routeBlack   = uint32(C.nblack)
++)
++
++// ParseNativeRoutes checks every route record and sockaddr boundary before
++// interpreting it; output is a snapshot, not stable interface identity.
++func ParseNativeRoutes(b []byte) ([]Route, error) {
++	var result []Route
++	for len(b) > 0 {
++		if len(b) < routeHdr {
++			return nil, fmt.Errorf("short route header")
++		}
++		n := int(binary.NativeEndian.Uint16(b[:2]))
++		if n < routeHdr || n > len(b) {
++			return nil, fmt.Errorf("invalid route length %d", n)
++		}
++		msg := b[:n]
++		b = b[n:]
++		if msg[2] != routeVersion || msg[3] != routeGet {
++			return nil, fmt.Errorf("unknown route message version")
++		}
++		flags := binary.NativeEndian.Uint32(msg[routeFlags:])
++		addrs := binary.NativeEndian.Uint32(msg[routeAddrs:])
++		if addrs & ^uint32((1<<routeMax)-1) != 0 {
++			return nil, fmt.Errorf("unknown route address bits")
++		}
++		idx := uint32(binary.NativeEndian.Uint16(msg[routeIndex:]))
++		var slots [32][]byte
++		off := routeHdr
++		for i := 0; i < routeMax; i++ {
++			if addrs&(1<<i) == 0 {
++				continue
++			}
++			if off >= n {
++				return nil, fmt.Errorf("missing sockaddr")
++			}
++			l := int(msg[off])
++			step := routeWord
++			if l == 1 {
++				return nil, fmt.Errorf("invalid sockaddr length")
++			}
++			if l > 0 {
++				step = (l + routeWord - 1) & ^(routeWord - 1)
++			}
++			if step > n-off || l > n-off {
++				return nil, fmt.Errorf("truncated sockaddr")
++			}
++			if l > 0 {
++				slots[i] = msg[off : off+l]
++			} else {
++				slots[i] = []byte{0}
++			}
++			off += step
++		}
++		if off != n {
++			return nil, fmt.Errorf("unexpected trailing route data")
++		}
++		dst, mask := slots[routeDST], slots[routeMask]
++		if flags&routeHost != 0 || len(dst) < 2 || mask == nil {
++			continue
++		}
++		family := int(dst[1])
++		size, addrOff, maskMax := 0, 0, 0
++		switch family {
++		case routeV4:
++			size = 4
++			addrOff = routeV4off
++			maskMax = routeV4size
++		case routeV6:
++			size = 16
++			addrOff = routeV6off
++			maskMax = routeV6size
++		default:
++			continue
++		}
++		if len(dst) < addrOff+size {
++			return nil, fmt.Errorf("truncated destination")
++		}
++		zero := true
++		for _, v := range dst[addrOff : addrOff+size] {
++			if v != 0 {
++				zero = false
++			}
++		}
++		if !zero {
++			continue
++		}
++		if len(mask) > 1 {
++			if len(mask) > maskMax || (mask[1] != 0 && int(mask[1]) != family) {
++				return nil, fmt.Errorf("invalid netmask family or size")
++			}
++			for i := 2; i < len(mask) && i < addrOff; i++ {
++				if mask[i] != 0 {
++					return nil, fmt.Errorf("invalid netmask header")
++				}
++			}
++		}
++		// Netmask is a compact sockaddr. Omitted trailing bytes are zero; reject
++		// nonzero encoded address bytes instead of assuming every 0 address is /0.
++		for i := addrOff; i < len(mask); i++ {
++			if mask[i] != 0 {
++				zero = false
++			}
++		}
++		if !zero {
++			continue
++		}
++		r := Route{Index: idx, Default: true, Up: flags&routeUp != 0, Reject: flags&routeReject != 0, Blackhole: flags&routeBlack != 0}
++		if family == routeV4 {
++			r.Family = 4
++		} else {
++			r.Family = 6
++		}
++		result = append(result, r)
++	}
++	return result, nil
++}
++
++// ReadNativeRoutes bounds allocation and retries a changing table only three times.
++// NET_RT_DUMP uses the calling process's FIB, not every routing table.
++func ReadNativeRoutes() ([]Route, error) {
++	const limit = 16 << 20
++	for attempt := 0; attempt < 3; attempt++ {
++		var n C.size_t
++		if errno := C.route_dump(nil, &n); errno != 0 {
++			return nil, syscall.Errno(errno)
++		}
++		if n > limit {
++			return nil, fmt.Errorf("route table exceeds %d bytes", limit)
++		}
++		if n == 0 {
++			return nil, nil
++		}
++		b := make([]byte, int(n))
++		err := C.route_dump(unsafe.Pointer(&b[0]), &n)
++		if err == C.ENOMEM {
++			continue
++		}
++		if err != 0 {
++			return nil, syscall.Errno(err)
++		}
++		if uint64(n) > uint64(len(b)) {
++			return nil, fmt.Errorf("invalid route table length")
++		}
++		return ParseNativeRoutes(b[:int(n)])
++	}
++	return nil, fmt.Errorf("route table changed during three reads")
++}
++
++// CurrentFIB obtains the routing table selected for this process.
++func CurrentFIB() (int, error) {
++	var fib C.int
++	if err := C.current_fib(&fib); err != 0 {
++		return 0, syscall.Errno(err)
++	}
++	return int(fib), nil
++}
+--- /dev/null
++++ pkg/kubelet/stats/node_native_selection_freebsd.go
+@@ -0,0 +1,50 @@
++//go:build freebsd && cgo
++
++package stats
++
++// Route is a validated, native route snapshot supplied by a platform reader.
++// Default must be true only for a zero-length destination prefix.
++type Route struct {
++	Family                         int
++	Default, Up, Reject, Blackhole bool
++	Index                          uint32
++}
++
++// SelectDefault uses an explicit policy: prefer a unique active IPv4 default,
++// otherwise a unique active IPv6 default. Conflicting routes in the preferred
++// family or a default whose interface is absent are unknown, not guessed.
++// Each call consumes a fresh independent route and interface snapshot.
++func SelectDefault(routes []Route, interfaces []Interface) (string, bool) {
++	names := make(map[uint32]string, len(interfaces))
++	for _, i := range interfaces {
++		if i.Index == 0 || i.Name == "" {
++			return "", false
++		}
++		if _, ok := names[i.Index]; ok {
++			return "", false
++		}
++		names[i.Index] = i.Name
++	}
++	for _, family := range []int{4, 6} {
++		var index uint32
++		seen := false
++		for _, r := range routes {
++			if r.Family != family || !r.Default || !r.Up || r.Reject || r.Blackhole {
++				continue
++			}
++			if r.Index == 0 {
++				return "", false
++			}
++			if seen && r.Index != index {
++				return "", false
++			}
++			index = r.Index
++			seen = true
++		}
++		if seen {
++			name, ok := names[index]
++			return name, ok
++		}
++	}
++	return "", false
++}
+--- /dev/null
++++ pkg/kubelet/stats/node_native_sample_freebsd.go
+@@ -0,0 +1,116 @@
++//go:build freebsd && cgo
++
++package stats
++
++import (
++	"errors"
++	"fmt"
++	"sort"
++	"time"
++)
++
++// NodeSample is a host network snapshot only; callers must never substitute it
++// for pod or container network statistics.
++type NodeSample struct {
++	Time         time.Time
++	Default      Interface
++	DefaultKnown bool
++	Interfaces   []Interface
++	FIB          int
++}
++type Readers struct {
++	Interfaces func() ([]Interface, error)
++	Routes     func() ([]Route, error)
++	FIB        func() (int, error)
++	Now        func() time.Time
++}
++
++func sameIdentity(a, b []Interface) bool {
++	if len(a) != len(b) {
++		return false
++	}
++	m := make(map[uint32]string, len(a))
++	for _, v := range a {
++		if v.Index == 0 || v.Name == "" {
++			return false
++		}
++		if _, ok := m[v.Index]; ok {
++			return false
++		}
++		m[v.Index] = v.Name
++	}
++	for _, v := range b {
++		if m[v.Index] != v.Name {
++			return false
++		}
++		delete(m, v.Index)
++	}
++	return len(m) == 0
++}
++func routeKey(r Route) string {
++	return fmt.Sprintf("%d/%d/%t/%t/%t/%t", r.Family, r.Index, r.Default, r.Up, r.Reject, r.Blackhole)
++}
++func sameRoutes(a, b []Route) bool {
++	if len(a) != len(b) {
++		return false
++	}
++	x := make([]string, len(a))
++	y := make([]string, len(b))
++	for i := range a {
++		x[i] = routeKey(a[i])
++		y[i] = routeKey(b[i])
++	}
++	sort.Strings(x)
++	sort.Strings(y)
++	for i := range x {
++		if x[i] != y[i] {
++			return false
++		}
++	}
++	return true
++}
++func Sample(read Readers) (NodeSample, error) {
++	if read.Interfaces == nil || read.Routes == nil || read.FIB == nil || read.Now == nil {
++		return NodeSample{}, errors.New("missing reader")
++	}
++	fib1, e := read.FIB()
++	if e != nil {
++		return NodeSample{}, fmt.Errorf("read FIB: %w", e)
++	}
++	if fib1 < 0 {
++		return NodeSample{}, errors.New("negative FIB")
++	}
++	first, e := read.Interfaces()
++	if e != nil {
++		return NodeSample{}, fmt.Errorf("read interfaces: %w", e)
++	}
++	r1, e := read.Routes()
++	if e != nil {
++		return NodeSample{}, fmt.Errorf("read routes: %w", e)
++	}
++	second, e := read.Interfaces()
++	if e != nil {
++		return NodeSample{}, fmt.Errorf("read interfaces: %w", e)
++	}
++	r2, e := read.Routes()
++	if e != nil {
++		return NodeSample{}, fmt.Errorf("read routes: %w", e)
++	}
++	fib2, e := read.FIB()
++	if e != nil {
++		return NodeSample{}, fmt.Errorf("read FIB: %w", e)
++	}
++	if fib1 != fib2 || !sameIdentity(first, second) || !sameRoutes(r1, r2) {
++		return NodeSample{}, errors.New("network topology changed during sample")
++	}
++	name, ok := SelectDefault(r2, second)
++	if !ok {
++		return NodeSample{Time: read.Now(), Interfaces: second, FIB: fib2}, nil
++	}
++	for _, v := range second {
++		if v.Name == name {
++			return NodeSample{Time: read.Now(), Default: v, DefaultKnown: true, Interfaces: second, FIB: fib2}, nil
++		}
++	}
++	return NodeSample{}, errors.New("default interface disappeared")
++}
+--- /dev/null
++++ pkg/kubelet/stats/node_network_freebsd.go
+@@ -0,0 +1,37 @@
++//go:build freebsd && cgo
++
++package stats
++
++import (
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++	"time"
++)
++
++// resolveNodeNetwork only supplies host counters for the root node summary.
++// Pod and non-root cgroup network results retain their original source.
++func resolveNodeNetwork(name string, previous *statsapi.NetworkStats, collect func() (NodeSample, error)) (*statsapi.NetworkStats, error) {
++	if name != "/" {
++		return previous, nil
++	}
++	sample, err := collect()
++	if err != nil {
++		return nil, err
++	}
++	convert := func(v Interface) statsapi.InterfaceStats {
++		return statsapi.InterfaceStats{Name: v.Name, RxBytes: &v.RxBytes, RxErrors: &v.RxErrors, TxBytes: &v.TxBytes, TxErrors: &v.TxErrors}
++	}
++	out := &statsapi.NetworkStats{Time: metav1.NewTime(sample.Time)}
++	if sample.DefaultKnown {
++		out.InterfaceStats = convert(sample.Default)
++	}
++	for _, v := range sample.Interfaces {
++		out.Interfaces = append(out.Interfaces, convert(v))
++	}
++	return out, nil
++}
++func nodeNetworkForCgroup(name string, previous *statsapi.NetworkStats) (*statsapi.NetworkStats, error) {
++	return resolveNodeNetwork(name, previous, func() (NodeSample, error) {
++		return Sample(Readers{Interfaces: Collect, Routes: ReadNativeRoutes, FIB: CurrentFIB, Now: time.Now})
++	})
++}
+--- /dev/null
++++ pkg/kubelet/stats/node_network_others.go
+@@ -0,0 +1,9 @@
++//go:build !freebsd || !cgo
++
++package stats
++
++import statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++
++func nodeNetworkForCgroup(_ string, previous *statsapi.NetworkStats) (*statsapi.NetworkStats, error) {
++	return previous, nil
++}
+--- /dev/null
++++ pkg/kubelet/stats/node_network_freebsd_test.go
+@@ -0,0 +1,56 @@
++//go:build freebsd && cgo
++
++package stats
++
++import (
++	"encoding/json"
++	"errors"
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++	"testing"
++	"time"
++)
++
++func TestNodeNetworkScopeAndConversion(t *testing.T) {
++	previous := &statsapi.NetworkStats{}
++	calls := 0
++	collect := func() (NodeSample, error) {
++		calls++
++		return NodeSample{Time: time.Unix(42, 0), DefaultKnown: true, Default: Interface{Name: "em0", Index: 2, RxBytes: 5, TxBytes: 8, RxErrors: 2, TxErrors: 3}, Interfaces: []Interface{{Name: "em0", Index: 2, RxBytes: 5, TxBytes: 8, RxErrors: 2, TxErrors: 3}, {Name: "lo0", Index: 1, RxBytes: 10}}}, nil
++	}
++	for _, name := range []string{"/pod", "", "//", "/kubepods/a"} {
++		got, err := resolveNodeNetwork(name, previous, collect)
++		if err != nil || got != previous || calls != 0 {
++			t.Fatalf("non-root cgroup contaminated: %q", name)
++		}
++	}
++	got, err := resolveNodeNetwork("/", previous, collect)
++	if err != nil || calls != 1 || got.Name != "em0" || *got.RxBytes != 5 || *got.TxErrors != 3 || len(got.Interfaces) != 2 || *got.Interfaces[1].RxBytes != 10 || got.Time.Time.Unix() != 42 {
++		t.Fatalf("bad root conversion: %+v %v", got, err)
++	}
++	bad := errors.New("route unavailable")
++	got, err = resolveNodeNetwork("/", previous, func() (NodeSample, error) { return NodeSample{}, bad })
++	if got != nil || !errors.Is(err, bad) {
++		t.Fatalf("error became misleading data: %+v %v", got, err)
++	}
++	unknown, err := resolveNodeNetwork("/", nil, func() (NodeSample, error) {
++		return NodeSample{Time: time.Unix(42, 0), Interfaces: []Interface{{Name: "vtnet0", RxBytes: 22}}}, nil
++	})
++	if err != nil || unknown == nil || unknown.Name != "" || unknown.RxBytes != nil || len(unknown.Interfaces) != 1 || *unknown.Interfaces[0].RxBytes != 22 {
++		t.Fatalf("unknown default lost interfaces: %+v %v", unknown, err)
++	}
++	data, err := json.Marshal(unknown)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var decoded map[string]any
++	if err = json.Unmarshal(data, &decoded); err != nil {
++		t.Fatal(err)
++	}
++	if _, present := decoded["rxBytes"]; present {
++		t.Fatalf("default rxBytes fabricated: %s", data)
++	}
++	if len(decoded["interfaces"].([]any)) != 1 {
++		t.Fatalf("interfaces missing: %s", data)
++	}
++
++}
+--- /dev/null
++++ pkg/kubelet/stats/node_native_routes_freebsd_test.go
+@@ -0,0 +1,138 @@
++//go:build freebsd && cgo
++
++package stats
++
++import (
++	"encoding/binary"
++	"testing"
++)
++
++func makeRoute(family, idx int, flags uint32, mask []byte) []byte {
++	off, size := routeV4off, 4
++	if family == routeV6 {
++		off, size = routeV6off, 16
++	}
++	dest := make([]byte, off+size)
++	dest[0] = byte(len(dest))
++	dest[1] = byte(family)
++	align := func(b []byte) []byte {
++		n := (len(b) + routeWord - 1) & ^(routeWord - 1)
++		if n == 0 {
++			n = routeWord
++		}
++		x := make([]byte, n)
++		copy(x, b)
++		return x
++	}
++	msg := make([]byte, routeHdr)
++	msg[2] = routeVersion
++	msg[3] = routeGet
++	binary.NativeEndian.PutUint16(msg[routeIndex:], uint16(idx))
++	binary.NativeEndian.PutUint32(msg[routeFlags:], flags)
++	binary.NativeEndian.PutUint32(msg[routeAddrs:], 1<<routeDST|1<<routeMask)
++	msg = append(msg, align(dest)...)
++	msg = append(msg, align(mask)...)
++	binary.NativeEndian.PutUint16(msg, uint16(len(msg)))
++	return msg
++}
++func TestNativeRouteParsing(t *testing.T) {
++	zeroMask := []byte{0}
++	a := makeRoute(routeV4, 2, routeUp, zeroMask)
++	b := makeRoute(routeV6, 7, routeUp, zeroMask)
++	routes, err := ParseNativeRoutes(append(a, b...))
++	if err != nil || len(routes) != 2 || routes[0].Family != 4 || routes[1].Family != 6 {
++		t.Fatalf("routes %+v %v", routes, err)
++	}
++	if name, ok := SelectDefault(routes, []Interface{{Name: "vtnet0", Index: 2}, {Name: "em0", Index: 7}}); !ok || name != "vtnet0" {
++		t.Fatalf("selection %s %v", name, ok)
++	}
++	host := makeRoute(routeV4, 2, routeUp|routeHost, zeroMask)
++	masked := make([]byte, routeV4off+1)
++	masked[0] = byte(len(masked))
++	masked[routeV4off] = 255
++	subnet := makeRoute(routeV4, 2, routeUp, masked)
++	got, err := ParseNativeRoutes(append(host, subnet...))
++	if err != nil || len(got) != 0 {
++		t.Fatalf("non-default accepted %+v %v", got, err)
++	}
++	for name, data := range map[string][]byte{"short": a[:5], "short body": a[:len(a)-1], "zero length": append([]byte{0, 0}, a[2:]...), "bad version": append([]byte{a[0], a[1], 0}, a[3:]...)} {
++		t.Run(name, func(t *testing.T) {
++			if _, err := ParseNativeRoutes(data); err == nil {
++				t.Fatal("accepted malformed")
++			}
++		})
++	}
++	broken := append([]byte(nil), a...)
++	broken[routeHdr] = 250
++	if _, err = ParseNativeRoutes(broken); err == nil {
++		t.Fatal("accepted truncated sockaddr")
++	}
++}
++func TestNativeRouteRejectsMalformedFields(t *testing.T) {
++	good := makeRoute(routeV4, 2, routeUp, []byte{0})
++	tests := map[string]func([]byte) []byte{
++		"message type": func(b []byte) []byte { b[3] = 255; return b },
++		"unknown address bit": func(b []byte) []byte {
++			binary.NativeEndian.PutUint32(b[routeAddrs:], 1<<routeDST|1<<routeMask|1<<31)
++			return b
++		},
++		"one byte sockaddr": func(b []byte) []byte { b[routeHdr] = 1; return b },
++		"trailing bytes": func(b []byte) []byte {
++			b = append(b, make([]byte, routeWord)...)
++			binary.NativeEndian.PutUint16(b, uint16(len(b)))
++			return b
++		},
++	}
++	for name, mutate := range tests {
++		t.Run(name, func(t *testing.T) {
++			b := mutate(append([]byte(nil), good...))
++			if _, err := ParseNativeRoutes(b); err == nil {
++				t.Fatal("accepted malformed route")
++			}
++		})
++	}
++}
++
++func TestReadNativeRoutesHost(t *testing.T) {
++	routes, err := ReadNativeRoutes()
++	if err != nil {
++		t.Fatal(err)
++	}
++	interfaces, err := Collect()
++	if err != nil {
++		t.Fatal(err)
++	}
++	name, ok := SelectDefault(routes, interfaces)
++	t.Logf("observed %d default route entries; selected %q known=%v", len(routes), name, ok)
++}
++
++func TestNativeMaskValidation(t *testing.T) {
++	cases := []struct {
++		name   string
++		family int
++		mask   []byte
++		reject bool
++	}{
++		{"v4 zero compact", routeV4, []byte{0}, false},
++		{"v4 compact unspecified", routeV4, []byte{2, 0}, false},
++		{"v4 full 5bsd", routeV4, append([]byte{byte(routeV4size), byte(routeV4)}, make([]byte, routeV4size-2)...), false},
++		{"v6 full 5bsd", routeV6, append([]byte{byte(routeV6size), byte(routeV6)}, make([]byte, routeV6size-2)...), false},
++		{"v4 wrong family", routeV4, []byte{4, byte(routeV6), 0, 1}, true},
++		{"v6 wrong family", routeV6, []byte{4, byte(routeV4), 0, 0}, true},
++		{"v4 reserved field", routeV4, []byte{4, 0, 0, 1}, true},
++		{"v6 reserved field", routeV6, []byte{4, 0, 1, 0}, true},
++		{"v4 oversized", routeV4, append([]byte{byte(routeV4size + 1), 0}, make([]byte, routeV4size-1)...), true},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			got, err := ParseNativeRoutes(makeRoute(tc.family, 2, routeUp, tc.mask))
++			if tc.reject {
++				if err == nil {
++					t.Fatalf("accepted %+v", got)
++				}
++			} else if err != nil || len(got) != 1 {
++				t.Fatalf("rejected: %+v %v", got, err)
++			}
++		})
++	}
++}
+--- /dev/null
++++ pkg/kubelet/stats/node_native_selection_freebsd_test.go
+@@ -0,0 +1,39 @@
++//go:build freebsd && cgo
++
++package stats
++
++import "testing"
++
++func TestSelectDefault(t *testing.T) {
++	ifs := []Interface{{Name: "vtnet0", Index: 2}, {Name: "em1", Index: 7}}
++	good := func(f int, n uint32) Route { return Route{Family: f, Index: n, Default: true, Up: true} }
++	cases := []struct {
++		name string
++		r    []Route
++		i    []Interface
++		want string
++		ok   bool
++	}{
++		{"none", nil, ifs, "", false},
++		{"ipv4", []Route{good(4, 2)}, ifs, "vtnet0", true},
++		{"ipv6 only", []Route{good(6, 7)}, ifs, "em1", true},
++		{"both prefer ipv4", []Route{good(6, 7), good(4, 2)}, ifs, "vtnet0", true},
++		{"route changes", []Route{good(4, 7)}, ifs, "em1", true},
++		{"disappeared", []Route{good(4, 9), good(6, 7)}, ifs, "", false},
++		{"multipath", []Route{good(4, 2), good(4, 7)}, ifs, "", false},
++		{"same duplicate", []Route{good(4, 2), good(4, 2)}, ifs, "vtnet0", true},
++		{"reject ignored", []Route{{Family: 4, Index: 2, Default: true, Up: true, Reject: true}, good(6, 7)}, ifs, "em1", true},
++		{"blackhole ignored", []Route{{Family: 4, Index: 2, Default: true, Up: true, Blackhole: true}}, ifs, "", false},
++		{"not default ignored", []Route{{Family: 4, Index: 2, Up: true}}, ifs, "", false},
++		{"down ignored", []Route{{Family: 4, Index: 2, Default: true}}, ifs, "", false},
++		{"duplicate interfaces", []Route{good(4, 2)}, []Interface{{Name: "a", Index: 2}, {Name: "b", Index: 2}}, "", false},
++	}
++	for _, tt := range cases {
++		t.Run(tt.name, func(t *testing.T) {
++			g, ok := SelectDefault(tt.r, tt.i)
++			if g != tt.want || ok != tt.ok {
++				t.Fatalf("got %q %v", g, ok)
++			}
++		})
++	}
++}
+--- /dev/null
++++ pkg/kubelet/stats/node_native_sample_freebsd_test.go
+@@ -0,0 +1,89 @@
++//go:build freebsd && cgo
++
++package stats
++
++import (
++	"errors"
++	"strings"
++	"testing"
++	"time"
++)
++
++func TestSampleStabilityAndErrors(t *testing.T) {
++	baseIf := []Interface{{Name: "em0", Index: 2, RxBytes: 100}, {Name: "lo0", Index: 1}}
++	baseRoute := []Route{{Family: 4, Default: true, Up: true, Index: 2}}
++	now := time.Unix(123, 0)
++	for _, tc := range []struct {
++		name   string
++		f1, f2 int
++		a, b   []Interface
++		r1, r2 []Route
++		fail   string
++		want   bool
++	}{
++		{"valid nonzero FIB", 3, 3, baseIf, baseIf, baseRoute, baseRoute, "", true},
++		{"FIB changed", 3, 4, baseIf, baseIf, baseRoute, baseRoute, "", false},
++		{"index rebound", 3, 3, baseIf, []Interface{{Name: "evil", Index: 2}, {Name: "lo0", Index: 1}}, baseRoute, baseRoute, "", false},
++		{"route moved", 3, 3, baseIf, baseIf, baseRoute, []Route{{Family: 4, Default: true, Up: true, Index: 1}}, "", false},
++		{"multipath", 3, 3, baseIf, baseIf, append(append([]Route{}, baseRoute...), Route{Family: 4, Default: true, Up: true, Index: 1}), append(append([]Route{}, baseRoute...), Route{Family: 4, Default: true, Up: true, Index: 1}), "", true},
++		{"no route", 3, 3, baseIf, baseIf, nil, nil, "", true},
++		{"interface error", 3, 3, baseIf, baseIf, baseRoute, baseRoute, "interface", false},
++		{"route error", 3, 3, baseIf, baseIf, baseRoute, baseRoute, "route", false},
++		{"fib error", 3, 3, baseIf, baseIf, baseRoute, baseRoute, "fib", false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			fi, ii, ri := 0, 0, 0
++			read := Readers{Now: func() time.Time { return now }, FIB: func() (int, error) {
++				if tc.fail == "fib" {
++					return 0, errors.New("no fib")
++				}
++				fi++
++				if fi == 1 {
++					return tc.f1, nil
++				}
++				return tc.f2, nil
++			}, Interfaces: func() ([]Interface, error) {
++				if tc.fail == "interface" {
++					return nil, errors.New("no interfaces")
++				}
++				ii++
++				if ii == 1 {
++					return tc.a, nil
++				}
++				return tc.b, nil
++			}, Routes: func() ([]Route, error) {
++				if tc.fail == "route" {
++					return nil, errors.New("no routes")
++				}
++				ri++
++				if ri == 1 {
++					return tc.r1, nil
++				}
++				return tc.r2, nil
++			}}
++			sample, err := Sample(read)
++			if (err == nil) != tc.want {
++				t.Fatalf("got %v", err)
++			}
++			if tc.want && (sample.FIB != 3 || !sample.Time.Equal(now) || len(sample.Interfaces) != 2) {
++				t.Fatalf("bad sample %+v", sample)
++			}
++			if tc.want && (tc.name == "no route" || tc.name == "multipath") && sample.DefaultKnown {
++				t.Fatal("fabricated default")
++			}
++			if tc.want && tc.name == "valid nonzero FIB" && (!sample.DefaultKnown || sample.Default.Name != "em0" || sample.Default.RxBytes != 100) {
++				t.Fatal("lost default counters")
++			}
++			if tc.fail != "" && !strings.Contains(err.Error(), tc.fail) {
++				t.Fatalf("wrong error %v", err)
++			}
++		})
++	}
++}
++func TestRouteOrderingDoesNotMatter(t *testing.T) {
++	a := []Route{{Family: 4, Index: 2}, {Family: 6, Index: 3}}
++	b := []Route{a[1], a[0]}
++	if !sameRoutes(a, b) {
++		t.Fatal("route order changed result")
++	}
++}

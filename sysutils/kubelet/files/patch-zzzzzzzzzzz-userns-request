@@ -1,0 +1,229 @@
+--- pkg/kubelet/kuberuntime/kuberuntime_sandbox.go
++++ pkg/kubelet/kuberuntime/kuberuntime_sandbox.go
+@@ -181,6 +181,17 @@
+ 		lc.SecurityContext.Seccomp.ProfileType = runtimeapi.SecurityProfile_Unconfined
+ 	}
+ 
++	// Preserve the real user namespace request for raw or pre-defaulted Pods.
++	// Otherwise a nil PodSecurityContext leaves UsernsOptions absent and CRI
++	// interprets that as an isolated POD namespace.
++	if runtime.GOOS == "freebsd" && pod.Spec.SecurityContext == nil {
++		namespaceOptions, err := runtimeutil.NamespacesForPod(ctx, pod, m.runtimeHelper, m.runtimeClassManager)
++		if err != nil {
++			return nil, err
++		}
++		lc.SecurityContext.NamespaceOptions = namespaceOptions
++	}
++
+ 	sysctls := make(map[string]string)
+ 	if pod.Spec.SecurityContext != nil {
+ 		for _, c := range pod.Spec.SecurityContext.Sysctls {
+--- /dev/null
++++ pkg/kubelet/kuberuntime/userns_generation_freebsd_test.go
+@@ -0,0 +1,206 @@
++package kuberuntime
++
++import (
++	"context"
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/types"
++	"k8s.io/apimachinery/pkg/util/version"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	"k8s.io/client-go/kubernetes/fake"
++	featuretesting "k8s.io/component-base/featuregate/testing"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/klog/v2"
++	coredefaults "k8s.io/kubernetes/pkg/apis/core/v1"
++	"k8s.io/kubernetes/pkg/features"
++	kubecontainer "k8s.io/kubernetes/pkg/kubelet/container"
++	"k8s.io/kubernetes/pkg/kubelet/runtimeclass"
++	"k8s.io/kubernetes/pkg/kubelet/userns"
++	"k8s.io/kubernetes/test/utils/ktesting"
++	"strings"
++	"testing"
++)
++
++type realUsernsHelper struct {
++	kubecontainer.RuntimeHelper
++	manager *userns.UsernsManager
++}
++
++func (h *realUsernsHelper) GetOrCreateUserNamespaceMappings(l klog.Logger, p *v1.Pod, r string) (*runtimeapi.UserNamespace, error) {
++	return h.manager.GetOrCreateUserNamespaceMappings(l, p, r)
++}
++func TestFreeBSDUsernsRequestGeneration(t *testing.T) {
++	ctx := ktesting.Init(t)
++	_, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	mgr, err := userns.MakeUserNsManager(klog.Background(), testUsernsPods{}, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	m.runtimeHelper = &realUsernsHelper{RuntimeHelper: m.runtimeHelper, manager: mgr}
++	for _, tc := range []struct {
++		name            string
++		defaultPod      bool
++		wantSandboxNode bool
++	}{{"defaulted", true, true}, {"raw nil security context", false, true}} {
++		t.Run(tc.name, func(t *testing.T) {
++			p := newTestPod()
++			p.Spec.SecurityContext = nil
++			if tc.defaultPod {
++				coredefaults.SetDefaults_PodSpec(&p.Spec)
++			}
++			sandbox, err := m.generatePodSandboxConfig(ctx, p, 1)
++			if err != nil {
++				t.Fatal(err)
++			}
++			su := sandbox.GetLinux().GetSecurityContext().GetNamespaceOptions().GetUsernsOptions()
++			if (su != nil) != tc.wantSandboxNode {
++				t.Fatalf("sandbox userns=%v", su)
++			}
++			if su != nil && su.GetMode() != runtimeapi.NamespaceMode_NODE {
++				t.Fatalf("sandbox mode %v", su.GetMode())
++			}
++			cfg := &runtimeapi.ContainerConfig{}
++			if err = m.applyPlatformSpecificContainerConfig(context.Background(), cfg, &v1.Container{}, p, nil, "", nil); err != nil {
++				t.Fatal(err)
++			}
++			cu := cfg.GetLinux().GetSecurityContext().GetNamespaceOptions().GetUsernsOptions()
++			if cu == nil || cu.GetMode() != runtimeapi.NamespaceMode_NODE {
++				t.Fatalf("container userns=%v", cu)
++			}
++		})
++	}
++}
++
++type testUsernsPods struct {
++	supported bool
++	dir       string
++}
++
++func (p testUsernsPods) HandlerSupportsUserNamespaces(string) (bool, error) { return p.supported, nil }
++func (p testUsernsPods) GetPodDir(types.UID) string                         { return p.dir }
++func (testUsernsPods) ListPodsFromDisk() ([]types.UID, error)               { return nil, nil }
++func (testUsernsPods) GetKubeletMappings(_ klog.Logger, n uint32) (uint32, uint32, error) {
++	return n, n, nil
++}
++func (testUsernsPods) GetMaxPods() int { return 1 }
++func TestFreeBSDUsernsExplicitIsolationNotWeakened(t *testing.T) {
++	ctx := ktesting.Init(t)
++	_, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	mgr, err := userns.MakeUserNsManager(klog.Background(), testUsernsPods{}, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	m.runtimeHelper = &realUsernsHelper{RuntimeHelper: m.runtimeHelper, manager: mgr}
++	p := newTestPod()
++	p.Spec.SecurityContext = nil
++	v := false
++	p.Spec.HostUsers = &v
++	if _, err = m.generatePodSandboxConfig(ctx, p, 1); err == nil || !strings.Contains(err.Error(), "runtime does not support user namespaces") {
++		t.Fatalf("unexpected sandbox error %v", err)
++	}
++	cfg := &runtimeapi.ContainerConfig{}
++	if err = m.applyPlatformSpecificContainerConfig(context.Background(), cfg, &v1.Container{}, p, nil, "", nil); err == nil || !strings.Contains(err.Error(), "runtime does not support user namespaces") {
++		t.Fatalf("unexpected container error %v", err)
++	}
++}
++func TestFreeBSDUsernsDisabledRemainsUnspecified(t *testing.T) {
++	featuretesting.SetFeatureGateEmulationVersionDuringTest(t, utilfeature.DefaultFeatureGate, version.MustParse("1.35"))
++	featuretesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.UserNamespacesSupport, false)
++	ctx := ktesting.Init(t)
++	_, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	m.runtimeHelper = &realUsernsHelper{RuntimeHelper: m.runtimeHelper}
++	for _, defaultPod := range []bool{false, true} {
++		p := newTestPod()
++		p.Spec.SecurityContext = nil
++		if defaultPod {
++			coredefaults.SetDefaults_PodSpec(&p.Spec)
++		}
++		sandbox, err := m.generatePodSandboxConfig(ctx, p, 1)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if x := sandbox.GetLinux().GetSecurityContext().GetNamespaceOptions().GetUsernsOptions(); x != nil {
++			t.Fatalf("disabled sandbox userns=%v", x)
++		}
++		cfg := &runtimeapi.ContainerConfig{}
++		if err = m.applyPlatformSpecificContainerConfig(context.Background(), cfg, &v1.Container{}, p, nil, "", nil); err != nil {
++			t.Fatal(err)
++		}
++		if x := cfg.GetLinux().GetSecurityContext().GetNamespaceOptions().GetUsernsOptions(); x != nil {
++			t.Fatalf("disabled container userns=%v", x)
++		}
++	}
++}
++
++func TestFreeBSDUsernsExplicitIsolationPreserved(t *testing.T) {
++	ctx := ktesting.Init(t)
++	_, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	mgr, err := userns.MakeUserNsManager(klog.Background(), testUsernsPods{supported: true, dir: t.TempDir()}, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	m.runtimeHelper = &realUsernsHelper{RuntimeHelper: m.runtimeHelper, manager: mgr}
++	p := newTestPod()
++	p.Spec.SecurityContext = nil
++	v := false
++	p.Spec.HostUsers = &v
++	sandbox, err := m.generatePodSandboxConfig(ctx, p, 1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	su := sandbox.GetLinux().GetSecurityContext().GetNamespaceOptions().GetUsernsOptions()
++	if su == nil || su.Mode != runtimeapi.NamespaceMode_POD || len(su.Uids) == 0 || len(su.Gids) == 0 {
++		t.Fatalf("sandbox userns=%v", su)
++	}
++	cfg := &runtimeapi.ContainerConfig{}
++	if err = m.applyPlatformSpecificContainerConfig(context.Background(), cfg, &v1.Container{}, p, nil, "", nil); err != nil {
++		t.Fatal(err)
++	}
++	cu := cfg.GetLinux().GetSecurityContext().GetNamespaceOptions().GetUsernsOptions()
++	if cu == nil || cu.Mode != runtimeapi.NamespaceMode_POD || len(cu.Uids) == 0 || len(cu.Gids) == 0 {
++		t.Fatalf("container userns=%v", cu)
++	}
++}
++
++func TestFreeBSDRawPodNamespacesAndRuntimeClass(t *testing.T) {
++	ctx := ktesting.Init(t)
++	_, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	mgr, err := userns.MakeUserNsManager(klog.Background(), testUsernsPods{}, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	m.runtimeHelper = &realUsernsHelper{RuntimeHelper: m.runtimeHelper, manager: mgr}
++	p := newTestPod()
++	p.Spec.SecurityContext = nil
++	p.Spec.HostNetwork = true
++	p.Spec.HostPID = true
++	p.Spec.HostIPC = true
++	sc, err := m.generatePodSandboxLinuxConfig(ctx, p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	n := sc.GetSecurityContext().GetNamespaceOptions()
++	if n.GetNetwork() != runtimeapi.NamespaceMode_NODE || n.GetPid() != runtimeapi.NamespaceMode_NODE || n.GetIpc() != runtimeapi.NamespaceMode_NODE || n.GetUsernsOptions().GetMode() != runtimeapi.NamespaceMode_NODE {
++		t.Fatalf("incorrect namespaces %v", n)
++	}
++	m.runtimeClassManager = runtimeclass.NewManager(fake.NewSimpleClientset())
++	missing := "missing-class"
++	p.Spec.RuntimeClassName = &missing
++	if _, err = m.generatePodSandboxLinuxConfig(ctx, p); err == nil || !strings.Contains(err.Error(), missing) {
++		t.Fatalf("runtime class error=%v", err)
++	}
++}

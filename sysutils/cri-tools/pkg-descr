@@ -1,0 +1,4 @@
+crictl inspects and exercises Kubernetes CRI runtimes. critest runs runtime
+validation tests. Execute disruptive validation only in disposable guests.
+Availability of these tools does not certify a 5BSD runtime or Kubernetes
+worker as conformant.
