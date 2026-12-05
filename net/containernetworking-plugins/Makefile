@@ -1,7 +1,7 @@
 PORTNAME=	containernetworking-plugins
 DISTVERSIONPREFIX=	freebsd-v
 DISTVERSION=	0.6
-PORTREVISION=	71
+PORTREVISION=	72
 CATEGORIES=	net
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -24,6 +24,7 @@ pre-patch:
 	${LN} -s ${WRKDIR}/sys-* ${WRKSRC}/vendor/golang.org/x/sys
 
 post-patch:
+	${CP} ${FILESDIR}/explicit_gateway_conflict_test.go ${WRKSRC}/plugins/freebsd/main/bridge/explicit_gateway_conflict_test.go
 	${CP} ${FILESDIR}/static_check_test.go ${WRKSRC}/plugins/ipam/static/static_check_test.go
 	${CP} ${FILESDIR}/static_gateway_test.go ${WRKSRC}/plugins/ipam/static/static_gateway_test.go
 	${CP} ${FILESDIR}/static_gateway_check_test.go ${WRKSRC}/plugins/ipam/static/static_gateway_check_test.go
@@ -38,7 +39,7 @@ do-test:
 		-run '^(TestAddStopsWhenJailAttachFails|TestAttachJailReportsLookupAndAttach|TestAddReturnsMissingLoopbackError|TestDeleteDoesNotAttachOrChangeNetwork|TestLoopbackRejectsMalformedPrevResultBeforeAttach|TestLoopbackPrevResultValidLegacy|TestLoopbackRejectsMalformedCurrentPrevResult|TestLoopbackPrevResultValidCurrent)$$' \
 		./plugins/freebsd/main/loopback
 	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
-		${GO_CMD} test -mod=vendor -count=1 -v -run '^(TestBridgeCheckMalformed|TestAddLegacyIPAMConversion|TestBridgeLookupDistinguishesEnumerationFailure|TestEnsureBridgeNeverCreatesOnLookupFailure|TestEnsureBridgeCreatesOnlyAfterConfirmedAbsence)$$' \
+		${GO_CMD} test -mod=vendor -count=1 -v -run '^(TestExplicitGatewayAssignedConflict|TestImplicitGatewaySemantics|TestBridgeCheckMalformed|TestAddLegacyIPAMConversion|TestBridgeLookupDistinguishesEnumerationFailure|TestEnsureBridgeNeverCreatesOnLookupFailure|TestEnsureBridgeCreatesOnlyAfterConfirmedAbsence)$$' \
 		./plugins/freebsd/main/bridge
 
 	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \

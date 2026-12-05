@@ -1,0 +1,16 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -198,6 +198,13 @@
+ 			}
+ 			ipc.Gateway = gateway
+ 		}
++		// A gateway on this bridge cannot also belong to any container
++		// address in this result, regardless of whether IPAM supplied it.
++		if n.IsGW && ipc.Gateway != nil {
++			if _, exists := assignedIPs[string(ipc.Gateway.To16())]; exists {
++				return nil, nil, fmt.Errorf("gateway %s conflicts with an assigned container address", ipc.Gateway)
++			}
++		}
+ 
+ 		// Add a default route for this family using the current
+ 		// gateway address if necessary.
