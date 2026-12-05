@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	54
+PORTREVISION=	55
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -51,6 +51,15 @@ do-test: do-test-ocicni
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
 		-run '^TestServer$$' -count=1 ./server -ginkgo.focus='Pod OS real CRI transport')
+
+# Focused store identity regression; the other server specs are filtered.
+do-test-resource-identity:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestServer$$' ./server -ginkgo.focus='resource update container store identity')
+
+do-test: do-test-resource-identity
 
 post-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/etc/crio
