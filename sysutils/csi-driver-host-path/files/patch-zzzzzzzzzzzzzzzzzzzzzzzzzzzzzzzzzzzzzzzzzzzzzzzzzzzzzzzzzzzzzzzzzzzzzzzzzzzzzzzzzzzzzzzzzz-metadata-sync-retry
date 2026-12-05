@@ -1,0 +1,133 @@
+--- pkg/hostpath/snapshot_open_other.go
++++ pkg/hostpath/snapshot_open_other.go
+@@ -4,6 +4,6 @@
+ 
+ import "os"
+ 
+-// Other platforms keep their pre-existing lookup and open behavior.
++// Other platforms keep their pre-existing snapshot open behavior.
+ func openSnapshotRegular(path string) (*os.File, error) { return os.Open(path) }
+-func (hp *hostPath) lockMetadataSnapshot() func()       { return func() {} }
++func (hp *hostPath) lockMetadataSnapshot() func()       { hp.mutex.Lock(); return hp.mutex.Unlock }
+--- pkg/hostpath/snapshotmetadataserver.go
++++ pkg/hostpath/snapshotmetadataserver.go
+@@ -39,8 +39,8 @@
+ 		return status.Error(codes.InvalidArgument, "SnapshotID missing in request")
+ 	}
+ 
+-	// On FreeBSD, serialize state lookup and opening with driver deletion.
+-	// Release before reading or sending; other platforms retain prior behavior.
++	// Serialize state access and opening with driver mutation on every platform.
++	// Release before reading or sending.
+ 	unlock := hp.lockMetadataSnapshot()
+ 	locked := true
+ 	defer func() {
+@@ -48,6 +48,10 @@
+ 			unlock()
+ 		}
+ 	}()
++
++	if err := hp.state.EnsureDurable(); err != nil {
++		return err
++	}
+ 
+ 	// Load snapshots
+ 	source, err := hp.state.GetSnapshotByID(snapID)
+@@ -132,8 +136,8 @@
+ 		return status.Error(codes.InvalidArgument, "TargetSnapshotID missing in request")
+ 	}
+ 
+-	// On FreeBSD, serialize state lookup and opening with driver deletion.
+-	// Release before reading or sending; other platforms retain prior behavior.
++	// Serialize state access and opening with driver mutation on every platform.
++	// Release before reading or sending.
+ 	unlock := hp.lockMetadataSnapshot()
+ 	locked := true
+ 	defer func() {
+@@ -142,6 +146,10 @@
+ 		}
+ 	}()
+ 
++	if err := hp.state.EnsureDurable(); err != nil {
++		return err
++	}
++
+ 	// Load snapshots
+ 	source, err := hp.state.GetSnapshotByID(baseSnapID)
+ 	if err != nil {
+--- /dev/null
++++ pkg/hostpath/metadata_uncertainty_test.go
+@@ -0,0 +1,73 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"testing"
++)
++
++type uncertaintyAllocatedStream struct {
++	grpc.ServerStream
++	sent int
++}
++
++func (*uncertaintyAllocatedStream) Context() context.Context { return context.Background() }
++func (s *uncertaintyAllocatedStream) Send(*csi.GetMetadataAllocatedResponse) error {
++	s.sent++
++	return nil
++}
++
++type uncertaintyDeltaStream struct {
++	grpc.ServerStream
++	sent int
++}
++
++func (*uncertaintyDeltaStream) Context() context.Context                   { return context.Background() }
++func (s *uncertaintyDeltaStream) Send(*csi.GetMetadataDeltaResponse) error { s.sent++; return nil }
++func TestMetadataUncertaintyBlocksBothStreams(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	s := &uncertainState{State: hp.state, fail: true}
++	hp.state = s
++	a := &uncertaintyAllocatedStream{}
++	d := &uncertaintyDeltaStream{}
++	err = hp.GetMetadataAllocated(&csi.GetMetadataAllocatedRequest{SnapshotId: "missing"}, a)
++	if status.Code(err) != codes.Internal || a.sent != 0 {
++		t.Fatalf("allocated: %v sent %d", err, a.sent)
++	}
++	err = hp.GetMetadataDelta(&csi.GetMetadataDeltaRequest{BaseSnapshotId: "a", TargetSnapshotId: "b"}, d)
++	if status.Code(err) != codes.Internal || d.sent != 0 {
++		t.Fatalf("delta: %v sent %d", err, d.sent)
++	}
++	s.fail = false
++	err = hp.GetMetadataAllocated(&csi.GetMetadataAllocatedRequest{SnapshotId: "missing"}, a)
++	if status.Code(err) != codes.NotFound {
++		t.Fatalf("allocated retry: %v", err)
++	}
++	err = hp.GetMetadataDelta(&csi.GetMetadataDeltaRequest{BaseSnapshotId: "a", TargetSnapshotId: "b"}, d)
++	if status.Code(err) != codes.NotFound {
++		t.Fatalf("delta retry: %v", err)
++	}
++	if s.checks != 4 {
++		t.Fatalf("checks: %d", s.checks)
++	}
++}
++func TestMetadataSnapshotLockIsExclusive(t *testing.T) {
++	hp := &hostPath{}
++	unlock := hp.lockMetadataSnapshot()
++	if hp.mutex.TryLock() {
++		hp.mutex.Unlock()
++		unlock()
++		t.Fatal("metadata lookup did not hold state mutex")
++	}
++	unlock()
++	if !hp.mutex.TryLock() {
++		t.Fatal("metadata unlock failed")
++	}
++	hp.mutex.Unlock()
++}
