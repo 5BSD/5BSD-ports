@@ -22,6 +22,12 @@ EOM
 }
 { type: upgrade
   message: <<EOM
+Clone source identity is now recorded before copying. Interrupted clone
+copies remain unavailable and require operator reconciliation or deletion.
+Legacy records with no saved source cannot be reliably distinguished from
+source-less volumes; source-bearing retries of those records are rejected.
+This change does not provide crash-durable copy or metadata transactions.
+
 Multi-node access modes are now refused because this driver uses node-local
 data. Existing multi-node stage or publish retries will also be refused.
 

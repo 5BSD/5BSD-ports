@@ -1,0 +1,593 @@
+--- pkg/state/state.go
++++ pkg/state/state.go
+@@ -49,6 +49,8 @@
+ 	VolAccessType AccessType
+ 	ParentVolID   string
+ 	ParentSnapID  string
++	// SourcePending fences retries until clone data and identity are committed.
++	SourcePending bool `json:",omitempty"`
+ 	Ephemeral     bool
+ 	NodeID        string
+ 	// ControllerNodeID records the node validated by ControllerPublishVolume.
+@@ -259,11 +261,19 @@
+ 	for i, volume := range s.Volumes {
+ 		if volume.VolID == update.VolID {
+ 			s.Volumes[i] = cloneVolume(update)
+-			return s.dump()
++			if err := s.dump(); err != nil {
++				s.Volumes[i] = volume
++				return err
++			}
++			return nil
+ 		}
+ 	}
+ 	s.Volumes = append(s.Volumes, cloneVolume(update))
+-	return s.dump()
++	if err := s.dump(); err != nil {
++		s.Volumes = s.Volumes[:len(s.Volumes)-1]
++		return err
++	}
++	return nil
+ }
+ 
+ func (s *state) DeleteVolume(volID string) error {
+--- pkg/hostpath/hostpath.go
++++ pkg/hostpath/hostpath.go
+@@ -187,11 +187,27 @@
+ 	return nil
+ }
+ 
++// readyVolumeByID refuses to expose a partially populated clone.
++func (hp *hostPath) readyVolumeByID(id string) (state.Volume, error) {
++	v, err := hp.state.GetVolumeByID(id)
++	if err != nil {
++		return v, err
++	}
++	if v.SourcePending {
++		return state.Volume{}, status.Error(codes.FailedPrecondition, "volume source copy incomplete")
++	}
++	return v, nil
++}
++
+ // createVolume allocates capacity, creates the directory for the hostpath volume, and
+ // adds the volume to the list.
+ //
+ // It returns the volume path or err if one occurs. That error is suitable as result of a gRPC call.
+ func (hp *hostPath) createVolume(volID, name string, cap int64, volAccessType state.AccessType, ephemeral bool, kind string) (*state.Volume, error) {
++	return hp.createVolumePending(volID, name, cap, volAccessType, ephemeral, kind, false, "", "")
++}
++
++func (hp *hostPath) createVolumePending(volID, name string, cap int64, volAccessType state.AccessType, ephemeral bool, kind string, pending bool, parentVol, parentSnap string) (*state.Volume, error) {
+ 	if err := validateObjectID(volID); err != nil {
+ 		return nil, err
+ 	}
+@@ -274,6 +290,9 @@
+ 		VolPath:       path,
+ 		VolAccessType: volAccessType,
+ 		Ephemeral:     ephemeral,
++		SourcePending: pending,
++		ParentVolID:   parentVol,
++		ParentSnapID:  parentSnap,
+ 		Kind:          kind,
+ 	}
+ 	klog.V(4).Infof("adding hostpath volume: %s = %+v", volID, volume)
+@@ -440,7 +459,7 @@
+ 
+ // loadFromVolume populates the given destPath with data from the srcVolumeID
+ func (hp *hostPath) loadFromVolume(size int64, srcVolumeId, destPath string, mode state.AccessType) error {
+-	hostPathVolume, err := hp.state.GetVolumeByID(srcVolumeId)
++	hostPathVolume, err := hp.readyVolumeByID(srcVolumeId)
+ 	if err != nil {
+ 		return err
+ 	}
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -165,6 +165,9 @@
+ 	// Need to check for already existing volume name, and if found
+ 	// check for the requested capacity and already allocated capacity
+ 	if exVol, err := hp.state.GetVolumeByName(req.GetName()); err == nil {
++		if exVol.SourcePending {
++			return nil, status.Error(codes.Aborted, "volume source copy incomplete; reconciliation required")
++		}
+ 		if exVol.VolAccessType != requestedAccessType {
+ 			return nil, status.Error(codes.AlreadyExists, "existing volume has different access type")
+ 		}
+@@ -177,21 +180,24 @@
+ 		if exVol.VolSize < requiredCapacity || (limit > 0 && exVol.VolSize > limit) {
+ 			return nil, status.Errorf(codes.AlreadyExists, "Volume with the same name: %s but with different size already exist", req.GetName())
+ 		}
+-		if req.GetVolumeContentSource() != nil {
+-			volumeSource := req.VolumeContentSource
+-			switch volumeSource.Type.(type) {
+-			case *csi.VolumeContentSource_Snapshot:
+-				if volumeSource.GetSnapshot() != nil && exVol.ParentSnapID != "" && exVol.ParentSnapID != volumeSource.GetSnapshot().GetSnapshotId() {
+-					return nil, status.Error(codes.AlreadyExists, "existing volume source snapshot id not matching")
+-				}
+-			case *csi.VolumeContentSource_Volume:
+-				if volumeSource.GetVolume() != nil && exVol.ParentVolID != volumeSource.GetVolume().GetVolumeId() {
+-					return nil, status.Error(codes.AlreadyExists, "existing volume source volume id not matching")
+-				}
+-			default:
+-				return nil, status.Errorf(codes.InvalidArgument, "%v not a proper volume source", volumeSource)
+-			}
+-		}
++		source := req.GetVolumeContentSource()
++		switch {
++		case source == nil:
++			if exVol.ParentVolID != "" || exVol.ParentSnapID != "" {
++				return nil, status.Error(codes.AlreadyExists, "existing volume has a content source")
++			}
++		case source.GetSnapshot() != nil:
++			if exVol.ParentSnapID != source.GetSnapshot().GetSnapshotId() || exVol.ParentVolID != "" {
++				return nil, status.Error(codes.AlreadyExists, "existing volume snapshot source differs")
++			}
++		case source.GetVolume() != nil:
++			if exVol.ParentVolID != source.GetVolume().GetVolumeId() || exVol.ParentSnapID != "" {
++				return nil, status.Error(codes.AlreadyExists, "existing volume source differs")
++			}
++		default:
++			return nil, status.Error(codes.InvalidArgument, "invalid source")
++		}
++
+ 		// TODO (sbezverk) Do I need to make sure that volume still exists?
+ 		return &csi.CreateVolumeResponse{
+ 			Volume: &csi.Volume{
+@@ -236,7 +242,16 @@
+ 	volumeID := uuid.NewUUID().String()
+ 	// This code does not check whether hp.createVolume rounds capacity up;
+ 	// a more robust driver would ensure any rounding does not exceed limit.
+-	vol, err := hp.createVolume(volumeID, req.GetName(), capacity, requestedAccessType, false /* ephemeral */, kind)
++	var parentVol, parentSnap string
++	if source := req.GetVolumeContentSource(); source != nil {
++		if source.GetVolume() != nil {
++			parentVol = source.GetVolume().GetVolumeId()
++		}
++		if source.GetSnapshot() != nil {
++			parentSnap = source.GetSnapshot().GetSnapshotId()
++		}
++	}
++	vol, err := hp.createVolumePending(volumeID, req.GetName(), capacity, requestedAccessType, false /* ephemeral */, kind, req.GetVolumeContentSource() != nil, parentVol, parentSnap)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -264,6 +279,10 @@
+ 			if delErr := hp.deleteVolume(volumeID); delErr != nil {
+ 				klog.V(2).Infof("deleting hostpath volume %v failed: %v", volumeID, delErr)
+ 			}
++			return nil, err
++		}
++		vol.SourcePending = false
++		if err := hp.state.UpdateVolume(*vol); err != nil {
+ 			return nil, err
+ 		}
+ 		klog.V(4).Infof("successfully populated volume %s", vol.VolID)
+@@ -341,7 +360,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	volume, err := hp.state.GetVolumeByID(req.GetVolumeId())
++	volume, err := hp.readyVolumeByID(req.GetVolumeId())
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -421,7 +440,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	vol, err := hp.state.GetVolumeByID(req.VolumeId)
++	vol, err := hp.readyVolumeByID(req.VolumeId)
+ 	if err != nil {
+ 		return nil, status.Error(codes.NotFound, err.Error())
+ 	}
+@@ -474,7 +493,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	vol, err := hp.state.GetVolumeByID(req.VolumeId)
++	vol, err := hp.readyVolumeByID(req.VolumeId)
+ 	if err != nil {
+ 		// Not an error: a non-existent volume is not published.
+ 		// See also https://github.com/kubernetes-csi/external-attacher/pull/165
+@@ -606,7 +625,13 @@
+ 	}
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+-	volumes := hp.state.GetVolumes()
++	allVolumes := hp.state.GetVolumes()
++	volumes := make([]state.Volume, 0, len(allVolumes))
++	for _, v := range allVolumes {
++		if !v.SourcePending {
++			volumes = append(volumes, v)
++		}
++	}
+ 	sort.Slice(volumes, func(i, j int) bool { return volumes[i].VolID < volumes[j].VolID })
+ 	start := int64(0)
+ 	if req.GetStartingToken() != "" {
+@@ -671,7 +696,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	volume, err := hp.state.GetVolumeByID(req.GetVolumeId())
++	volume, err := hp.readyVolumeByID(req.GetVolumeId())
+ 	if err != nil {
+ 		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
+ 	}
+@@ -715,7 +740,7 @@
+ 	defer hp.mutex.Unlock()
+ 
+ 	// Get the volume
+-	_, err := hp.state.GetVolumeByID(req.VolumeId)
++	_, err := hp.readyVolumeByID(req.VolumeId)
+ 	if err != nil {
+ 		return nil, status.Error(codes.NotFound, err.Error())
+ 	}
+@@ -768,7 +793,7 @@
+ 	}
+ 
+ 	volumeID := req.GetSourceVolumeId()
+-	hostPathVolume, err := hp.state.GetVolumeByID(volumeID)
++	hostPathVolume, err := hp.readyVolumeByID(volumeID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -988,7 +1013,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	exVol, err := hp.state.GetVolumeByID(volID)
++	exVol, err := hp.readyVolumeByID(volID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -1069,7 +1094,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	if _, err := hp.state.GetVolumeByID(req.GetVolumeId()); err != nil {
++	if _, err := hp.readyVolumeByID(req.GetVolumeId()); err != nil {
+ 		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
+ 	}
+ 
+@@ -1099,7 +1124,7 @@
+ 	// marker or a generic "both" marker.
+ 	volIDs := make([]string, 0, len(markers))
+ 	for volID, m := range markers {
+-		if _, err := hp.state.GetVolumeByID(volID); err == nil && m.EffectiveForController() != nil {
++		if _, err := hp.readyVolumeByID(volID); err == nil && m.EffectiveForController() != nil {
+ 			volIDs = append(volIDs, volID)
+ 		}
+ 	}
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -85,7 +85,7 @@
+ 	if ephemeralVolume {
+ 		volID := req.GetVolumeId()
+ 		volName := fmt.Sprintf("ephemeral-%s", volID)
+-		byID, idErr := hp.state.GetVolumeByID(volID)
++		byID, idErr := hp.readyVolumeByID(volID)
+ 		if idErr != nil && status.Code(idErr) != codes.NotFound {
+ 			return nil, idErr
+ 		}
+@@ -119,7 +119,7 @@
+ 		}
+ 	}
+ 
+-	vol, err := hp.state.GetVolumeByID(req.GetVolumeId())
++	vol, err := hp.readyVolumeByID(req.GetVolumeId())
+ 	if err != nil {
+ 		return nil, status.Error(codes.NotFound, err.Error())
+ 	}
+@@ -279,7 +279,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	vol, err := hp.state.GetVolumeByID(volumeID)
++	vol, err := hp.readyVolumeByID(volumeID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -362,7 +362,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	vol, err := hp.state.GetVolumeByID(req.VolumeId)
++	vol, err := hp.readyVolumeByID(req.VolumeId)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -412,7 +412,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	vol, err := hp.state.GetVolumeByID(req.VolumeId)
++	vol, err := hp.readyVolumeByID(req.VolumeId)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -527,7 +527,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	if _, err := hp.state.GetVolumeByID(in.GetVolumeId()); err != nil {
++	if _, err := hp.readyVolumeByID(in.GetVolumeId()); err != nil {
+ 		return nil, err
+ 	}
+ 
+@@ -578,7 +578,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	if _, err := hp.state.GetVolumeByID(req.GetVolumeId()); err != nil {
++	if _, err := hp.readyVolumeByID(req.GetVolumeId()); err != nil {
+ 		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
+ 	}
+ 
+@@ -620,7 +620,7 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	vol, err := hp.state.GetVolumeByID(volID)
++	vol, err := hp.readyVolumeByID(volID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+--- pkg/hostpath/snapshotmetadataserver.go
++++ pkg/hostpath/snapshotmetadataserver.go
+@@ -58,7 +58,7 @@
+ 		return status.Error(codes.Unavailable, fmt.Sprintf("snapshot %v is not yet ready to use", snapID))
+ 	}
+ 
+-	vol, err := hp.state.GetVolumeByID(source.VolID)
++	vol, err := hp.readyVolumeByID(source.VolID)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -162,7 +162,7 @@
+ 	if source.VolID != target.VolID {
+ 		return status.Error(codes.InvalidArgument, "snapshots don't belong to the same Volume")
+ 	}
+-	vol, err := hp.state.GetVolumeByID(source.VolID)
++	vol, err := hp.readyVolumeByID(source.VolID)
+ 	if err != nil {
+ 		return err
+ 	}
+--- pkg/hostpath/groupcontrollerserver.go
++++ pkg/hostpath/groupcontrollerserver.go
+@@ -124,7 +124,7 @@
+ 	volumes := make([]state.Volume, len(req.GetSourceVolumeIds()))
+ 	options := make([][]string, len(volumes))
+ 	for i, volumeID := range req.GetSourceVolumeIds() {
+-		volume, err := hp.state.GetVolumeByID(volumeID)
++		volume, err := hp.readyVolumeByID(volumeID)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+--- pkg/hostpath/platform_mount_freebsd_test.go
++++ pkg/hostpath/platform_mount_freebsd_test.go
+@@ -4,8 +4,8 @@
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"github.com/container-storage-interface/spec/lib/go/csi"
+-	"errors"
+ 	"os"
+ 	"path/filepath"
+ 	"testing"
+@@ -144,8 +144,8 @@
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if !retry.Published.Has(target) {
+-		t.Fatal("fixture failed to simulate memory-before-dump")
++	if retry.Published.Has(target) {
++		t.Fatal("failed write left publication in memory")
+ 	}
+ 	st.fail = false
+ 	if err := hp.platformReusePublishedVolume(retry, target, false, m); err != nil {
+--- /dev/null
++++ pkg/hostpath/source_identity_regression_test.go
+@@ -0,0 +1,163 @@
++package hostpath
++
++import (
++	"context"
++	"errors"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"testing"
++)
++
++type rejectFinal struct{ state.State }
++
++func (s rejectFinal) UpdateVolume(v state.Volume) error {
++	if !v.SourcePending && v.ParentVolID != "" {
++		return errors.New("injected final state write failure")
++	}
++	return s.State.UpdateVolume(v)
++}
++func sourceReq(name string, src *csi.VolumeContentSource) *csi.CreateVolumeRequest {
++	return &csi.CreateVolumeRequest{Name: name, CapacityRange: &csi.CapacityRange{RequiredBytes: 1024}, VolumeContentSource: src, VolumeCapabilities: []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}}
++}
++func vsource(id string) *csi.VolumeContentSource {
++	return &csi.VolumeContentSource{Type: &csi.VolumeContentSource_Volume{Volume: &csi.VolumeContentSource_VolumeSource{VolumeId: id}}}
++}
++func ssource(id string) *csi.VolumeContentSource {
++	return &csi.VolumeContentSource{Type: &csi.VolumeContentSource_Snapshot{Snapshot: &csi.VolumeContentSource_SnapshotSource{SnapshotId: id}}}
++}
++func TestCloneSourceIdentityAndRestart(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096}
++	hp, e := NewHostPathDriver(cfg)
++	if e != nil {
++		t.Fatal(e)
++	}
++	src, e := hp.CreateVolume(context.Background(), sourceReq("original", nil))
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = os.WriteFile(filepath.Join(cfg.StateDir, src.Volume.VolumeId, "data"), []byte("proof"), 0600); e != nil {
++		t.Fatal(e)
++	}
++	archive := filepath.Join(cfg.StateDir, "snap.snap")
++	if out, e := exec.Command("tar", "czf", archive, "-C", filepath.Join(cfg.StateDir, src.Volume.VolumeId), ".").CombinedOutput(); e != nil {
++		t.Fatalf("tar: %v %s", e, out)
++	}
++	if e = hp.state.UpdateSnapshot(state.Snapshot{Id: "snap", Path: archive, ReadyToUse: true, SizeBytes: 1024}); e != nil {
++		t.Fatal(e)
++	}
++	for _, tc := range []struct {
++		name   string
++		source *csi.VolumeContentSource
++		wrong  *csi.VolumeContentSource
++	}{{"volume", vsource(src.Volume.VolumeId), vsource("other")}, {"snapshot", ssource("snap"), ssource("other")}} {
++		req := sourceReq(tc.name, tc.source)
++		first, e := hp.CreateVolume(context.Background(), req)
++		if e != nil {
++			t.Fatalf("%s create: %v", tc.name, e)
++		}
++		hp, e = NewHostPathDriver(cfg)
++		if e != nil {
++			t.Fatal(e)
++		}
++		retry, e := hp.CreateVolume(context.Background(), req)
++		if e != nil || retry.Volume.VolumeId != first.Volume.VolumeId {
++			t.Fatalf("%s retry: %v %v", tc.name, retry, e)
++		}
++		for _, source := range []*csi.VolumeContentSource{tc.wrong, nil} {
++			if _, e = hp.CreateVolume(context.Background(), sourceReq(tc.name, source)); status.Code(e) != codes.AlreadyExists {
++				t.Fatalf("%s changed source: %v", tc.name, e)
++			}
++		}
++	}
++}
++func TestCloneFinalWriteFailureFencesRetryAcrossRestart(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096}
++	hp, e := NewHostPathDriver(cfg)
++	if e != nil {
++		t.Fatal(e)
++	}
++	src, e := hp.CreateVolume(context.Background(), sourceReq("original", nil))
++	if e != nil {
++		t.Fatal(e)
++	}
++	hp.state = rejectFinal{hp.state}
++	req := sourceReq("clone", vsource(src.Volume.VolumeId))
++	if _, e = hp.CreateVolume(context.Background(), req); e == nil {
++		t.Fatal("final state failure not reported")
++	}
++	for i := 0; i < 2; i++ {
++		if _, e = hp.CreateVolume(context.Background(), req); status.Code(e) != codes.Aborted {
++			t.Fatalf("retry %d: %v", i, e)
++		}
++		hp, e = NewHostPathDriver(cfg)
++		if e != nil {
++			t.Fatal(e)
++		}
++	}
++}
++func TestPendingCloneCannotBeUsed(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096, EnableAttach: true}
++	hp, e := NewHostPathDriver(cfg)
++	if e != nil {
++		t.Fatal(e)
++	}
++	p := filepath.Join(cfg.StateDir, "pending")
++	if e = os.Mkdir(p, 0700); e != nil {
++		t.Fatal(e)
++	}
++	if e = hp.state.UpdateVolume(state.Volume{VolID: "pending", VolName: "pending", VolPath: p, VolSize: 1024, SourcePending: true, ParentVolID: "source"}); e != nil {
++		t.Fatal(e)
++	}
++	req := sourceReq("clone", vsource("pending"))
++	cap := req.VolumeCapabilities[0]
++	for _, test := range []struct {
++		name string
++		run  func() error
++	}{
++		{"snapshot", func() error {
++			_, e := hp.CreateSnapshot(context.Background(), &csi.CreateSnapshotRequest{Name: "s", SourceVolumeId: "pending"})
++			return e
++		}},
++		{"clone source", func() error { _, e := hp.CreateVolume(context.Background(), req); return e }},
++		{"stage", func() error {
++			_, e := hp.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: "pending", StagingTargetPath: filepath.Join(cfg.StateDir, "stage"), VolumeCapability: cap})
++			return e
++		}},
++		{"publish", func() error {
++			_, e := hp.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{VolumeId: "pending", TargetPath: filepath.Join(cfg.StateDir, "target"), VolumeCapability: cap})
++			return e
++		}},
++		{"controller attach", func() error {
++			_, e := hp.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{VolumeId: "pending", NodeId: "n", VolumeCapability: cap})
++			return e
++		}},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			if e := test.run(); e == nil {
++				t.Fatal("pending volume was usable")
++			}
++		})
++	}
++	listed, e := hp.ListVolumes(context.Background(), &csi.ListVolumesRequest{})
++	if e != nil {
++		t.Fatal(e)
++	}
++	for _, entry := range listed.Entries {
++		if entry.Volume.VolumeId == "pending" {
++			t.Fatal("pending volume listed")
++		}
++	}
++	hp, e = NewHostPathDriver(cfg)
++	if e != nil {
++		t.Fatal(e)
++	}
++	v, e := hp.state.GetVolumeByID("pending")
++	if e != nil || !v.SourcePending || v.ParentVolID != "source" {
++		t.Fatalf("pending identity not recovered: %+v %v", v, e)
++	}
++}
+--- /dev/null
++++ pkg/state/update_failure_regression_test.go
+@@ -0,0 +1,37 @@
++package state
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestVolumeWriteFailureRestoresInMemoryRecord(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "state.json")
++	s, e := New(path)
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = s.UpdateVolume(Volume{VolID: "id", SourcePending: true}); e != nil {
++		t.Fatal(e)
++	}
++	if e = os.Remove(path); e != nil {
++		t.Fatal(e)
++	}
++	if e = os.Mkdir(path, 0700); e != nil {
++		t.Fatal(e)
++	}
++	if e = s.UpdateVolume(Volume{VolID: "id", ParentVolID: "source"}); e == nil {
++		t.Fatal("write unexpectedly succeeded")
++	}
++	got, e := s.GetVolumeByID("id")
++	if e != nil || !got.SourcePending || got.ParentVolID != "" {
++		t.Fatalf("state changed after failed write: %+v %v", got, e)
++	}
++	if e = s.UpdateVolume(Volume{VolID: "new"}); e == nil {
++		t.Fatal("append unexpectedly succeeded")
++	}
++	if _, e = s.GetVolumeByID("new"); e == nil {
++		t.Fatal("failed append visible")
++	}
++}
