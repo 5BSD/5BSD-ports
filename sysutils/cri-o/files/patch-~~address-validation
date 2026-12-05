@@ -1,0 +1,16 @@
+--- server/sandbox_network.go.orig
++++ server/sandbox_network.go
+@@ -88,6 +88,13 @@
+ 		if ip == nil {
+ 			return fmt.Errorf("CNI result contains nil IP entry at index %d", i)
+ 		}
++		ones, bits := ip.Address.Mask.Size()
++		// Mapped addresses are treated as IPv4 by PodIP and HostPort selection.
++		if ip.Address.IP.To16() == nil || (bits != 32 && bits != 128) ||
++			(bits == 32 && ip.Address.IP.To4() == nil) ||
++			(bits == 128 && (len(ip.Address.IP) != 16 || (ip.Address.IP.To4() != nil && ones < 96))) {
++			return fmt.Errorf("network status contains invalid IP address or mask at index %d", i)
++		}
+ 	}
+ 	return nil
+ }
