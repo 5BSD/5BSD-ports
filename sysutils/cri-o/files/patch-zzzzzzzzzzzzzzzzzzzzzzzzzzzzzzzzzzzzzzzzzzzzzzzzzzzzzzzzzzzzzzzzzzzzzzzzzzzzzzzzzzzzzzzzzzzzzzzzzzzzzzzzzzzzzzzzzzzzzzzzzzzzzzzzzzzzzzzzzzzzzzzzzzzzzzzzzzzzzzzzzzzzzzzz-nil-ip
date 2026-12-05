@@ -1,0 +1,44 @@
+--- server/sandbox_network.go
++++ server/sandbox_network.go
+@@ -39,6 +39,19 @@
+ 	return false
+ }
+ 
++// validateNetworkIPs checks the full converted result before side effects.
++func validateNetworkIPs(result *cnicurrent.Result) error {
++	if result == nil {
++		return fmt.Errorf("CNI result converted to nil")
++	}
++	for i, ip := range result.IPs {
++		if ip == nil {
++			return fmt.Errorf("CNI result contains nil IP entry at index %d", i)
++		}
++	}
++	return nil
++}
++
+ // networkStart sets up the sandbox's network and returns the pod IP on success
+ // or an error.
+ func (s *Server) networkStart(ctx context.Context, sb *sandbox.Sandbox) (podIPs []string, result cnitypes.Result, retErr error) {
+@@ -105,6 +118,10 @@
+ 	network, err := cnicurrent.GetResult(result)
+ 	if err != nil {
+ 		return nil, nil, fmt.Errorf("failed to get network JSON for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
++	}
++
++	if err := validateNetworkIPs(network); err != nil {
++		return nil, nil, fmt.Errorf("invalid network status: %w", err)
+ 	}
+ 
+ 	// only do portmapping to the first IP of each IP family
+@@ -180,6 +197,10 @@
+ 	res, err := cnicurrent.GetResult(podNetworkStatus[0].Result)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to get network JSON for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
++	}
++
++	if err := validateNetworkIPs(res); err != nil {
++		return nil, fmt.Errorf("invalid network status: %w", err)
+ 	}
+ 
+ 	podIPs := make([]string, 0, len(res.IPs))

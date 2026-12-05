@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	57
+PORTREVISION=	58
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -28,6 +28,7 @@ PLIST_FILES=	bin/crio \
 		@sample\ etc/crio/crio.conf.sample
 
 post-patch:
+	${CP} ${FILESDIR}/nil_ip_test.go ${WRKSRC}/server/nil_ip_test.go
 	${CP} ${FILESDIR}/empty_status_test.go ${WRKSRC}/server/empty_status_test.go
 	${CP} ${FILESDIR}/pod_ip_selection_test.go ${WRKSRC}/server/pod_ip_selection_test.go
 	${CP} ${FILESDIR}/ports_sample_test.go ${WRKSRC}/pkg/config/ports_sample_test.go
@@ -78,6 +79,14 @@ do-test-empty-status:
 		-run '^(TestNetworkEmptyStatus|TestGetSandboxIPsRejectsEmptyStatus|TestGetSandboxIPsValidStatus)' ./server)
 
 do-test: do-test-empty-status
+
+do-test-nil-ip:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestNetworkNilIPResultIsErrorAndCleansUp|TestGetSandboxIPsRejectsNilIPResult|TestNetworkNilIPAfterValidDoesNotMapHostport)$$' ./server)
+
+do-test: do-test-nil-ip
 
 post-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/etc/crio
