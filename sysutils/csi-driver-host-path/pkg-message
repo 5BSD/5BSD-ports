@@ -44,6 +44,10 @@ csi_driver_host_path_flags. Snapshot lookup is a separate capability.
 Volume capability validation now declines an explicit storage kind that
 differs from the volume record. Legacy records without a recorded kind also
 cannot confirm an explicit kind; omit it or reconcile the volume record.
+
+With optional controller attachment enabled, unsupported native block access
+and mount flags are now rejected on attach, including retries of previously
+accepted attachments. Controller attachment is disabled by default.
 EOM
 }
 ]
