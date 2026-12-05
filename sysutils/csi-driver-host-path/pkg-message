@@ -35,6 +35,11 @@ Volume creation now rejects existing untracked directories. An interrupted
 ephemeral volume creation may leave such a directory; retries for that volume
 ID will fail until an operator safely reconciles it. Do not delete a directory
 until its ownership and active mounts have been established.
+
+The configured --enable-list-snapshots setting is now honored. The rc service
+default disables snapshot listing, which earlier versions inadvertently
+advertised and allowed. To retain it, add --enable-list-snapshots=true to
+csi_driver_host_path_flags. Snapshot lookup is a separate capability.
 EOM
 }
 ]
