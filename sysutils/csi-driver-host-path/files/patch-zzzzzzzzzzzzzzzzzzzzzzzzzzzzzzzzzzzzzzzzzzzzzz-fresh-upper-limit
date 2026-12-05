@@ -1,0 +1,152 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -204,8 +204,36 @@
+ 		}, nil
+ 	}
+ 
+-	volumeID := uuid.NewUUID().String()
+ 	kind := req.GetParameters()[storageKind]
++	// An upper bound is not a requested minimum. Choose a size within the
++	// limit that this driver and one eligible logical pool can supply.
++	if requiredCapacity == 0 && limit > 0 && req.GetVolumeContentSource() == nil {
++		if hp.config.MaxVolumeSize <= 0 {
++			return nil, status.Error(codes.ResourceExhausted, "no positive allocatable volume capacity")
++		}
++		if capacity > hp.config.MaxVolumeSize {
++			capacity = hp.config.MaxVolumeSize
++		}
++		if hp.config.Capacity.Enabled() {
++			remaining, err := hp.remainingCapacities(kind)
++			if err != nil {
++				return nil, status.Errorf(codes.Internal, "invalid capacity state: %v", err)
++			}
++			var largest int64
++			for _, n := range remaining {
++				if n > largest {
++					largest = n
++				}
++			}
++			if largest <= 0 {
++				return nil, status.Error(codes.ResourceExhausted, "no positive allocatable pool capacity")
++			}
++			if capacity > largest {
++				capacity = largest
++			}
++		}
++	}
++	volumeID := uuid.NewUUID().String()
+ 	// This code does not check whether hp.createVolume rounds capacity up;
+ 	// a more robust driver would ensure any rounding does not exceed limit.
+ 	vol, err := hp.createVolume(volumeID, req.GetName(), capacity, requestedAccessType, false /* ephemeral */, kind)
+--- /dev/null
++++ pkg/hostpath/create_upper_limit_test.go
+@@ -0,0 +1,109 @@
++package hostpath
++
++import (
++	"context"
++	"fmt"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"k8s.io/apimachinery/pkg/api/resource"
++	"os"
++	"testing"
++)
++
++func TestCreateVolumeUpperLimitLargerThanAvailable(t *testing.T) {
++	for _, pooled := range []bool{false, true} {
++		t.Run(fmt.Sprintf("pooled=%v", pooled), func(t *testing.T) {
++			cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 1024}
++			expected := int64(1024)
++			if pooled {
++				cfg.Capacity = Capacity{"fast": *resource.NewQuantity(512, resource.BinarySI)}
++				expected = 512
++			}
++			hp, err := NewHostPathDriver(cfg)
++			if err != nil {
++				t.Fatal(err)
++			}
++			cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++			out, err := hp.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "upper-only", CapacityRange: &csi.CapacityRange{LimitBytes: 2048}, VolumeCapabilities: []*csi.VolumeCapability{cap}})
++			if err != nil {
++				t.Fatal(err)
++			}
++			if out.GetVolume().GetCapacityBytes() != expected {
++				t.Fatalf("got %d want %d", out.GetVolume().GetCapacityBytes(), expected)
++			}
++		})
++	}
++}
++
++func TestUpperLimitNoPositiveCapacityDoesNotCreate(t *testing.T) {
++	for _, tc := range []struct {
++		name     string
++		max      int64
++		capacity Capacity
++		kind     string
++		code     codes.Code
++	}{
++		{"zero-max", 0, nil, "", codes.ResourceExhausted},
++		{"empty-pool", 1024, Capacity{"fast": *resource.NewQuantity(0, resource.BinarySI)}, "fast", codes.ResourceExhausted},
++		{"unknown-pool", 1024, Capacity{"fast": *resource.NewQuantity(512, resource.BinarySI)}, "missing", codes.ResourceExhausted},
++		{"disabled-pool", 1024, nil, "fast", codes.InvalidArgument},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			root := t.TempDir()
++			hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: tc.max, Capacity: tc.capacity})
++			if err != nil {
++				t.Fatal(err)
++			}
++			before, err := os.ReadDir(root)
++			if err != nil {
++				t.Fatal(err)
++			}
++			cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++			_, err = hp.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "v", Parameters: map[string]string{storageKind: tc.kind}, CapacityRange: &csi.CapacityRange{LimitBytes: 2048}, VolumeCapabilities: []*csi.VolumeCapability{cap}})
++			if status.Code(err) != tc.code {
++				t.Fatalf("got %v, want %v", err, tc.code)
++			}
++			after, err := os.ReadDir(root)
++			if err != nil || len(after) != len(before) {
++				t.Fatalf("directory changed: %v %v", after, err)
++			}
++			if len(hp.state.GetVolumes()) != 0 {
++				t.Fatal("state changed")
++			}
++		})
++	}
++}
++
++func TestUpperLimitPoolSelectionAndSourceGuard(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 1024, Capacity: Capacity{"small": *resource.NewQuantity(256, resource.BinarySI), "large": *resource.NewQuantity(512, resource.BinarySI)}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	req := &csi.CreateVolumeRequest{Name: "explicit", Parameters: map[string]string{storageKind: "small"}, CapacityRange: &csi.CapacityRange{LimitBytes: 2048}, VolumeCapabilities: []*csi.VolumeCapability{cap}}
++	out, err := hp.CreateVolume(context.Background(), req)
++	if err != nil || out.GetVolume().GetCapacityBytes() != 256 {
++		t.Fatalf("explicit pool: %v %v", out, err)
++	}
++	vol, err := hp.state.GetVolumeByID(out.GetVolume().GetVolumeId())
++	if err != nil || vol.Kind != "small" {
++		t.Fatalf("wrong pool: %+v %v", vol, err)
++	}
++	before, err := os.ReadDir(root)
++	if err != nil {
++		t.Fatal(err)
++	}
++	records := len(hp.state.GetVolumes())
++	req.Name = "sourced"
++	req.Parameters = nil
++	req.VolumeContentSource = &csi.VolumeContentSource{Type: &csi.VolumeContentSource_Volume{Volume: &csi.VolumeContentSource_VolumeSource{VolumeId: "missing-source"}}}
++	if _, err = hp.CreateVolume(context.Background(), req); status.Code(err) != codes.OutOfRange {
++		t.Fatalf("sourced early failure: %v", err)
++	}
++	after, err := os.ReadDir(root)
++	if err != nil || len(after) != len(before) || len(hp.state.GetVolumes()) != records {
++		t.Fatalf("sourced failure mutated state: %v", err)
++	}
++}
