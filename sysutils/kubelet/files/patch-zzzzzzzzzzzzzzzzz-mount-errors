@@ -1,0 +1,207 @@
+--- staging/src/k8s.io/mount-utils/mount_freebsd.go
++++ staging/src/k8s.io/mount-utils/mount_freebsd.go
+@@ -21,6 +21,7 @@
+ import (
+ 	"errors"
+ 	"fmt"
++	"os"
+ 	"os/exec"
+ 	"strings"
+ 
+@@ -113,7 +114,9 @@
+ func (mounter *Mounter) IsLikelyNotMountPoint(file string) (bool, error) {
+ 	isMountPoint, err := mounter.IsMountPoint(file)
+ 	if err != nil {
+-		return false, err
++		// Match the existing Linux contract: a missing path is not mounted,
++		// while retaining ENOENT for callers that create the target.
++		return os.IsNotExist(err), err
+ 	}
+ 	return !isMountPoint, nil
+ }
+@@ -126,11 +129,7 @@
+ // IsMountPoint determines if a directory is a mountpoint.
+ // It always returns an error on unsupported platforms.
+ func (mounter *Mounter) IsMountPoint(file string) (bool, error) {
+-	isMnt, isMntErr := mountinfo.Mounted(file)
+-	if isMntErr == nil {
+-		return isMnt, nil
+-	}
+-	return false, nil
++	return mountinfo.Mounted(file)
+ }
+ 
+ // GetMountRefs always returns an error on unsupported platforms
+--- /dev/null
++++ staging/src/k8s.io/mount-utils/mount_error_freebsd_test.go
+@@ -0,0 +1,40 @@
++//go:build freebsd
++
++package mount
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestFreeBSDMountPointErrors(t *testing.T) {
++	m := New("")
++	missing := filepath.Join(t.TempDir(), "missing")
++	if _, err := m.IsMountPoint(missing); !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("missing mountpoint: %v", err)
++	}
++	if notMounted, err := m.IsLikelyNotMountPoint(missing); !notMounted || !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("missing likely-mountpoint: notMounted=%v err=%v", notMounted, err)
++	}
++	if _, err := IsNotMountPoint(m, missing); !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("caller missing mountpoint: %v", err)
++	}
++	file := filepath.Join(t.TempDir(), "file")
++	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := IsNotMountPoint(m, filepath.Join(file, "child")); err == nil {
++		t.Fatal("non-directory ancestor returned success")
++	}
++	root, err := m.IsMountPoint("/")
++	if err != nil || !root {
++		t.Fatalf("root mountpoint=%v error=%v", root, err)
++	}
++	dir := t.TempDir()
++	isMount, err := m.IsMountPoint(dir)
++	if err != nil || isMount {
++		t.Fatalf("ordinary directory mountpoint=%v error=%v", isMount, err)
++	}
++}
+--- pkg/volume/csi/csi_mounter.go
++++ pkg/volume/csi/csi_mounter.go
+@@ -568,7 +568,10 @@
+ func isDirMounted(plug *csiPlugin, dir string) (bool, error) {
+ 	mounter := plug.host.GetMounter()
+ 	notMnt, err := mounter.IsLikelyNotMountPoint(dir)
+-	if err != nil && !os.IsNotExist(err) {
++	if os.IsNotExist(err) {
++		return false, nil
++	}
++	if err != nil {
+ 		klog.Error(log("isDirMounted IsLikelyNotMountPoint test failed for dir [%v]", dir))
+ 		return false, err
+ 	}
+--- /dev/null
++++ pkg/volume/csi/csi_mount_error_freebsd_test.go
+@@ -0,0 +1,44 @@
++//go:build freebsd
++
++package csi
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++
++	"k8s.io/kubernetes/pkg/volume"
++	mount "k8s.io/mount-utils"
++)
++
++type realMountHost struct{ volume.VolumeHost }
++
++func (realMountHost) GetMounter() mount.Interface { return mount.New("") }
++
++func TestFreeBSDMissingMountDirCleanup(t *testing.T) {
++	p := &csiPlugin{host: realMountHost{}}
++	root := t.TempDir()
++	volumeDir := filepath.Join(root, "volume")
++	if err := os.Mkdir(volumeDir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	data := filepath.Join(volumeDir, volDataFileName)
++	if err := os.WriteFile(data, []byte("state"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	missing := filepath.Join(volumeDir, "mount")
++	mounted, err := isDirMounted(p, missing)
++	if err != nil || mounted {
++		t.Fatalf("missing mount: mounted=%v err=%v", mounted, err)
++	}
++	if err := removeMountDir(p, missing); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Stat(volumeDir); !os.IsNotExist(err) {
++		t.Fatalf("metadata parent not removed: %v", err)
++	}
++	mounted, err = isDirMounted(p, "/")
++	if err != nil || !mounted {
++		t.Fatalf("root: mounted=%v err=%v", mounted, err)
++	}
++}
+--- /dev/null
++++ pkg/volume/fc/missing_target_freebsd_test.go
+@@ -0,0 +1,31 @@
++//go:build freebsd
++
++package fc
++
++import (
++	"errors"
++	mount "k8s.io/mount-utils"
++	"path/filepath"
++	"testing"
++)
++
++var errExpectedMount = errors.New("expected mount attempt")
++
++type recordingMounter struct {
++	mount.Interface
++	calls int
++}
++
++func (m *recordingMounter) MountSensitiveWithoutSystemd(source, target, fstype string, options, sensitive []string) error {
++	m.calls++
++	return errExpectedMount
++}
++func TestFreeBSDMissingTargetReachesMount(t *testing.T) {
++	m := &recordingMounter{Interface: mount.New("")}
++	disk := fcDisk{}
++	b := fcDiskMounter{fcDisk: &disk, mounter: mount.NewSafeFormatAndMount(m, nil)}
++	err := diskSetUp(&fakeDiskManager{tmpDir: t.TempDir()}, b, filepath.Join(t.TempDir(), "missing"), m, nil, nil)
++	if !errors.Is(err, errExpectedMount) || m.calls != 1 {
++		t.Fatalf("mount calls=%d error=%v", m.calls, err)
++	}
++}
+--- /dev/null
++++ pkg/volume/iscsi/missing_target_freebsd_test.go
+@@ -0,0 +1,32 @@
++//go:build freebsd
++
++package iscsi
++
++import (
++	"errors"
++	"k8s.io/kubernetes/pkg/volume"
++	mount "k8s.io/mount-utils"
++	"path/filepath"
++	"testing"
++)
++
++var errExpectedMount = errors.New("expected mount attempt")
++
++type recordingMounter struct {
++	mount.Interface
++	calls int
++}
++
++func (m *recordingMounter) MountSensitiveWithoutSystemd(source, target, fstype string, options, sensitive []string) error {
++	m.calls++
++	return errExpectedMount
++}
++func TestFreeBSDMissingTargetReachesMount(t *testing.T) {
++	m := &recordingMounter{Interface: mount.New("")}
++	disk := iscsiDisk{}
++	b := iscsiDiskMounter{iscsiDisk: &disk, mounter: mount.NewSafeFormatAndMount(m, nil)}
++	err := diskSetUp(&fakeDiskManager{tmpDir: t.TempDir()}, b, filepath.Join(t.TempDir(), "missing"), m, volume.MounterArgs{})
++	if !errors.Is(err, errExpectedMount) || m.calls != 1 {
++		t.Fatalf("mount calls=%d error=%v", m.calls, err)
++	}
++}
