@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	60
+PORTREVISION=	61
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -28,6 +28,8 @@ PLIST_FILES=	bin/crio \
 		@sample\ etc/crio/crio.conf.sample
 
 post-patch:
+	${CP} ${FILESDIR}/platform_guards_linux.go ${WRKSRC}/server/platform_guards_linux.go
+	${CP} ${FILESDIR}/platform_guards_linux_test.go ${WRKSRC}/server/platform_guards_linux_test.go
 	${CP} ${FILESDIR}/address_portable_test.go ${WRKSRC}/server/address_portable_test.go
 	${CP} ${FILESDIR}/address_validation_test.go ${WRKSRC}/server/address_validation_test.go
 	${CP} ${FILESDIR}/legacy_result_test.go ${WRKSRC}/server/legacy_result_test.go
@@ -106,6 +108,20 @@ do-test-address-validation:
 		-run '^(TestAddressValidationPortable|TestCNIAddressValidation|TestCNIAddressJSONFamilyConsistency|TestNetworkMissingAddressCleansUp|TestGetSandboxIPsRejectsMissingAddress|TestGetSandboxIPsMappedAddressUsesIPv4|TestNetworkMappedAddressUsesIPv4HostportFamily|TestNetworkMalformedLaterAddressHasNoHostportEffects)$$' ./server)
 
 do-test: do-test-address-validation
+
+# Optional cross-platform check. Running the resulting Linux binary requires
+# Linux binary compatibility or a Linux host. See files/README.linux-tests.
+do-test-linux-compile:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+		${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,exclude_graphdriver_btrfs,exclude_graphdriver_devicemapper,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestAddressValidationPortable|TestLinuxPlatformGuardsPreserveResourceInputs)$$' \
+		-c -o ${WRKDIR}/crio-server-linux.test ./server)
+
+do-test-linux-run: do-test-linux-compile
+	${WRKDIR}/crio-server-linux.test -test.v \
+		-test.run '^(TestAddressValidationPortable|TestLinuxPlatformGuardsPreserveResourceInputs)$$'
 
 post-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/etc/crio
