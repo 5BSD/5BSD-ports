@@ -5,6 +5,14 @@ they are unavoidable.
 You should get into the habit of checking this file for changes each time
 you update your ports collection, before attempting any port upgrades.
 
+20261205:
+  AFFECTS: users of net/containernetworking-plugins bridge networks
+  Bridge networks with isGateway enabled now reject an IPAM result whose
+  explicit gateway matches any container address in that result. Correct
+  the gateway or address allocation before creating containers with such
+  a configuration. This also applies when isDefaultGateway enables the
+  bridge gateway.
+
 20261101:
   AFFECTS: users of devel/subversion
   AUTHOR: michaelo@apache.org
