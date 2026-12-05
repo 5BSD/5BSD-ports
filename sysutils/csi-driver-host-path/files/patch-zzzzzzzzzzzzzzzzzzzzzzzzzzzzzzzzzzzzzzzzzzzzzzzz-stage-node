@@ -1,0 +1,309 @@
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -80,16 +80,37 @@
+ 
+ 	mounter := mount.New("")
+ 
+-	// if ephemeral is specified, create volume here to avoid errors
++	// Resolve both identities under the same mutex before creating an
++	// ephemeral volume; UpdateVolume replaces a record with the same ID.
+ 	if ephemeralVolume {
+ 		volID := req.GetVolumeId()
+ 		volName := fmt.Sprintf("ephemeral-%s", volID)
+-		if _, err := hp.state.GetVolumeByName(volName); err != nil {
+-			// Volume doesn't exist, create it
+-			kind := req.GetVolumeContext()[storageKind]
+-			// Configurable size would be nice. For now we use a small, fixed volume size of 100Mi.
++		byID, idErr := hp.state.GetVolumeByID(volID)
++		if idErr != nil && status.Code(idErr) != codes.NotFound {
++			return nil, idErr
++		}
++		if idErr == nil && (!byID.Ephemeral || byID.VolName != volName) {
++			return nil, status.Error(codes.FailedPrecondition, "existing volume identity is not the requested ephemeral volume")
++		}
++		nameFound := false
++		for _, candidate := range hp.state.GetVolumes() {
++			if candidate.VolName != volName {
++				continue
++			}
++			if nameFound || candidate.VolID != volID || !candidate.Ephemeral {
++				return nil, status.Error(codes.FailedPrecondition, "ephemeral volume name is ambiguous or belongs to another volume")
++			}
++			nameFound = true
++		}
++		if idErr == nil && !nameFound {
++			return nil, status.Error(codes.FailedPrecondition, "ephemeral volume identity is inconsistent")
++		}
++
++		if idErr != nil {
++			kind := req.GetVolumeContext()[storageKind]
++			// Configurable size would be nice. For now use a fixed 100 MiB.
+ 			volSize := int64(100 * 1024 * 1024)
+-			vol, err := hp.createVolume(req.GetVolumeId(), volName, volSize, state.MountAccess, ephemeralVolume, kind)
++			vol, err := hp.createVolume(volID, volName, volSize, state.MountAccess, true, kind)
+ 			if err != nil {
+ 				klog.Error("ephemeral mode failed to create volume: ", err)
+ 				return nil, err
+@@ -103,6 +124,18 @@
+ 		return nil, status.Error(codes.NotFound, err.Error())
+ 	}
+ 
++	if vol.Ephemeral != ephemeralVolume {
++		return nil, status.Error(codes.FailedPrecondition, "requested ephemeral mode does not match stored volume")
++	}
++	if !vol.Ephemeral && hp.config.EnableAttach && !vol.Attached {
++		return nil, status.Error(codes.FailedPrecondition, "volume is not controller-attached")
++	}
++	// Legacy attachments may lack a controller node identity; an explicit
++	// mismatch, however, must not be bypassed by previously staged state.
++	if !vol.Ephemeral && hp.config.EnableAttach && vol.Attached && vol.ControllerNodeID != "" && vol.ControllerNodeID != hp.config.NodeID {
++		return nil, status.Error(codes.FailedPrecondition, "volume is attached to a different node")
++	}
++
+ 	if hasSingleNodeSingleWriterAccessMode(req) && isMountedElsewhere(req, vol) {
+ 		return nil, status.Error(codes.FailedPrecondition, failedPreconditionAccessModeConflict)
+ 	}
+@@ -342,6 +375,9 @@
+ 		return nil, status.Errorf(codes.Internal, "ControllerPublishVolume must be called on volume '%s' before staging on node",
+ 			vol.VolID)
+ 	}
++	if hp.config.EnableAttach && vol.ControllerNodeID != "" && vol.ControllerNodeID != hp.config.NodeID {
++		return nil, status.Error(codes.FailedPrecondition, "volume is attached to a different node")
++	}
+ 
+ 	if vol.Staged.Has(stagingTargetPath) {
+ 		klog.V(4).Infof("Volume %q is already staged at %q, nothing to do.", req.VolumeId, stagingTargetPath)
+--- /dev/null
++++ pkg/hostpath/stage_controller_node_test.go
+@@ -0,0 +1,231 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++)
++
++func TestNodeStageRejectsOtherControllerNode(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "new-node", EnableAttach: true}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess, Attached: true, ControllerNodeID: "old-node"}); err != nil {
++		t.Fatal(err)
++	}
++	hp, err = NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	req := &csi.NodeStageVolumeRequest{VolumeId: "v", StagingTargetPath: filepath.Join(cfg.StateDir, "stage"), VolumeCapability: &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}
++	_, err = hp.NodeStageVolume(context.Background(), req)
++	if status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("wrong-node stage: %v", err)
++	}
++	v, err := hp.state.GetVolumeByID("v")
++	if err != nil || !v.Staged.Empty() || v.ControllerNodeID != "old-node" {
++		t.Fatalf("state mutated: %+v %v", v, err)
++	}
++	v.ControllerNodeID = "new-node"
++	if err = hp.state.UpdateVolume(v); err != nil {
++		t.Fatal(err)
++	}
++	for i := 0; i < 2; i++ {
++		if _, err = hp.NodeStageVolume(context.Background(), req); err != nil {
++			t.Fatalf("same-node stage %d: %v", i, err)
++		}
++	}
++}
++
++func TestNodeStageLegacyAndAttachmentDisabled(t *testing.T) {
++	for _, tt := range []struct {
++		name   string
++		enable bool
++		node   string
++	}{{"legacy-unknown", true, ""}, {"attach-disabled", false, "other"}} {
++		t.Run(tt.name, func(t *testing.T) {
++			cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", EnableAttach: tt.enable}
++			hp, err := NewHostPathDriver(cfg)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess, Attached: true, ControllerNodeID: tt.node}); err != nil {
++				t.Fatal(err)
++			}
++			req := &csi.NodeStageVolumeRequest{VolumeId: "v", StagingTargetPath: filepath.Join(cfg.StateDir, "stage"), VolumeCapability: &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}
++			if _, err = hp.NodeStageVolume(context.Background(), req); err != nil {
++				t.Fatalf("stage: %v", err)
++			}
++		})
++	}
++}
++
++func TestNodePublishRejectsOtherControllerNode(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "new-node", EnableAttach: true}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	stage := filepath.Join(cfg.StateDir, "stage")
++	v := state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess, Attached: true, ControllerNodeID: "old-node", Staged: state.Strings{stage}}
++	if err = hp.state.UpdateVolume(v); err != nil {
++		t.Fatal(err)
++	}
++	req := &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: "relative-target", StagingTargetPath: stage, VolumeCapability: &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}
++	_, err = hp.NodePublishVolume(context.Background(), req)
++	if status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("wrong-node publish: %v", err)
++	}
++	got, err := hp.state.GetVolumeByID("v")
++	if err != nil || !reflect.DeepEqual(v, got) {
++		t.Fatalf("state mutated: %+v %v", got, err)
++	}
++}
++
++func TestNodePublishCannotSpoofEphemeralOrBypassAttach(t *testing.T) {
++	for _, tt := range []struct {
++		name                      string
++		storedEphemeral, attached bool
++		context                   map[string]string
++		want                      string
++	}{
++		{"spoof-ephemeral", false, true, map[string]string{"csi.storage.k8s.io/ephemeral": "true"}, "existing volume identity is not the requested ephemeral volume"},
++		{"unstaged-attachment", false, false, nil, "volume is not controller-attached"},
++		{"ephemeral-without-context", true, true, nil, "requested ephemeral mode does not match stored volume"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", EnableAttach: true}
++			hp, err := NewHostPathDriver(cfg)
++			if err != nil {
++				t.Fatal(err)
++			}
++			stage := filepath.Join(cfg.StateDir, "stage")
++			v := state.Volume{VolID: "v", VolName: "ephemeral-v", VolAccessType: state.MountAccess, Attached: tt.attached, ControllerNodeID: "other", Staged: state.Strings{stage}, Ephemeral: tt.storedEphemeral}
++			if err = hp.state.UpdateVolume(v); err != nil {
++				t.Fatal(err)
++			}
++			cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++			_, err = hp.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: "relative-target", StagingTargetPath: stage, VolumeContext: tt.context, VolumeCapability: cap})
++			if status.Code(err) != codes.FailedPrecondition || status.Convert(err).Message() != tt.want {
++				t.Fatalf("got %v", err)
++			}
++			got, err := hp.state.GetVolumeByID("v")
++			if err != nil || !reflect.DeepEqual(v, got) {
++				t.Fatalf("state changed: %+v %v", got, err)
++			}
++		})
++	}
++}
++
++func TestNodePublishGenuineEphemeralPassesIdentityGuard(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", EnableAttach: true}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	source := filepath.Join(cfg.StateDir, "v")
++	if err = os.Mkdir(source, 0700); err != nil {
++		t.Fatal(err)
++	}
++	v := state.Volume{VolID: "v", VolName: "ephemeral-v", VolPath: source, VolAccessType: state.MountAccess, Ephemeral: true, ControllerNodeID: "other", Attached: true}
++	if err = hp.state.UpdateVolume(v); err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	_, err = hp.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: "relative-target", VolumeContext: map[string]string{"csi.storage.k8s.io/ephemeral": "true"}, VolumeCapability: cap})
++	if status.Code(err) != codes.InvalidArgument {
++		t.Fatalf("expected relative target validation after guard: %v", err)
++	}
++	got, err := hp.state.GetVolumeByID("v")
++	if err != nil || !reflect.DeepEqual(v, got) {
++		t.Fatalf("state changed: %+v %v", got, err)
++	}
++}
++
++func TestEphemeralCollisionDoesNotOverwritePersistentID(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", EnableAttach: true, MaxVolumeSize: 200 * 1024 * 1024}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	v := state.Volume{VolID: "v", VolName: "persistent-name", VolAccessType: state.MountAccess, Attached: true, ControllerNodeID: "other"}
++	if err = hp.state.UpdateVolume(v); err != nil {
++		t.Fatal(err)
++	}
++	before, err := os.ReadDir(cfg.StateDir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	_, err = hp.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: filepath.Join(cfg.StateDir, "target"), VolumeContext: map[string]string{"csi.storage.k8s.io/ephemeral": "true"}, VolumeCapability: cap})
++	if status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("got %v", err)
++	}
++	got, err := hp.state.GetVolumeByID("v")
++	if err != nil || !reflect.DeepEqual(v, got) {
++		t.Fatalf("record changed: %+v %v", got, err)
++	}
++	after, err := os.ReadDir(cfg.StateDir)
++	if err != nil || !reflect.DeepEqual(before, after) {
++		t.Fatalf("directory changed: %v", err)
++	}
++}
++
++func TestEphemeralNameCollisionWithDifferentID(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 200 * 1024 * 1024}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	v := state.Volume{VolID: "other", VolName: "ephemeral-v", VolAccessType: state.MountAccess, Ephemeral: true}
++	if err = hp.state.UpdateVolume(v); err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	_, err = hp.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: filepath.Join(cfg.StateDir, "target"), VolumeContext: map[string]string{"csi.storage.k8s.io/ephemeral": "true"}, VolumeCapability: cap})
++	if status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("got %v", err)
++	}
++	got, err := hp.state.GetVolumeByID("other")
++	if err != nil || !reflect.DeepEqual(v, got) {
++		t.Fatalf("record changed: %+v %v", got, err)
++	}
++	if _, err = os.Stat(filepath.Join(cfg.StateDir, "v")); !os.IsNotExist(err) {
++		t.Fatalf("unexpected path: %v", err)
++	}
++}
++
++func TestEphemeralDuplicateNameCannotHideConflict(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 200 * 1024 * 1024}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	first := state.Volume{VolID: "v", VolName: "ephemeral-v", VolAccessType: state.MountAccess, Ephemeral: true}
++	second := state.Volume{VolID: "other", VolName: "ephemeral-v", VolAccessType: state.MountAccess, Ephemeral: true}
++	for _, v := range []state.Volume{first, second} {
++		if err = hp.state.UpdateVolume(v); err != nil {
++			t.Fatal(err)
++		}
++	}
++	before := hp.state.GetVolumes()
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	_, err = hp.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: filepath.Join(cfg.StateDir, "target"), VolumeContext: map[string]string{"csi.storage.k8s.io/ephemeral": "true"}, VolumeCapability: cap})
++	if status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("duplicate accepted: %v", err)
++	}
++	if after := hp.state.GetVolumes(); !reflect.DeepEqual(before, after) {
++		t.Fatalf("state changed: %+v", after)
++	}
++	if _, err = os.Stat(filepath.Join(cfg.StateDir, "target")); !os.IsNotExist(err) {
++		t.Fatalf("target touched: %v", err)
++	}
++}

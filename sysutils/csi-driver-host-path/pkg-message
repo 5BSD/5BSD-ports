@@ -48,6 +48,12 @@ cannot confirm an explicit kind; omit it or reconcile the volume record.
 With optional controller attachment enabled, unsupported native block access
 and mount flags are now rejected on attach, including retries of previously
 accepted attachments. Controller attachment is disabled by default.
+
+Persistent volume stage and publish now reject a known attachment to another
+node; persistent publish also requires attachment when that feature is on.
+Publish rejects ephemeral mode inconsistent with the stored volume. Existing
+retries with inconsistent attachment or mode may now fail and need operator
+reconciliation. Legacy attachments with no node identity remain unverified.
 EOM
 }
 ]
