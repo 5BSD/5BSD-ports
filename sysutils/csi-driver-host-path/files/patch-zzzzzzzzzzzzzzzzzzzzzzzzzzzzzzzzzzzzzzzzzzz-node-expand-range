@@ -1,0 +1,80 @@
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -598,7 +598,14 @@
+ 	if capRange == nil {
+ 		return nil, status.Error(codes.InvalidArgument, "Capacity range not provided")
+ 	}
+-	capacity := int64(capRange.GetRequiredBytes())
++	capacity := capRange.GetRequiredBytes()
++	limit := capRange.GetLimitBytes()
++	if capacity < 0 || limit < 0 || (limit > 0 && capacity > limit) {
++		return nil, status.Error(codes.InvalidArgument, "invalid capacity range")
++	}
++	if limit > 0 && vol.VolSize > limit {
++		return nil, status.Error(codes.OutOfRange, "existing volume exceeds requested capacity limit")
++	}
+ 	if capacity > hp.config.MaxVolumeExpansionSizeNode {
+ 		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", capacity, hp.config.MaxVolumeExpansionSizeNode)
+ 	}
+--- /dev/null
++++ pkg/hostpath/node_expand_range_test.go
+@@ -0,0 +1,59 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"testing"
++)
++
++func TestNodeExpandRejectsInvalidCapacityRange(t *testing.T) {
++	for _, r := range []*csi.CapacityRange{{RequiredBytes: -1}, {RequiredBytes: 1, LimitBytes: -1}, {RequiredBytes: 2, LimitBytes: 1}} {
++		hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: t.TempDir(), EnableVolumeExpansion: true, MaxVolumeExpansionSizeNode: 100})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess, VolSize: 10}); err != nil {
++			t.Fatal(err)
++		}
++		_, err = hp.NodeExpandVolume(context.Background(), &csi.NodeExpandVolumeRequest{VolumeId: "v", VolumePath: hp.config.StateDir, CapacityRange: r})
++		if status.Code(err) != codes.InvalidArgument {
++			t.Errorf("range %v: %v", r, err)
++		}
++	}
++}
++
++func TestNodeExpandCapacityOptionalAndLimit(t *testing.T) {
++	cases := []struct {
++		name     string
++		capacity *csi.CapacityRange
++		want     codes.Code
++	}{
++		{"nil-range", nil, codes.InvalidArgument},
++		{"empty-range", &csi.CapacityRange{}, codes.OK},
++		{"limit-below-volume", &csi.CapacityRange{LimitBytes: 9}, codes.OutOfRange},
++		{"limit-equal-volume", &csi.CapacityRange{LimitBytes: 10}, codes.OK},
++		{"bounded-valid", &csi.CapacityRange{RequiredBytes: 10, LimitBytes: 20}, codes.OK},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: t.TempDir(), EnableVolumeExpansion: true, MaxVolumeExpansionSizeNode: 100})
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolSize: 10, VolAccessType: state.MountAccess}); err != nil {
++				t.Fatal(err)
++			}
++			_, err = hp.NodeExpandVolume(context.Background(), &csi.NodeExpandVolumeRequest{VolumeId: "v", VolumePath: hp.config.StateDir, CapacityRange: tc.capacity})
++			if status.Code(err) != tc.want {
++				t.Fatalf("got %v, want %v", err, tc.want)
++			}
++			v, err := hp.state.GetVolumeByID("v")
++			if err != nil || v.VolSize != 10 {
++				t.Fatalf("state changed: %+v %v", v, err)
++			}
++		})
++	}
++}
