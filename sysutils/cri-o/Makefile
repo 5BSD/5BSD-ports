@@ -28,6 +28,7 @@ PLIST_FILES=	bin/crio \
 		@sample\ etc/crio/crio.conf.sample
 
 post-patch:
+	${CP} ${FILESDIR}/address_portable_test.go ${WRKSRC}/server/address_portable_test.go
 	${CP} ${FILESDIR}/address_validation_test.go ${WRKSRC}/server/address_validation_test.go
 	${CP} ${FILESDIR}/legacy_result_test.go ${WRKSRC}/server/legacy_result_test.go
 	${CP} ${FILESDIR}/nil_ip_test.go ${WRKSRC}/server/nil_ip_test.go
@@ -102,7 +103,7 @@ do-test-address-validation:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^(TestCNIAddressValidation|TestCNIAddressJSONFamilyConsistency|TestNetworkMissingAddressCleansUp|TestGetSandboxIPsRejectsMissingAddress|TestGetSandboxIPsMappedAddressUsesIPv4|TestNetworkMappedAddressUsesIPv4HostportFamily|TestNetworkMalformedLaterAddressHasNoHostportEffects)$$' ./server)
+		-run '^(TestAddressValidationPortable|TestCNIAddressValidation|TestCNIAddressJSONFamilyConsistency|TestNetworkMissingAddressCleansUp|TestGetSandboxIPsRejectsMissingAddress|TestGetSandboxIPsMappedAddressUsesIPv4|TestNetworkMappedAddressUsesIPv4HostportFamily|TestNetworkMalformedLaterAddressHasNoHostportEffects)$$' ./server)
 
 do-test: do-test-address-validation
 

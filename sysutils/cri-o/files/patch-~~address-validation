@@ -1,9 +1,13 @@
 --- server/sandbox_network.go.orig
 +++ server/sandbox_network.go
-@@ -88,6 +88,13 @@
+@@ -88,6 +88,17 @@
  		if ip == nil {
  			return fmt.Errorf("CNI result contains nil IP entry at index %d", i)
  		}
++		// Keep upstream Linux address handling unchanged by this FreeBSD port.
++		if runtime.GOOS != "freebsd" {
++			continue
++		}
 +		ones, bits := ip.Address.Mask.Size()
 +		// Mapped addresses are treated as IPv4 by PodIP and HostPort selection.
 +		if ip.Address.IP.To16() == nil || (bits != 32 && bits != 128) ||
