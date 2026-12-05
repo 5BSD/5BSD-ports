@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	22
+PORTREVISION=	23
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -32,6 +32,9 @@ post-extract:
 	${TAR} -xf ${WRKSRC}/distfiles/include.zip -C ${WRKDIR}/headers
 
 do-test:
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/rlimits-infinity.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-rlimits-infinity
+	${WRKDIR}/test-rlimits-infinity
 	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/rlimits.cpp \
 		${LDFLAGS} -o ${WRKDIR}/test-rlimits
 	${WRKDIR}/test-rlimits

@@ -121,7 +121,7 @@
 +            if (!j.is_number_unsigned() && (!j.is_number_integer() || j.get<int64_t>() < 0))
 +                throw std::invalid_argument("invalid process.rlimits value");
 +            const auto n = j.get<uint64_t>();
-+            if (n >= static_cast<uint64_t>(RLIM_INFINITY))
++            if (n > static_cast<uint64_t>(RLIM_INFINITY))
 +                throw std::invalid_argument("process.rlimits value is not representable");
 +            return static_cast<rlim_t>(n);
 +        };

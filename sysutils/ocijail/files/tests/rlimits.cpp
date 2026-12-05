@@ -10,7 +10,7 @@ int main(int argc, char** argv) {
     if (argc > 1) { struct rlimit r; return getrlimit(RLIMIT_NOFILE, &r) || r.rlim_cur != 32 || r.rlim_max != 32; }
     using namespace ocijail;
     assert(parse_rlimits(json::object()).empty());
-    for (const char* s : {R"({"rlimits":{}})", R"({"rlimits":[{"type":"RLIMIT_AS","soft":1,"hard":1},{"type":"RLIMIT_VMEM","soft":1,"hard":1}]})", R"({"rlimits":[{"type":"RLIMIT_NOFILE","soft":9223372036854775807,"hard":18446744073709551615}]})", R"({"rlimits":[{"type":"RLIMIT_NOFILE","soft":1,"hard":9223372036854775807}]})", R"({"rlimits":[{"type":"RLIMIT_NOFILE","soft":5,"hard":4}]})", R"({"rlimits":[{"type":"RLIMIT_NOFILE","soft":-1,"hard":4}]})", R"({"rlimits":[{"type":"RLIMIT_RTTIME","soft":1,"hard":1}]})", R"({"rlimits":[{"type":"RLIMIT_NOFILE","soft":5,"hard":5},{"type":"RLIMIT_NOFILE","soft":5,"hard":5}]})"}) {
+    for (const char* s : {R"({"rlimits":{}})", R"({"rlimits":[{"type":"RLIMIT_AS","soft":1,"hard":1},{"type":"RLIMIT_VMEM","soft":1,"hard":1}]})", R"({"rlimits":[{"type":"RLIMIT_NOFILE","soft":9223372036854775807,"hard":18446744073709551615}]})", R"({"rlimits":[{"type":"RLIMIT_NOFILE","soft":5,"hard":4}]})", R"({"rlimits":[{"type":"RLIMIT_NOFILE","soft":-1,"hard":4}]})", R"({"rlimits":[{"type":"RLIMIT_RTTIME","soft":1,"hard":1}]})", R"({"rlimits":[{"type":"RLIMIT_NOFILE","soft":5,"hard":5},{"type":"RLIMIT_NOFILE","soft":5,"hard":5}]})"}) {
         bool rejected=false; try { parse_rlimits(json::parse(s)); } catch (const std::exception&) { rejected=true; } assert(rejected);
     }
     bool failed=false; try { apply_rlimits({{-1, {1, 1}}}); } catch (const std::system_error&) { failed=true; } assert(failed);
