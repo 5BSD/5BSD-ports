@@ -6,8 +6,9 @@ an upstream sample, not a production storage backend. Do not run it inside a
 jail: the supported candidate topology uses host mounts, avoiding container
 Bidirectional propagation. Enable services only on the selected worker.
 Set csi_driver_host_path_nodeid to the exact Kubernetes node name, then enable
-csi_driver_host_path and csi_node_driver_registrar. This service pair assumes
-the default kubelet root /var/lib/kubelet and driver hostpath.csi.k8s.io.
+csi_driver_host_path and csi_node_driver_registrar. The registrar defaults to
+the 5BSD kubelet root /var/db/kubelet; its driver socket is /var/lib/kubelet/plugins/hostpath.csi.k8s.io/csi.sock. If kubelet
+uses a different root, configure csi_node_driver_registrar_kubelet_root.
 This package does not install or enable a dynamic provisioner. A separate
 csi-external-provisioner port is experimental and requires cluster-specific
 configuration and qualification. Initial qualification uses real CSI
