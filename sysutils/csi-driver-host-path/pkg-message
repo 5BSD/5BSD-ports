@@ -30,6 +30,11 @@ CreateVolume accessibility requirements and GetCapacity accessible topology
 are rejected; earlier versions ignored them. Clients must omit these fields
 unless topology support is enabled and advertised. Malformed topology terms
 are also rejected.
+
+Volume creation now rejects existing untracked directories. An interrupted
+ephemeral volume creation may leave such a directory; retries for that volume
+ID will fail until an operator safely reconciles it. Do not delete a directory
+until its ownership and active mounts have been established.
 EOM
 }
 ]
