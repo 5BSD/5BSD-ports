@@ -40,7 +40,7 @@ do-test:
 		./plugins/freebsd/main/bridge
 
 	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
-		${GO_CMD} test -mod=vendor -count=1 -run '^TestCmdCheckConfiguredAddress$$' ./plugins/ipam/static
+		${GO_CMD} test -mod=vendor -count=1 -run '^(TestCmdCheckConfiguredAddress|TestCmdCheckConfiguredAddressLegacy04)$$' ./plugins/ipam/static
 
 do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/libexec/cni

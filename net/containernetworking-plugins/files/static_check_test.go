@@ -31,3 +31,17 @@ func TestCmdCheckConfiguredAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestCmdCheckConfiguredAddressLegacy04(t *testing.T) {
+ for _, tc := range []struct{name, address string; ok bool}{
+  {"unindexed matching", "192.0.2.2/24", true},
+  {"unindexed wrong prefix", "192.0.2.2/32", false},
+  {"unindexed wrong address", "192.0.2.3/24", false},
+ } {
+  t.Run(tc.name, func(t *testing.T) {
+   conf:=fmt.Sprintf(`{"cniVersion":"0.4.0","name":"x","type":"bridge","ipam":{"type":"static","addresses":[{"address":"192.0.2.2/24","gateway":"192.0.2.1"}]},"prevResult":{"cniVersion":"0.4.0","ips":[{"version":"4","address":"%s","gateway":"192.0.2.1"}]}}`,tc.address)
+   err:=cmdCheck(&skel.CmdArgs{IfName:"eth0",Netns:"/jail/expected",StdinData:[]byte(conf)})
+   if (err==nil)!=tc.ok {t.Fatalf("cmdCheck returned %v, want success=%v",err,tc.ok)}
+  })
+ }
+}
