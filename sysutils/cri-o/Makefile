@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	62
+PORTREVISION=	63
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -123,6 +123,14 @@ do-test-linux-compile:
 do-test-linux-run: do-test-linux-compile
 	${WRKDIR}/crio-server-linux.test -test.v \
 		-test.run '^(TestAddressValidationPortable|TestLinuxPlatformGuardsPreserveResourceInputs)$$'
+
+do-test-pod-resource-update:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestServer$$' ./server -ginkgo.focus='FreeBSD (pod CPU ancestor updates|recovered pod memory limits)')
+
+do-test: do-test-pod-resource-update
 
 post-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/etc/crio

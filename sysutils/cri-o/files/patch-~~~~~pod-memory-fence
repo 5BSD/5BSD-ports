@@ -1,0 +1,140 @@
+--- server/sandbox_resource_update_freebsd.go.orig
++++ server/sandbox_resource_update_freebsd.go
+@@ -76,9 +76,13 @@
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		// The existing runtime has no memory resize transaction. An unchanged
+-		// acknowledged RSS rule is preserved; a changed/unbacked limit is refused
+-		// before touching CPU controls. Do not silently omit requested resize.
++		// A recorded RSS annotation is not evidence of a hard memory limit.
++		// Do not acknowledge a CRI memory limit until the runtime can enforce it.
++		if cpu.MemoryLimitInBytes > 0 {
++			return nil, fmt.Errorf("pod hard memory limits are unsupported on FreeBSD")
++		}
++		// This legacy annotation does not prove enforcement. If present, refuse
++		// an update that would clear or change it without a safe transaction.
+ 		previous := int64(0)
+ 		if value, ok := c.Spec().Annotations["io.5bsd.resources.rss.max"]; ok {
+ 			var err error
+--- server/sandbox_cpu_update_freebsd_test.go.orig
++++ server/sandbox_cpu_update_freebsd_test.go
+@@ -4,6 +4,7 @@
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"github.com/cri-o/cri-o/internal/oci"
+ 	. "github.com/onsi/ginkgo/v2"
+@@ -11,6 +12,8 @@
+ 	specs "github.com/opencontainers/runtime-spec/specs-go"
+ 	"go.uber.org/mock/gomock"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"os"
++	"path/filepath"
+ )
+ 
+ var _ = t.Describe("FreeBSD pod CPU ancestor updates", func() {
+@@ -51,22 +54,39 @@
+ 		Expect(testSandbox.PodLinuxResources()).To(BeNil())
+ 		Expect(testContainer.Spec().Linux.Resources.CPU.Shares).To(BeNil())
+ 	})
+-	It("preserves an acknowledged positive memory limit during a neutral CPU update", func() {
++	It("rejects unverified legacy RSS annotation as hard pod memory", func() {
+ 		spec := testContainer.Spec()
+ 		spec.Annotations = map[string]string{"io.5bsd.resources.rss.max": "67108864", "pod-linux-overhead.crio.io": "null"}
+ 		testContainer.SetSpec(&spec)
+ 		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}, nil)
+-		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
+-			Expect(*r.CPU.Shares).To(Equal(uint64(2)))
+-			Expect(r.Memory.Limit).To(BeNil())
+-			return nil
+-		})
++		// No runtime call is expected, regardless of the persisted annotation.
+ 		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}})
+-		Expect(err).NotTo(HaveOccurred())
+-		Expect(response).NotTo(BeNil())
++		Expect(err).To(MatchError(ContainSubstring("hard memory limits are unsupported")))
++		Expect(response).To(BeNil())
+ 		Expect(testSandbox.PodLinuxResources().MemoryLimitInBytes).To(Equal(int64(67108864)))
+ 		Expect(testContainer.Spec().Annotations["io.5bsd.resources.rss.max"]).To(Equal("67108864"))
+ 	})
++
++	It("rejects clearing a legacy RSS annotation without a transaction", func() {
++		spec := testContainer.Spec()
++		spec.Annotations = map[string]string{"io.5bsd.resources.rss.max": "67108864", "pod-linux-overhead.crio.io": "null"}
++		testContainer.SetSpec(&spec)
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2}})
++		Expect(err).To(MatchError(ContainSubstring("RSS limit resize")))
++		Expect(response).To(BeNil())
++		Expect(testContainer.Spec().Annotations["io.5bsd.resources.rss.max"]).To(Equal("67108864"))
++	})
++	It("rejects an overhead-only update when prior hard pod memory is positive", func() {
++		spec := testContainer.Spec()
++		spec.Annotations = map[string]string{"io.5bsd.resources.rss.max": "67108864"}
++		testContainer.SetSpec(&spec)
++		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}, nil)
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 2}})
++		Expect(err).To(MatchError(ContainSubstring("hard memory limits are unsupported")))
++		Expect(response).To(BeNil())
++		Expect(testSandbox.PodLinuxResources().MemoryLimitInBytes).To(Equal(int64(67108864)))
++	})
++
+ 	It("merges an omitted resource component from acknowledged metadata", func() {
+ 		testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, nil)
+ 		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
+@@ -117,8 +137,52 @@
+ 
+ 	It("refuses changed memory before calling runtime instead of dropping it", func() {
+ 		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, MemoryLimitInBytes: 67108864}})
+-		Expect(err).To(MatchError(ContainSubstring("RSS limit resize")))
++		Expect(err).To(MatchError(ContainSubstring("hard memory limits are unsupported")))
+ 		Expect(response).To(BeNil())
+ 		Expect(testSandbox.PodLinuxResources()).To(BeNil())
+ 	})
+ })
++
++var _ = t.Describe("FreeBSD recovered pod memory limits", func() {
++	BeforeEach(func() {
++		beforeEach()
++		serverConfig.NRI.Enabled = false
++		serverConfig.InternalRepair = false
++		serverConfig.InternalWipe = false
++		serverConfig.AutoReloadRegistries = false
++		setupSUT()
++	})
++	AfterEach(func() {
++		if sut != nil {
++			Expect(sut.StopStreamServer()).To(Succeed())
++		}
++		afterEach()
++	})
++	It("rejects an overhead update after loading persisted positive memory state", func() {
++		var doc specs.Spec
++		Expect(json.Unmarshal(testManifest, &doc)).To(Succeed())
++		doc.Annotations["pod-linux-resources.crio.io"] = `{"memory_limit_in_bytes":67108864,"cpu_shares":2}`
++		doc.Annotations["pod-linux-overhead.crio.io"] = `null`
++		doc.Annotations["io.5bsd.resources.rss.max"] = "67108864"
++		doc.Linux.Resources = &specs.LinuxResources{CPU: &specs.LinuxCPU{}}
++		data, err := json.Marshal(doc)
++		Expect(err).NotTo(HaveOccurred())
++		path := filepath.Join(t.MustTempDir("recovered-pod"), "config.json")
++		Expect(os.WriteFile(path, data, 0600)).To(Succeed())
++		saved, err := os.ReadFile(path)
++		Expect(err).NotTo(HaveOccurred())
++		mockDirs(saved)
++		createDummyState()
++		recovered, err := sut.LoadSandbox(context.Background(), "sandboxID")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(recovered.PodLinuxResources().MemoryLimitInBytes).To(Equal(int64(67108864)))
++		recovered.SetCreated()
++		infra := recovered.InfraContainer()
++		infra.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
++		sut.Runtime().SetImagePolicyTestRuntime(infra, ociRuntimeMock)
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: recovered.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 2}})
++		Expect(err).To(MatchError(ContainSubstring("hard memory limits are unsupported")))
++		Expect(response).To(BeNil())
++		Expect(recovered.PodLinuxResources().MemoryLimitInBytes).To(Equal(int64(67108864)))
++	})
++})
