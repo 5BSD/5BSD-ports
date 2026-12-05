@@ -1,0 +1,11 @@
+--- internal/factory/container/container_linux.go.orig
++++ internal/factory/container/container_linux.go
+@@ -1,6 +1,8 @@
+ package container
+ 
+ import (
++	"fmt"
++	"github.com/moby/sys/capability"
+ 	"strings"
+ 
+ 	"github.com/opencontainers/selinux/go-selinux"

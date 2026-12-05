@@ -1,0 +1,66 @@
+--- ocijail/mount.cpp
++++ ocijail/mount.cpp
+@@ -7,6 +7,7 @@
+ #include <iostream>
+ #include <optional>
+ 
++#include "ocijail/wait_devfs.h"
+ #include "ocijail/main.h"
+ #include "ocijail/mount.h"
+ 
+@@ -148,15 +149,7 @@
+             throw std::system_error{res, std::system_category(), "posix_spawn"};
+         }
+ 
+-        int status;
+-        if (::waitpid(pid, &status, 0) < 0) {
+-            throw std::system_error{errno, std::system_category(), "waitpid"};
+-        }
+-
+-        if (status != 0) {
+-            throw std::runtime_error{"devfs exited with error " +
+-                                     std::to_string(status)};
+-        }
++        wait_devfs(pid);
+     }
+ 
+     fs::path tmp_copy;
+@@ -409,15 +402,7 @@
+         throw std::system_error{res, std::system_category(), "posix_spawn"};
+     }
+ 
+-    int status;
+-    if (::waitpid(pid, &status, 0) < 0) {
+-        throw std::system_error{errno, std::system_category(), "waitpid"};
+-    }
+-
+-    if (status != 0) {
+-        throw std::runtime_error{"devfs exited with error " +
+-                                 std::to_string(status)};
+-    }
++    wait_devfs(pid);
+ }
+ 
+ // Similar to fs::create_directories but track our actions in the
+--- /dev/null
++++ ocijail/wait_devfs.h
+@@ -0,0 +1,19 @@
++#pragma once
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <cerrno>
++#include <stdexcept>
++#include <string>
++#include <system_error>
++
++namespace ocijail {
++inline void wait_devfs(pid_t pid) {
++    int status;
++    pid_t result;
++    do { result = ::waitpid(pid, &status, 0); } while (result < 0 && errno == EINTR);
++    if (result < 0)
++        throw std::system_error(errno, std::system_category(), "waitpid devfs");
++    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
++        throw std::runtime_error("devfs exited with error " + std::to_string(status));
++}
++}

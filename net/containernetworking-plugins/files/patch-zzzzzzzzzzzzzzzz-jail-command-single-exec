@@ -1,0 +1,27 @@
+--- pkg/utils/jail_command.go.orig
++++ pkg/utils/jail_command.go
+@@ -10,21 +10,13 @@
+ 	"github.com/gizahNL/gojail"
+ )
+ 
+-// First try running the command with the '-j' option which is supported in
+-// FreeBSD-13.3 and later for the ifconfig and route utilities. If that fails,
+-// fall back to using jexec (which requires the command to be present in the
+-// jail).
++// RunCommandInJail uses the host's -j support. A failing mutating command
++// may already have changed the jail; retrying it via jexec is not safe.
+ func RunCommandInJail(contNS gojail.Jail, name string, args ...string) error {
+ 	jailArgs := append([]string{"-j", contNS.Name()}, args...)
+ 	cmd := exec.Command(name, jailArgs...)
+-	if err := cmd.Run(); err == nil {
+-		return nil
+-	}
+-
+-	jailArgs = append([]string{contNS.Name(), name}, args...)
+-	cmd = exec.Command("jexec", jailArgs...)
+ 	if err := cmd.Run(); err != nil {
+-		return fmt.Errorf("failed to execute command %v: %v", cmd, err)
++		return fmt.Errorf("failed to execute command %v: %w", cmd, err)
+ 	}
+ 	return nil
+ }

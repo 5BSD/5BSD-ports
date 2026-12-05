@@ -1,0 +1,30 @@
+# CRI-O uses its FreeBSD defaults for runtime and storage unless overridden.
+# Configure a CNI network separately before starting Kubernetes workloads.
+# Host port mappings are disabled by default on FreeBSD.
+[crio.runtime]
+default_runtime = "ocijail"
+conmon = "%%PREFIX%%/bin/conmon"
+
+[crio.runtime.runtimes.ocijail]
+# The system boot PATH does not include the ports prefix.
+runtime_path = "%%PREFIX%%/bin/ocijail"
+
+# Select this explicitly with a Kubernetes RuntimeClass whose handler is
+# "linux-jail". Nodes also need the 5BSD Linux compatibility environment.
+# For kubelet 1.36, enable the alpha RuntimeClassInImageCriApi feature gate on
+# each intended worker so image requests carry the selected runtime handler.
+# Declared Linux Pods also require the matching 5BSD kubelet and CRI-O
+# runtime capability; update CRI-O before the kubelet. Other CRI runtimes
+# must advertise and implement that capability or those Pods are rejected.
+# Check the feature gate for the kubelet version in use. Existing installed
+# configuration files are not automatically replaced by this sample.
+# This selects Linux images; it is not a security boundary or proof that every
+# Linux workload is supported. Test workloads and apply normal cluster policy.
+[crio.runtime.runtimes.linux-jail]
+runtime_path = "%%PREFIX%%/bin/ocijail"
+runtime_type = "oci"
+required_image_os = "linux"
+
+[crio.network]
+network_dir = "%%PREFIX%%/etc/cni/net.d/"
+plugin_dirs = ["%%PREFIX%%/libexec/cni/"]

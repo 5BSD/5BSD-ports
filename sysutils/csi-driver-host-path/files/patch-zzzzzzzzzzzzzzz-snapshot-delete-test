@@ -1,0 +1,194 @@
+--- /dev/null
++++ pkg/hostpath/snapshot_delete_concurrency_test.go
+@@ -0,0 +1,191 @@
++//go:build freebsd
++
++package hostpath
++
++import (
++	"archive/tar"
++	"compress/gzip"
++	"context"
++	"fmt"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"io"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++type pausedSnapshotState struct {
++	state.State
++	pause        string
++	entered      chan struct{}
++	resume       chan struct{}
++	once         sync.Once
++	lookups      atomic.Int32
++	deleteLookup chan struct{}
++}
++
++func (s *pausedSnapshotState) waitAt(point string) {
++	if s.pause == point {
++		s.once.Do(func() { close(s.entered); <-s.resume })
++	}
++}
++func (s *pausedSnapshotState) GetVolumeByID(id string) (state.Volume, error) {
++	if s.lookups.Add(1) == 2 {
++		close(s.deleteLookup)
++	}
++	v, e := s.State.GetVolumeByID(id)
++	s.waitAt("lookup")
++	return v, e
++}
++func (s *pausedSnapshotState) UpdateSnapshot(v state.Snapshot) error {
++	s.waitAt("persist")
++	return s.State.UpdateSnapshot(v)
++}
++func archiveData(path string) (string, error) {
++	f, e := os.Open(path)
++	if e != nil {
++		return "", e
++	}
++	defer f.Close()
++	z, e := gzip.NewReader(f)
++	if e != nil {
++		return "", e
++	}
++	defer z.Close()
++	a := tar.NewReader(z)
++	for {
++		h, e := a.Next()
++		if e == io.EOF {
++			break
++		}
++		if e != nil {
++			return "", e
++		}
++		if strings.TrimPrefix(h.Name, "./") == "data" {
++			b, e := io.ReadAll(a)
++			return string(b), e
++		}
++	}
++	return "", fmt.Errorf("missing data")
++}
++func TestSnapshotDeleteSerialization(t *testing.T) {
++	for _, mode := range []string{"single", "group"} {
++		for _, point := range []string{"lookup", "persist"} {
++			t.Run(mode+"/"+point, func(t *testing.T) {
++				root := t.TempDir()
++				hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++				if err != nil {
++					t.Fatal(err)
++				}
++				dir := filepath.Join(root, "source")
++				if err = os.Mkdir(dir, 0700); err != nil {
++					t.Fatal(err)
++				}
++				if err = os.WriteFile(filepath.Join(dir, "data"), []byte("original"), 0600); err != nil {
++					t.Fatal(err)
++				}
++				if err = hp.state.UpdateVolume(state.Volume{VolID: "source", VolPath: dir, VolAccessType: state.MountAccess}); err != nil {
++					t.Fatal(err)
++				}
++				gate := &pausedSnapshotState{State: hp.state, pause: point, entered: make(chan struct{}), resume: make(chan struct{}), deleteLookup: make(chan struct{})}
++				hp.state = gate
++				var releaseOnce sync.Once
++				release := func() { releaseOnce.Do(func() { close(gate.resume) }) }
++				var wg sync.WaitGroup
++				t.Cleanup(func() {
++					release()
++					done := make(chan struct{})
++					go func() { wg.Wait(); close(done) }()
++					select {
++					case <-done:
++					case <-time.After(30 * time.Second):
++						t.Error("handler cleanup timed out")
++					}
++				})
++				snapResult := make(chan error, 1)
++				wg.Add(1)
++				go func() {
++					defer wg.Done()
++					if mode == "single" {
++						_, e := hp.CreateSnapshot(context.Background(), &csi.CreateSnapshotRequest{Name: "snap", SourceVolumeId: "source"})
++						snapResult <- e
++					} else {
++						_, e := hp.CreateVolumeGroupSnapshot(context.Background(), &csi.CreateVolumeGroupSnapshotRequest{Name: "group", SourceVolumeIds: []string{"source"}})
++						snapResult <- e
++					}
++				}()
++				select {
++				case <-gate.entered:
++				case err = <-snapResult:
++					t.Fatalf("snapshot exited before barrier: %v", err)
++				case <-time.After(30 * time.Second):
++					t.Fatal("snapshot barrier timed out")
++				}
++				if hp.mutex.TryLock() {
++					hp.mutex.Unlock()
++					release()
++					t.Fatal("snapshot did not hold shared mutex")
++				}
++				deleted := make(chan error, 1)
++				started := make(chan struct{})
++				wg.Add(1)
++				go func() {
++					defer wg.Done()
++					close(started)
++					_, e := hp.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{VolumeId: "source"})
++					deleted <- e
++				}()
++				select {
++				case <-started:
++				case <-time.After(30 * time.Second):
++					t.Fatal("delete goroutine did not start")
++				}
++				select {
++				case <-gate.deleteLookup:
++					t.Fatal("delete passed the lock while snapshot paused")
++				case e := <-deleted:
++					t.Fatalf("delete returned while snapshot paused: %v", e)
++				case <-time.After(2 * time.Second):
++				}
++				// The source must remain visible while snapshot is paused under the lock.
++				if b, e := os.ReadFile(filepath.Join(dir, "data")); e != nil || string(b) != "original" {
++					release()
++					t.Fatalf("source changed: %q %v", b, e)
++				}
++				release()
++				select {
++				case e := <-snapResult:
++					if e != nil {
++						t.Fatalf("snapshot failed: %v", e)
++					}
++				case <-time.After(30 * time.Second):
++					t.Fatal("snapshot completion timeout")
++				}
++				select {
++				case e := <-deleted:
++					if e != nil {
++						t.Fatalf("delete failed: %v", e)
++					}
++				case <-time.After(30 * time.Second):
++					t.Fatal("delete completion timeout")
++				}
++				if _, e := os.Stat(dir); !os.IsNotExist(e) {
++					t.Fatalf("source not deleted: %v", e)
++				}
++				snaps := hp.state.GetSnapshots()
++				if len(snaps) != 1 {
++					t.Fatalf("snapshot count %d", len(snaps))
++				}
++				value, e := archiveData(snaps[0].Path)
++				if e != nil || value != "original" {
++					t.Fatalf("snapshot data: %q %v", value, e)
++				}
++			})
++		}
++	}
++}

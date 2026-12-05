@@ -1,0 +1,235 @@
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -28,7 +28,16 @@
+ 
+ class runtime_state {
+     struct locked_state {
+-        ~locked_state();
++        locked_state(bool locked, int fd) : locked_(locked), fd_(fd) {}
++        locked_state(const locked_state&) = delete;
++        locked_state& operator=(const locked_state&) = delete;
++        locked_state(locked_state&& other) noexcept
++            : locked_(other.locked_), fd_(other.fd_) {
++            other.locked_ = false; other.fd_ = -1;
++        }
++        locked_state& operator=(locked_state&&) = delete;
++        ~locked_state() noexcept;
++        void close() noexcept;
+         void unlock();
+         void lock();
+         bool locked_;
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -1,4 +1,5 @@
+ #include <fcntl.h>
++#include <sys/stat.h>
+ #include <signal.h>
+ #include <sys/time.h>
+ #include <unistd.h>
+@@ -55,19 +56,25 @@
+     throw std::runtime_error(ss.str());
+ }
+ 
+-runtime_state::locked_state::~locked_state() {
+-    if (locked_) {
+-        unlock();
+-    }
++runtime_state::locked_state::~locked_state() noexcept {
++    close();
+ }
+ 
++void runtime_state::locked_state::close() noexcept {
++    // Drop this descriptor reference without unlocking another fork owner's
++    // shared open file description. Last close releases the advisory lock.
++    if (fd_ >= 0) ::close(fd_);
++    fd_ = -1;
++    locked_ = false;
++}
++
+ void runtime_state::locked_state::unlock() {
+     assert(locked_);
+-    locked_ = false;
+     if (::flock(fd_, LOCK_UN) < 0) {
+         throw std::system_error(
+             errno, std::system_category(), "unlocking state lock");
+     }
++    locked_ = false;
+ }
+ 
+ void runtime_state::locked_state::lock() {
+@@ -79,13 +86,46 @@
+     locked_ = true;
+ }
+ 
+-runtime_state::locked_state runtime_state::create() {
+-    remove_all();
+-    std::filesystem::create_directories(state_dir_);
+-    auto fd = ::open(state_lock_.c_str(), O_RDWR | O_CREAT | O_EXLOCK);
++namespace {
++// Serialize publication/open of per-container locks, never their wait or use.
++// This single root-owned file survives container deletion and ID reuse.
++struct state_init_lock {
++    int fd = -1;
++    explicit state_init_lock(const std::filesystem::path& root) {
++        fd = ::open((root / ".ocijail-state.lock").c_str(),
++                    O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
++        if (fd < 0) throw std::system_error(errno, std::system_category(), "opening state initialization lock");
++        struct stat st;
++        const int stat_result = ::fstat(fd, &st);
++        if (stat_result < 0 || !S_ISREG(st.st_mode)) {
++            const int error = stat_result < 0 ? errno : EINVAL;
++            ::close(fd); fd = -1;
++            throw std::system_error(error, std::system_category(), "invalid state initialization lock");
++        }
++        int result;
++        do { result = ::flock(fd, LOCK_EX); } while (result < 0 && errno == EINTR);
++        if (result < 0) {
++            const int error = errno; ::close(fd); fd = -1;
++            throw std::system_error(error, std::system_category(), "locking state initialization");
++        }
++    }
++    ~state_init_lock() { if (fd >= 0) ::close(fd); }
++    state_init_lock(const state_init_lock&) = delete;
++    state_init_lock& operator=(const state_init_lock&) = delete;
++};
++}
++
++runtime_state::locked_state runtime_state::create() {
++    std::filesystem::create_directories(state_dir_.parent_path());
++    state_init_lock init(state_dir_.parent_path());
++    if (!std::filesystem::create_directory(state_dir_))
++        throw std::runtime_error("container state directory already exists; use delete to clean stopped state");
++    auto fd = ::open(state_lock_.c_str(),
++                     O_RDWR | O_CREAT | O_EXCL | O_EXLOCK | O_CLOEXEC | O_NOFOLLOW, 0600);
+     if (fd < 0) {
+-        throw std::system_error(
+-            errno, std::system_category(), "opening state lock");
++        const int error = errno;
++        std::filesystem::remove(state_dir_);
++        throw std::system_error(error, std::system_category(), "creating state lock");
+     }
+     return {true, fd};
+ }
+@@ -134,15 +174,35 @@
+ }
+ 
+ runtime_state::locked_state runtime_state::lock() {
+-    auto fd = ::open(state_lock_.c_str(), O_RDWR | O_CREAT);
+-    if (fd < 0) {
+-        throw std::system_error(
+-            errno, std::system_category(), "opening state lock");
++    int fd;
++    {
++        state_init_lock init(state_dir_.parent_path());
++        // Creating the lock also permits delete to clean an abandoned, empty
++        // state directory. A concurrent create cannot be between mkdir/open.
++        fd = ::open(state_lock_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
++        if (fd < 0)
++            throw std::system_error(errno, std::system_category(), "opening state lock");
++        struct stat st;
++        const int stat_result = ::fstat(fd, &st);
++        if (stat_result < 0 || !S_ISREG(st.st_mode)) {
++            const int error = stat_result < 0 ? errno : EINVAL;
++            ::close(fd);
++            throw std::system_error(error, std::system_category(), "invalid state lock");
++        }
+     }
+-    if (::flock(fd, LOCK_EX) < 0) {
+-        throw std::system_error(
+-            errno, std::system_category(), "locking state lock");
++    int result;
++    do { result = ::flock(fd, LOCK_EX); } while (result < 0 && errno == EINTR);
++    if (result < 0) {
++        const int error = errno; ::close(fd);
++        throw std::system_error(error, std::system_category(), "locking state lock");
+     }
++    struct stat opened, named;
++    if (::fstat(fd, &opened) < 0 || ::lstat(state_lock_.c_str(), &named) < 0 ||
++        !S_ISREG(opened.st_mode) || !S_ISREG(named.st_mode) ||
++        opened.st_dev != named.st_dev || opened.st_ino != named.st_ino) {
++        ::close(fd);
++        throw std::runtime_error("container state lock generation changed; retry operation");
++    }
+     return {true, fd};
+ }
+ 
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -1,3 +1,4 @@
++#include <sys/stat.h>
+ #include <fcntl.h>
+ #include <netinet/in.h>
+ #include <arpa/inet.h>
+@@ -525,6 +526,9 @@
+ 
+         hook::run_hooks(app_, config_hooks, "createRuntime", state);
+ 
++        struct stat original_lock;
++        if (::fstat(lk.fd_, &original_lock) < 0)
++            throw std::system_error(errno, std::system_category(), "identifying create state lock");
+         lk.unlock();
+ 
+         // Signal the child to execute any hooks and validate that the
+@@ -546,9 +550,19 @@
+         }
+         if (n != 1) status = 1;
+         if (status != 0) {
++            // Hooks run after releasing the initial lock. Reacquire the
++            // current generation before cleanup, without touching a successor.
++            auto cleanup_lock = state.lock();
++            struct stat current_lock;
++            if (::fstat(cleanup_lock.fd_, &current_lock) < 0)
++                throw std::system_error(errno, std::system_category(), "identifying cleanup state lock");
++            if (current_lock.st_dev != original_lock.st_dev ||
++                current_lock.st_ino != original_lock.st_ino)
++                throw std::runtime_error("container generation changed during create cleanup");
++            state.load();
++            if (state["jid"].get<int>() != j.jid())
++                throw std::runtime_error("container identity changed during create cleanup");
+             remove_rss_rule(memory_rule);
+-            // If the create failed, we need to clean up: unmount the volumes and
+-            // delete the state.
+             j.remove();
+             if (config_mounts.is_array()) {
+                 unmount_volumes(app_, state, root_path, config_mounts);
+@@ -565,6 +579,9 @@
+         }
+         ::exit(status);
+     } else {
++        // Only the creator owns the state lock. Do not retain its descriptor
++        // while waiting for the creator, executing hooks, or entering the jail.
++        lk.close();
+         // Perform the console-socket hand off if process.terminal is true.
+         auto [stdin_fd, stdout_fd, stderr_fd] = proc.pre_start();
+ 
+--- ocijail/delete.cpp
++++ ocijail/delete.cpp
+@@ -33,15 +33,13 @@
+ void delete_::run() {
+     auto state = app_.get_runtime_state(id_);
+ 
+-    // If some other process has already deleted the state, just return.
++    if (!fs::is_directory(state.get_state_dir())) return;
++    auto lk = state.lock();
++    // Inspect/clean incomplete state only after acquiring its current lock.
+     if (!state.exists()) {
+-        // Delete the state directory if it exists (e.g. after an unclean
+-        // shutdown).
+         state.remove_all();
+         return;
+     }
+-
+-    auto lk = state.lock();
+     state.load();
+ 
+     // update state
+--- ocijail/list.cpp
++++ ocijail/list.cpp
+@@ -36,6 +36,7 @@
+     int max_id_width = 1;
+ 
+     for (const auto& it : fs::directory_iterator{app_.get_state_db()}) {
++        if (!it.is_directory()) continue;
+         auto id = it.path().filename().native();
+         if (id.size() > max_id_width) {
+             max_id_width = id.size();

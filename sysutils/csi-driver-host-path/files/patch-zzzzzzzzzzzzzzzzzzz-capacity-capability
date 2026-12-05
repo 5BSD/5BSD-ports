@@ -1,0 +1,109 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -427,6 +427,18 @@
+ 		if err != nil {
+ 			return nil, status.Errorf(codes.Internal, "invalid capacity state: %v", err)
+ 		}
++	}
++	// Capacity must describe volumes satisfying every requested capability.
++	// Platform-rejected access types or flags cannot be provisioned here.
++	for _, capability := range req.GetVolumeCapabilities() {
++		supported, err := capacitySupportsCapability(capability)
++		if err != nil {
++			return nil, err
++		}
++		if !supported {
++			available = 0
++		}
++
+ 	}
+ 	maxVolumeSize := hp.config.MaxVolumeSize
+ 	if maxVolumeSize > available {
+--- /dev/null
++++ pkg/hostpath/capacity_check_freebsd.go
+@@ -0,0 +1,20 @@
++//go:build freebsd
++
++package hostpath
++
++import (
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++)
++
++func capacitySupportsCapability(cap *csi.VolumeCapability) (bool, error) {
++	if cap == nil || (cap.GetMount() == nil && cap.GetBlock() == nil) || cap.GetAccessMode() == nil {
++		return false, status.Error(codes.InvalidArgument, "capacity capability must include access type and mode")
++	}
++	mode := cap.GetAccessMode().GetMode()
++	if mode < csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER || mode > csi.VolumeCapability_AccessMode_SINGLE_NODE_MULTI_WRITER {
++		return false, status.Error(codes.InvalidArgument, "invalid capacity capability access mode")
++	}
++	return validatePlatformCapability(cap) == nil, nil
++}
+--- /dev/null
++++ pkg/hostpath/capacity_check_other.go
+@@ -0,0 +1,9 @@
++//go:build !freebsd
++
++package hostpath
++
++import "github.com/container-storage-interface/spec/lib/go/csi"
++
++func capacitySupportsCapability(cap *csi.VolumeCapability) (bool, error) {
++	return validatePlatformCapability(cap) == nil, nil
++}
+--- /dev/null
++++ pkg/hostpath/capacity_platform_freebsd_test.go
+@@ -0,0 +1,50 @@
++//go:build freebsd
++
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"testing"
++)
++
++func TestFreeBSDGetCapacityRespectsCapabilities(t *testing.T) {
++	hp := poolDriver(t, 100, 20)
++	mount := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	flags := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{MountFlags: []string{"ro"}}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	block := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Block{Block: &csi.VolumeCapability_BlockVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	for _, tc := range []struct {
++		name      string
++		caps      []*csi.VolumeCapability
++		want      int64
++		malformed bool
++	}{
++		{"unspecified", nil, 80, false}, {"mount", []*csi.VolumeCapability{mount}, 80, false},
++		{"nil capability", []*csi.VolumeCapability{nil}, 0, true},
++		{"no access type", []*csi.VolumeCapability{{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}, 0, true},
++		{"missing mode", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}}}, 0, true},
++		{"single writer", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER}}}, 80, false},
++		{"single multi writer", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_MULTI_WRITER}}}, 80, false},
++		{"multi-node", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER}}}, 80, false},
++		{"reader", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY}}}, 80, false},
++		{"unknown mode", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: 999}}}, 0, true},
++		{"explicit fs type", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{FsType: "ext4"}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}, 80, false},
++		{"block", []*csi.VolumeCapability{block}, 0, false}, {"flags", []*csi.VolumeCapability{flags}, 0, false},
++		{"all capabilities", []*csi.VolumeCapability{mount, block}, 0, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			result, err := hp.GetCapacity(context.Background(), &csi.GetCapacityRequest{VolumeCapabilities: tc.caps, Parameters: map[string]string{"kind": "fast"}})
++			if tc.malformed {
++				if status.Code(err) != codes.InvalidArgument {
++					t.Fatalf("expected invalid argument, got %v", err)
++				}
++				return
++			}
++			if err != nil || result.GetAvailableCapacity() != tc.want || result.GetMaximumVolumeSize().GetValue() != tc.want {
++				t.Fatalf("result=%v error=%v", result, err)
++			}
++		})
++	}
++}

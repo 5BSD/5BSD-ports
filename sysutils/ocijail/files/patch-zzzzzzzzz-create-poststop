@@ -1,0 +1,46 @@
+--- ocijail/create.cpp.orig
++++ ocijail/create.cpp
+@@ -487,6 +487,17 @@
+         throw;
+     }
+ 
++    // Step2 failures roll back setup without poststop. Once lifecycle hooks
++    // begin, successful destruction must finish with warning-only poststop.
++    bool poststop_on_failure = false;
++    auto finish_failed_create = [&] {
++        state["status"] = "stopped";
++        // Keep state for delete retry if removal fails; never run hooks twice
++        // merely because a subsequent delete retries incomplete cleanup.
++        state.remove_all();
++        if (poststop_on_failure)
++            hook::run_hooks(app_, config_hooks, "poststop", state);
++    };
+     std::optional<jail> owned_jail;
+     // Called only while the initial state lock is held. Retain state on any
+     // failed cleanup so delete can retry; never hide the original error.
+@@ -501,7 +512,7 @@
+                     throw std::system_error(errno, std::system_category(),
+                                             "unmounting " + root_path.native());
+             }
+-            state.remove_all();
++            finish_failed_create();
+         } catch (const std::exception& e) {
+             app_.log() << "create setup cleanup incomplete; preserving state: "
+                        << e.what();
+@@ -540,6 +551,7 @@
+             }
+             state["pid"] = pid;
+             state.save();
++            poststop_on_failure = true;
+             hook::run_hooks(app_, config_hooks, "prestart", state);
+             hook::run_hooks(app_, config_hooks, "createRuntime", state);
+             if (::fstat(lk.fd_, &original_lock) < 0)
+@@ -595,7 +607,7 @@
+                                             "unmounting " + root_path.native()};
+                 }
+             }
+-            state.remove_all();
++            finish_failed_create();
+         }
+         ::exit(status);
+     } else {

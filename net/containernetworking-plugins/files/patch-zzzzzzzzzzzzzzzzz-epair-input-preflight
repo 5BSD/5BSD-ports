@@ -1,0 +1,52 @@
+--- pkg/ip/link_freebsd.go
++++ pkg/ip/link_freebsd.go
+@@ -19,11 +19,13 @@
+ 	"fmt"
+ 	"net"
+ 	"os/exec"
++	"reflect"
+ 	"strconv"
+ 	"strings"
+ 
+ 	"github.com/containernetworking/plugins/pkg/utils"
+ 	"github.com/gizahNL/gojail"
++	"golang.org/x/sys/unix"
+ )
+ 
+ // Attempt to clean up epair interfaces after an error
+@@ -50,7 +52,35 @@
+ 	return err == nil
+ }
+ 
++// Validate deterministically bad requests before creating any interfaces.
++// A successful check does not establish ownership or make rollback safe.
++func validateEpairInputs(contName, hostName string, mtu int, contNS gojail.Jail) error {
++	for _, field := range []struct{ label, name string }{{"container", contName}, {"host", hostName}} {
++		if field.name == "" || len(field.name) >= unix.IFNAMSIZ || strings.IndexByte(field.name, 0) >= 0 {
++			return fmt.Errorf("invalid %s interface name %q", field.label, field.name)
++		}
++	}
++	if mtu < 0 {
++		return fmt.Errorf("invalid negative MTU %d", mtu)
++	}
++
++	if contNS == nil {
++		return fmt.Errorf("missing jail")
++	}
++	v := reflect.ValueOf(contNS)
++	switch v.Kind() {
++	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
++		if v.IsNil() {
++			return fmt.Errorf("missing jail")
++		}
++	}
++	return nil
++}
++
+ func makeEpair(contName, hostName string, mtu int, mac string, contNS gojail.Jail) (*net.Interface, *net.Interface, error) {
++	if err := validateEpairInputs(contName, hostName, mtu, contNS); err != nil {
++		return nil, nil, err
++	}
+ 	// Create the pair - ifconfig outputs "epairNNa"
+ 	res, err := exec.Command("ifconfig", "epair", "create").Output()
+ 	epairA := strings.TrimSpace(string(res))

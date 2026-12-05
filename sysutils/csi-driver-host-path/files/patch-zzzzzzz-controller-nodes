@@ -1,0 +1,468 @@
+--- pkg/hostpath/controllerserver.go.orig
++++ pkg/hostpath/controllerserver.go
+@@ -322,6 +322,9 @@
+ 
+ 	// Check to see if the volume is already published.
+ 	if vol.Attached {
++		if vol.ControllerNodeID != "" && vol.ControllerNodeID != req.NodeId {
++			return nil, status.Error(codes.FailedPrecondition, "attached volume node identity is unknown or differs")
++		}
+ 		// Check if readonly flag is compatible with the publish request.
+ 		if req.GetReadonly() != vol.ReadOnlyAttach {
+ 			return nil, status.Error(codes.AlreadyExists, "Volume published but has incompatible readonly flag")
+@@ -338,6 +341,7 @@
+ 	}
+ 
+ 	vol.Attached = true
++	vol.ControllerNodeID = hp.config.NodeID
+ 	vol.ReadOnlyAttach = req.GetReadonly()
+ 	if err := hp.state.UpdateVolume(vol); err != nil {
+ 		return nil, err
+@@ -357,11 +361,6 @@
+ 		return nil, status.Error(codes.InvalidArgument, "Volume ID cannot be empty")
+ 	}
+ 
+-	// Empty node id is not a failure as per Spec
+-	if req.NodeId != "" && req.NodeId != hp.config.NodeID {
+-		return nil, status.Errorf(codes.NotFound, "Node ID %s does not match to expected Node ID %s", req.NodeId, hp.config.NodeID)
+-	}
+-
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+@@ -370,6 +369,20 @@
+ 		// Not an error: a non-existent volume is not published.
+ 		// See also https://github.com/kubernetes-csi/external-attacher/pull/165
+ 		return &csi.ControllerUnpublishVolumeResponse{}, nil
++	}
++
++	// A named-node request must not clear another node's attachment. Legacy
++	// NodeID was updated by NodePublish, so it cannot prove controller identity.
++	if !vol.Attached {
++		return &csi.ControllerUnpublishVolumeResponse{}, nil
++	}
++	if req.NodeId != "" {
++		if vol.ControllerNodeID == "" {
++			return nil, status.Error(codes.FailedPrecondition, "legacy attachment node identity is unknown; reconcile or unpublish all")
++		}
++		if req.NodeId != vol.ControllerNodeID {
++			return &csi.ControllerUnpublishVolumeResponse{}, nil
++		}
+ 	}
+ 
+ 	// Check to see if the volume is staged/published on a node
+@@ -463,13 +476,17 @@
+ 
+ 	for index := startIdx - 1; index < volumesLength && index < maxLength; index++ {
+ 		hpVolume = volumes[index]
++		nodes, err := controllerPublishedNodes(hpVolume)
++		if err != nil {
++			return nil, err
++		}
+ 		volumeRes.Entries = append(volumeRes.Entries, &csi.ListVolumesResponse_Entry{
+ 			Volume: &csi.Volume{
+ 				VolumeId:      hpVolume.VolID,
+ 				CapacityBytes: hpVolume.VolSize,
+ 			},
+ 			Status: &csi.ListVolumesResponse_VolumeStatus{
+-				PublishedNodeIds: []string{hpVolume.NodeID},
++				PublishedNodeIds: nodes,
+ 			},
+ 		})
+ 	}
+@@ -478,6 +495,24 @@
+ 	return volumeRes, nil
+ }
+ 
++// controllerPublishedNodes reports controller attachments, not NodePublish mounts.
++// Caller holds hp.mutex; an older persisted attachment may lack the node ID.
++func controllerPublishedNodes(volume state.Volume) ([]string, error) {
++	if !volume.Attached {
++		return nil, nil
++	}
++	if volume.ControllerNodeID != "" {
++		return []string{volume.ControllerNodeID}, nil
++	}
++	// Older states stored NodeID at NodePublish, not ControllerPublish.
++	// A nonempty legacy NodeID is retained as the CSI-permitted stale report.
++	if volume.NodeID != "" {
++		return []string{volume.NodeID}, nil
++	}
++	// This optional field is omitted when legacy state cannot identify a node.
++	return nil, nil
++}
++
+ func (hp *hostPath) ControllerGetVolume(ctx context.Context, req *csi.ControllerGetVolumeRequest) (*csi.ControllerGetVolumeResponse, error) {
+ 	// Lock before acting on global state. A production-quality
+ 	// driver might use more fine-grained locking.
+@@ -489,13 +524,17 @@
+ 		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
+ 	}
+ 
++	nodes, err := controllerPublishedNodes(volume)
++	if err != nil {
++		return nil, err
++	}
+ 	return &csi.ControllerGetVolumeResponse{
+ 		Volume: &csi.Volume{
+ 			VolumeId:      volume.VolID,
+ 			CapacityBytes: volume.VolSize,
+ 		},
+ 		Status: &csi.ControllerGetVolumeResponse_VolumeStatus{
+-			PublishedNodeIds: []string{volume.NodeID},
++			PublishedNodeIds: nodes,
+ 		},
+ 	}, nil
+ }
+--- pkg/state/state.go.orig
++++ pkg/state/state.go
+@@ -40,18 +40,21 @@
+ )
+ 
+ type Volume struct {
+-	VolName        string
+-	VolID          string
+-	VolSize        int64
+-	VolPath        string
+-	VolAccessType  AccessType
+-	ParentVolID    string
+-	ParentSnapID   string
+-	Ephemeral      bool
+-	NodeID         string
+-	Kind           string
+-	ReadOnlyAttach bool
+-	Attached       bool
++	VolName       string
++	VolID         string
++	VolSize       int64
++	VolPath       string
++	VolAccessType AccessType
++	ParentVolID   string
++	ParentSnapID  string
++	Ephemeral     bool
++	NodeID        string
++	// ControllerNodeID records the node validated by ControllerPublishVolume.
++	// Empty means legacy state where only NodeID is available.
++	ControllerNodeID string
++	Kind             string
++	ReadOnlyAttach   bool
++	Attached         bool
+ 	// Staged contains the staging target path at which the volume
+ 	// was staged. A set of paths is used for consistency
+ 	// with Published.
+--- pkg/hostpath/controller_nodes_test.go.orig
++++ pkg/hostpath/controller_nodes_test.go
+@@ -0,0 +1,313 @@
++package hostpath
++
++import (
++	"context"
++	"net"
++	"os"
++	"path/filepath"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/credentials/insecure"
++	"google.golang.org/grpc/status"
++)
++
++func TestControllerPublishedNodesRPC(t *testing.T) {
++	root, err := os.MkdirTemp("/tmp", "csi-cnodes-")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := os.RemoveAll(root); err != nil {
++			t.Error(err)
++		}
++	})
++	socket := filepath.Join(root, "csi.sock")
++	cfg := Config{DriverName: "hostpath.csi.k8s.io", Endpoint: "unix://" + socket, NodeID: "node-a", StateDir: filepath.Join(root, "state"), MaxVolumeSize: 1048576, EnableAttach: true, CheckVolumeLifecycle: true}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	ln, err := net.Listen("unix", socket)
++	if err != nil {
++		t.Fatal(err)
++	}
++	srv := grpc.NewServer()
++	csi.RegisterControllerServer(srv, hp)
++	go srv.Serve(ln)
++	t.Cleanup(srv.Stop)
++	conn, err := grpc.NewClient("unix://"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { conn.Close() })
++	client := csi.NewControllerClient(conn)
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	capabilities, err := client.ControllerGetCapabilities(ctx, &csi.ControllerGetCapabilitiesRequest{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, c := range capabilities.GetCapabilities() {
++		if c.GetRpc().GetType() == csi.ControllerServiceCapability_RPC_LIST_VOLUMES_PUBLISHED_NODES {
++			t.Fatal("unknown legacy node requires the published-nodes capability to remain unadvertised")
++		}
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	created, err := client.CreateVolume(ctx, &csi.CreateVolumeRequest{Name: "controller-publish-fixture", CapacityRange: &csi.CapacityRange{RequiredBytes: 4096}, VolumeCapabilities: []*csi.VolumeCapability{cap}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	id := created.GetVolume().GetVolumeId()
++	check := func(want bool) {
++		t.Helper()
++		g, e := client.ControllerGetVolume(ctx, &csi.ControllerGetVolumeRequest{VolumeId: id})
++		if e != nil {
++			t.Fatal(e)
++		}
++		nodes := g.GetStatus().GetPublishedNodeIds()
++		if want {
++			if len(nodes) != 1 || nodes[0] != "node-a" {
++				t.Fatalf("get nodes %v", nodes)
++			}
++		} else if len(nodes) != 0 {
++			t.Fatalf("unexpected get nodes %v", nodes)
++		}
++		l, e := client.ListVolumes(ctx, &csi.ListVolumesRequest{})
++		if e != nil {
++			t.Fatal(e)
++		}
++		if len(l.Entries) != 1 {
++			t.Fatalf("list %v", l.Entries)
++		}
++		nodes = l.Entries[0].GetStatus().GetPublishedNodeIds()
++		if want {
++			if len(nodes) != 1 || nodes[0] != "node-a" {
++				t.Fatalf("list nodes %v", nodes)
++			}
++		} else if len(nodes) != 0 {
++			t.Fatalf("unexpected list nodes %v", nodes)
++		}
++	}
++	attach := func() error {
++		_, e := client.ControllerPublishVolume(ctx, &csi.ControllerPublishVolumeRequest{VolumeId: id, NodeId: "node-a", VolumeCapability: cap})
++		return e
++	}
++	detach := func() error {
++		_, e := client.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: id, NodeId: "node-a"})
++		return e
++	}
++	check(false)
++	if err := attach(); err != nil {
++		t.Fatal(err)
++	}
++	check(true)
++	// A request for a different node is idempotent and must leave the
++	// known attachment intact, even if the configured node later changes.
++	if _, err := client.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: id, NodeId: "node-b"}); err != nil {
++		t.Fatal(err)
++	}
++	check(true)
++	// A matching-node detach must respect staged volume lifecycle.
++	hp.mutex.Lock()
++	busy, busyErr := hp.state.GetVolumeByID(id)
++	if busyErr == nil {
++		busy.Staged.Add("/fixture-stage")
++		busyErr = hp.state.UpdateVolume(busy)
++	}
++	hp.mutex.Unlock()
++	if busyErr != nil {
++		t.Fatal(busyErr)
++	}
++	if e := detach(); status.Code(e) != codes.Internal {
++		t.Fatalf("staged detach: %v", e)
++	}
++	check(true)
++	hp.mutex.Lock()
++	busy, busyErr = hp.state.GetVolumeByID(id)
++	if busyErr == nil {
++		busy.Staged.Remove("/fixture-stage")
++		busyErr = hp.state.UpdateVolume(busy)
++	}
++	hp.mutex.Unlock()
++	if busyErr != nil {
++		t.Fatal(busyErr)
++	}
++	if err := detach(); err != nil {
++		t.Fatal(err)
++	}
++	check(false)
++	if err := detach(); err != nil {
++		t.Fatalf("repeat detach: %v", err)
++	}
++	if _, err := client.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: id, NodeId: "node-b"}); err != nil {
++		t.Fatalf("unattached other node: %v", err)
++	}
++	// Real concurrent RPCs share the driver's mutex; each result may precede or
++	// follow an attach, but must never contain an empty or alien node identity.
++	var wg sync.WaitGroup
++	errors := make(chan error, 4)
++	for worker := 0; worker < 4; worker++ {
++		wg.Add(1)
++		go func(w int) {
++			defer wg.Done()
++			for i := 0; i < 30; i++ {
++				if w == 0 {
++					if e := attach(); e != nil {
++						errors <- e
++						return
++					}
++					if e := detach(); e != nil {
++						errors <- e
++						return
++					}
++				} else {
++					g, e := client.ControllerGetVolume(ctx, &csi.ControllerGetVolumeRequest{VolumeId: id})
++					if e != nil {
++						errors <- e
++						return
++					}
++					n := g.GetStatus().GetPublishedNodeIds()
++					if len(n) > 1 || (len(n) == 1 && n[0] != "node-a") {
++						errors <- status.Error(codes.Internal, "bad concurrent node identity")
++						return
++					}
++				}
++			}
++		}(worker)
++	}
++	wg.Wait()
++	close(errors)
++	for e := range errors {
++		t.Error(e)
++	}
++	check(false)
++	// Node-only publication is not a controller attachment. Inject the state
++	// under the driver lock to exercise reporting without mounting on the host.
++	hp.mutex.Lock()
++	vol, err := hp.state.GetVolumeByID(id)
++	if err == nil {
++		vol.NodeID = "node-a"
++		vol.Published.Add("/guest-only-target")
++		err = hp.state.UpdateVolume(vol)
++	}
++	hp.mutex.Unlock()
++	if err != nil {
++		t.Fatal(err)
++	}
++	check(false)
++	hp.mutex.Lock()
++	vol, err = hp.state.GetVolumeByID(id)
++	if err == nil {
++		vol.Published.Remove("/guest-only-target")
++		err = hp.state.UpdateVolume(vol)
++	}
++	hp.mutex.Unlock()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = attach(); err != nil {
++		t.Fatal(err)
++	}
++	hp.mutex.Lock()
++	reloaded, reloadErr := NewHostPathDriver(cfg)
++	hp.mutex.Unlock()
++	if reloadErr != nil {
++		t.Fatal(reloadErr)
++	}
++	got, reloadErr := reloaded.ControllerGetVolume(ctx, &csi.ControllerGetVolumeRequest{VolumeId: id})
++	if reloadErr != nil || len(got.GetStatus().GetPublishedNodeIds()) != 1 || got.GetStatus().GetPublishedNodeIds()[0] != "node-a" {
++		t.Fatalf("reload lost controller node: %v %v", got, reloadErr)
++	}
++	if err = detach(); err != nil {
++		t.Fatal(err)
++	}
++	// Legacy node identity may be stale; preserve it as permitted by CSI.
++	// Empty legacy identity is omitted: this driver does not advertise the
++	// LIST_VOLUMES_PUBLISHED_NODES capability, so the field is optional.
++	for _, legacyNode := range []string{"legacy-node", ""} {
++		hp.mutex.Lock()
++		vol, err = hp.state.GetVolumeByID(id)
++		if err == nil {
++			vol.Attached = true
++			vol.NodeID = legacyNode
++			vol.ControllerNodeID = ""
++			err = hp.state.UpdateVolume(vol)
++		}
++		hp.mutex.Unlock()
++		if err != nil {
++			t.Fatal(err)
++		}
++		g, e := client.ControllerGetVolume(ctx, &csi.ControllerGetVolumeRequest{VolumeId: id})
++		if e != nil {
++			t.Fatal(e)
++		}
++		nodes := g.GetStatus().GetPublishedNodeIds()
++		if legacyNode == "" && len(nodes) != 0 || legacyNode != "" && (len(nodes) != 1 || nodes[0] != legacyNode) {
++			t.Fatalf("legacy nodes %q: %v", legacyNode, nodes)
++		}
++		l, e := client.ListVolumes(ctx, &csi.ListVolumesRequest{})
++		if e != nil || len(l.Entries) != 1 {
++			t.Fatalf("legacy list: %v", e)
++		}
++		nodes = l.Entries[0].GetStatus().GetPublishedNodeIds()
++		if legacyNode == "" && len(nodes) != 0 || legacyNode != "" && (len(nodes) != 1 || nodes[0] != legacyNode) {
++			t.Fatalf("legacy list nodes %q: %v", legacyNode, nodes)
++		}
++		if e = attach(); e != nil {
++			t.Fatalf("legacy idempotent attach: %v", e)
++		}
++		if _, e = client.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: id, NodeId: "node-a"}); status.Code(e) != codes.FailedPrecondition {
++			t.Fatalf("legacy named detach must fail closed: %v", e)
++		}
++		if _, e = client.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: id}); e != nil {
++			t.Fatalf("legacy unpublish all: %v", e)
++		}
++		if _, e = client.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: id}); e != nil {
++			t.Fatalf("repeat legacy unpublish all: %v", e)
++		}
++	}
++	// Newly recorded controller identity cannot be overwritten by NodeID.
++	hp.mutex.Lock()
++	vol, err = hp.state.GetVolumeByID(id)
++	if err == nil {
++		vol.Attached = true
++		vol.ControllerNodeID = "node-a"
++		vol.NodeID = "other-node"
++		err = hp.state.UpdateVolume(vol)
++	}
++	hp.mutex.Unlock()
++	if err != nil {
++		t.Fatal(err)
++	}
++	check(true)
++	hp.mutex.Lock()
++	vol, err = hp.state.GetVolumeByID(id)
++	if err == nil {
++		vol.ControllerNodeID = "node-b"
++		err = hp.state.UpdateVolume(vol)
++	}
++	hp.mutex.Unlock()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err = client.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: id, NodeId: "node-a"}); err != nil {
++		t.Fatal(err)
++	}
++	g, err := client.ControllerGetVolume(ctx, &csi.ControllerGetVolumeRequest{VolumeId: id})
++	if err != nil || len(g.GetStatus().GetPublishedNodeIds()) != 1 || g.GetStatus().GetPublishedNodeIds()[0] != "node-b" {
++		t.Fatalf("wrong node detach cleared attachment: %v %v", g, err)
++	}
++	if _, err = client.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: id}); err != nil {
++		t.Fatal(err)
++	}
++	check(false)
++	if _, err = controllerPublishedNodes(state.Volume{Attached: false, NodeID: "stale-node"}); err != nil {
++		t.Fatal(err)
++	}
++}

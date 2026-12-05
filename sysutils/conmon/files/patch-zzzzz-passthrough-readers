@@ -1,0 +1,11 @@
+--- src/conn_sock.c
++++ src/conn_sock.c
+@@ -593,7 +593,7 @@
+ 
+ static void schedule_local_sock_write(struct local_sock_s *local_sock)
+ {
+-	if (*(local_sock->fd) < 0)
++	if (*(local_sock->fd) < 0 || local_sock->readers == NULL)
+ 		return;
+ 
+ 	g_unix_fd_add(*(local_sock->fd), G_IO_OUT, local_sock_write_cb, local_sock);

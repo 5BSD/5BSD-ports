@@ -1,0 +1,13 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -502,6 +502,10 @@
+ 
+ 	n, cniVersion, err := loadNetConf(args.StdinData, args.Args)
+ 	if err != nil {
++		return err
++	}
++
++	if err := validateUnsupportedOptions(args.StdinData, n); err != nil {
+ 		return err
+ 	}
+ 

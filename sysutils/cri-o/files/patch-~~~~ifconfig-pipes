@@ -1,0 +1,54 @@
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/util_freebsd.go.orig
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/util_freebsd.go
+@@ -9,6 +9,7 @@
+ 	"net"
+ 	"os/exec"
+ 	"strings"
++	"time"
+ )
+ 
+ type nsManager struct{}
+@@ -105,6 +106,14 @@
+ 	return nil
+ }
+ 
++// runIfconfig bounds pipe draining after cancellation or subprocess exit.
++// Descendants retaining stdout must not hold a canceled status request open.
++func runIfconfig(ctx context.Context, args ...string) ([]byte, error) {
++	cmd := exec.CommandContext(ctx, "ifconfig", args...)
++	cmd.WaitDelay = time.Second
++	return cmd.CombinedOutput()
++}
++
+ func getContainerDetails(ctx context.Context, nsm *nsManager, netnsJailName, interfaceName, addrType string) (*net.IPNet, *net.HardwareAddr, error) {
+ 	// Try to retrieve ip inside container network namespace
+ 	if addrType == "-4" {
+@@ -112,11 +121,11 @@
+ 	} else {
+ 		addrType = "inet6"
+ 	}
+-	output, err := exec.CommandContext(ctx,
+-		"ifconfig", "-j", netnsJailName,
++	output, err := runIfconfig(ctx,
++		"-j", netnsJailName,
+ 		"-f", "inet:cidr,inet6:cidr",
+ 		interfaceName,
+-		addrType).CombinedOutput()
++		addrType)
+ 	if err != nil {
+ 		if ctx.Err() != nil {
+ 			return nil, nil, ctx.Err()
+@@ -130,10 +139,10 @@
+ 	}
+ 
+ 	// Try to retrieve MAC inside container network namespace
+-	output, err = exec.CommandContext(ctx,
+-		"ifconfig", "-j", netnsJailName, "-f", "inet:cidr,inet6:cidr",
++	output, err = runIfconfig(ctx,
++		"-j", netnsJailName, "-f", "inet:cidr,inet6:cidr",
+ 		interfaceName,
+-		"ether").CombinedOutput()
++		"ether")
+ 	if err != nil {
+ 		if ctx.Err() != nil {
+ 			return nil, nil, ctx.Err()

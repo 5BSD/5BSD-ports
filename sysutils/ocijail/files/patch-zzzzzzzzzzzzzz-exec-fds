@@ -1,0 +1,91 @@
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -8,6 +8,7 @@
+ #include <sstream>
+ 
+ #include "ocijail/process.h"
++#include "ocijail/exec_fds.h"
+ #include "ocijail/tty.h"
+ 
+ namespace fs = std::filesystem;
+@@ -38,6 +39,7 @@
+     : console_socket_(console_socket),
+       detach_(detach),
+       preserve_fds_(preserve_fds) {
++    (void)first_cloexec_fd(preserve_fds_);
+     if (!process_json.is_object()) {
+         malformed_config("process must be an object");
+     }
+@@ -329,16 +331,8 @@
+     set_uid_gid();
+ 
+     // Setup stdin, stdout and stderr. Close everything else.
+-    if (stdin_fd != 0) {
+-        ::dup2(stdin_fd, 0);
+-    }
+-    if (stdout_fd != 1) {
+-        ::dup2(stdout_fd, 1);
+-    }
+-    if (stderr_fd != 2) {
+-        ::dup2(stderr_fd, 2);
+-    }
+-    ::close_range(3 + preserve_fds_, INT_MAX, CLOSE_RANGE_CLOEXEC);
++    prepare_stdio(stdin_fd, stdout_fd, stderr_fd);
++    checked_close_range(first_cloexec_fd(preserve_fds_));
+ 
+     // exec the requested command.
+     ::execvp(argv[0], &argv[0]);
+--- /dev/null
++++ ocijail/exec_fds.h
+@@ -0,0 +1,51 @@
++#pragma once
++#include <sys/types.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <cerrno>
++#include <climits>
++#include <stdexcept>
++#include <system_error>
++namespace ocijail {
++inline unsigned int first_cloexec_fd(int preserve) {
++    if (preserve < 0 || preserve > INT_MAX - 3)
++        throw std::runtime_error("invalid preserve-fds count");
++    return static_cast<unsigned int>(3 + preserve);
++}
++inline void checked_dup2(int from, int to) {
++    int r;
++    do { r = ::dup2(from, to); } while (r < 0 && errno == EINTR);
++    if (r < 0)
++        throw std::system_error(errno, std::system_category(), "redirecting container standard descriptor");
++}
++inline void prepare_stdio(int in, int out, int err) {
++    const int sources[] = {in, out, err};
++    // pre_start either inherits identity descriptors or maps one PTY slave
++    // onto all three; reject other arrangements rather than clobber sources.
++    const bool identity = in == 0 && out == 1 && err == 2;
++    if (!identity && !(in == out && out == err))
++        throw std::runtime_error("unsupported standard descriptor mapping");
++    for (int target = 0; target < 3; ++target) {
++        if (sources[target] != target) {
++            checked_dup2(sources[target], target);
++            continue;
++        }
++        int flags;
++        do { flags = ::fcntl(target, F_GETFD); } while (flags < 0 && errno == EINTR);
++        if (flags < 0) {
++            if (identity && errno == EBADF) continue;
++            throw std::system_error(errno, std::system_category(), "reading container standard descriptor flags");
++        }
++        if (flags & FD_CLOEXEC) {
++            int r;
++            do { r = ::fcntl(target, F_SETFD, flags & ~FD_CLOEXEC); } while (r < 0 && errno == EINTR);
++            if (r < 0)
++                throw std::system_error(errno, std::system_category(), "setting container standard descriptor flags");
++        }
++    }
++}
++inline void checked_close_range(unsigned int first) {
++    int r; do { r = ::close_range(first, INT_MAX, CLOSE_RANGE_CLOEXEC); } while (r < 0 && errno == EINTR);
++    if (r < 0) throw std::system_error(errno, std::system_category(), "setting container descriptor close-on-exec");
++}
++}

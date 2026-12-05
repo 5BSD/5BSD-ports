@@ -1,0 +1,173 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -31,6 +31,7 @@
+ 
+ 	"github.com/containernetworking/cni/pkg/skel"
+ 	"github.com/containernetworking/cni/pkg/types"
++	old "github.com/containernetworking/cni/pkg/types/020"
+ 	legacy "github.com/containernetworking/cni/pkg/types/040"
+ 	current "github.com/containernetworking/cni/pkg/types/100"
+ 	"github.com/containernetworking/cni/pkg/version"
+@@ -628,6 +629,12 @@
+ 			})
+ 		}()
+ 
++		// Validate legacy entries before conversion: the CNI converter dereferences
++		// them before ValidateIPAMResult can inspect the converted result.
++		if err := validateIPAMBeforeConversion(r); err != nil {
++			return err
++		}
++
+ 		// Convert whatever the IPAM result was into the current Result type
+ 		ipamResult, err := current.NewResultFromResult(r)
+ 		if err != nil {
+@@ -735,6 +742,44 @@
+ 	})
+ }
+ 
++// validateIPAMBeforeConversion prevents malformed CNI plugin output from
++// crashing the runtime in upstream legacy-result conversion.
++func validateIPAMBeforeConversion(r types.Result) error {
++	if r == nil {
++		return errors.New("IPAM plugin returned nil result")
++	}
++	switch v := r.(type) {
++	case *old.Result:
++		if v == nil {
++			return errors.New("IPAM plugin returned nil 0.2 result")
++		}
++	case *legacy.Result:
++		if v == nil {
++			return errors.New("IPAM plugin returned nil legacy result")
++		}
++		for i, iface := range v.Interfaces {
++			if iface == nil {
++				return fmt.Errorf("IPAM result has null interface at index %d", i)
++			}
++		}
++		for i, ip := range v.IPs {
++			if ip == nil {
++				return fmt.Errorf("IPAM result has null IP at index %d", i)
++			}
++		}
++		for i, route := range v.Routes {
++			if route == nil {
++				return fmt.Errorf("IPAM result has null route at index %d", i)
++			}
++		}
++	case *current.Result:
++		if v == nil {
++			return errors.New("IPAM plugin returned nil current result")
++		}
++	}
++	return nil
++}
++
+ func dnsConfSet(dnsConf types.DNS) bool {
+ 	return dnsConf.Nameservers != nil ||
+ 		dnsConf.Search != nil ||
+--- /dev/null
++++ plugins/freebsd/main/bridge/ipam_conversion_test.go
+@@ -0,0 +1,102 @@
++package main
++
++import (
++	"github.com/containernetworking/cni/pkg/skel"
++	"github.com/containernetworking/cni/pkg/types"
++	old "github.com/containernetworking/cni/pkg/types/020"
++	legacy "github.com/containernetworking/cni/pkg/types/040"
++	current "github.com/containernetworking/cni/pkg/types/100"
++	"github.com/containernetworking/plugins/pkg/ipam"
++	"github.com/gizahNL/gojail"
++	"net"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestAddLegacyIPAMConversion(t *testing.T) {
++	oldB, oldJ, oldE := addSetupBridge, addFindJail, addSetupEpair
++	oldA, oldD, oldC, oldP := addIPAM, delIPAM, addConfigureIface, addPrintResult
++	defer func() {
++		addSetupBridge, addFindJail, addSetupEpair = oldB, oldJ, oldE
++		addIPAM, delIPAM, addConfigureIface, addPrintResult = oldA, oldD, oldC, oldP
++	}()
++	addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) {
++		return &net.Interface{Name: "br"}, &current.Interface{Name: "br"}, nil
++	}
++	addFindJail = func(string) (gojail.Jail, error) { return nil, nil }
++	addSetupEpair = func(gojail.Jail, *net.Interface, string, int, int, string) (*current.Interface, *current.Interface, error) {
++		return &current.Interface{Name: "host"}, &current.Interface{Name: "eth0"}, nil
++	}
++	addConfigureIface = func(gojail.Jail, string, *current.Result) error { return nil }
++	addPrintResult = func(types.Result, string) error { return nil }
++	_, ip, _ := net.ParseCIDR("10.2.0.2/24")
++	ip.IP = net.ParseIP("10.2.0.2")
++	decode := func(input string) types.Result {
++		r, err := old.NewResult([]byte(input))
++		if err != nil {
++			t.Fatalf("decode 0.2 result: %v", err)
++		}
++		return r
++	}
++	decodeLegacy := func(input string) types.Result {
++		r, err := legacy.NewResult([]byte(input))
++		if err != nil {
++			t.Fatalf("decode 0.4 result: %v", err)
++		}
++		return r
++	}
++	cases := []struct {
++		name   string
++		result types.Result
++		bad    bool
++	}{
++		{"decoded 0.4 null interface", decodeLegacy(`{"cniVersion":"0.4.0","interfaces":[null]}`), true},
++		{"decoded 0.4 null IP", decodeLegacy(`{"cniVersion":"0.4.0","ips":[null]}`), true},
++		{"decoded 0.4 null route", decodeLegacy(`{"cniVersion":"0.4.0","routes":[null]}`), true},
++		{"valid decoded 0.2", decode(`{"cniVersion":"0.2.0","ip4":{"ip":"10.2.0.2/24"}}`), false},
++		{"decoded 0.2 null route", decode(`{"cniVersion":"0.2.0","ip4":{"ip":"10.2.0.2/24","routes":[null]}}`), true},
++		{"typed nil 0.2", (*old.Result)(nil), true},
++		{"valid", &legacy.Result{CNIVersion: "0.4.0", IPs: []*legacy.IPConfig{{Address: *ip}}}, false},
++		{"null interface", &legacy.Result{CNIVersion: "0.4.0", Interfaces: []*legacy.Interface{nil}}, true},
++		{"null IP", &legacy.Result{CNIVersion: "0.4.0", IPs: []*legacy.IPConfig{nil}}, true},
++		{"null route", &legacy.Result{CNIVersion: "0.4.0", Routes: []*types.Route{nil}}, true},
++		{"nil", nil, true}, {"typed nil", (*legacy.Result)(nil), true},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			calls := 0
++			addIPAM = func(string, []byte) (types.Result, error) { return tc.result, nil }
++			delIPAM = func(string, []byte) error { calls++; return nil }
++			err := cmdAdd(&skel.CmdArgs{Netns: "jail1", IfName: "eth0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","ipam":{"type":"host-local"}}`)})
++			if (err != nil) != tc.bad {
++				t.Fatalf("error=%v", err)
++			}
++			if tc.bad && calls != 1 || !tc.bad && calls != 0 {
++				t.Fatalf("rollback=%d", calls)
++			}
++		})
++	}
++	t.Run("real delegated plugin", func(t *testing.T) {
++		dir := t.TempDir()
++		path := filepath.Join(dir, "fakeipam")
++		marker := filepath.Join(dir, "del-called")
++		script := "#!/bin/sh\nif [ \"$CNI_COMMAND\" = ADD ]; then printf '%s' '{\"cniVersion\":\"0.4.0\",\"interfaces\":[null]}'; else : > \"$TEST_DEL_MARKER\"; fi\n"
++		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
++			t.Fatal(err)
++		}
++		t.Setenv("CNI_PATH", dir)
++		t.Setenv("TEST_DEL_MARKER", marker)
++		addIPAM = ipam.ExecAdd
++		delIPAM = ipam.ExecDel
++		err := cmdAdd(&skel.CmdArgs{Netns: "jail1", IfName: "eth0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","ipam":{"type":"fakeipam"}}`)})
++		if err == nil || !strings.Contains(err.Error(), "IPAM result has null interface") {
++			t.Fatalf("unexpected error: %v", err)
++		}
++		if _, err = os.Stat(marker); err != nil {
++			t.Fatalf("missing delegated DEL: %v", err)
++		}
++	})
++
++}

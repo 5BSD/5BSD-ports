@@ -1,0 +1,39 @@
+--- /dev/null
++++ plugins/freebsd/main/bridge/mtu_preflight_test.go
+@@ -0,0 +1,36 @@
++package main
++
++import (
++	"net"
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++	current "github.com/containernetworking/cni/pkg/types/100"
++)
++
++func TestNegativeMTURejectedBeforeBridge(t *testing.T) {
++	old := addSetupBridge
++	defer func() { addSetupBridge = old }()
++	called := false
++	addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) { called = true; return nil, nil, nil }
++	err := cmdAdd(&skel.CmdArgs{StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","mtu":-1}`)})
++	if err == nil || !strings.Contains(err.Error(), "invalid MTU") || called {
++		t.Fatalf("err=%v bridge called=%v", err, called)
++	}
++}
++
++func TestMTUConfigAccepted(t *testing.T) {
++	for _, conf := range []string{`{"name":"test"}`, `{"name":"test","mtu":0}`, `{"name":"test","mtu":1500}`} {
++		if _, _, err := loadNetConf([]byte(conf), ""); err != nil {
++			t.Fatalf("%s: %v", conf, err)
++		}
++	}
++}
++
++func TestNegativeMTUDoesNotBlockDel(t *testing.T) {
++	err := cmdDel(&skel.CmdArgs{StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","mtu":-1}`)})
++	if err != nil {
++		t.Fatalf("DEL must accept previous invalid config: %v", err)
++	}
++}

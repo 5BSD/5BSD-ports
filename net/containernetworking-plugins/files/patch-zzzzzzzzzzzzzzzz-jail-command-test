@@ -1,0 +1,75 @@
+--- /dev/null
++++ pkg/utils/jail_command_freebsd_test.go
+@@ -0,0 +1,72 @@
++//go:build freebsd
++// +build freebsd
++
++package utils
++
++import (
++	"errors"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/gizahNL/gojail"
++)
++
++type commandTestJail struct{}
++
++func (commandTestJail) Name() string                                                { return "owned-jail" }
++func (commandTestJail) ID() gojail.JailID                                           { return 1 }
++func (commandTestJail) Attach() error                                               { return nil }
++func (commandTestJail) RunIn() error                                                { return nil }
++func (commandTestJail) Destroy() error                                              { return nil }
++func (commandTestJail) CreateChildJail(map[string]interface{}) (gojail.Jail, error) { return nil, nil }
++func TestJailCommandDoesNotRepeatFailedMutation(t *testing.T) {
++	for _, name := range []string{"ifconfig", "route"} {
++		t.Run(name, func(t *testing.T) {
++			dir := t.TempDir()
++			marker := filepath.Join(dir, "calls")
++			t.Setenv("PATH", dir)
++			t.Setenv("CALLS", marker)
++			script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\nexit 42\n"
++			if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0700); err != nil {
++				t.Fatal(err)
++			}
++			if err := os.WriteFile(filepath.Join(dir, "jexec"), []byte("#!/bin/sh\nprintf 'unsafe fallback\\n' >> \"$CALLS\"\n"), 0700); err != nil {
++				t.Fatal(err)
++			}
++			err := RunCommandInJail(commandTestJail{}, name, "eth0", "up")
++			var exit *exec.ExitError
++			if !errors.As(err, &exit) || exit.ExitCode() != 42 {
++				t.Fatalf("lost first error: %v", err)
++			}
++			got, e := os.ReadFile(marker)
++			if e != nil {
++				t.Fatal(e)
++			}
++			if string(got) != "-j owned-jail eth0 up\n" {
++				t.Fatalf("unexpected calls: %q", got)
++			}
++		})
++	}
++}
++func TestJailCommandSuccessAndMissingExecutable(t *testing.T) {
++	dir := t.TempDir()
++	marker := filepath.Join(dir, "calls")
++	t.Setenv("PATH", dir)
++	t.Setenv("CALLS", marker)
++	if err := os.WriteFile(filepath.Join(dir, "ifconfig"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err := RunCommandInJail(commandTestJail{}, "ifconfig", "eth0", "inet", "10.0.0.2/24"); err != nil {
++		t.Fatal(err)
++	}
++	got, err := os.ReadFile(marker)
++	if err != nil || !strings.Contains(string(got), "-j owned-jail eth0 inet 10.0.0.2/24") {
++		t.Fatalf("calls %q err %v", got, err)
++	}
++	if err := RunCommandInJail(commandTestJail{}, "missing", "x"); err == nil {
++		t.Fatal("missing executable accepted")
++	}
++}

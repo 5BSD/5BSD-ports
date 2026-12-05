@@ -1,0 +1,21 @@
+[
+{ type: install
+  message: <<EOM
+Experimental 5BSD Kubernetes worker component. No service is enabled automatically.
+Configure and test in a disposable guest before enabling it. The qualification
+requirements and known resource/statistics gaps are in Tools/5bsd-cloud/README
+in the 5BSD ports tree. Installing this package does not establish Kubernetes
+conformance, Linux image support, network policy, or enforced resource limits.
+EOM
+}
+{ type: upgrade
+  message: <<EOM
+Pod resource updates with a positive hard memory limit now fail even when
+an older runtime recorded an RSS annotation. RSS is not a hard memory limit;
+Existing pods relying on that behavior need operator review: overhead-only
+updates carrying forward a positive limit also fail, and clearing or changing
+a recorded legacy RSS annotation is refused without a safe transaction. Hard
+pod memory limits remain unsupported until the runtime can enforce them.
+EOM
+}
+]

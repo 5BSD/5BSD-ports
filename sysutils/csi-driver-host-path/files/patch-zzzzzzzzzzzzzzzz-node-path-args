@@ -1,0 +1,154 @@
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -21,6 +21,7 @@
+ 	"fmt"
+ 	"math/rand"
+ 	"os"
++	"path/filepath"
+ 	"strings"
+ 
+ 	"github.com/container-storage-interface/spec/lib/go/csi"
+@@ -298,6 +299,9 @@
+ 	stagingTargetPath := req.GetStagingTargetPath()
+ 	if stagingTargetPath == "" {
+ 		return nil, status.Error(codes.InvalidArgument, "Target path missing in request")
++	}
++	if !filepath.IsAbs(stagingTargetPath) {
++		return nil, status.Error(codes.InvalidArgument, "Staging target path must be absolute")
+ 	}
+ 	if req.GetVolumeCapability() == nil {
+ 		return nil, status.Error(codes.InvalidArgument, "Volume Capability missing in request")
+@@ -454,6 +458,12 @@
+ 	if len(in.GetVolumePath()) == 0 {
+ 		return nil, status.Error(codes.InvalidArgument, "Volume Path not provided")
+ 	}
++	if !filepath.IsAbs(in.GetVolumePath()) {
++		return nil, status.Error(codes.InvalidArgument, "Volume Path must be absolute")
++	}
++	if path := in.GetStagingTargetPath(); path != "" && !filepath.IsAbs(path) {
++		return nil, status.Error(codes.InvalidArgument, "Staging target path must be absolute")
++	}
+ 
+ 	// Lock before acting on global state. A production-quality
+ 	// driver might use more fine-grained locking.
+--- /dev/null
++++ pkg/hostpath/node_path_args_test.go
+@@ -0,0 +1,118 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestNodeStageAndStatsAbsolutePaths(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolPath: root, VolAccessType: state.MountAccess}); err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	ctx := context.Background()
++	for _, path := range []string{"relative/path", "../escape", "."} {
++		t.Run("stage/"+path, func(t *testing.T) {
++			_, err := hp.NodeStageVolume(ctx, &csi.NodeStageVolumeRequest{VolumeId: "v", StagingTargetPath: path, VolumeCapability: cap})
++			if status.Code(err) != codes.InvalidArgument {
++				t.Fatalf("stage %q: %v", path, err)
++			}
++		})
++
++		t.Run("stats/"+path, func(t *testing.T) {
++			_, err := hp.NodeGetVolumeStats(ctx, &csi.NodeGetVolumeStatsRequest{VolumeId: "v", VolumePath: path})
++			if status.Code(err) != codes.InvalidArgument {
++				t.Fatalf("stats %q: %v", path, err)
++			}
++		})
++		t.Run("stats-stage/"+path, func(t *testing.T) {
++			_, err := hp.NodeGetVolumeStats(ctx, &csi.NodeGetVolumeStatsRequest{VolumeId: "v", VolumePath: root, StagingTargetPath: path})
++			if status.Code(err) != codes.InvalidArgument {
++				t.Fatalf("stats stage %q: %v", path, err)
++			}
++		})
++	}
++
++	v, err := hp.state.GetVolumeByID("v")
++	if err != nil || !v.Staged.Empty() {
++		t.Fatalf("invalid request changed staging: %+v %v", v, err)
++	}
++	// An absolute stage path remains accepted; this checks request compatibility,
++	// not that the metadata-only stage path is an owned live mount.
++	stage := filepath.Join(root, "stage")
++	if err = os.Mkdir(stage, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = hp.NodeStageVolume(ctx, &csi.NodeStageVolumeRequest{VolumeId: "v", StagingTargetPath: stage, VolumeCapability: cap}); err != nil {
++		t.Fatalf("absolute stage refused: %v", err)
++	}
++	if _, err = hp.NodeUnstageVolume(ctx, &csi.NodeUnstageVolumeRequest{VolumeId: "v", StagingTargetPath: stage}); err != nil {
++		t.Fatalf("absolute unstage refused: %v", err)
++	}
++	// Relative-path validation does not assert any filesystem identity or stats correctness.
++	missing := filepath.Join(root, "missing")
++	if _, err = hp.NodeGetVolumeStats(ctx, &csi.NodeGetVolumeStatsRequest{VolumeId: "v", VolumePath: missing}); status.Code(err) != codes.NotFound {
++		t.Fatalf("absolute stats path: %v", err)
++	}
++}
++
++type failUnstageState struct{ state.State }
++
++func (s *failUnstageState) UpdateVolume(state.Volume) error {
++	return status.Error(codes.Internal, "injected persistence failure")
++}
++func TestNodeUnstageLegacyRetryAndRestart(t *testing.T) {
++	root := t.TempDir()
++	config := Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"}
++	hp, err := NewHostPathDriver(config)
++	if err != nil {
++		t.Fatal(err)
++	}
++	v := state.Volume{VolID: "legacy", VolPath: root, VolAccessType: state.MountAccess}
++	v.Staged.Add("relative/stage")
++	if err = hp.state.UpdateVolume(v); err != nil {
++		t.Fatal(err)
++	}
++	hp.state = &failUnstageState{State: hp.state}
++	req := &csi.NodeUnstageVolumeRequest{VolumeId: "legacy", StagingTargetPath: "relative/stage"}
++	if _, err = hp.NodeUnstageVolume(context.Background(), req); status.Code(err) != codes.Internal {
++		t.Fatalf("injected failure hidden: %v", err)
++	}
++	// Reopen from disk: this does not claim failed writes are transactionally safe.
++	hp, err = NewHostPathDriver(config)
++	if err != nil {
++		t.Fatal(err)
++	}
++	v, err = hp.state.GetVolumeByID("legacy")
++	if err != nil || !v.Staged.Has("relative/stage") {
++		t.Fatalf("expected legacy record after pre-write failure: %+v %v", v, err)
++	}
++	if _, err = hp.NodeUnstageVolume(context.Background(), req); err != nil {
++		t.Fatalf("legacy unstage: %v", err)
++	}
++	if _, err = hp.NodeUnstageVolume(context.Background(), req); err != nil {
++		t.Fatalf("same-process repeat: %v", err)
++	}
++	hp, err = NewHostPathDriver(config)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err = hp.NodeUnstageVolume(context.Background(), req); err != nil {
++		t.Fatalf("post-restart repeat: %v", err)
++	}
++	v, err = hp.state.GetVolumeByID("legacy")
++	if err != nil || !v.Staged.Empty() {
++		t.Fatalf("legacy record retained: %+v %v", v, err)
++	}
++}

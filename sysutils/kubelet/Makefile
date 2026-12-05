@@ -1,6 +1,6 @@
 PORTNAME=	kubelet
 DISTVERSION=	1.36.1.g20260724
-PORTREVISION=	21
+PORTREVISION=	34
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -33,5 +33,15 @@ post-patch:
 	${REINPLACE_CMD} -e 's|//go:build linux|//go:build freebsd|' \
 		${WRKSRC}/pkg/volume/volume_freebsd.go \
 		${WRKSRC}/pkg/volume/volume_freebsd_test.go
+
+# Exercise the sandbox/CRI capability wiring as well as native RuntimeClasses.
+do-test:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-run '^(TestCreatePodSandboxRequestedOSBinding|TestRequestedPodOS|TestRequestedPodOSCapability|TestCreatePodSandbox_RuntimeClass|TestFreeBSDCPUIntentBeforeCreateAndResize|TestFreeBSDPodResizeRejectsQuantizedCPUIntent|TestFreeBSDMultiContainerResizePreflight|TestFreeBSDMinimumSharesStatusIsNotPositiveRequest|TestFreeBSDLegacyCPUResizePreflightBeforeCRI|TestFreeBSDDoPodResizePreflightBeforeAnyMutation)$$' \
+		./pkg/kubelet/kuberuntime)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-run '^TestFreeBSDResourcePolicies$$' ./pkg/kubelet/cm)
 
 .include <bsd.port.mk>

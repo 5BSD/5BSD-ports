@@ -1,0 +1,106 @@
+--- server/container_create.go
++++ server/container_create.go
+@@ -407,6 +407,12 @@
+ 		return nil, errors.New("sandbox config metadata is nil")
+ 	}
+ 
++	// A FreeBSD jail cannot join another container's PID namespace. Reject
++	// before checkpoint import as well as the ordinary container creation path.
++	if runtime.GOOS == "freebsd" && req.GetConfig().GetLinux().GetSecurityContext().GetNamespaceOptions().GetPid() == types.NamespaceMode_TARGET {
++		return nil, errors.New("target container PID namespace is not supported on FreeBSD")
++	}
++
+ 	log.Infof(ctx, "Creating container: %s", oci.LabelsToDescription(req.GetConfig().GetLabels()))
+ 
+ 	sb, err := s.getPodSandboxFromRequest(ctx, req.GetPodSandboxId())
+--- internal/factory/container/namespaces_freebsd.go
++++ internal/factory/container/namespaces_freebsd.go
+@@ -5,9 +5,15 @@
+ 	"github.com/cri-o/cri-o/internal/config/nsmgr"
+ 	oci "github.com/cri-o/cri-o/internal/oci"
+ 	"github.com/cri-o/cri-o/pkg/config"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ )
+ 
+ func (c *container) SpecAddNamespaces(sb SandboxIFace, targetCtr *oci.Container, serverConfig *config.Config) error {
++	// A separate descendant jail cannot join another container's process view.
++	// Fail before changing the OCI spec rather than silently ignoring TARGET.
++	if c.config.GetLinux().GetSecurityContext().GetNamespaceOptions().GetPid() == types.NamespaceMode_TARGET {
++		return fmt.Errorf("target container PID namespace is not supported on FreeBSD")
++	}
+ 	// Every workload is a descendant of the actual infra jail, including host
+ 	// networking (the infra jail then inherits host networking without a VNET).
+ 	c.Spec().AddAnnotation("org.freebsd.parentJail", sb.ID())
+--- /dev/null
++++ server/target_pid_freebsd_test.go
+@@ -0,0 +1,37 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestFreeBSDRejectTargetBeforeCheckpoint(t *testing.T) {
++	checkpoint := filepath.Join(t.TempDir(), "checkpoint.tar")
++	if e := os.WriteFile(checkpoint, []byte("test"), 0600); e != nil {
++		t.Fatal(e)
++	}
++	for _, tc := range []struct {
++		name    string
++		enabled bool
++		image   string
++	}{
++		{"normal-disabled", false, "normal-image"}, {"checkpoint-disabled", false, checkpoint},
++		{"normal-enabled", true, "normal-image"}, {"checkpoint-enabled", true, checkpoint},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			s := &Server{}
++			s.config.EnableCriuSupport = tc.enabled
++			req := &types.CreateContainerRequest{PodSandboxId: "unused", Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: tc.image}, Linux: &types.LinuxContainerConfig{SecurityContext: &types.LinuxContainerSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_TARGET, TargetId: "target-id", UsernsOptions: &types.UserNamespace{Mode: types.NamespaceMode_NODE}}}}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
++			resp, err := s.CreateContainer(context.Background(), req)
++			if resp != nil || err == nil || !strings.Contains(err.Error(), "target container PID namespace is not supported") {
++				t.Fatalf("response=%v error=%v", resp, err)
++			}
++		})
++	}
++}
+--- /dev/null
++++ internal/factory/container/target_pid_freebsd_test.go
+@@ -0,0 +1,30 @@
++//go:build freebsd
++
++package container
++
++import (
++	"github.com/cri-o/cri-o/pkg/config"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"strings"
++	"testing"
++)
++
++func TestFreeBSDTargetPIDUnsupported(t *testing.T) {
++	for _, id := range []string{"", "target-id"} {
++		t.Run(id, func(t *testing.T) {
++			created, e := New()
++			if e != nil {
++				t.Fatal(e)
++			}
++			c := created.(*container)
++			c.config = &types.ContainerConfig{Linux: &types.LinuxContainerConfig{SecurityContext: &types.LinuxContainerSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_TARGET, TargetId: id}}}}
++			e = c.SpecAddNamespaces(cpuParentSandbox{}, nil, &config.Config{})
++			if e == nil || !strings.Contains(e.Error(), "target container PID namespace is not supported") {
++				t.Fatalf("error=%v", e)
++			}
++			if c.Spec().Config.Annotations["org.freebsd.parentJail"] != "" {
++				t.Fatal("spec mutated before refusal")
++			}
++		})
++	}
++}

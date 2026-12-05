@@ -1,0 +1,33 @@
+--- internal/oci/container_test.go
++++ internal/oci/container_test.go
+@@ -5,6 +5,7 @@
+ 	"errors"
+ 	"os"
+ 	"path"
++	"runtime"
+ 	"strconv"
+ 	"time"
+ 
+@@ -108,7 +109,7 @@
+ 		Expect(sut.Volumes()[0]).To(Equal(volume))
+ 	})
+ 
+-	It("should succeed to set the seccomp profile path", func() {
++	It("reflects platform seccomp profile support", func() {
+ 		// Given
+ 		path := "path"
+ 
+@@ -116,7 +117,12 @@
+ 		sut.SetSeccompProfilePath(path)
+ 
+ 		// Then
+-		Expect(sut.SeccompProfilePath()).To(Equal(path))
++		if runtime.GOOS == "linux" {
++			Expect(sut.SeccompProfilePath()).To(Equal(path))
++		} else {
++			// Other platforms do not store a seccomp profile path.
++			Expect(sut.SeccompProfilePath()).To(BeEmpty())
++		}
+ 	})
+ 
+ 	It("should succeed to set the mount point", func() {

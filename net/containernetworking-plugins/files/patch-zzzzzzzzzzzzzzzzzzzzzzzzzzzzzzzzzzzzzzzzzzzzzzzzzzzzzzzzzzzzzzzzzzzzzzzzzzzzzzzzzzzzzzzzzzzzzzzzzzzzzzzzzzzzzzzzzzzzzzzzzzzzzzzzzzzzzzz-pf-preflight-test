@@ -1,0 +1,57 @@
+--- /dev/null
++++ plugins/freebsd/main/bridge/pf_preflight_test.go
+@@ -0,0 +1,54 @@
++package main
++
++import (
++	"errors"
++	"github.com/containernetworking/cni/pkg/skel"
++	current "github.com/containernetworking/cni/pkg/types/100"
++	"net"
++	"os"
++	"syscall"
++	"testing"
++)
++
++func TestIPMasqPFStatErrorsPrecedeBridgeCreation(t *testing.T) {
++	oldStat, oldBridge := addStatPF, addSetupBridge
++	defer func() { addStatPF, addSetupBridge = oldStat, oldBridge }()
++	for _, failure := range []error{syscall.EACCES, syscall.EIO, os.ErrNotExist} {
++		addStatPF = func(string) (os.FileInfo, error) { return nil, failure }
++		called := false
++		addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) {
++			called = true
++			return nil, nil, errors.New("unexpected")
++		}
++		err := cmdAdd(&skel.CmdArgs{IfName: "eth0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","ipMasq":true}`)})
++		if err == nil || called {
++			t.Fatalf("failure=%v err=%v bridge called=%v", failure, err, called)
++		}
++		if !errors.Is(failure, os.ErrNotExist) && !errors.Is(err, failure) {
++			t.Fatalf("lost cause: %v", err)
++		}
++	}
++}
++
++func TestIPMasqPFPreflightOnlyWhenRequested(t *testing.T) {
++	oldStat, oldBridge := addStatPF, addSetupBridge
++	defer func() { addStatPF, addSetupBridge = oldStat, oldBridge }()
++	sentinel := errors.New("bridge sentinel")
++	for _, tc := range []struct {
++		masq     bool
++		wantStat int
++	}{{false, 0}, {true, 1}} {
++		calls := 0
++		bridge := false
++		addStatPF = func(string) (os.FileInfo, error) { calls++; return nil, nil }
++		addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) { bridge = true; return nil, nil, sentinel }
++		cfg := `{"cniVersion":"1.0.0","name":"test","type":"bridge","ipMasq":false}`
++		if tc.masq {
++			cfg = `{"cniVersion":"1.0.0","name":"test","type":"bridge","ipMasq":true}`
++		}
++		err := cmdAdd(&skel.CmdArgs{IfName: "eth0", StdinData: []byte(cfg)})
++		if err == nil || !bridge || calls != tc.wantStat {
++			t.Fatalf("masq=%v err=%v bridge=%v stat=%d", tc.masq, err, bridge, calls)
++		}
++	}
++}

@@ -1,0 +1,3 @@
+Experimental kube-proxy built from Doug Rabson's FreeBSD Kubernetes fork.
+Part of the 5BSD native-worker qualification stack using CRI-O and ocijail.
+This port does not configure a cluster or establish conformance.

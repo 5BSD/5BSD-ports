@@ -1,0 +1,83 @@
+Guest-only ocijail scoped-signal/lifecycle candidate (not executed in a guest)
+
+Inputs alongside guest-ocijail-signals.py in a fresh /tests/<run> directory:
+  ocijail           exact side-by-side candidate; never installed over the port
+  probe-freebsd     native static ocijail-signal-probe.c
+  probe-linux       Linux amd64 static ocijail-signal-probe.c
+Directory ancestors must be searchable and binaries executable by UID1000.
+The script requires independent expected hostname, host UUID, three SHA256
+values, and installed ocijail SHA256 or literal absent. It also requires guest
+root, /tests/5bsd-cloud-disposable, exactly two CPUs, and no existing jails.
+Do not run this script/probe on the development host. No guests were contacted.
+
+Tiny fixture build commands (linked and ELF-inspected by root 2026-11-22; no host execution):
+  nice -n 20 cc -std=c11 -O2 -static -Wall -Wextra -Werror \
+    ocijail-signal-probe.c -o probe-freebsd
+  nice -n 20 /usr/local/bin/clang19 --target=x86_64-unknown-linux-gnu \
+    --ld-path=/usr/bin/ld.lld -std=c11 -O2 -ffreestanding -fno-builtin \
+    -fno-stack-protector -fno-pie -nostdlib -static -Wl,-no-pie,-e,_start \
+    -Wall -Wextra -Werror ocijail-signal-probe.c -o probe-linux
+  readelf -h -l -n probe-freebsd probe-linux
+Record hashes after building. Check Linux ELF64/amd64, no PT_INTERP, and GNU
+Linux ABI note. The note matches linux64_brandnote in
+/usr/src/sys/amd64/linux/linux_sysvec.c:870. Explicit Linux syscalls are amd64:
+read0/write1/close3/rt_sigprocmask14/getpid39/fork57/rename82/
+rt_sigtimedwait128/exit_group231/openat257. rt_sig* kernel sigset size is 8;
+Linux SIGUSR1 is 10, separately from the native libc's SIGUSR1. _start supplies
+argc/argv directly and never uses a Linux libc. No native simulation counts as
+Linux execution. Static links and ELF inspection passed in evidence/ocijail-signal-fixtures-20261122.
+Native and Linux C syntax-only compilation passed; neither fixture executed.
+
+Guest command shape, after uploading into the independently observed disposable guest:
+  /usr/local/bin/python3.12 /tests/<run>/guest-ocijail-signals.py \
+    --expected-hostname <independently-observed-hostname> \
+    --expected-hostuuid <independently-observed-UUID> \
+    --installed-sha256 <SHA256-or-absent> \
+    --candidate-sha256 <SHA256> --native-probe-sha256 <SHA256> \
+    --linux-probe-sha256 <SHA256>
+
+Signal oracle:
+All probes block SIGUSR1 before forking/publishing readiness. Init forks two
+children. Each opens its own command FIFO then atomically publishes PID/ABI.
+The harness verifies runtime init PID and each process's actual guest jail ID.
+After each ocijail signal command returns, the harness writes a fresh nonce to
+every FIFO. Each probe drains pending SIGUSR1 using zero-time sigtimedwait and
+atomically replies nonce/PID/count/ABI. This uses completed-kill -> FIFO command
+ordering; it does not infer non-delivery from a guessed sleep interval.
+Directory kqueue notifications wait for actual readiness/reply publication.
+Timeouts are hang bounds and INCONCLUSIVE, not performance assertions.
+
+For each ABI, tested when run:
+- --pid child1 signals only child1; default signals only init;
+  --all signals init and both children, not same-UID outside/sibling sentinels.
+- PID0, PID-1 and overflow reject. Positive outside/sibling PIDs must have no
+  effect; success for confined ESRCH or an explicit refusal are both allowed.
+- Existing expected jail name with another saved JID refuses kill/delete and
+  retains state/jails/sentinels; original state bytes restored in finally.
+- Invalid saved init PID refuses kill without a global signal.
+- Legacy created-state PID=-1 deletes its checked, live jail without global
+  kill(-1), preserving outside/sibling. Absent legacy jail with stale numeric
+  sibling JID cleans its own state without deleting that sibling.
+- Candidate deletes only owned containers; outside Popen is explicitly owned
+  and reaped. Final jail list must be empty. Installed hash/absence and all
+  candidate/probe hashes must remain identical. PASS is assigned only after
+  these final checks, never while cleanup is pending.
+
+No mounts or RCTL rules are installed by this harness. It does not qualify
+privileged external jail replacement, PID-generation semantics, Linux distro
+images, CPU/memory enforcement, hook compliance, full OCI/CRI or Kubernetes.
+A regression that performs a global signal can destroy the disposable guest;
+this is why independent identity and isolation guards are mandatory.
+
+Offline checks (no jail operations or signals):
+  python3.12 -B test-guest-ocijail-signals.py          10 tests PASS
+  python3.12 -O -B test-guest-ocijail-signals.py       same 10 PASS
+Includes real file/kqueue notification, stale response deadline, ABI/PID/jail
+parsing refusal, no host command before root-path guard, installed symlink
+refusal, and timeout classification through cleanup. Initial test caught and
+fixed kqueue's lack of context-manager protocol; closing() owns it explicitly.
+These tests do not claim actual signal confinement. Guest execution pending.
+
+Build-bsd: no base ABI/build/staging/publication changes. Fixture builds and
+side-by-side guest runtime qualification use the normal ports candidate and
+existing approved guest; no build-bsd frontend/backend update is required.

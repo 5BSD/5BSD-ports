@@ -1,0 +1,13 @@
+Kubernetes upstream tracking
+===========================
+Run check-upstreams.py or check-releases.py with Python 3.12 to query remote
+refs. These commands contact the configured GitHub remotes; they do not merge
+changes, update port pins, install packages or restart services. They output
+JSON; exit 0 means unchanged, 1 means an update, 2 means an observation error.
+The imported manifests record historical reviewed pins, not current status.
+Release checks cover stable patches in the baseline minor only, not security
+advisories, supported lifetime, compatibility, or newer minor versions.
+
+The optional --fetch-root cache is disabled and explicitly rejected before
+network or filesystem access. Secure cache retention needs a separate design.
+Offline tests: python3.12 test-check-releases.py and test-disabled-cache.py.

@@ -1,0 +1,134 @@
+--- /dev/null
++++ plugins/freebsd/main/bridge/del_null_test.go
+@@ -0,0 +1,131 @@
++package main
++
++import (
++	"github.com/containernetworking/cni/pkg/skel"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestDelNullIPFailsBeforeDeviceMutation(t *testing.T) {
++	d := t.TempDir()
++	marker := filepath.Join(d, "called")
++	for _, program := range []string{"ifconfig", "fakeipam", "pfctl"} {
++		p := filepath.Join(d, program)
++		if err := os.WriteFile(p, []byte("#!/bin/sh\n: > "+marker+"\n"), 0700); err != nil {
++			t.Fatal(err)
++		}
++		if err := exec.Command(p).Run(); err != nil {
++			t.Fatalf("%s positive control: %v", program, err)
++		}
++		if _, err := os.Stat(marker); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.Remove(marker); err != nil {
++			t.Fatal(err)
++		}
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("CNI_PATH", d)
++	for _, jail := range []string{"test", ""} {
++		args := &skel.CmdArgs{Netns: jail, IfName: "eth0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","ipMasq":true,"ipam":{"type":"fakeipam"},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"br"},{"name":"epair0a"}],"ips":[null]}}`)}
++		for i := 0; i < 2; i++ {
++			err := cmdDel(args)
++			if err == nil || !strings.Contains(err.Error(), "null IP") {
++				t.Fatalf("jail=%q attempt=%d expected null IP error, got %v", jail, i, err)
++			}
++			if _, err := os.Stat(marker); !os.IsNotExist(err) {
++				t.Fatalf("jail=%q attempt=%d cleanup invoked or marker check failed: %v", jail, i, err)
++			}
++		}
++	}
++}
++
++func TestDelLegacyNullConversionFailsClosed(t *testing.T) {
++	d := t.TempDir()
++	marker := filepath.Join(d, "called")
++	for _, p := range []string{"ifconfig", "fakeipam", "pfctl"} {
++		file := filepath.Join(d, p)
++		if e := os.WriteFile(file, []byte("#!/bin/sh\n: > "+marker+"\n"), 0700); e != nil {
++			t.Fatal(e)
++		}
++		if e := exec.Command(file).Run(); e != nil {
++			t.Fatal(e)
++		}
++		if _, e := os.Stat(marker); e != nil {
++			t.Fatal(e)
++		}
++		if e := os.Remove(marker); e != nil {
++			t.Fatal(e)
++		}
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("CNI_PATH", d)
++	for _, v := range []string{"0.3.0", "0.3.1", "0.4.0"} {
++		for _, field := range []string{"ips", "interfaces"} {
++			t.Run(v+"/"+field, func(t *testing.T) {
++				prev := `{"cniVersion":"` + v + `","interfaces":[{"name":"br"},{"name":"epair0a"}],"ips":[null]}`
++				if field == "interfaces" {
++					prev = `{"cniVersion":"` + v + `","interfaces":[null,{"name":"epair0a"}],"ips":[]}`
++				}
++				data := `{"cniVersion":"` + v + `","name":"test","type":"bridge","ipMasq":true,"ipam":{"type":"fakeipam"},"prevResult":` + prev + `}`
++				for i := 0; i < 2; i++ {
++					err := cmdDel(&skel.CmdArgs{Netns: "test", IfName: "eth0", StdinData: []byte(data)})
++					if err == nil || !strings.Contains(err.Error(), "null ") {
++						t.Fatalf("attempt=%d err=%v", i, err)
++					}
++					if _, err := os.Stat(marker); !os.IsNotExist(err) {
++						t.Fatalf("cleanup called: %v", err)
++					}
++				}
++			})
++		}
++	}
++}
++
++func TestDelLegacyValidResultRetainsBehavior(t *testing.T) {
++	d := t.TempDir()
++	marker := filepath.Join(d, "called")
++	p := filepath.Join(d, "ifconfig")
++	if err := os.WriteFile(p, []byte("#!/bin/sh\n: > "+marker+"\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	for _, v := range []string{"0.3.0", "0.3.1", "0.4.0", "1.0.0"} {
++		t.Run(v, func(t *testing.T) {
++			data := `{"cniVersion":"` + v + `","name":"test","type":"bridge","prevResult":{"cniVersion":"` + v + `","interfaces":[{"name":"br"},{"name":"epair0a"}]}}`
++			for i := 0; i < 2; i++ {
++				if err := cmdDel(&skel.CmdArgs{Netns: "test", IfName: "eth0", StdinData: []byte(data)}); err != nil {
++					t.Fatalf("attempt=%d err=%v", i, err)
++				}
++				if _, err := os.Stat(marker); err != nil {
++					t.Fatal(err)
++				}
++				if err := os.Remove(marker); err != nil {
++					t.Fatal(err)
++				}
++			}
++		})
++	}
++}
++
++func TestDelOldResultSchemas(t *testing.T) {
++	for _, v := range []string{"0.1.0", "0.2.0"} {
++		for _, entry := range []struct{ name, ip4 string }{{"null", "null"}, {"valid", `{"ip":"192.0.2.2/24","gateway":"192.0.2.1"}`}} {
++			t.Run(v+"/"+entry.name, func(t *testing.T) {
++				data := `{"cniVersion":"` + v + `","name":"test","type":"bridge","prevResult":{"cniVersion":"` + v + `","ip4":` + entry.ip4 + `}}`
++				for _, netns := range []string{"", "test"} {
++					err := cmdDel(&skel.CmdArgs{Netns: netns, IfName: "eth0", StdinData: []byte(data)})
++					if netns == "" && err != nil {
++						t.Fatalf("empty netns: %v", err)
++					}
++					if netns != "" && (err == nil || !strings.Contains(err.Error(), "lacks host interface")) {
++						t.Fatalf("present netns: %v", err)
++					}
++				}
++			})
++		}
++	}
++}

@@ -1,0 +1,122 @@
+--- plugins/freebsd/main/loopback/loopback.go
++++ plugins/freebsd/main/loopback/loopback.go
+@@ -51,6 +51,23 @@
+ 	return conf, nil
+ }
+ 
++var lookupInterface = net.InterfaceByName
++
++type jailAttacher interface{ Attach() error }
++
++var lookupJail = func(name string) (jailAttacher, error) { return gojail.JailGetByName(name) }
++
++func attachJail(name string) error {
++	jail, err := lookupJail(name)
++	if err != nil {
++		return fmt.Errorf("lookup jail %q: %w", name, err)
++	}
++	if err := jail.Attach(); err != nil {
++		return fmt.Errorf("attach jail %q: %w", name, err)
++	}
++	return nil
++}
++
+ func cmdAdd(args *skel.CmdArgs) error {
+ 	conf, err := parseNetConf(args.StdinData)
+ 	if err != nil {
+@@ -61,15 +78,16 @@
+ 
+ 	logrus.Debugf("args=%v", args)
+ 
+-	jail, err := gojail.JailGetByName(args.Netns)
+-	if err != nil {
++	if err := attachJail(args.Netns); err != nil {
+ 		return err
+ 	}
+-	jail.Attach()
+ 
+ 	args.IfName = "lo0" // ignore config, this only works for loopback
+ 
+-	iface, err := net.InterfaceByName(args.IfName)
++	iface, err := lookupInterface(args.IfName)
++	if err != nil {
++		return fmt.Errorf("lookup loopback interface: %w", err)
++	}
+ 	addrs, err := iface.Addrs()
+ 	if err != nil {
+ 		return err
+--- /dev/null
++++ plugins/freebsd/main/loopback/attach_guard_test.go
+@@ -0,0 +1,72 @@
++package main
++
++import (
++	"errors"
++	"net"
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++)
++
++type fakeJail struct {
++	err    error
++	called bool
++}
++
++func (j *fakeJail) Attach() error { j.called = true; return j.err }
++func TestAddStopsWhenJailAttachFails(t *testing.T) {
++	old := lookupJail
++	defer func() { lookupJail = old }()
++	denied := errors.New("attach denied")
++	j := &fakeJail{err: denied}
++	lookupJail = func(name string) (jailAttacher, error) {
++		if name != "sandbox" {
++			t.Fatal(name)
++		}
++		return j, nil
++	}
++	err := cmdAdd(&skel.CmdArgs{Netns: "sandbox", IfName: "lo0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback"}`)})
++	if !j.called || !errors.Is(err, denied) || !strings.Contains(err.Error(), "attach jail") {
++		t.Fatalf("called=%v err=%v", j.called, err)
++	}
++}
++func TestAttachJailReportsLookupAndAttach(t *testing.T) {
++	old := lookupJail
++	defer func() { lookupJail = old }()
++	missing := errors.New("missing")
++	lookupJail = func(string) (jailAttacher, error) { return nil, missing }
++	if err := attachJail("sandbox"); !errors.Is(err, missing) {
++		t.Fatal(err)
++	}
++	j := &fakeJail{}
++	lookupJail = func(string) (jailAttacher, error) { return j, nil }
++	if err := attachJail("sandbox"); err != nil || !j.called {
++		t.Fatalf("called=%v err=%v", j.called, err)
++	}
++}
++
++func TestAddReturnsMissingLoopbackError(t *testing.T) {
++	oldJ, oldI := lookupJail, lookupInterface
++	defer func() { lookupJail = oldJ; lookupInterface = oldI }()
++	j := &fakeJail{}
++	lookupJail = func(string) (jailAttacher, error) { return j, nil }
++	missing := errors.New("interface missing")
++	lookupInterface = func(string) (*net.Interface, error) { return nil, missing }
++	err := cmdAdd(&skel.CmdArgs{Netns: "sandbox", IfName: "lo0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback"}`)})
++	if !j.called || !errors.Is(err, missing) {
++		t.Fatalf("called=%v err=%v", j.called, err)
++	}
++}
++
++func TestDeleteDoesNotAttachOrChangeNetwork(t *testing.T) {
++	oldJ, oldI := lookupJail, lookupInterface
++	defer func() { lookupJail = oldJ; lookupInterface = oldI }()
++	lookupJail = func(string) (jailAttacher, error) { t.Fatal("DEL looked up jail"); return nil, nil }
++	lookupInterface = func(string) (*net.Interface, error) { t.Fatal("DEL looked up interface"); return nil, nil }
++	for _, ns := range []string{"", "sandbox"} {
++		if err := cmdDel(&skel.CmdArgs{Netns: ns, IfName: "lo0"}); err != nil {
++			t.Fatal(err)
++		}
++	}
++}

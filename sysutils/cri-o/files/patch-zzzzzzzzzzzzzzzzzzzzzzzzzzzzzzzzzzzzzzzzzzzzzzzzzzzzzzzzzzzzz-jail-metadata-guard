@@ -1,0 +1,209 @@
+--- server/container_create.go.orig
++++ server/container_create.go
+@@ -408,6 +408,13 @@
+ 		return nil, errors.New("sandbox config metadata is nil")
+ 	}
+ 	if runtime.GOOS == "freebsd" {
++		// Reject user-controlled jail parameters before image, name or storage work.
++		if err := validatePlatformSecurityContext(req.GetConfig()); err != nil {
++			return nil, err
++		}
++		if err := rejectUserJailControls(req.GetSandboxConfig().GetAnnotations(), req.GetSandboxConfig().GetLabels()); err != nil {
++			return nil, err
++		}
+ 		resources := req.GetConfig().GetLinux().GetResources()
+ 		if err := validatePlatformResourceCreate(resources); err != nil {
+ 			return nil, err
+@@ -457,6 +464,9 @@
+ 		return nil, fmt.Errorf("specified sandbox not found: %s: %w", req.GetPodSandboxId(), err)
+ 	}
+ 	if runtime.GOOS == "freebsd" {
++		if err := rejectUserJailControls(sb.Annotations(), sb.Labels()); err != nil {
++			return nil, err
++		}
+ 		if value, _ := v2.GetAnnotationValue(sb.Annotations(), v2.Devices); value != "" {
+ 			return nil, errors.New("device annotations are unsupported on FreeBSD")
+ 		}
+--- server/container_security_freebsd.go.orig
++++ server/container_security_freebsd.go
+@@ -8,6 +8,9 @@
+ // Validate the caller's request before defaults are synthesized or unsupported
+ // profiles are discarded. Jails do not implement seccomp or AppArmor profiles.
+ func validatePlatformSecurityContext(config *types.ContainerConfig) error {
++	if err := rejectUserJailControls(config.GetAnnotations(), config.GetLabels()); err != nil {
++		return err
++	}
+ 	sc := config.GetLinux().GetSecurityContext()
+ 	if sc.GetPrivileged() {
+ 		return fmt.Errorf("privileged containers are unsupported on FreeBSD")
+@@ -19,6 +22,9 @@
+ }
+ 
+ func validatePlatformSandboxSecurityContext(config *types.PodSandboxConfig) error {
++	if err := rejectUserJailControls(config.GetAnnotations(), config.GetLabels()); err != nil {
++		return err
++	}
+ 	sc := config.GetLinux().GetSecurityContext()
+ 	ns := sc.GetNamespaceOptions()
+ 	if ns == nil {
+--- /dev/null
++++ server/jail_metadata_guard.go
+@@ -0,0 +1,19 @@
++package server
++
++import (
++	"fmt"
++	"strings"
++)
++
++// User metadata is copied into OCI annotations. Jail controls must be set by
++// the runtime itself after validation, not by a pod or container author.
++func rejectUserJailControls(maps ...map[string]string) error {
++	for _, metadata := range maps {
++		for key := range metadata {
++			if key == "org.freebsd.parentJail" || strings.HasPrefix(key, "org.freebsd.jail.") {
++				return fmt.Errorf("user metadata key %q is reserved for the FreeBSD runtime", key)
++			}
++		}
++	}
++	return nil
++}
+--- /dev/null
++++ server/jail_metadata_guard_freebsd_test.go
+@@ -0,0 +1,88 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++
++func TestUserJailControlsRejectedBeforeSandboxSideEffects(t *testing.T) {
++	for _, key := range []string{"org.freebsd.parentJail", "org.freebsd.jail.", "org.freebsd.jail.sysvmsg", "org.freebsd.jail.allow.raw_sockets", "org.freebsd.jail.vnet"} {
++		for _, label := range []bool{false, true} {
++			t.Run(key+map[bool]string{false: "/annotation", true: "/label"}[label], func(t *testing.T) {
++				config := &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_CONTAINER}}}}
++				if label {
++					config.Labels = map[string]string{key: "inherit"}
++				} else {
++					config.Annotations = map[string]string{key: "inherit"}
++				}
++				s := &Server{}
++				response, err := s.runPodSandbox(context.Background(), &types.RunPodSandboxRequest{Config: config})
++				if response != nil || err == nil || !strings.Contains(err.Error(), "reserved for the FreeBSD runtime") {
++					t.Fatalf("response=%v error=%v", response, err)
++				}
++			})
++		}
++	}
++}
++
++func TestUserJailControlsRejectedForContainer(t *testing.T) {
++	for _, key := range []string{"org.freebsd.parentJail", "org.freebsd.jail.", "org.freebsd.jail.sysvshm", "org.freebsd.jail.allow.chflags"} {
++		for _, label := range []bool{false, true} {
++			t.Run(key+map[bool]string{false: "/annotation", true: "/label"}[label], func(t *testing.T) {
++				config := &types.ContainerConfig{}
++				if label {
++					config.Labels = map[string]string{key: "new"}
++				} else {
++					config.Annotations = map[string]string{key: "new"}
++				}
++				config.Image = &types.ImageSpec{Image: "unused"}
++				req := &types.CreateContainerRequest{Config: config, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{}}}
++				response, err := (&Server{}).CreateContainer(context.Background(), req)
++				if response != nil || err == nil || !strings.Contains(err.Error(), "reserved for the FreeBSD runtime") {
++					t.Fatalf("response=%v error=%v", response, err)
++				}
++			})
++		}
++	}
++}
++
++func TestUnrelatedMetadataIsNotReserved(t *testing.T) {
++	for _, key := range []string{"org.freebsd.parentJail-extra", "org.freebsd.jail", "example.com/annotation"} {
++		if err := rejectUserJailControls(map[string]string{key: "v"}); err != nil {
++			t.Fatalf("key=%s error=%v", key, err)
++		}
++	}
++}
++
++func TestOrdinaryMetadataAcceptedByBothValidators(t *testing.T) {
++	metadata := map[string]string{"example.com/name": "value", "org.freebsd.parentJail-extra": "safe", "org.freebsd.jail": "safe"}
++	pod := &types.PodSandboxConfig{Annotations: metadata, Labels: metadata, Linux: &types.LinuxPodSandboxConfig{SecurityContext: &types.LinuxSandboxSecurityContext{NamespaceOptions: &types.NamespaceOption{Pid: types.NamespaceMode_CONTAINER}}}}
++	if err := validatePlatformSandboxSecurityContext(pod); err != nil {
++		t.Fatal(err)
++	}
++	ctr := &types.ContainerConfig{Annotations: metadata, Labels: metadata}
++	if err := validatePlatformSecurityContext(ctr); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestContainerRejectsSandboxRequestJailMetadataEarly(t *testing.T) {
++	for _, label := range []bool{false, true} {
++		sandbox := &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{}}
++		if label {
++			sandbox.Labels = map[string]string{"org.freebsd.jail.sysvmsg": "inherit"}
++		} else {
++			sandbox.Annotations = map[string]string{"org.freebsd.parentJail": "other"}
++		}
++		req := &types.CreateContainerRequest{Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: "unused"}}, SandboxConfig: sandbox}
++		response, err := (&Server{}).CreateContainer(context.Background(), req)
++		if response != nil || err == nil || !strings.Contains(err.Error(), "reserved for the FreeBSD runtime") {
++			t.Fatalf("label=%v response=%v err=%v", label, response, err)
++		}
++	}
++}
+--- internal/factory/container/container_test.go.orig
++++ internal/factory/container/container_test.go
+@@ -36,11 +36,11 @@
+ 	)
+ 
+ 	var defaultMounts = func() int {
+-	if runtime.GOOS == "freebsd" {
+-		return 2 // devfs /dev and fdescfs /dev/fd
+-	}
+-	return 6
+-}()
++		if runtime.GOOS == "freebsd" {
++			return 2 // devfs /dev and fdescfs /dev/fd
++		}
++		return 6
++	}()
+ 
+ 	BeforeEach(func() {
+ 		config = &types.ContainerConfig{
+@@ -96,6 +96,8 @@
+ 					Image: "img",
+ 				},
+ 			}
++			containerConfig.Annotations = map[string]string{"example.com/note": "annotation"}
++			containerConfig.Labels = map[string]string{"example.com/role": "label"}
+ 			err := sut.SetConfig(containerConfig, sandboxConfig)
+ 			Expect(err).ToNot(HaveOccurred())
+ 
+@@ -165,8 +167,19 @@
+ 			Expect(currentTime).ToNot(BeNil())
+ 			Expect(sb).ToNot(BeNil())
+ 
++			// Exercise the actual production order: the platform sets its parent
++			// first, then copies user metadata into the final OCI spec.
++			if runtime.GOOS == "freebsd" {
++				err = sut.SpecAddNamespaces(sb, nil, &pkgConfig.Config{})
++				Expect(err).ToNot(HaveOccurred())
++			}
+ 			err = sut.SpecAddAnnotations(context.Background(), sb, volumes, mountPoint, configStopSignal, &imageResult, false, "foo", "")
+ 			Expect(err).ToNot(HaveOccurred())
++			if runtime.GOOS == "freebsd" {
++				Expect(sut.Spec().Config.Annotations["org.freebsd.parentJail"]).To(Equal("sandboxID"))
++				Expect(sut.Spec().Config.Annotations["example.com/note"]).To(Equal("annotation"))
++				Expect(sut.Spec().Config.Annotations["example.com/role"]).To(Equal("label"))
++			}
+ 
+ 			Expect(sut.Spec().Config.Annotations[annotations.UserRequestedImage]).To(Equal(image))
+ 			Expect(sut.Spec().Config.Annotations[annotations.SomeNameOfTheImage]).To(Equal(imageResult.SomeNameOfThisImage.StringForOutOfProcessConsumptionOnly()))

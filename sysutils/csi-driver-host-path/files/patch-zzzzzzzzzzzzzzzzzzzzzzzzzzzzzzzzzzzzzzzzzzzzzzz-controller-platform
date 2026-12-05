@@ -1,0 +1,75 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -404,6 +404,9 @@
+ 	if err := requireAccessType(req.GetVolumeCapability()); err != nil {
+ 		return nil, err
+ 	}
++	if err := validatePlatformCapability(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
+ 	if err := requireAccessMode(req.GetVolumeCapability()); err != nil {
+ 		return nil, err
+ 	}
+--- /dev/null
++++ pkg/hostpath/controller_platform_freebsd_test.go
+@@ -0,0 +1,60 @@
++//go:build freebsd
++
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"reflect"
++	"testing"
++)
++
++func TestControllerPublishRejectsUnsupportedMountFlags(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", EnableAttach: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess}); err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{MountFlags: []string{"noexec"}}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	req := &csi.ControllerPublishVolumeRequest{VolumeId: "v", NodeId: "n", VolumeCapability: cap}
++	_, err = hp.ControllerPublishVolume(context.Background(), req)
++	if status.Code(err) != codes.Unimplemented {
++		t.Fatalf("unsupported flags: %v", err)
++	}
++	vol, err := hp.state.GetVolumeByID("v")
++	if err != nil || vol.Attached {
++		t.Fatalf("volume attached: %+v %v", vol, err)
++	}
++	cap.GetMount().MountFlags = nil
++	for i := 0; i < 2; i++ {
++		if _, err = hp.ControllerPublishVolume(context.Background(), req); err != nil {
++			t.Fatalf("valid attempt %d: %v", i, err)
++		}
++	}
++	vol, err = hp.state.GetVolumeByID("v")
++	if err != nil || !vol.Attached || vol.ControllerNodeID != "n" {
++		t.Fatalf("valid attachment: %+v %v", vol, err)
++	}
++	before := vol
++	cap.GetMount().MountFlags = []string{"noexec"}
++	if _, err := hp.ControllerPublishVolume(context.Background(), req); status.Code(err) != codes.Unimplemented {
++		t.Fatalf("invalid retry: %v", err)
++	}
++	after, err := hp.state.GetVolumeByID("v")
++	if err != nil || !reflect.DeepEqual(before, after) {
++		t.Fatalf("retry changed state: %+v %v", after, err)
++	}
++	req.VolumeCapability = &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Block{Block: &csi.VolumeCapability_BlockVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	if _, err := hp.ControllerPublishVolume(context.Background(), req); status.Code(err) != codes.Unimplemented {
++		t.Fatalf("block retry: %v", err)
++	}
++	after, err = hp.state.GetVolumeByID("v")
++	if err != nil || !reflect.DeepEqual(before, after) {
++		t.Fatalf("block retry changed state: %+v %v", after, err)
++	}
++}

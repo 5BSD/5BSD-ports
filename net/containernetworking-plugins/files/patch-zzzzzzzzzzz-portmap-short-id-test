@@ -1,0 +1,55 @@
+--- /dev/null
++++ plugins/freebsd/meta/portmap/anchor_short_test.go
+@@ -0,0 +1,52 @@
++package main
++
++import (
++	"github.com/containernetworking/cni/pkg/skel"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestAnchorCompatibility(t *testing.T) {
++	for _, id := range []string{"a", strings.Repeat("b", 31), strings.Repeat("c", 32), strings.Repeat("d", 64)} {
++		anchor, err := portmapAnchor(id)
++		if err != nil {
++			t.Fatal(err)
++		}
++		expected := id
++		if len(expected) > 32 {
++			expected = expected[:32]
++		}
++		if anchor != "cni-rdr/"+expected {
++			t.Fatalf("%q: %q", id, anchor)
++		}
++	}
++	if _, err := portmapAnchor(""); err == nil {
++		t.Fatal("empty ID accepted")
++	}
++}
++func TestShortIDAddDeleteUseSameAnchor(t *testing.T) {
++	dir := t.TempDir()
++	log := filepath.Join(dir, "args")
++	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\n/bin/cat >/dev/null\n"
++	if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", dir)
++	config := `{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail-1"}],"ips":[{"address":"10.0.0.2/24","interface":0}]}}`
++	args := &skel.CmdArgs{ContainerID: "short-id", IfName: "eth0", StdinData: []byte(config)}
++	if err := cmdAdd(args); err != nil {
++		t.Fatal(err)
++	}
++	if err := cmdDel(args); err != nil {
++		t.Fatal(err)
++	}
++	b, err := os.ReadFile(log)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if strings.Count(string(b), "-a cni-rdr/short-id") != 2 {
++		t.Fatalf("anchors: %s", b)
++	}
++}

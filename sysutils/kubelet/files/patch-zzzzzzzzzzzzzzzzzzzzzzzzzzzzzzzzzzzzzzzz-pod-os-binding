@@ -1,0 +1,257 @@
+--- pkg/kubelet/kuberuntime/kuberuntime_sandbox.go
++++ pkg/kubelet/kuberuntime/kuberuntime_sandbox.go
+@@ -25,8 +25,10 @@
+ 
+ 	v1 "k8s.io/api/core/v1"
+ 	kubetypes "k8s.io/apimachinery/pkg/types"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
+ 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
+ 	"k8s.io/klog/v2"
++	"k8s.io/kubernetes/pkg/features"
+ 	kubecontainer "k8s.io/kubernetes/pkg/kubelet/container"
+ 	runtimeutil "k8s.io/kubernetes/pkg/kubelet/kuberuntime/util"
+ 	"k8s.io/kubernetes/pkg/kubelet/util"
+@@ -64,6 +66,15 @@
+ 		}
+ 	}
+ 
++	if runtime.GOOS == "freebsd" && podSandboxConfig.Annotations[requestedPodOSAnnotation] == "linux" {
++		status, err := m.runtimeService.Status(ctx, true)
++		if err != nil {
++			return "", "", fmt.Errorf("querying runtime Pod OS capability: %w", err)
++		}
++		if !supportsRequestedPodOS(status) {
++			return "", "", fmt.Errorf("runtime does not advertise the required FreeBSD Pod OS binding capability")
++		}
++	}
+ 	podSandBoxID, err := m.runtimeService.RunPodSandbox(ctx, podSandboxConfig, runtimeHandler)
+ 	if err != nil {
+ 		message := fmt.Sprintf("Failed to create sandbox for pod %q: %v", format.Pod(pod), err)
+@@ -88,7 +99,11 @@
+ 			Attempt:   attempt,
+ 		},
+ 		Labels:      newPodLabels(pod),
+-		Annotations: newPodAnnotations(pod),
++		Annotations: copyPodAnnotations(pod),
++	}
++
++	if err := setRequestedPodOS(podSandboxConfig.Annotations, pod, runtime.GOOS, utilfeature.DefaultFeatureGate.Enabled(features.RuntimeClassInImageCriAPI)); err != nil {
++		return nil, err
+ 	}
+ 
+ 	dnsConfig, err := m.runtimeHelper.GetPodDNS(ctx, pod)
+--- /dev/null
++++ pkg/kubelet/kuberuntime/pod_os_binding.go
+@@ -0,0 +1,37 @@
++package kuberuntime
++
++import (
++	"fmt"
++	v1 "k8s.io/api/core/v1"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++
++// Private contract with 5BSD CRI-O; runtimes that ignore it cannot enforce it.
++const requestedPodOSAnnotation = "io.5bsd.cri.requested-pod-os"
++const requestedPodOSCapability = "io.5bsd.cri.requested-pod-os-capability"
++
++func copyPodAnnotations(pod *v1.Pod) map[string]string {
++	out := make(map[string]string, len(pod.Annotations)+1)
++	for k, v := range pod.Annotations {
++		out[k] = v
++	}
++	return out
++}
++func setRequestedPodOS(annotations map[string]string, pod *v1.Pod, hostOS string, handlerInImageAPI bool) error {
++	if hostOS != "freebsd" {
++		return nil
++	}
++	delete(annotations, requestedPodOSAnnotation)
++	if pod.Spec.OS == nil || pod.Spec.OS.Name != v1.Linux {
++		return nil
++	}
++	if !handlerInImageAPI {
++		return fmt.Errorf("Linux pods on FreeBSD require RuntimeClassInImageCriApi")
++	}
++	annotations[requestedPodOSAnnotation] = "linux"
++	return nil
++}
++
++func supportsRequestedPodOS(status *runtimeapi.StatusResponse) bool {
++	return status != nil && status.Info[requestedPodOSCapability] == `"v1"`
++}
+--- /dev/null
++++ pkg/kubelet/kuberuntime/pod_os_binding_test.go
+@@ -0,0 +1,58 @@
++package kuberuntime
++
++import (
++	v1 "k8s.io/api/core/v1"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"testing"
++)
++
++func TestRequestedPodOS(t *testing.T) {
++	for _, tt := range []struct {
++		name, host, os string
++		gate, fail     bool
++		want           string
++	}{
++		{"native no os", "freebsd", "", false, false, ""},
++		{"linux gate off", "freebsd", "linux", false, true, ""},
++		{"linux gate on", "freebsd", "linux", true, false, "linux"},
++		{"other OS", "freebsd", "windows", true, false, ""},
++		{"linux host unchanged", "linux", "linux", false, false, "forged"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			pod := &v1.Pod{}
++			pod.Annotations = map[string]string{requestedPodOSAnnotation: "forged", "other": "value"}
++			if tt.os != "" {
++				pod.Spec.OS = &v1.PodOS{Name: v1.OSName(tt.os)}
++			}
++			got := copyPodAnnotations(pod)
++			err := setRequestedPodOS(got, pod, tt.host, tt.gate)
++			if (err != nil) != tt.fail {
++				t.Fatalf("unexpected error: %v", err)
++			}
++			if got[requestedPodOSAnnotation] != tt.want || got["other"] != "value" {
++				t.Fatalf("unexpected annotations: %v", got)
++			}
++			if pod.Annotations[requestedPodOSAnnotation] != "forged" {
++				t.Fatal("mutated pod")
++			}
++		})
++	}
++}
++
++func TestRequestedPodOSCapability(t *testing.T) {
++	for _, tt := range []struct {
++		name   string
++		status *runtimeapi.StatusResponse
++		want   bool
++	}{
++		{"nil", nil, false}, {"missing", &runtimeapi.StatusResponse{}, false},
++		{"wrong version", &runtimeapi.StatusResponse{Info: map[string]string{requestedPodOSCapability: `"v2"`}}, false},
++		{"v1", &runtimeapi.StatusResponse{Info: map[string]string{requestedPodOSCapability: `"v1"`}}, true},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			if supportsRequestedPodOS(tt.status) != tt.want {
++				t.Fatal("unexpected capability result")
++			}
++		})
++	}
++}
+--- /dev/null
++++ pkg/kubelet/kuberuntime/pod_os_sandbox_binding_test.go
+@@ -0,0 +1,81 @@
++package kuberuntime
++
++import (
++	"context"
++	"errors"
++	v1 "k8s.io/api/core/v1"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	featuregatetesting "k8s.io/component-base/featuregate/testing"
++	internalapi "k8s.io/cri-api/pkg/apis"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/kubernetes/pkg/features"
++	ktesting "k8s.io/kubernetes/test/utils/ktesting"
++	"runtime"
++	"testing"
++)
++
++type podOSTestRuntime struct {
++	internalapi.RuntimeService
++	status    *runtimeapi.StatusResponse
++	statusErr error
++	calls     int
++	config    *runtimeapi.PodSandboxConfig
++}
++
++func (r *podOSTestRuntime) Status(_ context.Context, verbose bool) (*runtimeapi.StatusResponse, error) {
++	if !verbose {
++		return nil, errors.New("capability requires verbose status")
++	}
++	return r.status, r.statusErr
++}
++func (r *podOSTestRuntime) RunPodSandbox(_ context.Context, c *runtimeapi.PodSandboxConfig, _ string) (string, error) {
++	r.calls++
++	r.config = c
++	return "sandbox", nil
++}
++func realCRIStatus(info map[string]string) *runtimeapi.StatusResponse {
++	return &runtimeapi.StatusResponse{Status: &runtimeapi.RuntimeStatus{Conditions: []*runtimeapi.RuntimeCondition{
++		{Type: runtimeapi.RuntimeReady, Status: true}, {Type: runtimeapi.NetworkReady, Status: true},
++	}}, Info: info}
++}
++
++func TestCreatePodSandboxRequestedOSBinding(t *testing.T) {
++	if runtime.GOOS != "freebsd" {
++		t.Skip("FreeBSD-specific behavior")
++	}
++	for _, tt := range []struct {
++		name      string
++		gate      bool
++		status    *runtimeapi.StatusResponse
++		statusErr error
++		allow     bool
++	}{
++		{"gate off", false, realCRIStatus(map[string]string{requestedPodOSCapability: `"v1"`}), nil, false},
++		{"status error", true, nil, errors.New("unavailable"), false},
++		{"nil status", true, nil, nil, false},
++		{"missing capability", true, realCRIStatus(nil), nil, false},
++		{"malformed capability", true, realCRIStatus(map[string]string{requestedPodOSCapability: "v1"}), nil, false},
++		{"supported", true, realCRIStatus(map[string]string{requestedPodOSCapability: `"v1"`}), nil, true},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.RuntimeClassInImageCriAPI, tt.gate)
++			ctx := ktesting.Init(t)
++			_, _, m, err := createTestRuntimeManager(ctx)
++			if err != nil {
++				t.Fatal(err)
++			}
++			r := &podOSTestRuntime{RuntimeService: m.runtimeService, status: tt.status, statusErr: tt.statusErr}
++			m.runtimeService = r
++			pod := newTestPod()
++			pod.Spec.OS = &v1.PodOS{Name: v1.Linux}
++			pod.Annotations = map[string]string{requestedPodOSAnnotation: "forged", "original": "kept"}
++			_, _, err = m.createPodSandbox(ctx, pod, 1)
++			if (err == nil) != tt.allow || (r.calls == 1) != tt.allow {
++				t.Fatalf("err=%v calls=%d", err, r.calls)
++			}
++			if tt.allow && (r.config.Annotations[requestedPodOSAnnotation] != "linux" || r.config.Annotations["original"] != "kept") {
++				t.Fatalf("wrong annotations: %v", r.config.Annotations)
++			}
++		})
++	}
++}
+--- /dev/null
++++ pkg/kubelet/kuberuntime/pod_os_sandbox_linux_test.go
+@@ -0,0 +1,27 @@
++package kuberuntime
++
++import (
++	v1 "k8s.io/api/core/v1"
++	ktesting "k8s.io/kubernetes/test/utils/ktesting"
++	"testing"
++)
++
++func TestLinuxSandboxIgnoresPrivatePodOSMarker(t *testing.T) {
++	ctx := ktesting.Init(t)
++	_, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	r := &podOSTestRuntime{RuntimeService: m.runtimeService}
++	m.runtimeService = r
++	pod := newTestPod()
++	pod.Spec.OS = &v1.PodOS{Name: v1.Linux}
++	pod.Annotations = map[string]string{requestedPodOSAnnotation: "linux"}
++	_, _, err = m.createPodSandbox(ctx, pod, 1)
++	if err != nil || r.calls != 1 {
++		t.Fatalf("err=%v sandbox calls=%d", err, r.calls)
++	}
++	if r.config.Annotations[requestedPodOSAnnotation] != "linux" {
++		t.Fatal("annotation changed")
++	}
++}

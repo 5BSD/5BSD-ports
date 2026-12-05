@@ -1,0 +1,60 @@
+--- pkg/ip/link_freebsd_regression_test.go.orig
++++ pkg/ip/link_freebsd_regression_test.go
+@@ -17,7 +17,7 @@
+ 	}
+ 	d := t.TempDir()
+ 	log := filepath.Join(d, "commands")
+-	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$COMMAND_LOG\"\nif [ \"$*\" = 'epair create' ]; then echo epair77a; fi\n"
++	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$COMMAND_LOG\"\nif [ \"$*\" = 'epair create' ]; then printf '  epair77a  \\n'; fi\n"
+ 	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte(script), 0700); err != nil {
+ 		t.Fatal(err)
+ 	}
+@@ -53,3 +53,48 @@
+ 		}
+ 	}
+ }
++
++func TestMakeEpairRejectsEmptyCreateOutput(t *testing.T) {
++	d := t.TempDir()
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	if _, _, err := makeEpair("eth0", "vnettest", 0, "", nil); err == nil {
++		t.Fatal("empty create output must return an error")
++	}
++}
++
++func TestMakeEpairRejectsUnexpectedCreateOutputWithoutDestroy(t *testing.T) {
++	d := t.TempDir()
++	log := filepath.Join(d, "calls")
++	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$COMMAND_LOG\"\necho 'epair9b'\n"
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("COMMAND_LOG", log)
++	if _, _, err := makeEpair("eth0", "vnettest", 0, "", nil); err == nil {
++		t.Fatal("unexpected interface name must fail")
++	}
++	data, err := os.ReadFile(log)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if string(data) != "epair create\n" {
++		t.Fatalf("unexpected interface operations: %s", data)
++	}
++}
++
++func TestCreatedEpairNameBoundary(t *testing.T) {
++	for _, name := range []string{"epair0a", "epair77a", "epair999999999a"} {
++		if !validCreatedEpairName(name) {
++			t.Errorf("valid name rejected: %q", name)
++		}
++	}
++	for _, name := range []string{"", "epaira", "epair01a", "epair-1a", "epair1b", "epair 1a", "epair1a extra", "epair1000000000a"} {
++		if validCreatedEpairName(name) {
++			t.Errorf("invalid name accepted: %q", name)
++		}
++	}
++}

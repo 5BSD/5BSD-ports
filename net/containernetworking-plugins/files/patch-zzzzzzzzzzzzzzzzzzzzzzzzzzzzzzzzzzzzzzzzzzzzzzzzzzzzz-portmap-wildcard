@@ -1,0 +1,11 @@
+--- plugins/freebsd/meta/portmap/portmap.go
++++ plugins/freebsd/meta/portmap/portmap.go
+@@ -109,7 +109,7 @@
+ 		}
+ 
+ 		hostIP := pmap.HostIP
+-		if hostIP == "" {
++		if hostIP == "" || net.ParseIP(hostIP).IsUnspecified() {
+ 			hostIP = "self"
+ 		}
+ 

@@ -1,0 +1,136 @@
+Approved-kernel compatibility and lifecycle correction (2026-11-22)
+------------------------------------------------------------------
+Port revision6 restores CPU_WHICH_JAIL, removing the unmerged descriptor ABI
+requirement. Runtime state locking and name/JID verification cover normal
+ocijail update/delete operations; privileged external jail replacement remains
+outside that interlock. CPU affinity is placement, not bandwidth enforcement.
+
+The lifecycle patch refuses duplicate create, validates the locked state inode,
+and serializes publication of per-container locks with one runtime-root lock.
+It releases the root lock before waiting on an individual container. Failed
+create cleanup verifies its original state generation before removing the jail,
+RSS rule or mounts. Incomplete state remains deletable. Lock descriptors are
+move-only, closed on scope exit and dropped in the forked child without
+unlocking the parent's shared open file description.
+
+The maintained test-ocijail-lifecycle.py compiles actual patched lifecycle
+functions with real filesystem/flock/fork cases, plus actual update::run with
+stubbed state/jail/syscall edges. Invoke with --source WRKSRC and
+--json-include WRKDIR/headers/include after normal ports patching. Eleven
+filesystem/ownership cases and nine update cases passed in isolated review;
+clean normal port build and guest regression remain pending. Existing parser
+and native/Linux runtime suites remain part of the stable-batch checks.
+
+Revision7 fixes the create handshake: unused socket ends close immediately,
+EOF and interrupted I/O are handled, and fork failure rolls back owned setup.
+Parent failures stop/reap their own waitable child before removing resources;
+cleanup errors preserve state for retry. Inherited SIGCHLD ignore/NOCLDWAIT is
+normalized locally, without changing the caller process. Normal successful
+create leaves the container running. Fresh normal ports patching and eleven
+real channel/fork groups plus four extracted setup rollback groups pass.
+The exec test uses a pipe-held child to prove CLOEXEC before child exit.
+Full package and native/Linux guest failure/recovery tests remain pending.
+The existing guest-ocijail-update.py accepts --expected-hostname and optional
+--expected-hostuuid from observed guest identity, allowing the native/Linux
+matrix in the resource-test guest after cleanup. It preserves either the
+installed runtime's exact hash or its initial absence; no runtime installation
+is required to test the uploaded candidate. Historical default hostname is
+retained for old invocations. The guest matrix has not been rerun yet.
+
+
+Revision 8 fixes signal selection: --all and --pid are honored after a helper
+attaches to the exact named jail and validates its JID. Default/explicit PIDs
+must be positive; delete uses validated jail removal instead of global PID
+signals, including recovery of old failed-create PID=-1 state. Three offline
+actual-source groups pass; full build/package and real jail confinement remain
+pending. See README.ocijail-scoped-signal for coverage and identity limits.
+No new kernel ABI or build-bsd/backend/publication changes are required.
+
+Revision 9 corrects hook argv/path and timeout validation, enforces a single
+monotonic timeout across stdin delivery and exit, checks fork errors, and
+propagates early-hook failures while warning/continuing post hooks. Deprecated
+prestart now runs in guarded create before createRuntime. Detached exec uses
+the checked channel and owned-child cleanup; foreground/detached exec validate
+running state and recheck exact jail identity after pre_start. See
+README.ocijail-hooks and README.ocijail-exec for focused tests and limitations.
+
+Revision 10 adds existing-kernel NOTE_EXEC/NOTE_EXIT acknowledgement to start
+and detached exec. Running state and poststart now follow actual image install;
+fast exec/exit is accepted. Seven watcher, 12 caller and 15 existing exec groups
+pass with real process events. State saves use exclusive same-directory temp
+files, checked I/O and atomic rename; 11 real-file/fault cases pass. This adds
+no fsync/power-loss or lifecycle transaction-rollback guarantee. See
+README.ocijail-exec-ack and README.ocijail-state-persistence. createContainer
+namespace context, failed-create poststop and PID-only status checks remain
+open. Full revision 10 package and native/Linux guest batch remain pending.
+The maintained guest
+signal harness uses FIFO nonce ordering and checks outside/sibling sentinels;
+its native/Linux static fixtures linked and passed ELF inspection in
+evidence/ocijail-signal-fixtures-20261122, but have not executed in a guest.
+
+
+This port change requires no base build-bsd/backend, kernel ABI, signing or
+publication change. No host installation or reboot occurred.
+
+ocijail resource updates
+========================
+
+The candidate adds `ocijail update --resources FILE CONTAINER`, with `-` for
+stdin, matching CRI-O's existing runtime invocation. It currently implements
+only OCI cpu.cpus through cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL).
+The runtime locks the container state, requires created/running status and a
+matching jail identity, validates the entire resource request, and makes one
+kernel operation. It does not walk PIDs or install periodic RSS rules.
+The kernel validates parent/descendant CPU-set constraints before changing
+any masks. A request that would empty a descendant CPU set can fail; callers
+must preserve their old allocation on failure. Explicit per-thread affinity
+can further constrain the jail mask.
+
+Empty cpu/memory objects and empty cpu.cpus/cpu.mems strings are accepted as
+no-ops, accommodating CRI-O's serialized resource defaults. Other resource
+fields are rejected, including memory limits, CPU quota/period/shares, NUMA
+placement, PIDs, devices and unified cgroup settings. Combining cpu.cpus with
+an unsupported field rejects the whole update. This is CPU placement, not
+CPU-time quota, reservation or hard memory enforcement. Initial create-time
+resource enforcement and Kubernetes in-place resize remain separate work.
+No new kernel or build-bsd/backend contract is introduced by this port change.
+
+The unprivileged ocijail-update-resources-test.cpp covers 39 parser cases.
+Compile with the freshly patched WRKSRC and its bundled json headers; the
+port package build report records those inputs. The guest regression test
+runs an uninstalled runtime beside native/Linux probes in an otherwise idle,
+marked two-core disposable guest. It must be copied to a fresh directory
+with ocijail, probe-freebsd and probe-linux. It preserves command results,
+rejects a different hostname/CPU count or pre-existing jails, cleans its own
+containers and checks that the installed runtime is unchanged. It must not
+be run on the host or an occupied worker.
+
+Qualified candidate (2026-11-15)
+-------------------------------
+Port ocijail-0.6.1.20261016_3: ocijail-update-port-r2 PASS for checksum, fresh
+stage, plist, package and 39 resource parser cases. The package payload matches
+the staged executable. ocijail-update-regressions-r1 passes all 12 unchanged
+upstream create-validation tests. Runtime binary SHA256:
+2ffcd9509dc3b867ae9cd8ee36b3c7e27a5c9809679ae03b8d4a07d86361f229.
+
+ocijail-update-runtime-r3 PASS on the idle two-vCPU kernel-46 guest (22250),
+using the candidate alongside the installed runtime. Native and Linux probes
+pass created/running updates, narrowing/expansion, all observed thread masks,
+exec inheritance, rejection of jail-root expansion beyond its jail, malformed
+requests, offline CPUs, mixed supported/unsupported fields, no-op updates,
+concurrent calls, stopped/missing containers and parent-jail constraints.
+Failed requests preserve the previous jail mask and state bytes. Cleanup has
+no errors or surviving jails; the installed runtime is unchanged. The evidence
+contains 190 recorded command operations, not 190 independent test cases.
+Guest evidence SHA256:
+4dcca9a04bc0b10637c0fbd88d9c39007356c01e353c1ee964544d73f0211f1d.
+
+Earlier failed runs remain available: runtime-r1 was a harness CPU-versus-NUMA
+mask parsing error; runtime-r2 found an invalid use of the jail string getter.
+The latter is fixed by resolving the known jail name and comparing its JID,
+before any affinity mutation. Both failures cleaned up completely.
+
+The new candidate is not installed on the joined worker. CRI-O UpdateContainer-
+Resources and Kubernetes CPU-manager/resize integration need separate live
+qualification. These results do not establish initial create-time limits,
+CPU quota/shares, memory limits, OOM attribution or full Kubernetes conformance.
