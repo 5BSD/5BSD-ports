@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	55
+PORTREVISION=	56
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -28,6 +28,7 @@ PLIST_FILES=	bin/crio \
 		@sample\ etc/crio/crio.conf.sample
 
 post-patch:
+	${CP} ${FILESDIR}/pod_ip_selection_test.go ${WRKSRC}/server/pod_ip_selection_test.go
 	${CP} ${FILESDIR}/ports_sample_test.go ${WRKSRC}/pkg/config/ports_sample_test.go
 	${CP} ${FILESDIR}/ocicni_ifconfig_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_ifconfig_test.go
 	${CP} ${FILESDIR}/ocicni_cache_cancel_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_cache_cancel_test.go
@@ -60,6 +61,14 @@ do-test-resource-identity:
 		-run '^TestServer$$' ./server -ginkgo.focus='resource update container store identity')
 
 do-test: do-test-resource-identity
+
+do-test-pod-ip-selection:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestSandboxIPSelectionRealCalls|TestSandboxIPsLegacyResult|TestSandboxIPsOnlyLoopback|TestSandboxStartOnlyLoopbackHasNoHostport)$$' ./server)
+
+do-test: do-test-pod-ip-selection
 
 post-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/etc/crio
