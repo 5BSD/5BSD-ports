@@ -1,0 +1,366 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -665,6 +665,9 @@
+ 		return nil, err
+ 	}
+ 	snapshotID := req.GetSnapshotId()
++	if err := validateObjectID(snapshotID); err != nil {
++		return nil, err
++	}
+ 
+ 	// Lock before acting on global state. A production-quality
+ 	// driver might use more fine-grained locking.
+@@ -677,13 +680,19 @@
+ 		if status.Code(err) != codes.NotFound {
+ 			return nil, err
+ 		}
++		return &csi.DeleteSnapshotResponse{}, nil
+ 	} else if snapshot.GroupSnapshotID != "" {
+ 		return nil, status.Errorf(codes.InvalidArgument, "Snapshot with ID %s is part of groupsnapshot %s", snapshotID, snapshot.GroupSnapshotID)
+ 	}
+ 
+ 	klog.V(4).Infof("deleting snapshot %s", snapshotID)
+ 	path := hp.getSnapshotPath(snapshotID)
+-	os.RemoveAll(path)
++	if snapshot.Path != path {
++		return nil, status.Error(codes.FailedPrecondition, "snapshot path does not match owned path")
++	}
++	if err := os.RemoveAll(path); err != nil {
++		return nil, status.Errorf(codes.Internal, "remove snapshot: %v", err)
++	}
+ 	if err := hp.state.DeleteSnapshot(snapshotID); err != nil {
+ 		return nil, err
+ 	}
+--- pkg/hostpath/controllerserver_test.go
++++ pkg/hostpath/controllerserver_test.go
+@@ -225,6 +225,7 @@
+ 				t.Fatal(err)
+ 			}
+ 			for _, snap := range tc.snapshots {
++				snap.Path = hp.getSnapshotPath(snap.Id)
+ 				if err := hp.state.UpdateSnapshot(snap); err != nil {
+ 					t.Fatal(err)
+ 				}
+--- pkg/hostpath/groupcontrollerserver.go
++++ pkg/hostpath/groupcontrollerserver.go
+@@ -204,9 +204,32 @@
+ 	}
+ 
+ 	for _, snapshotID := range groupSnapshot.SnapshotIDs {
++		if err := validateObjectID(snapshotID); err != nil {
++			return nil, status.Error(codes.FailedPrecondition, "invalid persisted snapshot ID")
++		}
++		snapshot, err := hp.state.GetSnapshotByID(snapshotID)
++		if err != nil && status.Code(err) != codes.NotFound {
++			return nil, err
++		}
++		if err == nil && snapshot.GroupSnapshotID != groupSnapshotID {
++			return nil, status.Error(codes.FailedPrecondition, "snapshot belongs to another group")
++		}
++		if err == nil && snapshot.Path != hp.getSnapshotPath(snapshotID) {
++			return nil, status.Error(codes.FailedPrecondition, "snapshot path does not match owned path")
++		}
++	}
++	for _, snapshotID := range groupSnapshot.SnapshotIDs {
++		if _, err := hp.state.GetSnapshotByID(snapshotID); err != nil {
++			if status.Code(err) == codes.NotFound {
++				continue
++			}
++			return nil, err
++		}
+ 		klog.V(4).Infof("deleting snapshot %s", snapshotID)
+ 		path := hp.getSnapshotPath(snapshotID)
+-		os.RemoveAll(path)
++		if err := os.RemoveAll(path); err != nil {
++			return nil, status.Errorf(codes.Internal, "remove snapshot: %v", err)
++		}
+ 
+ 		if err := hp.state.DeleteSnapshot(snapshotID); err != nil {
+ 			return nil, err
+--- pkg/hostpath/hostpath.go
++++ pkg/hostpath/hostpath.go
+@@ -23,6 +23,7 @@
+ 	"os"
+ 	"path"
+ 	"path/filepath"
++	"strings"
+ 	"sync"
+ 
+ 	"github.com/container-storage-interface/spec/lib/go/csi"
+@@ -145,6 +146,14 @@
+ 	return nil
+ }
+ 
++// validateObjectID permits historical non-UUID IDs while refusing path syntax.
++func validateObjectID(id string) error {
++	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") {
++		return status.Error(codes.InvalidArgument, "invalid object ID")
++	}
++	return nil
++}
++
+ // getVolumePath returns the canonical path for hostpath volume
+ func (hp *hostPath) getVolumePath(volID string) string {
+ 	return filepath.Join(hp.config.StateDir, volID)
+@@ -160,6 +169,9 @@
+ //
+ // It returns the volume path or err if one occurs. That error is suitable as result of a gRPC call.
+ func (hp *hostPath) createVolume(volID, name string, cap int64, volAccessType state.AccessType, ephemeral bool, kind string) (*state.Volume, error) {
++	if err := validateObjectID(volID); err != nil {
++		return nil, err
++	}
+ 	if err := validatePlatformAccess(volAccessType); err != nil {
+ 		return nil, err
+ 	}
+@@ -247,6 +259,9 @@
+ 
+ // deleteVolume deletes the directory for the hostpath volume.
+ func (hp *hostPath) deleteVolume(volID string) error {
++	if err := validateObjectID(volID); err != nil {
++		return err
++	}
+ 	klog.V(4).Infof("starting to delete hostpath volume: %s", volID)
+ 
+ 	vol, err := hp.state.GetVolumeByID(volID)
+@@ -320,7 +335,13 @@
+ 	}
+ 	if snapshot.SizeBytes > size {
+ 		return status.Errorf(codes.InvalidArgument, "snapshot %v size %v is greater than requested volume size %v", snapshotId, snapshot.SizeBytes, size)
++	}
++	if err := validateObjectID(snapshotId); err != nil {
++		return err
+ 	}
++	if snapshot.Path != hp.getSnapshotPath(snapshotId) {
++		return status.Error(codes.FailedPrecondition, "snapshot path does not match owned path")
++	}
+ 	snapshotPath := snapshot.Path
+ 
+ 	var cmd []string
+--- /dev/null
++++ pkg/hostpath/path_safety_test.go
+@@ -0,0 +1,121 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestSnapshotDeletionPathSafety(t *testing.T) {
++	outer := t.TempDir()
++	root := filepath.Join(outer, "state")
++	if err := os.Mkdir(root, 0700); err != nil {
++		t.Fatal(err)
++	}
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	sentinel := filepath.Join(outer, "outside.snap")
++	if err = os.WriteFile(sentinel, []byte("safe"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	defer os.Remove(sentinel)
++	if _, err = hp.DeleteSnapshot(context.Background(), &csi.DeleteSnapshotRequest{SnapshotId: "../outside"}); status.Code(err) != codes.InvalidArgument {
++		t.Fatalf("traversal: %v", err)
++	}
++	unknown := hp.getSnapshotPath("legacy-id")
++	if err = os.WriteFile(unknown, []byte("unowned"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = hp.DeleteSnapshot(context.Background(), &csi.DeleteSnapshotRequest{SnapshotId: "legacy-id"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = os.Stat(unknown); err != nil {
++		t.Fatalf("unowned path removed: %v", err)
++	}
++	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "safe" {
++		t.Fatalf("outside modified: %q %v", b, err)
++	}
++}
++func TestGroupSnapshotRejectsInvalidOrForeignChildren(t *testing.T) {
++	for _, child := range []state.Snapshot{{Id: "../escape", GroupSnapshotID: "g"}, {Id: "other", GroupSnapshotID: "different"}, {Id: "mismatch", GroupSnapshotID: "g", Path: "/elsewhere"}} {
++		t.Run(child.Id, func(t *testing.T) {
++			root := t.TempDir()
++			hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err = hp.state.UpdateSnapshot(child); err != nil {
++				t.Fatal(err)
++			}
++			if err = hp.state.UpdateGroupSnapshot(state.GroupSnapshot{Id: "g", SnapshotIDs: []string{child.Id}}); err != nil {
++				t.Fatal(err)
++			}
++			if _, err = hp.DeleteVolumeGroupSnapshot(context.Background(), &csi.DeleteVolumeGroupSnapshotRequest{GroupSnapshotId: "g"}); status.Code(err) != codes.FailedPrecondition {
++				t.Fatalf("got %v", err)
++			}
++			if _, err = hp.state.GetSnapshotByID(child.Id); err != nil {
++				t.Fatalf("child changed: %v", err)
++			}
++		})
++	}
++}
++func TestSnapshotOwnedDeletionAndMismatch(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	path := hp.getSnapshotPath("valid-legacy")
++	if err = os.WriteFile(path, []byte("owned"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateSnapshot(state.Snapshot{Id: "valid-legacy", Path: path + ".other"}); err != nil {
++		t.Fatal(err)
++	}
++	req := &csi.DeleteSnapshotRequest{SnapshotId: "valid-legacy"}
++	if _, err = hp.DeleteSnapshot(context.Background(), req); status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("mismatch: %v", err)
++	}
++	if _, err = os.Stat(path); err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateSnapshot(state.Snapshot{Id: "valid-legacy", Path: path}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = hp.DeleteSnapshot(context.Background(), req); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = os.Stat(path); !os.IsNotExist(err) {
++		t.Fatalf("file remained: %v", err)
++	}
++	if _, err = hp.DeleteSnapshot(context.Background(), req); err != nil {
++		t.Fatalf("retry: %v", err)
++	}
++}
++func TestGroupMissingChildDoesNotDeleteUnownedPath(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	path := hp.getSnapshotPath("missing")
++	if err = os.WriteFile(path, []byte("unowned"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateGroupSnapshot(state.GroupSnapshot{Id: "g", SnapshotIDs: []string{"missing"}}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = hp.DeleteVolumeGroupSnapshot(context.Background(), &csi.DeleteVolumeGroupSnapshotRequest{GroupSnapshotId: "g"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = os.Stat(path); err != nil {
++		t.Fatalf("unowned path removed: %v", err)
++	}
++}
+--- /dev/null
++++ pkg/hostpath/snapshot_recovery_test.go
+@@ -0,0 +1,101 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestSnapshotRemovalFailurePreservesState(t *testing.T) {
++	if os.Geteuid() == 0 {
++		t.Skip("permission failure requires non-root")
++	}
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateSnapshot(state.Snapshot{Id: "s", Path: hp.getSnapshotPath("s")}); err != nil {
++		t.Fatal(err)
++	}
++	path := hp.getSnapshotPath("s")
++	if err = os.Mkdir(path, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err = os.WriteFile(filepath.Join(path, "held"), []byte("x"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = os.Chmod(path, 0500); err != nil {
++		t.Fatal(err)
++	}
++	defer os.Chmod(path, 0700)
++	if _, err = hp.DeleteSnapshot(context.Background(), &csi.DeleteSnapshotRequest{SnapshotId: "s"}); status.Code(err) != codes.Internal {
++		t.Fatalf("remove error hidden: %v", err)
++	}
++	if _, err = hp.state.GetSnapshotByID("s"); err != nil {
++		t.Fatalf("state removed: %v", err)
++	}
++	if err = os.Chmod(path, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = hp.DeleteSnapshot(context.Background(), &csi.DeleteSnapshotRequest{SnapshotId: "s"}); err != nil {
++		t.Fatal(err)
++	}
++}
++func TestGroupSnapshotPartialDeletionRetry(t *testing.T) {
++	if os.Geteuid() == 0 {
++		t.Skip("permission failure requires non-root")
++	}
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, id := range []string{"a", "b"} {
++		if err = hp.state.UpdateSnapshot(state.Snapshot{Id: id, GroupSnapshotID: "g", Path: hp.getSnapshotPath(id)}); err != nil {
++			t.Fatal(err)
++		}
++		p := hp.getSnapshotPath(id)
++		if err = os.Mkdir(p, 0700); err != nil {
++			t.Fatal(err)
++		}
++		if err = os.WriteFile(filepath.Join(p, "held"), []byte("x"), 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err = hp.state.UpdateGroupSnapshot(state.GroupSnapshot{Id: "g", SnapshotIDs: []string{"a", "b"}}); err != nil {
++		t.Fatal(err)
++	}
++	p := hp.getSnapshotPath("b")
++	if err = os.Chmod(p, 0500); err != nil {
++		t.Fatal(err)
++	}
++	defer os.Chmod(p, 0700)
++	req := &csi.DeleteVolumeGroupSnapshotRequest{GroupSnapshotId: "g"}
++	if _, err = hp.DeleteVolumeGroupSnapshot(context.Background(), req); status.Code(err) != codes.Internal {
++		t.Fatalf("remove error hidden: %v", err)
++	}
++	if _, err = hp.state.GetSnapshotByID("a"); status.Code(err) != codes.NotFound {
++		t.Fatalf("first not deleted: %v", err)
++	}
++	if _, err = hp.state.GetSnapshotByID("b"); err != nil {
++		t.Fatalf("second state removed: %v", err)
++	}
++	if _, err = hp.state.GetGroupSnapshotByID("g"); err != nil {
++		t.Fatalf("group state removed: %v", err)
++	}
++	if err = os.Chmod(p, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = hp.DeleteVolumeGroupSnapshot(context.Background(), req); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = hp.state.GetGroupSnapshotByID("g"); status.Code(err) != codes.NotFound {
++		t.Fatalf("group remains: %v", err)
++	}
++}

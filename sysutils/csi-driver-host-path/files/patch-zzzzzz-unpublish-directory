@@ -1,0 +1,25 @@
+--- pkg/hostpath/platform_freebsd.go.orig
++++ pkg/hostpath/platform_freebsd.go
+@@ -5,6 +5,7 @@
+ import (
+ 	"github.com/container-storage-interface/spec/lib/go/csi"
+ 	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"golang.org/x/sys/unix"
+ 	"google.golang.org/grpc/codes"
+ 	"google.golang.org/grpc/status"
+ 	"k8s.io/mount-utils"
+@@ -122,8 +123,12 @@
+ 		}
+ 	}
+ 	if mounted || wasPublished {
+-		// Never recursively delete arbitrary contents exposed after unmount.
+-		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
++		// AT_REMOVEDIR refuses files and symlinks even if the leaf changes
++		// between validation and removal. Never recursively remove contents.
++		if err := unix.Unlinkat(unix.AT_FDCWD, target, unix.AT_REMOVEDIR); err != nil && !os.IsNotExist(err) {
++			if err == unix.ENOTDIR {
++				return true, status.Error(codes.FailedPrecondition, "unpublished target is not a directory")
++			}
+ 			return true, status.Errorf(codes.Internal, "remove empty target: %v", err)
+ 		}
+ 	}

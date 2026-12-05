@@ -1,0 +1,32 @@
+#!/bin/sh
+# PROVIDE: csi_node_driver_registrar
+# REQUIRE: DAEMON csi_driver_host_path
+# KEYWORD: shutdown
+. /etc/rc.subr
+name="csi_node_driver_registrar"
+rcvar="csi_node_driver_registrar_enable"
+load_rc_config "$name"
+: ${csi_node_driver_registrar_enable:="NO"}
+: ${csi_node_driver_registrar_kubelet_root:="/var/db/kubelet"}
+: ${csi_node_driver_registrar_log:="/var/log/csi_node_driver_registrar.log"}
+command="/usr/sbin/daemon"
+procname="%%PREFIX%%/bin/csi-node-driver-registrar"
+pidfile="/var/run/${name}.pid"
+csi_node_driver_registrar_args="${csi_node_driver_registrar_flags}"
+csi_node_driver_registrar_flags=""
+start_precmd="csi_node_driver_registrar_prestart"
+csi_node_driver_registrar_prestart()
+{
+ case "${csi_node_driver_registrar_kubelet_root}" in
+ /*) ;;
+ *) warn "csi_node_driver_registrar_kubelet_root must be absolute"; return 1;;
+ esac
+ install -d -m 0750 "${csi_node_driver_registrar_kubelet_root}/plugins_registry"
+}
+# rc.subr evaluates command_args; quote scalar settings as individual words.
+csi_quote()
+{
+ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+command_args="-f -H -o $(csi_quote "${csi_node_driver_registrar_log}") -p ${pidfile} ${procname} --csi-address=/var/lib/kubelet/plugins/hostpath.csi.k8s.io/csi.sock --kubelet-registration-path=/var/lib/kubelet/plugins/hostpath.csi.k8s.io/csi.sock --plugin-registration-path=$(csi_quote "${csi_node_driver_registrar_kubelet_root}/plugins_registry") ${csi_node_driver_registrar_args}"
+run_rc_command "$1"

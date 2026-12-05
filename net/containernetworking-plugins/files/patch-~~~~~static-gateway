@@ -1,0 +1,18 @@
+--- plugins/ipam/static/main.go
++++ plugins/ipam/static/main.go
+@@ -186,6 +186,15 @@
+ 				}
+ 
+ 				for i := range n.IPAM.Addresses {
++					if n.IPAM.Addresses[i].Address.IP == nil {
++						ip, subnet, err := net.ParseCIDR(n.IPAM.Addresses[i].AddressStr)
++						if err != nil {
++							// A later args/runtimeConfig override may replace this entry.
++							// Otherwise the normal validation below reports the error.
++							continue
++						}
++						n.IPAM.Addresses[i].Address = net.IPNet{IP: ip, Mask: subnet.Mask}
++					}
+ 					if n.IPAM.Addresses[i].Address.Contains(gwip) {
+ 						n.IPAM.Addresses[i].Gateway = gwip
+ 					}

@@ -1,0 +1,766 @@
+--- pkg/hostpath/controllerserver.go.orig
++++ pkg/hostpath/controllerserver.go
+@@ -72,6 +72,9 @@
+ 	var accessTypeMount, accessTypeBlock bool
+ 
+ 	for _, cap := range caps {
++		if err := validatePlatformCapability(cap); err != nil {
++			return nil, err
++		}
+ 		if cap.GetBlock() != nil {
+ 			accessTypeBlock = true
+ 		}
+@@ -270,6 +273,9 @@
+ 	}
+ 
+ 	for _, cap := range req.GetVolumeCapabilities() {
++		if err := validatePlatformCapability(cap); err != nil {
++			return &csi.ValidateVolumeCapabilitiesResponse{Message: err.Error()}, nil
++		}
+ 		if cap.GetMount() == nil && cap.GetBlock() == nil {
+ 			return nil, status.Error(codes.InvalidArgument, "cannot have both mount and block access type be undefined")
+ 		}
+--- pkg/hostpath/hostpath.go.orig
++++ pkg/hostpath/hostpath.go
+@@ -160,6 +160,9 @@
+ //
+ // It returns the volume path or err if one occurs. That error is suitable as result of a gRPC call.
+ func (hp *hostPath) createVolume(volID, name string, cap int64, volAccessType state.AccessType, ephemeral bool, kind string) (*state.Volume, error) {
++	if err := validatePlatformAccess(volAccessType); err != nil {
++		return nil, err
++	}
+ 	// Check for maximum available capacity
+ 	if cap > hp.config.MaxVolumeSize {
+ 		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", cap, hp.config.MaxVolumeSize)
+--- pkg/hostpath/nodeserver.go.orig
++++ pkg/hostpath/nodeserver.go
+@@ -29,7 +29,7 @@
+ 	"google.golang.org/grpc/status"
+ 	"k8s.io/klog/v2"
+ 	"k8s.io/kubernetes/pkg/volume/util/volumepathhandler"
+-	"k8s.io/utils/mount"
++	"k8s.io/mount-utils"
+ )
+ 
+ const (
+@@ -39,6 +39,9 @@
+ )
+ 
+ func (hp *hostPath) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
++	if err := validatePlatformCapability(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
+ 	// Check arguments
+ 	if req.GetVolumeCapability() == nil {
+ 		return nil, status.Error(codes.InvalidArgument, "Volume capability missing in request")
+@@ -268,6 +271,9 @@
+ }
+ 
+ func (hp *hostPath) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
++	if err := validatePlatformCapability(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
+ 
+ 	// Check arguments
+ 	if len(req.GetVolumeId()) == 0 {
+@@ -497,6 +503,9 @@
+ 
+ // NodeExpandVolume is only implemented so the driver can be used for e2e testing.
+ func (hp *hostPath) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolumeRequest) (*csi.NodeExpandVolumeResponse, error) {
++	if err := validatePlatformCapability(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
+ 	if !hp.config.EnableVolumeExpansion {
+ 		return nil, status.Error(codes.Unimplemented, "NodeExpandVolume is not supported")
+ 	}
+--- /dev/null
++++ pkg/hostpath/platform_freebsd.go
+@@ -0,0 +1,26 @@
++//go:build freebsd
++
++package hostpath
++
++import (
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++)
++
++func validatePlatformCapability(cap *csi.VolumeCapability) error {
++	if cap != nil && cap.GetBlock() != nil {
++		return status.Error(codes.Unimplemented, "FreeBSD host-path driver supports filesystem volumes only")
++	}
++	if cap != nil && cap.GetMount() != nil && len(cap.GetMount().GetMountFlags()) != 0 {
++		return status.Error(codes.Unimplemented, "FreeBSD host-path driver does not yet support requested mount flags")
++	}
++	return nil
++}
++func validatePlatformAccess(access state.AccessType) error {
++	if access == state.BlockAccess {
++		return status.Error(codes.Unimplemented, "FreeBSD block volumes require an unimplemented native device backend")
++	}
++	return nil
++}
+--- /dev/null
++++ pkg/hostpath/platform_freebsd_test.go
+@@ -0,0 +1,114 @@
++//go:build freebsd
++
++package hostpath
++
++import (
++	"context"
++	"net"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/credentials/insecure"
++	"google.golang.org/grpc/status"
++)
++
++func TestFreeBSDCSIStateRPC(t *testing.T) {
++	root, err := os.MkdirTemp("/tmp", "csi-state-")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := os.RemoveAll(root); err != nil {
++			t.Error(err)
++		}
++	})
++	socket := filepath.Join(root, "csi.sock")
++	cfg := Config{DriverName: "hostpath.csi.k8s.io", Endpoint: "unix://" + socket, NodeID: "native-node", StateDir: filepath.Join(root, "state"), MaxVolumeSize: 1024 * 1024, EnableTopology: true}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	listener, err := net.Listen("unix", socket)
++	if err != nil {
++		t.Fatal(err)
++	}
++	server := grpc.NewServer()
++	csi.RegisterControllerServer(server, hp)
++	csi.RegisterNodeServer(server, hp)
++	csi.RegisterIdentityServer(server, hp)
++	defer server.Stop()
++	go server.Serve(listener)
++	conn, err := grpc.NewClient("unix://"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer conn.Close()
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
++	controller := csi.NewControllerClient(conn)
++	node := csi.NewNodeClient(conn)
++	info, err := node.NodeGetInfo(ctx, &csi.NodeGetInfoRequest{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if info.GetNodeId() != "native-node" || len(info.GetAccessibleTopology().GetSegments()) != 1 || info.GetAccessibleTopology().GetSegments()["topology.hostpath.csi/node"] != "native-node" {
++		t.Fatalf("wrong node/topology identity: %+v", info)
++	}
++	capability := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	created, err := controller.CreateVolume(ctx, &csi.CreateVolumeRequest{Name: "persistent-fixture", CapacityRange: &csi.CapacityRange{RequiredBytes: 4096}, VolumeCapabilities: []*csi.VolumeCapability{capability}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	id := created.GetVolume().GetVolumeId()
++	if id == "" {
++		t.Fatal("empty volume ID")
++	}
++	stage := filepath.Join(root, "stage")
++	if _, err = node.NodeStageVolume(ctx, &csi.NodeStageVolumeRequest{VolumeId: id, StagingTargetPath: stage, VolumeCapability: capability}); err != nil {
++		t.Fatal(err)
++	}
++	data := []byte("persist across upstream driver reload\n")
++	if err = os.WriteFile(filepath.Join(hp.getVolumePath(id), "proof"), data, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = node.NodeUnstageVolume(ctx, &csi.NodeUnstageVolumeRequest{VolumeId: id, StagingTargetPath: stage}); err != nil {
++		t.Fatal(err)
++	}
++	server.Stop()
++	reloaded, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	vol, err := reloaded.state.GetVolumeByID(id)
++	if err != nil || !vol.Staged.Empty() {
++		t.Fatalf("bad persisted state %v %v", vol, err)
++	}
++	got, err := os.ReadFile(filepath.Join(reloaded.getVolumePath(id), "proof"))
++	if err != nil || string(got) != string(data) {
++		t.Fatalf("data lost: %q %v", got, err)
++	}
++	// Publishing a filesystem would perform a real nullfs mount and is reserved
++	// for the owned guest. Unsupported requests must fail before any mount/state.
++	block := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Block{Block: &csi.VolumeCapability_BlockVolume{}}}
++	if _, err := reloaded.NodePublishVolume(ctx, &csi.NodePublishVolumeRequest{VolumeId: id, TargetPath: filepath.Join(root, "publish"), VolumeCapability: block}); status.Code(err) != codes.Unimplemented {
++		t.Fatal("block not refused", err)
++	}
++	if _, err := os.Stat(filepath.Join(root, "publish")); !os.IsNotExist(err) {
++		t.Fatal("unsupported publish created target", err)
++	}
++}
++func TestFreeBSDCSICapabilityRefusal(t *testing.T) {
++	for _, cap := range []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Block{Block: &csi.VolumeCapability_BlockVolume{}}}, {AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{MountFlags: []string{"rw"}}}}} {
++		if status.Code(validatePlatformCapability(cap)) != codes.Unimplemented {
++			t.Fatal("unsupported capability accepted")
++		}
++	}
++	if err := validatePlatformCapability(&csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}}); err != nil {
++		t.Fatal(err)
++	}
++}
+--- /dev/null
++++ pkg/hostpath/platform_other.go
+@@ -0,0 +1,11 @@
++//go:build !freebsd
++
++package hostpath
++
++import (
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++)
++
++func validatePlatformCapability(cap *csi.VolumeCapability) error { return nil }
++func validatePlatformAccess(access state.AccessType) error       { return nil }
+--- vendor/k8s.io/kubernetes/pkg/volume/util/fs/fs.go.orig
++++ vendor/k8s.io/kubernetes/pkg/volume/util/fs/fs.go
+@@ -1,4 +1,4 @@
+-//go:build linux || darwin
++//go:build linux || darwin || freebsd
+ 
+ /*
+ Copyright 2014 The Kubernetes Authors.
+--- vendor/k8s.io/kubernetes/pkg/volume/util/fs/fs_unsupported.go.orig
++++ vendor/k8s.io/kubernetes/pkg/volume/util/fs/fs_unsupported.go
+@@ -1,4 +1,4 @@
+-//go:build !linux && !darwin && !windows
++//go:build !linux && !darwin && !windows && !freebsd
+ 
+ /*
+ Copyright 2014 The Kubernetes Authors.
+--- /dev/null
++++ vendor/k8s.io/mount-utils/mount_freebsd.go
+@@ -0,0 +1,225 @@
++//go:build freebsd
++
++/*
++Copyright 2014 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package mount
++
++import (
++	"errors"
++	"fmt"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++
++	"github.com/moby/sys/mountinfo"
++	"golang.org/x/sys/unix"
++	"k8s.io/klog/v2"
++)
++
++// Mounter implements mount.Interface for unsupported platforms
++type Mounter struct {
++	mounterPath string
++}
++
++func isBindMount(options []string) bool {
++	for _, option := range options {
++		if option == "bind" {
++			return true
++		}
++	}
++	return false
++}
++
++// New returns a mount.Interface for the current system.
++// It provides options to override the default mounter behavior.
++// mounterPath allows using an alternative to `/bin/mount` for mounting.
++func New(mounterPath string) Interface {
++	return &Mounter{
++		mounterPath: mounterPath,
++	}
++}
++
++func (mounter *Mounter) Mount(source string, target string, fstype string, options []string) error {
++	return mounter.MountSensitive(source, target, fstype, options, nil /* sensitiveOptions */)
++}
++
++func (mounter *Mounter) MountSensitiveWithoutSystemd(source string, target string, fstype string, options []string, sensitiveOptions []string) error {
++	return mounter.MountSensitive(source, target, fstype, options, sensitiveOptions /* sensitiveOptions */)
++}
++
++func (mounter *Mounter) MountSensitiveWithoutSystemdWithMountFlags(source string, target string, fstype string, options []string, sensitiveOptions []string, mountFlags []string) error {
++	return mounter.MountSensitive(source, target, fstype, options, sensitiveOptions /* sensitiveOptions */)
++}
++
++func (mounter *Mounter) MountSensitive(source string, target string, fstype string, options []string, sensitiveOptions []string) error {
++	if isBindMount(options) {
++		fstype = "nullfs"
++	}
++	mountCmd := defaultMountCommand
++	if mounter.mounterPath != "" {
++		mountCmd = mounter.mounterPath
++	}
++	return mounter.doMount(mountCmd, source, target, fstype, options, sensitiveOptions, nil /* mountFlags */)
++}
++
++// Unmount always returns an error on unsupported platforms
++func (mounter *Mounter) Unmount(target string) error {
++	klog.V(4).Infof("Unmounting %s", target)
++	command := exec.Command("umount", "-f", target)
++	output, err := command.CombinedOutput()
++	if err != nil {
++		return checkUmountError(target, command, output, err)
++	}
++	return nil
++}
++
++// List returns a complete native mount-table observation or an error.
++func (mounter *Mounter) List() ([]MountPoint, error) {
++	entries, err := freeBSDMountTable(unix.Getfsstat)
++	if err != nil {
++		return nil, err
++	}
++	out := make([]MountPoint, len(entries))
++	for i := range entries {
++		out[i] = entries[i].MountPoint
++	}
++	return out, nil
++}
++
++func (mounter *Mounter) IsLikelyNotMountPoint(file string) (bool, error) {
++	isMountPoint, err := mounter.IsMountPoint(file)
++	if err != nil {
++		return false, err
++	}
++	return !isMountPoint, nil
++}
++
++// CanSafelySkipMountPointCheck always returns false on unsupported platforms
++func (mounter *Mounter) CanSafelySkipMountPointCheck() bool {
++	return false
++}
++
++// IsMountPoint determines if a directory is a mountpoint.
++// It always returns an error on unsupported platforms.
++func (mounter *Mounter) IsMountPoint(file string) (bool, error) {
++	isMnt, isMntErr := mountinfo.Mounted(file)
++	if isMntErr == nil {
++		return isMnt, nil
++	}
++	return false, isMntErr
++}
++
++// GetMountRefs resolves exact nullfs/filesystem roots from the native mount table.
++func (mounter *Mounter) GetMountRefs(pathname string) ([]string, error) {
++	realpath, err := filepath.EvalSymlinks(pathname)
++	if os.IsNotExist(err) {
++		return []string{}, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	realpath, err = filepath.Abs(realpath)
++	if err != nil {
++		return nil, err
++	}
++	entries, err := freeBSDMountTable(unix.Getfsstat)
++	if err != nil {
++		return nil, err
++	}
++	return freeBSDMountRefs(realpath, entries, filepath.EvalSymlinks, freeBSDDeviceIdentity)
++}
++
++func (mounter *SafeFormatAndMount) formatAndMountSensitive(source string, target string, fstype string, options []string, sensitiveOptions []string, formatOptions []string) error {
++	return mounter.Interface.Mount(source, target, fstype, options)
++}
++
++func (mounter *SafeFormatAndMount) diskLooksUnformatted(disk string) (bool, error) {
++	//return true, errUnsupported
++	return true, errors.New("mount.diskLooksUnformatted unsupported")
++}
++
++// IsMountPoint determines if a directory is a mountpoint.
++// It always returns an error on unsupported platforms.
++func (mounter *SafeFormatAndMount) IsMountPoint(file string) (bool, error) {
++	//return false, errUnsupported
++	return false, errors.New("mount.IsMountPoint unsupported")
++}
++
++// doMount runs the mount command. sensitiveOptions is an extension of options
++// except they will not be logged (because they may contain sensitive material)
++// systemdMountRequired is an extension of option to decide whether uses systemd
++// mount.
++func (mounter *Mounter) doMount(mountCmd string, source string, target string, fstype string, options []string, sensitiveOptions []string, mountFlags []string) error {
++	mountArgs, mountArgsLogStr := MakeMountArgsSensitiveWithMountFlags(source, target, fstype, options, sensitiveOptions, mountFlags)
++
++	// Logging with sensitive mount options removed.
++	klog.V(4).Infof("Mounting cmd (%s) with arguments (%s)", mountCmd, mountArgsLogStr)
++	command := exec.Command(mountCmd, mountArgs...)
++	output, err := command.CombinedOutput()
++	if err != nil {
++		klog.Errorf("Mount failed: %v\nMounting command: %s\nMounting arguments: %s\nOutput: %s\n", err, mountCmd, mountArgsLogStr, string(output))
++		return fmt.Errorf("mount failed: %v\nMounting command: %s\nMounting arguments: %s\nOutput: %s",
++			err, mountCmd, mountArgsLogStr, string(output))
++	}
++	return err
++}
++
++// MakeMountArgsSensitive makes the arguments to the mount(8) command.
++// sensitiveOptions is an extension of options except they will not be logged (because they may contain sensitive material)
++func MakeMountArgsSensitive(source, target, fstype string, options []string, sensitiveOptions []string) (mountArgs []string, mountArgsLogStr string) {
++	return MakeMountArgsSensitiveWithMountFlags(source, target, fstype, options, sensitiveOptions, nil /* mountFlags */)
++}
++
++// MakeMountArgsSensitiveWithMountFlags makes the arguments to the mount(8) command.
++// sensitiveOptions is an extension of options except they will not be logged (because they may contain sensitive material)
++// mountFlags are additional mount flags that are not related with the fstype
++// and mount options
++func MakeMountArgsSensitiveWithMountFlags(source, target, fstype string, options []string, sensitiveOptions []string, mountFlags []string) (mountArgs []string, mountArgsLogStr string) {
++	// Build mount command as follows:
++	//   mount [$mountFlags] [-t $fstype] [-o $options] [$source] $target
++	mountArgs = []string{}
++	mountArgsLogStr = ""
++
++	mountArgs = append(mountArgs, mountFlags...)
++	mountArgsLogStr += strings.Join(mountFlags, " ")
++
++	if len(fstype) > 0 {
++		mountArgs = append(mountArgs, "-t", fstype)
++		mountArgsLogStr += strings.Join(mountArgs, " ")
++	}
++	if len(options) > 0 || len(sensitiveOptions) > 0 {
++		combinedOptions := []string{}
++		combinedOptions = append(combinedOptions, options...)
++		combinedOptions = append(combinedOptions, sensitiveOptions...)
++		mountArgs = append(mountArgs, "-o", strings.Join(combinedOptions, ","))
++		// exclude sensitiveOptions from log string
++		mountArgsLogStr += " -o " + sanitizedOptionsForLogging(options, sensitiveOptions)
++	}
++	if len(source) > 0 {
++		mountArgs = append(mountArgs, source)
++		mountArgsLogStr += " " + source
++	}
++	mountArgs = append(mountArgs, target)
++	mountArgsLogStr += " " + target
++
++	return mountArgs, mountArgsLogStr
++}
++
++func checkUmountError(target string, command *exec.Cmd, output []byte, err error) error {
++	return fmt.Errorf("unmount failed: %v\nUnmounting arguments: %s\nOutput: %s", err, target, string(output))
++}
+--- /dev/null
++++ vendor/k8s.io/mount-utils/mount_refs_freebsd.go
+@@ -0,0 +1,276 @@
++//go:build freebsd
++
++package mount
++
++import (
++	"fmt"
++	"path/filepath"
++	"sort"
++	"unsafe"
++
++	"golang.org/x/sys/unix"
++)
++
++// A full buffer cannot establish completeness during concurrent mount growth.
++// Return an error for the caller's ordinary retry, not partial reference data.
++type freeBSDMountEntry struct {
++	MountPoint
++	fsid unix.Fsid
++}
++
++func freeBSDMountTable(getfsstat func([]unix.Statfs_t, int) (int, error)) ([]freeBSDMountEntry, error) {
++	count, err := getfsstat(nil, unix.MNT_NOWAIT)
++	if err != nil {
++		return nil, err
++	}
++	if count < 0 || count >= int(^uint(0)>>1)/int(unsafe.Sizeof(unix.Statfs_t{})) {
++		return nil, fmt.Errorf("invalid mount count")
++	}
++	entries := make([]unix.Statfs_t, count+1)
++	n, err := getfsstat(entries, unix.MNT_NOWAIT)
++	if err != nil {
++		return nil, err
++	}
++	if n < 0 || n >= len(entries) {
++		return nil, fmt.Errorf("mount table grew during enumeration; retry")
++	}
++	out := make([]freeBSDMountEntry, 0, n)
++	for _, entry := range entries[:n] {
++		if entry.Mntonname[len(entry.Mntonname)-1] != 0 || entry.Mntfromname[len(entry.Mntfromname)-1] != 0 || entry.Fstypename[len(entry.Fstypename)-1] != 0 {
++			return nil, fmt.Errorf("unterminated mount identity")
++		}
++		point := MountPoint{Device: unix.ByteSliceToString(entry.Mntfromname[:]), Path: unix.ByteSliceToString(entry.Mntonname[:]), Type: unix.ByteSliceToString(entry.Fstypename[:])}
++		if !filepath.IsAbs(point.Path) || point.Type == "" || point.Device == "" {
++			return nil, fmt.Errorf("invalid mount identity")
++		}
++		if entry.Flags&unix.MNT_RDONLY != 0 {
++			point.Opts = []string{"ro"}
++		} else {
++			point.Opts = []string{"rw"}
++		}
++		out = append(out, freeBSDMountEntry{MountPoint: point, fsid: entry.Fsid})
++	}
++	return out, nil
++}
++
++type freeBSDMountRoot struct{ filesystem, path string }
++
++// Match exact underlying roots, as Linux SearchMountPoints does. nullfs gives
++// each mount its own fsid, so device-number equality alone loses aliases.
++type freeBSDRefOperations struct{ pathLookups, canonicalCalls, deviceCalls, resolvedHits, identityCalls int }
++
++func freeBSDMountRefs(path string, mounts []freeBSDMountEntry, canonical func(string) (string, error), deviceIdentity func(string) (string, error)) ([]string, error) {
++	return freeBSDMountRefsCounted(path, mounts, canonical, deviceIdentity, nil)
++}
++
++// All caches are local to this observation; none survive mount-table changes.
++func freeBSDMountRefsCounted(path string, mounts []freeBSDMountEntry, canonical func(string) (string, error), deviceIdentity func(string) (string, error), operations *freeBSDRefOperations, observers ...func(string, unix.Fsid) (freeBSDFileIdentity, error)) ([]string, error) {
++	observe := freeBSDObserveIdentity
++	if len(observers) != 0 {
++		observe = observers[0]
++	}
++	index := make(map[string]int, len(mounts))
++	for i, m := range mounts {
++		if !filepath.IsAbs(m.Path) || filepath.Clean(m.Path) != m.Path || m.Device == "" || m.Type == "" {
++			return nil, fmt.Errorf("ambiguous mount table")
++		}
++		if _, exists := index[m.Path]; exists {
++			return nil, fmt.Errorf("ambiguous mount table")
++		}
++		index[m.Path] = i
++	}
++	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
++		return nil, fmt.Errorf("noncanonical reference path")
++	}
++	find := func(p string) int {
++		for {
++			if operations != nil {
++				operations.pathLookups++
++			}
++			if i, ok := index[p]; ok {
++				return i
++			}
++			parent := filepath.Dir(p)
++			if parent == p {
++				return -1
++			}
++			p = parent
++		}
++	}
++	identities := map[string]freeBSDFileIdentity{}
++	checked := map[int]bool{}
++	identity := func(p string, expected unix.Fsid) (freeBSDFileIdentity, error) {
++		if v, ok := identities[p]; ok {
++			return v, nil
++		}
++		if operations != nil {
++			operations.identityCalls++
++		}
++		v, err := observe(p, expected)
++		if err == nil {
++			identities[p] = v
++		}
++		return v, err
++	}
++	sources := map[string]string{}
++	devices := map[string]string{}
++	resolved := map[string]freeBSDMountRoot{}
++	resolve := func(p string) (freeBSDMountRoot, error) {
++		visited := map[int]bool{}
++		pending := []string{}
++		var root freeBSDMountRoot
++		for {
++			if cached, ok := resolved[p]; ok {
++				root = cached
++				if operations != nil {
++					operations.resolvedHits++
++				}
++				break
++			}
++			i := find(p)
++			if i < 0 || visited[i] {
++				return root, fmt.Errorf("unresolvable mount root for %s", p)
++			}
++			visited[i] = true
++			pending = append(pending, p)
++			m := mounts[i]
++			rel, _ := filepath.Rel(m.Path, p)
++			if m.Type == "nullfs" {
++				if !filepath.IsAbs(m.Device) {
++					return root, fmt.Errorf("nonabsolute nullfs source")
++				}
++				source, ok := sources[m.Device]
++				if !ok {
++					var err error
++					if operations != nil {
++						operations.canonicalCalls++
++					}
++					source, err = canonical(m.Device)
++					if err != nil {
++						return root, err
++					}
++					if !filepath.IsAbs(source) || filepath.Clean(source) != source {
++						return root, fmt.Errorf("noncanonical nullfs source")
++					}
++					sources[m.Device] = source
++				}
++				if !checked[i] {
++					lower := find(source)
++					if lower < 0 {
++						return root, fmt.Errorf("no source mount for nullfs %s", m.Path)
++					}
++					a, err := identity(m.Path, m.fsid)
++					if err != nil {
++						return root, fmt.Errorf("observe nullfs root %s: %w", m.Path, err)
++					}
++					b, err := identity(source, mounts[lower].fsid)
++					if err != nil {
++						return root, fmt.Errorf("observe nullfs source %s: %w", source, err)
++					}
++					if a != b {
++						return root, fmt.Errorf("nullfs source identity changed: %s -> %s", m.Path, source)
++					}
++					checked[i] = true
++				}
++				p = filepath.Join(source, rel)
++				continue
++			}
++			device := m.Device
++			if m.Type == "ufs" && filepath.IsAbs(device) {
++				value, ok := devices[device]
++				if !ok {
++					var err error
++					if operations != nil {
++						operations.deviceCalls++
++					}
++					value, err = deviceIdentity(device)
++					if err != nil {
++						return root, err
++					}
++					devices[device] = value
++				}
++				device = value
++			}
++			identity := fmt.Sprintf("instance:%v", m.fsid)
++			if m.Type == "ufs" && filepath.IsAbs(m.Device) && device != "" {
++				identity = "device:" + device
++			} else if m.Type == "nfs" {
++				identity = "export:" + device
++			}
++			root = freeBSDMountRoot{m.Type + "\x00" + identity, filepath.Clean(rel)}
++			break
++		}
++		for _, p := range pending {
++			resolved[p] = root
++		}
++		return root, nil
++	}
++	sourceMount := find(path)
++	if sourceMount < 0 {
++		return nil, fmt.Errorf("no containing mount")
++	}
++	root, err := resolve(path)
++	if err != nil {
++		return nil, err
++	}
++	refs := []string{}
++	for i, m := range mounts {
++		if i == sourceMount {
++			continue
++		}
++		other, err := resolve(m.Path)
++		if err != nil {
++			return nil, err
++		}
++		if other == root {
++			refs = append(refs, m.Path)
++		}
++	}
++	sort.Strings(refs)
++	return refs, nil
++}
++
++// UFS device nodes can have several names (including GEOM aliases); compare rdev
++// only for UFS, not generic character devices such as shared /dev/fuse.
++// Other local filesystem types retain native instance fsid identity.
++func freeBSDDeviceIdentity(path string) (string, error) {
++	realpath, err := filepath.EvalSymlinks(path)
++	if err != nil {
++		return "", err
++	}
++	var stat unix.Stat_t
++	if err = unix.Stat(realpath, &stat); err != nil {
++		return "", err
++	}
++	if stat.Mode&unix.S_IFMT == unix.S_IFCHR || stat.Mode&unix.S_IFMT == unix.S_IFBLK {
++		return fmt.Sprintf("device:%d", stat.Rdev), nil
++	}
++	return "", nil
++}
++
++// nullfs preserves lower vnode attributes but substitutes its own st_dev/fsid.
++// Validate each path against its own mount snapshot, then compare the lower
++// attributes. This is an observation, not an atomic rename/mount fence.
++type freeBSDFileIdentity struct {
++	inode, generation uint64
++	kind              uint16
++	birth             unix.Timespec
++}
++
++func freeBSDObserveIdentity(path string, expected unix.Fsid) (freeBSDFileIdentity, error) {
++	var before, after unix.Statfs_t
++	var st unix.Stat_t
++	if err := unix.Statfs(path, &before); err != nil {
++		return freeBSDFileIdentity{}, err
++	}
++	if err := unix.Stat(path, &st); err != nil {
++		return freeBSDFileIdentity{}, err
++	}
++	if err := unix.Statfs(path, &after); err != nil {
++		return freeBSDFileIdentity{}, err
++	}
++	if before.Fsid != expected || after.Fsid != expected {
++		return freeBSDFileIdentity{}, fmt.Errorf("mount identity changed for %s", path)
++	}
++	return freeBSDFileIdentity{st.Ino, st.Gen, st.Mode & unix.S_IFMT, st.Btim}, nil
++}
+--- vendor/k8s.io/mount-utils/mount_unsupported.go.orig
++++ vendor/k8s.io/mount-utils/mount_unsupported.go
+@@ -1,4 +1,4 @@
+-//go:build !linux && !windows
++//go:build !linux && !windows && !freebsd
+ 
+ /*
+ Copyright 2014 The Kubernetes Authors.
