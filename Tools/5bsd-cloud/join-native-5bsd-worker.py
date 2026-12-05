@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import time
 import yaml
 
 
@@ -38,6 +39,8 @@ def main():
     p.add_argument('--api-endpoint', default='172.30.56.1:6443')
     p.add_argument('--node-ip', default='172.30.56.3')
     p.add_argument('--node-name', default='5bsd-native-worker')
+    p.add_argument('--register-only', action='store_true',
+                   help='record registered node and assigned CIDR; configure CNI, then verify Ready separately')
     a = p.parse_args()
 
     cp, worker, config = (a.control_plane.resolve(), a.worker.resolve(),
@@ -146,6 +149,11 @@ def main():
         'runner_sha256': digest(Path(__file__)),
         'stages': [],
     }
+    if a.register_only:
+        hostkey_path = worker / 'known_hosts'
+        if hostkey_path.is_symlink() or not hostkey_path.is_file():
+            p.error('registered join requires a pinned worker host key')
+        report['worker_known_hosts_sha256'] = digest(hostkey_path)
     cp_bootstrap = '/root/5bsd-worker-bootstrap.yaml'
     worker_join = '/root/5bsd-worker-join.yaml'
     worker_patch_dir = '/usr/local/etc/kubernetes/5bsd-lab-patches'
@@ -161,7 +169,10 @@ def main():
             port, hostdir, identity = a.control_plane_port, cp, cp_key
         else:
             port, hostdir, identity = a.worker_port, worker, key
-        cmd = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=120',
+        cmd = ['ssh', '-F', '/dev/null', '-o', 'IdentitiesOnly=yes',
+               '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
+               '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'BatchMode=yes',
+               '-o', 'ConnectTimeout=120',
                '-o', 'StrictHostKeyChecking=yes',
                '-o', 'UserKnownHostsFile=' + str(hostdir / 'known_hosts'),
                '-i', str(identity), '-p', str(port), 'root@127.0.0.1',
@@ -217,35 +228,74 @@ def main():
         written['worker:' + worker_patch] = True
         remote('worker', 'set -eu; umask 077; install -o root -g wheel -m 0600 /dev/stdin ' +
                shlex.quote(worker_patch), files['kubeletconfiguration0+merge.yaml'].read_text())
+        # kubeadm writes its config before restarting the FreeBSD rc service.
+        # Enable it now, but do not start it before that config exists.  On
+        # failure preserve the partial join and rc state for inspection.
+        begin('enable-kubelet')
+        remote('worker', 'set -eu; sysrc kubelet_enable=YES >/dev/null; '
+               'test "$(sysrc -n kubelet_enable)" = YES')
         begin('kubeadm-join')
         remote('worker', 'set -eu; export PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin; '
                '/usr/local/bin/kubeadm join --config ' + shlex.quote(worker_join) +
                ' > /var/log/kubeadm-native-worker-join.log 2>&1')
+        report['kubeadm_join_succeeded'] = True
+        save()
         begin('kubelet-service')
-        remote('worker', 'set -eu; sysrc kubelet_enable=YES >/dev/null; '
-               'service kubelet onestart')
-        begin('node-ready')
-        remote('cp', 'set -eu; export KUBECONFIG=/usr/local/etc/kubernetes/admin.conf; '
-               '/usr/local/bin/kubectl wait --for=condition=Ready node/' +
-               shlex.quote(a.node_name) + ' --timeout=10m >/dev/null')
-        node = remote('cp', 'KUBECONFIG=/usr/local/etc/kubernetes/admin.conf '
-                      '/usr/local/bin/kubectl get node ' + shlex.quote(a.node_name) +
-                      ' -o json').stdout
-        info = json.loads(node)
-        if (info.get('status', {}).get('nodeInfo', {}).get('operatingSystem') != 'freebsd' or
-                not any(address.get('type') == 'InternalIP' and
-                        address.get('address') == str(node_ip)
-                        for address in info.get('status', {}).get('addresses', [])) or
-                not any(condition.get('type') == 'Ready' and condition.get('status') == 'True'
-                        for condition in info.get('status', {}).get('conditions', []))):
-            raise ValueError('authenticated Node identity, OS, address or Ready condition mismatch')
-        report['node_info'] = {
-            'name': info.get('metadata', {}).get('name'),
-            'operating_system': 'freebsd',
-            'internal_ip': str(node_ip),
-            'ready': True,
-        }
-        report['result'] = 'NODE_READY'
+        remote('worker', 'service kubelet status')
+        if a.register_only:
+            begin('node-assignment')
+            cluster_cidr = ipaddress.IPv4Network(cluster['networking']['podSubnet'], strict=True)
+            deadline = time.monotonic() + 600
+            while True:
+                try:
+                    node = remote('cp', 'KUBECONFIG=/usr/local/etc/kubernetes/admin.conf '
+                                  '/usr/local/bin/kubectl get node ' + shlex.quote(a.node_name) + ' -o json').stdout
+                    info = json.loads(node)
+                except (subprocess.CalledProcessError, json.JSONDecodeError):
+                    info = {}
+                if info:
+                    osname = info.get('status', {}).get('nodeInfo', {}).get('operatingSystem')
+                    addresses = [x.get('address') for x in info.get('status', {}).get('addresses', [])
+                                 if x.get('type') == 'InternalIP']
+                    if (info.get('metadata', {}).get('name') != a.node_name or
+                            (osname and osname != 'freebsd') or (addresses and str(node_ip) not in addresses)):
+                        raise ValueError('registered Node identity, OS or address mismatch')
+                    assigned = info.get('spec', {}).get('podCIDR')
+                    if assigned and osname == 'freebsd' and str(node_ip) in addresses:
+                        subnet = ipaddress.IPv4Network(assigned, strict=True)
+                        if subnet.prefixlen != 24 or not subnet.subnet_of(cluster_cidr):
+                            raise ValueError('assigned node pod CIDR outside cluster /24 policy')
+                        report['node_info'] = {'name': a.node_name, 'operating_system': 'freebsd',
+                                               'internal_ip': str(node_ip), 'pod_cidr': str(subnet)}
+                        report['result'] = 'NODE_REGISTERED_NOT_READY_QUALIFIED'
+                        break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('node assignment did not appear')
+                time.sleep(5)
+        else:
+            begin('node-ready')
+            remote('cp', 'set -eu; export KUBECONFIG=/usr/local/etc/kubernetes/admin.conf; '
+                   '/usr/local/bin/kubectl wait --for=condition=Ready node/' +
+                   shlex.quote(a.node_name) + ' --timeout=10m >/dev/null')
+            node = remote('cp', 'KUBECONFIG=/usr/local/etc/kubernetes/admin.conf '
+                          '/usr/local/bin/kubectl get node ' + shlex.quote(a.node_name) +
+                          ' -o json').stdout
+            info = json.loads(node)
+            if (info.get('metadata', {}).get('name') != a.node_name or
+                    info.get('status', {}).get('nodeInfo', {}).get('operatingSystem') != 'freebsd' or
+                    not any(address.get('type') == 'InternalIP' and
+                            address.get('address') == str(node_ip)
+                            for address in info.get('status', {}).get('addresses', [])) or
+                    not any(condition.get('type') == 'Ready' and condition.get('status') == 'True'
+                            for condition in info.get('status', {}).get('conditions', []))):
+                raise ValueError('authenticated Node identity, OS, address or Ready condition mismatch')
+            report['node_info'] = {
+                'name': info.get('metadata', {}).get('name'),
+                'operating_system': 'freebsd',
+                'internal_ip': str(node_ip),
+                'ready': True,
+            }
+            report['result'] = 'NODE_READY'
     except Exception as e:
         report.update(result='FAILED_INSPECT_BEFORE_RETRY', failed_stage=stage,
                       error_type=type(e).__name__,
@@ -260,12 +310,12 @@ def main():
                 report.setdefault('transient_files_removed', []).append(which + ':' + path)
             except Exception:
                 report.setdefault('transient_cleanup_failed', []).append(which + ':' + path)
-                if report['result'] == 'NODE_READY':
-                    report['result'] = 'NODE_READY_WITH_CREDENTIAL_CLEANUP_FAILURE'
+                if report['result'] in ('NODE_READY', 'NODE_REGISTERED_NOT_READY_QUALIFIED'):
+                    report['result'] += '_WITH_CREDENTIAL_CLEANUP_FAILURE'
         report['stages'].append(stage)
         save()
     print(json.dumps(report, indent=2))
-    return 0 if report['result'] == 'NODE_READY' else 1
+    return 0 if report['result'] in ('NODE_READY', 'NODE_REGISTERED_NOT_READY_QUALIFIED') else 1
 
 
 if __name__ == '__main__':

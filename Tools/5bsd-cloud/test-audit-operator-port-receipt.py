@@ -3,6 +3,8 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -44,8 +46,81 @@ class ReceiptFreshness(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             port, receipt_path = self.fixture(Path(directory))
             receipt_path.write_text(json.dumps({'result':'PASS'}))
-            with self.assertRaisesRegex(ValueError, 'lacks port_inputs'):
+            with self.assertRaisesRegex(ValueError, 'sibling request.json'):
                 audit_module.audit(port, receipt_path)
+
+    def test_legacy_queue_receipt_checks_declared_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            port, receipt_path = self.fixture(root)
+            makefile = str(port/'Makefile')
+            patch = str(port/'files/patch-example')
+            request = {
+                'command':['timeout', '60', 'make', '-C', str(port), 'package'],
+                'inputs_sha256':{makefile:audit_module.sha(Path(makefile)),
+                                 patch:audit_module.sha(Path(patch))},
+                'source_state':{'head':'abc123'},
+            }
+            (root/'request.json').write_text(json.dumps(request))
+            receipt_path.write_text(json.dumps({'result':'PASS'}))
+            result = audit_module.audit(port, receipt_path)
+            self.assertIsNone(result['source_matches'])
+            self.assertTrue(result['declared_inputs_match'])
+            self.assertEqual(result['inventory_scope'], 'declared_build_inputs')
+            self.assertEqual(result['source_head_at_build'], 'abc123')
+            (port/'files/patch-new').write_text('not present in the receipt\n')
+            result = audit_module.audit(port, receipt_path)
+            self.assertIsNone(result['source_matches'])
+            self.assertTrue(result['declared_inputs_match'])
+            (port/'files/patch-example').write_text('mutated patch\n')
+            result = audit_module.audit(port, receipt_path)
+            self.assertIsNone(result['source_matches'])
+            self.assertFalse(result['declared_inputs_match'])
+            self.assertEqual(len(result['differing_inputs']), 1)
+            self.assertTrue(result['differing_inputs'][0].endswith('/files/patch-example'))
+
+    def test_legacy_request_for_another_port_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            port, receipt_path = self.fixture(root)
+            (root/'request.json').write_text(json.dumps({
+                'command':['make', '-C', str(root/'sysutils/other'), 'package'],
+                'inputs_sha256':{},
+            }))
+            receipt_path.write_text(json.dumps({'result':'PASS'}))
+            with self.assertRaisesRegex(ValueError, 'does not build'):
+                audit_module.audit(port, receipt_path)
+
+    def test_legacy_matching_inputs_are_not_a_success_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            port, receipt_path = self.fixture(root)
+            makefile = port/'Makefile'
+            (root/'request.json').write_text(json.dumps({
+                'command':['make', '-C', str(port), 'package'],
+                'inputs_sha256':{str(makefile):audit_module.sha(makefile)},
+            }))
+            receipt_path.write_text(json.dumps({'result':'PASS'}))
+            result = subprocess.run([sys.executable, audit_module.__file__,
+                                     '--port', str(port), '--receipt', str(receipt_path)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIsNone(json.loads(result.stdout)['source_matches'])
+
+    def test_legacy_receipt_reports_missing_declared_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            port, receipt_path = self.fixture(root)
+            missing = str(port/'files/patch-removed')
+            (root/'request.json').write_text(json.dumps({
+                'command':['make', '-C', str(port), 'package'],
+                'inputs_sha256':{missing:'0'*64},
+            }))
+            receipt_path.write_text(json.dumps({'result':'PASS'}))
+            result = audit_module.audit(port, receipt_path)
+            self.assertIsNone(result['source_matches'])
+            self.assertFalse(result['declared_inputs_match'])
+            self.assertEqual(result['differing_inputs'], [missing])
 
     def test_distversion_ports_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:

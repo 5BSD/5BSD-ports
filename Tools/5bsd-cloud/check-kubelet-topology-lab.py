@@ -91,14 +91,12 @@ def default_none(document):
 
 # Deliberately supported test cases, not a general Kubernetes config validator.
 CASES = {
- 'cpu-static': ('cpuManagerPolicy', 'static', 'FreeBSD CPU manager policy "static" is unavailable: allocation/reconciliation and hard resource enforcement are not implemented; use none'),
  'cpu-options': ('cpuManagerPolicyOptions', {'full-pcpus-only':'true'}, 'FreeBSD CPU manager policy options are unavailable'),
  'topology-policy': ('topologyManagerPolicy', 'single-numa-node', 'FreeBSD topology manager policy "single-numa-node" is unavailable; use none'),
  'topology-scope': ('topologyManagerScope', 'pod', 'FreeBSD topology manager scope "pod" is unavailable; use container'),
  'topology-options': ('topologyManagerPolicyOptions', {'prefer-closest-numa-nodes':'true'}, 'FreeBSD topology manager policy options are unavailable'),
  'memory-static': ('memoryManagerPolicy', 'Static', 'FreeBSD memory manager policy "Static" is unavailable; use None'),
  'memory-reservation': ('reservedMemory', [{'numaNode':0,'limits':{'memory':'128Mi'}}], 'FreeBSD memory manager reservations are unavailable'),
- 'reserved-cpus': ('reservedSystemCPUs', '0', 'FreeBSD reservedSystemCPUs is unavailable: the current CPU manager does not exclude reserved CPUs from workloads'),
 }
 
 

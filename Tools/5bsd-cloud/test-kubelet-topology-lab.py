@@ -57,6 +57,8 @@ class Check(unittest.TestCase):
     baseline={'kubeletconfig':{'cpuManagerPolicy':'none','memoryManagerPolicy':'None','topologyManagerPolicy':'none','topologyManagerScope':'container','address':'127.0.0.1'}}
     m.default_none({'kubeletconfig':{}})
     m.default_none(baseline)
+    self.assertNotIn('cpu-static',m.CASES)
+    self.assertNotIn('reserved-cpus',m.CASES)
     for case,(field,value,diagnostic) in m.CASES.items():
       attempted=copy.deepcopy(baseline);attempted['kubeletconfig'][field]=value
       with self.subTest(case=case):

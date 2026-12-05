@@ -1,0 +1,27 @@
+EXPERIMENTAL: native CoreDNS lab smoke; not approved for live use.
+
+Run the offline tests with:
+  python3.12 -m unittest test_native_dns_api_smoke test_native_dns_owned \
+      test_native_dns_query test_native_dns_runtime
+
+The helper requires a disposable, marked, cordoned native worker; explicit
+kubeconfig and a service account with global Services, Namespaces and
+EndpointSlices list/watch; and permission for the caller to impersonate it for
+RBAC preflight. It binds image and runtime CRI endpoints to the same supplied
+socket and requires explicit image-manifest and executable SHA-256 values. It
+creates a uniquely owned Corefile, CoreDNS Pod, record Service and separate DNS
+Service, checks Pod and Service DNS responses over UDP and TCP, and uses UID
+preconditions for cleanup. It never changes the shared kube-dns Service.
+
+No live guest test has been performed. Before use, independently review this
+helper, bind pins to qualified package/image receipts, and verify the target
+CRI-O version and inspect schema, runtime root accessibility, image import,
+projected credentials, CNI/IPAM lease format, network routes, Service datapath,
+and permissions. CRI status and a root filesystem hash do not establish the
+executed OCI runtime binary, loaded executable pages, or non-root enforcement.
+Missing evidence is an error, not a pass. A timed-out object creation can be
+indeterminate: use the printed path and token to identify the resource, verify
+its UID, and delete only with a UID precondition; a 404 is not proof that a
+late creation cannot still appear. An unknown Pod IP prevents lease cleanup
+qualification even if sandbox cleanup succeeds. Test does not qualify SRV,
+API watch update propagation, mixed-node, or cluster conformance.

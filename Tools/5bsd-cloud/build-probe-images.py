@@ -115,10 +115,15 @@ try:
  for target in ['freebsd','linux']:
   binary=work/('probe-'+target)
   execute(['nice','-n','20','go126','build','-p',str(os.cpu_count()),'-trimpath','-buildvcs=false','-ldflags=-buildid=','-o',str(binary),str(source)],env=dict(env,GOOS=target))
+  # Go emits ELFOSABI_SYSV for Linux binaries.  FreeBSD's Linuxulator needs
+  # the Linux brand before exec; the OCI config's os=linux does not brand the
+  # executable inside the layer.
+  if target=='linux': execute(['brandelf','-t','Linux',str(binary)])
   udp=None
   if a.with_udp:
    udp=work/('udp-probe-'+target)
    execute(['nice','-n','20','go126','build','-p',str(os.cpu_count()),'-trimpath','-buildvcs=false','-ldflags=-buildid=','-o',str(udp),str(udp_source)],env=dict(env,GOOS=target))
+   if target=='linux': execute(['brandelf','-t','Linux',str(udp)])
   nnp=None
   if a.with_nnp:
    nnp=work/('nnp-'+target)
@@ -126,6 +131,7 @@ try:
     execute(['nice','-n','20','cc','-O2','-static','-Wall','-Wextra','-Werror','-o',str(nnp),str(source.with_name('nnp-probe.c'))])
    else:
     execute(['nice','-n','20','go126','build','-p',str(os.cpu_count()),'-trimpath','-buildvcs=false','-ldflags=-buildid=','-o',str(nnp),str(source.with_name('nnp-probe-linux.go'))],env=dict(env,GOOS=target))
+    execute(['brandelf','-t','Linux',str(nnp)])
   tarbuf=io.BytesIO()
   with tarfile.open(fileobj=tarbuf,mode='w',format=tarfile.USTAR_FORMAT) as tar:
    for dirname in ['tmp','data','etc','dev']:

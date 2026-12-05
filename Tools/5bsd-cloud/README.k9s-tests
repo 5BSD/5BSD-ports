@@ -11,15 +11,14 @@ the standard ports `test` target:
 
 `GO_TESTFLAGS+= -count=1` disables Go's cached test-result reuse. This is a
 bounded smoke suite, not the full upstream `./...` suite or terminal/API
-acceptance. The retained `_6` package build ran checksum, patch, stage,
-check-plist and package targets, but did not run `make test`; it predates the
-current `_7` package metadata and this test selection.
+acceptance. The maintained port is revision 8, and the package runner below
+must match that current revision before building this feature checkout.
 
 The source selection guard is `check-k9s-test-target.py`; its offline regression
 suite is `python3.12 -B test-k9s-test-target.py`. The maintained package runner
 is `build-k9s-package.py`; its offline evidence suite is
 `python3.12 -B test-k9s-package-builder.py`. The runner requires explicit
-`--expected-portrevision 7`, verifies the exact current port revision, hashes
+`--expected-portrevision 8`, verifies the exact current port revision, hashes
 all port files and maintained `Mk` inputs, and requires a manifest-pinned
 offline seed containing distinfo-matching k9s `.mod`/`.zip` files plus the Go
 module proxy cache. It disables Go and ports fetch fallback, checks those inputs
@@ -47,13 +46,13 @@ source state is pinned:
       --offline-input /usr/obj/5BSD-kubernetes-upstream/k9s-offline-seed-r1 \
       --offline-inventory /usr/obj/5BSD-kubernetes-upstream/k9s-offline-inventory-r1.json \
       --offline-inventory-sha256 VERIFIED_INVENTORY_SHA256 \
-      --expected-portrevision 7
+      --expected-portrevision 8
 
 The source selection guard checks that each chosen upstream package contains
 `_test.go` files. It does not execute Go tests; only the package runner's
 captured `test` step provides test results. This remains a bounded unit suite,
-not full upstream `./...`, live CLI, terminal or cluster qualification. No
-package build/test run was started during the current world build.
+not full upstream `./...`, live CLI, terminal or cluster qualification. The
+feature-tree revision-8 package run is still pending.
 
 
 Maintained-tree promotion result (2026-11-30)
@@ -65,7 +64,6 @@ k9s revision 8 and passed `checksum test stage check-plist package` with Go
 checks passed. Package SHA256:
 `84d0499413fe43788a872ac359f3335e02cb0238dadcf263221e857f9251947c`. That
 run used `NO_DEPENDS=yes`, so it is test/package evidence only and does not
-prove resolved dependency closure. It used the maintained checkout, not this
-feature checkout's revision-7 source; this document's revision-7 offline
-runner remains unqualified. No interactive terminal or live-cluster test
-was run.
+prove resolved dependency closure. It used the maintained checkout; the
+feature-tree runner still needs its own source-matched revision-8 run. No
+interactive terminal or live-cluster test was run.

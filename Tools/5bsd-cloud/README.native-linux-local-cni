@@ -1,0 +1,25 @@
+Native mixed-cluster lab: phased Linux CNI
+
+configure-native-linux-worker-network.py --local-only configures the Linux
+worker's local bridge CNI after validating its node identity and assigned
+PodCIDR, and the cluster PodCIDR from the control-plane API. It requires the
+same pinned SSH identities and disposable-lab marker as the existing two-node
+mode. Pass --work, --worker, --control-plane, --control-plane-key,
+--node-cidr and the exact apt package --version. Omit peer options. The work
+directory must be new and under /usr/obj. The receipt records the node and
+cluster CIDRs, CNI configuration hash and host-key hash. Inspect a failure
+before retrying; this operation is not automatically rolled back.
+
+The local-only phase does not install peer routes, provide external egress,
+implement network policy, or prove traffic. Its bridge disables masquerading
+to preserve pod source addresses; separately configured external NAT is needed
+for egress. A later reciprocal peer-route phase must verify the actual peer's
+identity and assigned PodCIDR before installing routes. A configured receipt
+is not a packet test; validate both directions and receiver-observed source
+addresses before claiming cross-node operation.
+
+A disposable test on 2026-12-02 used a native 5BSD control plane and a stock
+Linux worker. Local TCP and UDP pod traffic, TCP and UDP ClusterIP Services,
+and Linux-hosted CoreDNS lookup of the API Service passed. This is evidence
+for that test topology only; it is not 5BSD worker, mixed-node, external DNS,
+or conformance qualification.

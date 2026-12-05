@@ -1,0 +1,13 @@
+{
+  "status": {
+    "id": "sandbox-id",
+    "metadata": {
+      "uid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    },
+    "network": {
+      "ip": "10.1.0.3"
+    },
+    "runtimeHandler": "",
+    "state": "SANDBOX_READY"
+  }
+}

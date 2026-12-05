@@ -2,6 +2,7 @@
 """Offline Go JSON qualification oracle tests: no builds or network."""
 import importlib.util
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -64,6 +65,38 @@ class Evidence(unittest.TestCase):
     with self.assertRaises(ValueError):m.port_revision(port)
 
 class CurrentRevision(unittest.TestCase):
+ def test_go_environment_uses_staged_header_before_existing_includes(self):
+  base=['make','-C','/usr/ports/sysutils/kube-proxy']
+  with mock.patch.object(m.subprocess,'check_output',side_effect=[
+       '-I/usr/local/include -DPORT_CGO\n',
+       'CGO_ENABLED=1 CGO_CFLAGS="-I/usr/obj/stage/usr/include -I/usr/local/include -DPORT_CGO"\n']) as call:
+   goenv,cflags=m.current_go_environment(base,{'PATH':'/bin'},Path('/usr/obj/stage/usr/include'))
+  self.assertEqual(cflags,'-I/usr/obj/stage/usr/include -I/usr/local/include -DPORT_CGO')
+  self.assertLess(goenv.index('/usr/obj/stage/usr/include'),goenv.index('/usr/local/include'))
+  self.assertEqual(call.call_args_list[0].args[0][-2:],['-V','CGO_CFLAGS'])
+  self.assertEqual(call.call_args_list[1].args[0][-2:],['-V','GO_ENV'])
+  self.assertIn('CGO_CFLAGS=-I/usr/obj/stage/usr/include -I/usr/local/include -DPORT_CGO',call.call_args_list[1].args[0])
+ def test_go_environment_rejects_missing_cgo_flags(self):
+  with mock.patch.object(m.subprocess,'check_output',side_effect=['','GO_ENV=ok\n']):
+   with self.assertRaisesRegex(ValueError,'does not contain CGO_CFLAGS'):
+    m.current_go_environment(['make'],{'PATH':'/bin'},Path('/usr/obj/stage'))
+ def test_staged_pf_header_must_match_current_source(self):
+  with tempfile.TemporaryDirectory(dir='/usr/obj') as directory:
+   root=Path(directory);header=root/'net/pfvar.h';header.parent.mkdir()
+   source=root/'source-pfvar.h'
+   abi='struct pfioc_udp_cond { int ticket; };\n#define DIOCUDPSTATECOND 42\n'
+   source.write_text(abi);header.write_text(abi)
+   self.assertEqual(m.validate_pf_include_root(root,source),(root,header))
+   header.write_text(abi+'/* stale staged header */\n')
+   with self.assertRaisesRegex(ValueError,'does not match'):
+    m.validate_pf_include_root(root,source)
+   header.write_text('struct pfvar {};\n')
+   with self.assertRaisesRegex(ValueError,'lacks'):
+    m.validate_pf_include_root(root,source)
+ def test_installed_header_path_is_rejected(self):
+  with self.assertRaisesRegex(ValueError,'under /usr/obj'):
+   m.validate_pf_include_root('/usr/include',m.PF_SOURCE_HEADER)
+
  def test_native_udp_cleanup_has_no_legacy_id_kill(self):
   ports=Path(__file__).resolve().parents[2]
   source=(ports/'sysutils/kube-proxy/files/patch-pkg_proxy_pf_udp_service_cleanup_freebsd.go').read_text()
@@ -75,14 +108,14 @@ class CurrentRevision(unittest.TestCase):
  def test_exact_current_revision(self):
   with tempfile.TemporaryDirectory() as directory:
    port=Path(directory)
-   for actual,requested,accept in [(13,13,True),(12,13,False),(9,9,False),(13,12,False)]:
+   for actual,requested,accept in [(14,14,True),(13,14,False),(9,9,False),(14,13,False)]:
     (port/'Makefile').write_text('PORTREVISION='+str(actual)+'\n')
-    if accept:self.assertEqual(m.validate_current_revision(port,requested),13)
+    if accept:self.assertEqual(m.validate_current_revision(port,requested),14)
     else:
      with self.assertRaises(ValueError):m.validate_current_revision(port,requested)
  def test_current_cli_revision_routes_to_normal_port_builder(self):
   with mock.patch.object(m,'build_current',return_value=0) as build:
-   with mock.patch('sys.argv',['build-kube-proxy-package.py','--ports','/usr/obj/ports','--work','/usr/obj/work','--expected-portrevision','13']):
+   with mock.patch('sys.argv',['build-kube-proxy-package.py','--ports','/usr/obj/ports','--work','/usr/obj/work','--expected-portrevision','14']):
     self.assertEqual(m.main(),0)
    build.assert_called_once()
  def test_current_pf_receipt_requires_ipv6_and_dual_stack(self):
@@ -98,5 +131,18 @@ class CurrentRevision(unittest.TestCase):
   with self.assertRaises(ValueError):m.current_test_receipt(log([e for e in events if e.get('Test')!=missing]),m.PF_PACKAGE,required)
   events[2]['Action']='skip'
   with self.assertRaises(ValueError):m.current_test_receipt(log(events),m.PF_PACKAGE,required)
+
+ def test_conditional_patch_new_file_hunk_counts_are_complete(self):
+  ports=Path(__file__).resolve().parents[2]
+  lines=(ports/'sysutils/kube-proxy/files/patch-zz-pkg_proxy_pf_conditional_udp_bridge.go').read_text().splitlines()
+  for target,line in enumerate(lines):
+   if not line.startswith('+++ pkg/'):
+    continue
+   match=re.fullmatch(r'@@ -0,0 \+1,(\d+) @@',lines[target+1])
+   if not match:
+    continue
+   end=next(i for i in range(target+2,len(lines)) if lines[i].startswith('--- '))
+   added=sum(item.startswith('+') for item in lines[target+2:end])
+   self.assertEqual(int(match.group(1)),added,line)
 
 if __name__=='__main__':unittest.main(verbosity=2)

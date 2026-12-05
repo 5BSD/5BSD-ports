@@ -1,0 +1,18 @@
+Native mixed-cluster lab: reciprocal peer routes
+
+native-peer-routes.py is a disposable-lab-only second phase following a
+successful --local-only Linux CNI receipt. Provide that receipt, pinned SSH
+identities for the Linux worker, control plane and 5BSD peer, the peer's actual
+API-assigned /24 PodCIDR and underlay address, and a new /usr/obj workdir.
+The script verifies both registered nodes and the cluster CIDR through the API,
+checks the Linux CNI hash and each guest's route and persistent configuration,
+and checks both guests before applying either route. It rejects changed or
+conflicting files and routes. The 5BSD peer must already have forwarding and
+PF local filtering enabled and a suitable PF configuration.
+
+An apply can partially succeed: inspect the receipt's stage and both guests
+before retrying. A successful receipt establishes route configuration only.
+Verify traffic in both directions, including the source address observed by
+receivers. The helper does not provide external egress, network policy, or
+proof of service or cross-node traffic. It has offline tests but has not yet
+been applied to a live mixed-node cluster.

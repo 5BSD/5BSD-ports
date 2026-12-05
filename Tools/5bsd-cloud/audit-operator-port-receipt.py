@@ -36,17 +36,44 @@ def audit(port, receipt_path):
     receipt_path = Path(receipt_path)
     receipt = json.loads(receipt_path.read_text())
     expected = receipt.get('port_inputs')
-    actual = port_inputs(port)
+    source_head = None
+    if isinstance(expected, dict):
+        actual = port_inputs(port)
+        scope = 'full_port_inventory'
+    else:
+        # Older queued package receipts kept exact command-input hashes in
+        # the sibling request.json instead of embedding a full port inventory.
+        # Compare only those declared inputs and report that narrower scope.
+        request_path = receipt_path.with_name('request.json')
+        if not request_path.is_file():
+            raise ValueError('receipt lacks port_inputs and sibling request.json')
+        request = json.loads(request_path.read_text())
+        command = request.get('command', [])
+        if not any(str(command[index + 1]) == str(port) for index, item in enumerate(command[:-1])
+                   if item == '-C'):
+            raise ValueError('legacy request does not build the requested port')
+        all_inputs = request.get('inputs_sha256', {})
+        expected = {name: digest for name, digest in all_inputs.items()
+                    if port in Path(name).parents}
+        if not expected:
+            raise ValueError('legacy request has no hashed inputs for requested port')
+        actual = {name: sha(Path(name)) for name in expected if Path(name).is_file()}
+        source_head = request.get('source_state', {}).get('head')
+        scope = 'declared_build_inputs'
     version, revision = current_version(port)
-    if not isinstance(expected, dict):
-        raise ValueError('receipt lacks port_inputs source inventory')
-    differences = sorted(set(expected) ^ set(actual) |
-                         {name for name in set(expected) & set(actual) if expected[name] != actual[name]})
+    if scope == 'full_port_inventory':
+        differences = sorted(set(expected) ^ set(actual) |
+                             {name for name in set(expected) & set(actual) if expected[name] != actual[name]})
+    else:
+        differences = sorted(name for name in expected if expected[name] != actual.get(name))
     return {
         'port': str(port), 'current_version': version, 'current_portrevision': revision,
         'receipt': str(receipt_path), 'receipt_result': receipt.get('result'),
+        'inventory_scope': scope, 'source_head_at_build': source_head,
         'receipt_package': receipt.get('package_path'), 'receipt_binary_sha256': receipt.get('binary_sha256'),
-        'source_matches': not differences, 'differing_inputs': differences,
+        # A partial legacy input list cannot establish a complete source match.
+        'source_matches': (not differences) if scope == 'full_port_inventory' else None,
+        'declared_inputs_match': not differences, 'differing_inputs': differences,
     }
 
 
@@ -57,9 +84,11 @@ def main():
     args = parser.parse_args()
     try:
         result = audit(args.port, args.receipt)
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, json.JSONDecodeError, IndexError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2, sort_keys=True))
+    if result['source_matches'] is None:
+        return 2 if result['declared_inputs_match'] else 1
     return 0 if result['source_matches'] else 1
 
 

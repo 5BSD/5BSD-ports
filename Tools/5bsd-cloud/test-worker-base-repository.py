@@ -28,7 +28,7 @@ class BaseRepositoryTests(unittest.TestCase):
         self.latest = self.repo_parent / 'latest-built'
         self.latest.symlink_to(self.generation.name)
         self.files = {}
-        for name in ('meta.conf', 'packagesite.pkg', 'digests'):
+        for name in ('meta', 'meta.conf', 'packagesite.pkg', 'data.pkg'):
             item = self.generation / name
             item.write_text('fixture-' + name)
             self.files[name] = sha(item)
@@ -105,15 +105,17 @@ class BaseRepositoryTests(unittest.TestCase):
         pkg = self.base / 'pkg-static'
         pkg.write_text('fake')
         archives = []
-        runner = Mock(side_effect=[None, None, None,
+        runner = Mock(side_effect=[None, None, None, None,
                                    Mock(stdout='\n'.join(sorted(REQUIRED_PACKAGES | {'5BSD-set-base'})))])
         result = repo.install_base_then_worker_packages(
             pkg, root, self.generation, archives, runner=runner)
         calls = [call.args[0] for call in runner.call_args_list]
-        self.assertIn('5BSD-set-base', calls[0])
-        self.assertEqual(calls[1][calls[1].index('add') - 1], 'REPOS_DIR=' + str(
+        self.assertIn('update', calls[0])
+        self.assertIn('--force', calls[0])
+        self.assertIn('5BSD-set-base', calls[1])
+        self.assertEqual(calls[2][calls[2].index('add') - 1], 'REPOS_DIR=' + str(
             root / 'var/tmp/worker-pkg-repos'))
-        self.assertIn('check', calls[2])
+        self.assertIn('check', calls[3])
         self.assertEqual(result['registered_packages'], sorted(REQUIRED_PACKAGES | {'5BSD-set-base'}))
 
     def test_rejects_missing_worker_registration_after_install(self):
@@ -121,7 +123,7 @@ class BaseRepositoryTests(unittest.TestCase):
         root.mkdir()
         pkg = self.base / 'pkg-static'
         pkg.write_text('fake')
-        runner = Mock(side_effect=[None, None, None,
+        runner = Mock(side_effect=[None, None, None, None,
                                    Mock(stdout='5BSD-set-base\n')])
         with self.assertRaisesRegex(ValueError, 'lacks required registrations'):
             repo.install_base_then_worker_packages(

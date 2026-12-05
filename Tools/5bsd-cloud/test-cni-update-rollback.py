@@ -29,7 +29,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 save()
 try:
-    for case in ('success', 'kubelet-stop', 'crio-stop', 'crio-start', 'kubelet-start', 'cri-ready', 'missing-stage', 'corrupt-stage'):
+    for case in ('success', 'success-kubelet-stopped', 'kubelet-stop', 'crio-stop', 'crio-start', 'kubelet-start', 'cri-ready', 'missing-stage', 'corrupt-stage'):
         with tempfile.TemporaryDirectory(prefix='cni-rollback-') as directory:
             root = Path(directory)
             plugins = root/'plugins'
@@ -85,21 +85,23 @@ esac
                 path.write_text(text)
                 path.chmod(0o755)
             for name in ('crio', 'kubelet'):
-                (root/(name+'.running')).touch()
+                if case != 'success-kubelet-stopped' or name != 'kubelet':
+                    (root/(name+'.running')).touch()
             script = source.replace('/usr/local/libexec', str(plugins)).replace('/tests/5bsd-cloud-disposable', str(marker))
             env = dict(os.environ, PATH=str(bin_dir)+':/bin:/usr/bin:/sbin:/usr/sbin', CNI_TEST_ROOT=str(root), CNI_TEST_CASE=case)
             proc = subprocess.run(['/bin/sh', '-s'], input=script, text=True, capture_output=True, env=env, timeout=30)
             (a.work/(case+'.stdout')).write_text(proc.stdout)
             (a.work/(case+'.stderr')).write_text(proc.stderr)
             actual = {path.name: digest(path) for path in current.iterdir()}
-            if case == 'success':
+            if case in ('success', 'success-kubelet-stopped'):
                 assert proc.returncode == 0 and actual == proof['hashes'] and backup.is_dir()
                 assert {path.name:digest(path) for path in backup.iterdir()} == old
             else:
                 assert proc.returncode != 0 and actual == old and not backup.exists()
                 if case in ('crio-start', 'kubelet-start', 'cri-ready', 'corrupt-stage'):
                     assert failed.is_dir(), 'failed candidate not retained'
-            assert all((root/(name+'.running')).exists() for name in ('crio', 'kubelet'))
+            assert (root/'crio.running').exists()
+            assert (root/'kubelet.running').exists() == (case != 'success-kubelet-stopped')
             r['cases'].append({'name': case, 'result': 'PASS', 'exit': proc.returncode})
             save()
     r['result'] = 'PASS'

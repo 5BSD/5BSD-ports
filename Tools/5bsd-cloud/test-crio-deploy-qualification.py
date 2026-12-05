@@ -24,18 +24,17 @@ class Qualification(unittest.TestCase):
   item={'build_report':str(report_path),'archive':str(archive),'sha256':p.sha(archive),'candidate_record':str(rp),'candidate_record_sha256':p.sha(rp)}
   return port,item,report,report_path
  def verify(self,item,port):
-  # /tmp location only; production keeps /usr/obj constraint.
-  with patch.object(Path,'is_relative_to',return_value=True):return p.verify_crio_build(item,port)
+  return p.verify_crio_build(item,port)
  def test_complete_evidence_and_legacy14(self):
-  with tempfile.TemporaryDirectory() as d:
+  with tempfile.TemporaryDirectory(dir='/usr/obj') as d:
    port,item,report,path=self.fixture(Path(d));got=self.verify(item,port);self.assertEqual(len(got['full_source_tiers']),1)
-  with tempfile.TemporaryDirectory() as d:
+  with tempfile.TemporaryDirectory(dir='/usr/obj') as d:
    port,item,report,path=self.fixture(Path(d),14)
    item.pop('candidate_record');item.pop('candidate_record_sha256');report.pop('full_source_tiers');report.pop('candidate_record_sha256');path.write_text(json.dumps(report))
    self.assertNotIn('full_source_tiers',self.verify(item,port))
  def test_missing_record_or_tier_or_builder_identity_rejected(self):
   for kind in ('record','pin','tiers','empty','builder','record-binding'):
-   with self.subTest(kind=kind),tempfile.TemporaryDirectory() as d:
+   with self.subTest(kind=kind),tempfile.TemporaryDirectory(dir='/usr/obj') as d:
     port,item,report,path=self.fixture(Path(d))
     if kind=='record':item.pop('candidate_record')
     elif kind=='pin':item['candidate_record_sha256']='0'*64
@@ -47,12 +46,12 @@ class Qualification(unittest.TestCase):
     with self.assertRaises(ValueError):self.verify(item,port)
  def test_all_raw_log_mismatches_rejected(self):
   for name in ('server.go.json','server.stderr','server.ginkgo.json'):
-   with self.subTest(name=name),tempfile.TemporaryDirectory() as d:
+   with self.subTest(name=name),tempfile.TemporaryDirectory(dir='/usr/obj') as d:
     root=Path(d);port,item,report,path=self.fixture(root);(root/name).write_text('changed')
     with self.assertRaisesRegex(ValueError,'raw qualification log'):self.verify(item,port)
  def test_rehashed_missing_go_pass_or_skipped_ginkgo_still_rejected(self):
   for kind in ('go','ginkgo'):
-   with self.subTest(kind=kind),tempfile.TemporaryDirectory() as d:
+   with self.subTest(kind=kind),tempfile.TemporaryDirectory(dir='/usr/obj') as d:
     root=Path(d);port,item,report,path=self.fixture(root)
     if kind=='go':
      raw=root/'server.go.json';raw.write_text(json.dumps({'Action':'pass','Package':'example/server'})+'\n');report['full_source_tiers'][0]['log_sha256']=p.sha(raw)
@@ -61,12 +60,12 @@ class Qualification(unittest.TestCase):
     path.write_text(json.dumps(report))
     with self.assertRaises(ValueError):self.verify(item,port)
  def test_handler_patch_cannot_use_legacy14_escape(self):
-  with tempfile.TemporaryDirectory() as d:
+  with tempfile.TemporaryDirectory(dir='/usr/obj') as d:
    port,item,report,path=self.fixture(Path(d),14);(port/'files/policy').write_text('+RequiredImageOS')
    report['port_inputs']=p.port_inputs(port);report.pop('full_source_tiers');path.write_text(json.dumps(report));item.pop('candidate_record')
    with self.assertRaisesRegex(ValueError,'externally pinned'):self.verify(item,port)
  def test_deployer_passes_external_pin_before_any_remote_operation(self):
-  with tempfile.TemporaryDirectory() as d:
+  with tempfile.TemporaryDirectory(dir='/usr/obj') as d:
    root=Path(d);port,item,report,path=self.fixture(root)
    script=Path(__file__).with_name('deploy-crio-package-lab.py')
    argv=[str(script),'--build-report',str(path),'--ports',str(root),'--key',str(root/'key'),'--known-hosts',str(root/'hosts'),'--work',str(root/'new'),'--ssh-port','22250','--candidate-record',item['candidate_record'],'--candidate-record-sha256',item['candidate_record_sha256']]

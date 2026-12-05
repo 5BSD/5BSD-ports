@@ -1,0 +1,1 @@
+{"items":[{"metadata":{"ownerReferences":[{"kind":"Service","uid":"service-test"}]},"endpoints":[{"addresses":["10.244.0.11"],"conditions":{"ready":true},"targetRef":{"uid":"pod-test"}}]},{"endpoints":null}]}

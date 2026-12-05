@@ -1,10 +1,13 @@
 """Verify a prepared package-set receipt for a disposable worker image."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import posixpath
 import subprocess
 import tarfile
+from worker_package_build_provenance import verify_port_package_build
+from crio_build_provenance import verify_crio_build
 
 
 REQUIRED_PACKAGES = {
@@ -28,11 +31,13 @@ def sha256(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def verified_worker_packages(result_path):
+def verified_worker_packages(result_path, *, local_ports_root=None):
     """Return package paths after checking set and payload provenance hashes.
 
-    This proves these are the exact archives named by the prepared package-set
-    receipt. It does not prove those archives match the current ports tree.
+    This verifies exact archive and payload hashes, then rechecks required
+    worker packages against their retained build reports and current port
+    inputs. The receipt is local consistency evidence, not authenticated
+    provenance or runtime qualification.
     """
     result_path = Path(result_path).resolve(strict=True)
     if not result_path.is_relative_to('/usr/obj') or not result_path.is_file():
@@ -54,8 +59,8 @@ def verified_worker_packages(result_path):
     if not isinstance(packages, list):
         raise ValueError('package-set package list missing')
     provenance = report.get('package_provenance')
-    if report.get('package_provenance_schema') != 1 or not isinstance(provenance, list):
-        raise ValueError('package archive provenance schema 1 required')
+    if report.get('package_provenance_schema') != 2 or not isinstance(provenance, list):
+        raise ValueError('package archive provenance schema 2 required')
     provenance_by_name = {}
     for item in provenance:
         if not isinstance(item, dict):
@@ -73,8 +78,9 @@ def verified_worker_packages(result_path):
         if not (source_path.is_relative_to('/usr/obj')
                 or source_path.is_relative_to('/var/cache/pkg')):
             raise ValueError('package archive provenance source outside approved artifact roots')
-        if item.get('binding') == 'CURRENT_PORT_BUILD_VERIFIED' and name != 'cri-o':
-            raise ValueError('unverified package claims current port build provenance')
+        if (item.get('binding') == 'CURRENT_PORT_BUILD_VERIFIED'
+                and name not in REQUIRED_PACKAGE_ORIGINS):
+            raise ValueError('non-worker package claims current port build provenance')
         if (item.get('binding') == 'CURRENT_PORT_BUILD_VERIFIED'
                 and not source_path.is_relative_to('/usr/obj')):
             raise ValueError('current build provenance cannot reference a package cache')
@@ -148,14 +154,78 @@ def verified_worker_packages(result_path):
                       if item.get('binding') == 'CURRENT_PORT_BUILD_VERIFIED'}
     if claimed_builds != set(build_provenance):
         raise ValueError('package archive and build provenance claims disagree')
-    if claimed_builds != {'cri-o'}:
-        raise ValueError('CRI-O current port build provenance missing')
+    if claimed_builds != REQUIRED_PACKAGES or set(build_provenance) != REQUIRED_PACKAGES:
+        raise ValueError('all required worker packages need current port build provenance')
+    helper_copy = result_path.parent / 'worker_package_build_provenance.py'
+    if (helper_copy.is_symlink() or not helper_copy.is_file()
+            or sha256(helper_copy) != report.get('worker_build_provenance_checker_sha256')):
+        raise ValueError('worker package build provenance helper changed or missing')
+    crio_helper_copy = result_path.parent / 'crio_build_provenance.py'
+    if (crio_helper_copy.is_symlink() or not crio_helper_copy.is_file()
+            or sha256(crio_helper_copy) != report.get('provenance_checker_sha256')):
+        raise ValueError('CRI-O build provenance helper changed or missing')
+    raw_ports_root = Path(report.get('ports_root', ''))
+    if raw_ports_root.is_symlink():
+        raise ValueError('worker package ports root must not be a symlink')
+    canonical_ports_root = raw_ports_root.resolve()
+    if not canonical_ports_root.is_relative_to('/usr/obj') or not canonical_ports_root.is_dir():
+        raise ValueError('worker package receipt lacks its ports root')
+    ports_root = canonical_ports_root
+    if local_ports_root is not None:
+        raw_local_ports_root = Path(local_ports_root)
+        if raw_local_ports_root.is_symlink():
+            raise ValueError('local worker ports root must not be a symlink')
+        ports_root = raw_local_ports_root.resolve(strict=True)
+        local_workdisk = Path('/mnt/workdisk')
+        mounted_local_copy = (ports_root.is_relative_to(local_workdisk)
+                              and os.path.ismount(local_workdisk))
+        if (ports_root != raw_local_ports_root
+                or not (ports_root.is_relative_to('/usr/obj') or mounted_local_copy)):
+            raise ValueError('local worker ports root must be under /usr/obj or on the mounted work disk')
+        if not ports_root.is_dir():
+            raise ValueError('local worker ports root must be a directory')
+    for name, evidence in build_provenance.items():
+        provenance_item = provenance_by_name[name]
+        package_item = next(item for item in packages if item['name'] == name)
+        if (not isinstance(evidence, dict)
+                or evidence.get('package_sha256') != package_item['sha256']
+                or provenance_item.get('binding') != 'CURRENT_PORT_BUILD_VERIFIED'
+                or evidence.get('build_report_sha256') is None):
+            raise ValueError('worker build provenance does not match selected archive: ' + name)
+        source_archive = provenance_item.get('source')
+        if not isinstance(source_archive, str):
+            raise ValueError('worker package build source is missing: ' + name)
+        report_reference = evidence.get('build_report')
+        if not isinstance(report_reference, str):
+            raise ValueError('worker package build report path is missing: ' + name)
+        report_path = Path(report_reference)
+        if (report_path.is_symlink() or not report_path.is_file()
+                or not report_path.resolve().is_relative_to('/usr/obj')
+                or sha256(report_path) != evidence['build_report_sha256']):
+            raise ValueError('worker package build receipt changed: ' + name)
+        selected = {'archive': source_archive, 'sha256': package_item['sha256'],
+                    'build_report': report_reference}
+        if name == 'cri-o':
+            selected.update(candidate_record=evidence.get('candidate_record'),
+                            candidate_record_sha256=evidence.get('candidate_record_sha256'))
+        current = verify_port_package_build(
+            selected, ports_root / REQUIRED_PACKAGE_ORIGINS[name])
+        if (current['build_report_sha256'] != evidence['build_report_sha256']
+                or current['package_sha256'] != package_item['sha256']
+                or current['port_inputs_sha256'] != evidence.get('port_inputs_sha256')):
+            raise ValueError('worker package build receipt changed: ' + name)
+        if name == 'cri-o':
+            crio_current = verify_crio_build(
+                selected, ports_root / REQUIRED_PACKAGE_ORIGINS[name])
+            if (crio_current['build_report_sha256'] != evidence['build_report_sha256']
+                    or crio_current['package_sha256'] != package_item['sha256']):
+                raise ValueError('CRI-O full-source build evidence changed')
     missing = REQUIRED_PACKAGES - found.keys()
     if missing:
         raise ValueError('worker package set lacks: ' + ', '.join(sorted(missing)))
     return paths, {'result_sha256': sha256(result_path),
                    'payload_sha256': report['payload_sha256'],
-                   'package_provenance_schema': 1,
+                   'package_provenance_schema': 2,
                    'package_provenance': provenance,
                    'packages': {name: {'version': next(
                        item['version'] for item in packages if item['name'] == name),
@@ -169,8 +239,8 @@ def clear_package_conflicts(root, archives):
     """Remove only existing paths owned by selected /usr/local packages."""
     root_input = Path(root).absolute()
     root = root_input.resolve(strict=True)
-    if root != root_input or not root.is_relative_to('/usr/obj') or root == Path('/usr/obj'):
-        raise ValueError('package cleanup root must be a real disposable directory under /usr/obj')
+    if root != root_input or not _is_disposable_package_root(root):
+        raise ValueError('package cleanup root must be a real disposable directory under /usr/obj or the mounted local work disk')
     if not root.is_dir():
         raise ValueError('package cleanup root must be a directory')
     members = set()
@@ -229,8 +299,8 @@ def install_worker_packages(pkg_static, root, archives, *, repo_config=None,
     root = root_input.resolve(strict=True)
     if root != root_input:
         raise ValueError('package install root must not be a symlink')
-    if not root.is_relative_to('/usr/obj') or root == Path('/usr/obj'):
-        raise ValueError('package install root must be a disposable directory under /usr/obj')
+    if not _is_disposable_package_root(root):
+        raise ValueError('package install root must be a disposable directory under /usr/obj or the mounted local work disk')
     if not root.is_dir():
         raise ValueError('package install root must be a directory')
     clear_package_conflicts(root, archives)
@@ -239,3 +309,13 @@ def install_worker_packages(pkg_static, root, archives, *, repo_config=None,
                'add', '--force', '--no-scripts', *map(str, archives)]
     runner(command, check=True, cwd=str(root.parent))
     return command
+
+
+def _is_disposable_package_root(root, *, local_workdisk='/mnt/workdisk',
+                                mount_check=os.path.ismount):
+    """Allow roots only below /usr/obj or a mounted disposable work disk."""
+    root = Path(root)
+    workdisk = Path(local_workdisk)
+    if root.is_relative_to(workdisk):
+        return root != workdisk and mount_check(workdisk)
+    return root != Path('/usr/obj') and root.is_relative_to('/usr/obj')

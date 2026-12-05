@@ -27,6 +27,29 @@ def sha(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def find_package_archive(work, pkgname):
+    """Find the one real archive emitted by make package in the private work tree."""
+    work = Path(work).resolve(strict=True)
+    matches = list(work.rglob(pkgname + '.pkg'))
+    real = [path for path in matches if not path.is_symlink()]
+    if len(real) != 1:
+        raise ValueError('expected one real package artifact')
+    archive = real[0].resolve(strict=True)
+    if not archive.is_file() or not archive.is_relative_to(work):
+        raise ValueError('package artifact escaped private work tree')
+    return archive
+
+
+def package_binary_member(listing, prefix, name):
+    """Select only normal spellings of one exact staged package binary."""
+    path = prefix.rstrip('/') + '/bin/' + name
+    allowed = {path, path.lstrip('/'), './' + path.lstrip('/')}
+    members = [entry for entry in listing.splitlines() if entry in allowed]
+    if len(members) != 1:
+        raise ValueError('expected one exact package binary member: ' + name)
+    return members[0]
+
+
 def regular_tree(root, suffix=None):
     result = {}
     for path in sorted(root.rglob('*')):
@@ -271,17 +294,14 @@ def main():
         if not stage.is_relative_to(work):
             raise ValueError('stage escaped work')
         binaries = {name: stage / prefix.lstrip('/') / 'bin' / name for name in ('crictl', 'critest')}
-        package_files = list((work / 'packages').rglob('cri-tools-1.36.0_6.pkg'))
-        # Repository Latest symlinks are aliases; require one real artifact.
-        package_files = [x for x in package_files if not x.is_symlink()]
-        if len(package_files) != 1:
-            raise ValueError('expected one real package artifact')
-        archive = package_files[0]
+        archive = find_package_archive(work, 'cri-tools-1.36.0_6')
         manifest = json.loads(subprocess.check_output(['tar', '-xOf', str(archive), '+COMPACT_MANIFEST']))
         if manifest.get('name') != 'cri-tools' or manifest.get('version') != '1.36.0_6':
             raise ValueError('wrong package manifest identity')
+        package_listing = subprocess.check_output(['tar', '-tf', str(archive)], text=True)
         for name, binary in binaries.items():
-            payload = subprocess.check_output(['tar', '-xOf', str(archive), prefix.lstrip('/') + '/bin/' + name])
+            member = package_binary_member(package_listing, prefix, name)
+            payload = subprocess.check_output(['tar', '-xOf', str(archive), member])
             if hashlib.sha256(payload).hexdigest() != sha(binary):
                 raise ValueError('package payload differs from staged ' + name)
         report['package'] = {'path': str(archive), 'sha256': sha(archive), 'payloads': {k: sha(v) for k, v in binaries.items()}}

@@ -1,0 +1,16 @@
+Linux DNS smoke qualification
+
+linux-dns-smoke.py is a disposable, cordoned-node lab tool. It temporarily
+creates a CoreDNS endpoint and a client pod, checks an A-record lookup against
+the named Service's API-verified ClusterIP and UID, then removes only pods
+whose UIDs it created. It checks endpoint withdrawal and CRI sandbox and IPAM
+lease cleanup. It refuses to start with existing DNS endpoints, checks digest
+references for locally cached images, and records uncertain create outcomes.
+Failure or interruption can leave resources behind: inspect the JSON report,
+object UIDs and runtime state before retrying. Run only in an isolated cluster.
+
+This is the Linux-node smoke candidate. It does not qualify native 5BSD
+CoreDNS or cross-node DNS. A correct answer and before/after endpoint checks do
+not alone prove which DNS resolver path handled every packet; external DNS,
+network policy, availability and broader Kubernetes conformance are not proven.
+This maintained candidate has offline tests, but has not been live-qualified.

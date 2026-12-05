@@ -21,8 +21,12 @@ class OverlapEvidenceTest(unittest.TestCase):
         code = compile(ast.Module(body=[function], type_ignores=[]), str(source), 'exec')
         record = {'operations': []}
         saves = []
+        # Make the mocked RPCs overlap by construction. A short sleep alone
+        # makes the timing assertion flaky when the host is heavily loaded.
+        invoke_barrier = Barrier(4)
 
         def invoke(command, **kwargs):
+            invoke_barrier.wait(timeout=30)
             time.sleep(0.03)
             if mode == 'timeout':
                 raise subprocess.TimeoutExpired(command, 180, output=b'partial', stderr=b'deadline')

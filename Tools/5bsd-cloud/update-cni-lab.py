@@ -17,6 +17,8 @@ p = argparse.ArgumentParser(description=__doc__)
 for name in ('work', 'ports', 'control-plane', 'worker', 'build-report'):
     p.add_argument('--'+name, type=Path, required=True)
 p.add_argument('--label', required=True)
+p.add_argument('--ssh-port', type=int, default=22241, help='worker SSH port forwarded to loopback')
+p.add_argument('--ssh-key', type=Path, help='SSH identity; defaults to <control-plane>/id_ed25519')
 p.add_argument('--prepare-only', action='store_true')
 p.add_argument('--rollback-report', type=Path, help='passing failure-test report for this exact prepared apply script')
 a = p.parse_args()
@@ -27,6 +29,8 @@ if a.work.exists() or not all(x.resolve().is_relative_to('/usr/obj') for x in pa
     p.error('new work and inputs under /usr/obj required')
 if not re.fullmatch('[a-z0-9-]{1,32}', a.label):
     p.error('short simple label required')
+if not 1024 <= a.ssh_port <= 65535:
+    p.error('--ssh-port must be an unprivileged TCP port')
 w = a.work.resolve()
 w.mkdir(mode=0o700)
 names = CNI_NAMES
@@ -34,10 +38,16 @@ root = '/usr/local/libexec/'
 stage = root+'.cni-stage-'+a.label
 backup = root+'.cni-before-'+a.label
 failed = root+'.cni-failed-'+a.label
-ssh = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=30',
+identity = a.ssh_key or (a.control_plane/'id_ed25519')
+if not identity.is_file() or not (a.worker/'known_hosts').is_file():
+    p.error('SSH identity and pinned worker known_hosts file are required')
+ssh = ['ssh', '-F', '/dev/null', '-o', 'IdentitiesOnly=yes',
+       '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
+       '-o', 'GlobalKnownHostsFile=/dev/null',
+       '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=30',
        '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
        '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile='+str(a.worker/'known_hosts'),
-       '-i', str(a.control_plane/'id_ed25519'), '-p', '22241', 'root@127.0.0.1']
+       '-i', str(identity), '-p', str(a.ssh_port), 'root@127.0.0.1']
 r = {'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'result': 'RUNNING', 'scope': __doc__, 'backup': backup, 'stage': stage, 'failed_candidate': failed, 'steps': []}
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -67,12 +77,14 @@ try:
 [ -f /tests/5bsd-cloud-disposable ]
 [ ! -e BACKUP ]
 changed=0
+kubelet_was_running=0
+if service kubelet onestatus >/dev/null 2>&1; then kubelet_was_running=1; fi
 rollback() {
  code=$?
  trap - EXIT HUP INT TERM
  if [ "$code" != 0 ]; then
   set +e
-  timeout -k 5 60 service kubelet stop
+  if [ "$kubelet_was_running" = 1 ]; then timeout -k 5 60 service kubelet stop; fi
   timeout -k 5 60 service crio stop
   if [ "$changed" = 1 ]; then
    if [ -d /usr/local/libexec/cni ]; then
@@ -81,14 +93,14 @@ rollback() {
    mv BACKUP /usr/local/libexec/cni || exit "$code"
   fi
   timeout --foreground -k 5 60 service crio start
-  timeout --foreground -k 5 60 service kubelet start
+  if [ "$kubelet_was_running" = 1 ]; then timeout --foreground -k 5 60 service kubelet start; fi
   echo CNI_UPDATE_ABORTED_INSPECT_ROLLBACK
  fi
  exit "$code"
 }
 trap rollback EXIT
 trap 'exit 130' HUP INT TERM
-timeout -k 5 60 service kubelet stop
+if [ "$kubelet_was_running" = 1 ]; then timeout -k 5 60 service kubelet stop; fi
 timeout -k 5 60 service crio stop
 mv /usr/local/libexec/cni BACKUP
 changed=1
@@ -96,9 +108,9 @@ mv STAGE /usr/local/libexec/cni
 HASH_CHECKS
 timeout --foreground -k 5 60 service crio start
 timeout -k 5 120 sh -c 'until timeout -k 2 10 crictl --runtime-endpoint unix:///var/run/crio/crio.sock info >/dev/null 2>&1; do sleep 2; done'
-timeout --foreground -k 5 60 service kubelet start
+if [ "$kubelet_was_running" = 1 ]; then timeout --foreground -k 5 60 service kubelet start; fi
 service crio onestatus
-service kubelet onestatus
+if [ "$kubelet_was_running" = 1 ]; then service kubelet onestatus; fi
 echo CNI_APPLY_STARTED
 '''
     checks = '\n'.join('test "$(sha256 -q '+root+'cni/'+n+')" = '+evidence['hashes'][n] for n in names)
@@ -110,11 +122,11 @@ echo CNI_APPLY_STARTED
         if not a.rollback_report.resolve().is_relative_to('/usr/obj'):
             raise RuntimeError('rollback evidence must be under /usr/obj')
         rollback_proof = json.loads(a.rollback_report.read_text())
-        expected_faults = {'success', 'kubelet-stop', 'crio-stop', 'crio-start', 'kubelet-start', 'cri-ready', 'missing-stage', 'corrupt-stage'}
-        if rollback_proof.get('result') != 'PASS' or rollback_proof.get('apply_sha256') != sha(script.encode()) or {c['name'] for c in rollback_proof.get('cases', []) if c['result'] == 'PASS'} != expected_faults:
+        expected_cases = {'success', 'success-kubelet-stopped', 'kubelet-stop', 'crio-stop', 'crio-start', 'kubelet-start', 'cri-ready', 'missing-stage', 'corrupt-stage'}
+        if rollback_proof.get('result') != 'PASS' or rollback_proof.get('apply_sha256') != sha(script.encode()) or {c['name'] for c in rollback_proof.get('cases', []) if c['result'] == 'PASS'} != expected_cases:
             raise RuntimeError('rollback proof does not cover this exact apply script')
         r['rollback_report_sha256'] = sha(a.rollback_report.read_bytes())
-        run('test -f /tests/5bsd-cloud-disposable && test -d '+root+'cni && test ! -L '+root+'cni && test ! -e '+stage+' && test ! -e '+backup+' && test ! -e '+failed+' && service kubelet onestatus && service crio onestatus')
+        run('test -f /tests/5bsd-cloud-disposable && test -d '+root+'cni && test ! -L '+root+'cni && test ! -e '+stage+' && test ! -e '+backup+' && test ! -e '+failed+' && service crio onestatus')
         actual = run(shlex.join(['find', root+'cni', '-mindepth', '1', '-maxdepth', '1', '-type', 'f', '-exec', 'basename', '{}', ';'])).splitlines()
         entries = run('find '+root+'cni -mindepth 1 -maxdepth 1 -print').splitlines()
         if set(actual) != set(names) or len(entries) != len(names):
@@ -122,8 +134,9 @@ echo CNI_APPLY_STARTED
         fields = run('df -Pk '+root).splitlines()[1].split()
         total, available = int(fields[1])*1024, int(fields[3])*1024
         needed = sum(sizes.values())
-        r['disk_preflight'] = {'available': available, 'deployment': needed, 'reserve': (total+4)//5}
-        if available-needed < (total+4)//5:
+        reserve = max(256*1024*1024, needed)
+        r['disk_preflight'] = {'available': available, 'deployment': needed, 'reserve': reserve}
+        if available-needed < reserve:
             raise RuntimeError('insufficient headroom; no guest binaries/services changed')
         r['old_hashes'] = run('sha256 -r '+' '.join(root+'cni/'+n for n in names))
         r['pf_before'] = run("pfctl -a 'cni-rdr/*' -sr")
