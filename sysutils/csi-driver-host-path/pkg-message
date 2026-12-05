@@ -40,6 +40,10 @@ The configured --enable-list-snapshots setting is now honored. The rc service
 default disables snapshot listing, which earlier versions inadvertently
 advertised and allowed. To retain it, add --enable-list-snapshots=true to
 csi_driver_host_path_flags. Snapshot lookup is a separate capability.
+
+Volume capability validation now declines an explicit storage kind that
+differs from the volume record. Legacy records without a recorded kind also
+cannot confirm an explicit kind; omit it or reconcile the volume record.
 EOM
 }
 ]
