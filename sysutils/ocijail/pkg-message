@@ -1,0 +1,16 @@
+[
+{ type: upgrade
+  message: <<EOM
+OCI process.rlimits entries are now validated and applied to init and exec
+processes. Requests for unsupported or duplicate resources, values at or
+above native RLIM_INFINITY, and limits the kernel cannot apply exactly cause
+an error. Configurations previously accepted while these entries were ignored
+may now fail; review them before upgrading.
+
+These per-process limits do not provide Kubernetes pod CPU or memory resource
+enforcement. Native and Linux infinity values are not supported by this port
+revision. Test workloads and any existing limit configuration before relying
+on this experimental runtime.
+EOM
+}
+]
