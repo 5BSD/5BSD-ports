@@ -1,7 +1,7 @@
 PORTNAME=	containernetworking-plugins
 DISTVERSIONPREFIX=	freebsd-v
 DISTVERSION=	0.6
-PORTREVISION=	68
+PORTREVISION=	69
 CATEGORIES=	net
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -23,6 +23,9 @@ pre-patch:
 	${RM} -r ${WRKSRC}/vendor/golang.org/x/sys
 	${LN} -s ${WRKDIR}/sys-* ${WRKSRC}/vendor/golang.org/x/sys
 
+post-patch:
+	${CP} ${FILESDIR}/static_check_test.go ${WRKSRC}/plugins/ipam/static/static_check_test.go
+
 do-build:
 	cd ${WRKSRC} && ${SETENV} XDG_CACHE_HOME=${WRKDIR}/.cache GO=${GO_CMD} ./build_freebsd.sh
 
@@ -35,6 +38,9 @@ do-test:
 	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
 		${GO_CMD} test -mod=vendor -count=1 -v -run '^(TestBridgeCheckMalformed|TestAddLegacyIPAMConversion|TestBridgeLookupDistinguishesEnumerationFailure|TestEnsureBridgeNeverCreatesOnLookupFailure|TestEnsureBridgeCreatesOnlyAfterConfirmedAbsence)$$' \
 		./plugins/freebsd/main/bridge
+
+	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
+		${GO_CMD} test -mod=vendor -count=1 -run '^TestCmdCheckConfiguredAddress$$' ./plugins/ipam/static
 
 do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/libexec/cni
