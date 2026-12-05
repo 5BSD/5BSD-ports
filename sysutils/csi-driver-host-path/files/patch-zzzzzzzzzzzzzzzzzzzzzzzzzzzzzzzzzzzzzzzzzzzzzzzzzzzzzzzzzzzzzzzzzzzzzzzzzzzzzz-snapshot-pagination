@@ -1,0 +1,87 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -902,12 +902,18 @@
+ 	}
+ 	response := &csi.ListSnapshotsResponse{}
+ 	for _, snapshot := range filtered[start:end] {
++		ready := snapshot.ReadyToUse
+ 		if err := hp.validateReadySnapshot(snapshot); err != nil {
+-			return nil, err
++			if status.Code(err) != codes.FailedPrecondition {
++				return nil, err
++			}
++			// Keep damaged snapshots visible and paginate past them, but never
++			// advertise an invalid or missing artifact as usable.
++			ready = false
+ 		}
+ 		response.Entries = append(response.Entries, &csi.ListSnapshotsResponse_Entry{Snapshot: &csi.Snapshot{
+ 			SnapshotId: snapshot.Id, SourceVolumeId: snapshot.VolID, CreationTime: snapshot.CreationTime,
+-			SizeBytes: snapshot.SizeBytes, ReadyToUse: snapshot.ReadyToUse, GroupSnapshotId: snapshot.GroupSnapshotID,
++			SizeBytes: snapshot.SizeBytes, ReadyToUse: ready, GroupSnapshotId: snapshot.GroupSnapshotID,
+ 		}})
+ 	}
+ 	if end < int64(len(filtered)) {
+--- pkg/hostpath/snapshot_observation_missing_test.go
++++ pkg/hostpath/snapshot_observation_missing_test.go
+@@ -62,9 +62,9 @@
+ 	if status.Code(err) != codes.FailedPrecondition {
+ 		t.Errorf("get snapshot: %v", err)
+ 	}
+-	_, err = hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{SnapshotId: singleID})
+-	if status.Code(err) != codes.FailedPrecondition {
+-		t.Errorf("list snapshot: %v", err)
++	listed, err := hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{SnapshotId: singleID})
++	if err != nil || len(listed.Entries) != 1 || listed.Entries[0].Snapshot.ReadyToUse {
++		t.Errorf("missing list snapshot should remain visible and not ready: %v", err)
+ 	}
+ 	_, err = hp.GetVolumeGroupSnapshot(context.Background(), &csi.GetVolumeGroupSnapshotRequest{GroupSnapshotId: groupID, SnapshotIds: []string{childID}})
+ 	if status.Code(err) != codes.FailedPrecondition {
+--- /dev/null
++++ pkg/hostpath/snapshot_missing_pagination_test.go
+@@ -0,0 +1,46 @@
++package hostpath
++
++import (
++	"context"
++	"os"
++	"testing"
++
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++)
++
++func TestListSnapshotsPagesPastMissingArtifact(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", EnableListSnapshots: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, id := range []string{"a", "b", "c"} {
++		p := hp.getSnapshotPath(id)
++		if id != "a" {
++			if err := os.WriteFile(p, []byte("ok"), 0600); err != nil {
++				t.Fatal(err)
++			}
++		}
++		if err := hp.state.UpdateSnapshot(state.Snapshot{Id: id, Name: id, VolID: "v", Path: p, ReadyToUse: true}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	token := ""
++	for i, want := range []string{"a", "b", "c"} {
++		got, err := hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{MaxEntries: 1, StartingToken: token})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if len(got.Entries) != 1 || got.Entries[0].Snapshot.SnapshotId != want || got.Entries[0].Snapshot.ReadyToUse != (i != 0) {
++			t.Fatalf("page %d: %+v", i, got)
++		}
++		if (i < 2) != (got.NextToken != "") {
++			t.Fatalf("page %d token %q", i, got.NextToken)
++		}
++		token = got.NextToken
++	}
++	got, err := hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{})
++	if err != nil || len(got.Entries) != 3 || got.Entries[0].Snapshot.ReadyToUse || !got.Entries[1].Snapshot.ReadyToUse || !got.Entries[2].Snapshot.ReadyToUse {
++		t.Fatalf("unpaginated: %+v %v", got, err)
++	}
++}

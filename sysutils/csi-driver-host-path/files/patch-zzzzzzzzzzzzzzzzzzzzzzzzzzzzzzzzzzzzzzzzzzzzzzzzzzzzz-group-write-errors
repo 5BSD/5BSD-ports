@@ -1,0 +1,83 @@
+--- pkg/hostpath/groupcontrollerserver.go
++++ pkg/hostpath/groupcontrollerserver.go
+@@ -153,7 +153,9 @@
+ 		snapshot.ReadyToUse = true
+ 		snapshot.GroupSnapshotID = groupSnapshot.Id
+ 
+-		hp.state.UpdateSnapshot(snapshot)
++		if err := hp.state.UpdateSnapshot(snapshot); err != nil {
++			return nil, err
++		}
+ 
+ 		groupSnapshot.SnapshotIDs[i] = snapshotID
+ 
+--- /dev/null
++++ pkg/hostpath/group_snapshot_write_failure_test.go
+@@ -0,0 +1,67 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++type groupFailState struct {
++	state.State
++	after  bool
++	writes int
++}
++
++func (s *groupFailState) UpdateSnapshot(v state.Snapshot) error {
++	s.writes++
++	if s.after {
++		if err := s.State.UpdateSnapshot(v); err != nil {
++			return err
++		}
++	}
++	return status.Error(codes.Internal, "injected snapshot state failure")
++}
++func TestGroupSnapshotPropagatesChildWriteFailure(t *testing.T) {
++	for _, after := range []bool{false, true} {
++		t.Run(map[bool]string{false: "before_write", true: "ambiguous_after_write"}[after], func(t *testing.T) {
++			root := t.TempDir()
++			hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "test", NodeID: "n"})
++			if err != nil {
++				t.Fatal(err)
++			}
++			for _, id := range []string{"v1", "v2"} {
++				p := filepath.Join(root, id)
++				if err = os.Mkdir(p, 0700); err != nil {
++					t.Fatal(err)
++				}
++				if err = os.WriteFile(filepath.Join(p, "data"), []byte(id), 0600); err != nil {
++					t.Fatal(err)
++				}
++				if err = hp.state.UpdateVolume(state.Volume{VolID: id, VolPath: p, VolAccessType: state.MountAccess}); err != nil {
++					t.Fatal(err)
++				}
++			}
++			wrapped := &groupFailState{State: hp.state, after: after}
++			hp.state = wrapped
++			response, err := hp.CreateVolumeGroupSnapshot(context.Background(), &csi.CreateVolumeGroupSnapshotRequest{Name: "group", SourceVolumeIds: []string{"v1", "v2"}})
++			if status.Code(err) != codes.Internal || response != nil {
++				t.Fatalf("failure hidden: response %v err %v", response, err)
++			}
++			if wrapped.writes != 1 {
++				t.Fatalf("continued after failed write: %d", wrapped.writes)
++			}
++			if len(wrapped.GetGroupSnapshots()) != 0 {
++				t.Fatal("published a group after failed child write")
++			}
++			files, err := filepath.Glob(filepath.Join(root, "*.snap"))
++			if err != nil || len(files) != 1 {
++				t.Fatalf("expected one retained artifact: %v %v", files, err)
++			}
++		})
++	}
++}

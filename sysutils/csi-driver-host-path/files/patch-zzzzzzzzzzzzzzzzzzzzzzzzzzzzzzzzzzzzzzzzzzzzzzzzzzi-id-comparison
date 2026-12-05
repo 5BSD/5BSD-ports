@@ -1,0 +1,53 @@
+--- pkg/state/state.go
++++ pkg/state/state.go
+@@ -383,7 +383,9 @@
+ 		return false
+ 	}
+ 
+-	// sort slices so that values are at the same location
++	// Compare sorted copies without changing stored or caller-owned order.
++	a = slices.Clone(a)
++	b = slices.Clone(b)
+ 	sort.Strings(a)
+ 	sort.Strings(b)
+ 
+--- /dev/null
++++ pkg/state/equalids_regression_test.go
+@@ -0,0 +1,37 @@
++package state
++
++import (
++	"reflect"
++	"testing"
++)
++
++func TestGroupSnapshotIDComparisonDoesNotMutate(t *testing.T) {
++	tests := []struct {
++		name       string
++		have, want []string
++		equal      bool
++	}{
++		{"permuted", []string{"z", "a", "m"}, []string{"m", "z", "a"}, true},
++		{"different", []string{"z", "a", "m"}, []string{"m", "z", "b"}, false},
++		{"duplicates", []string{"z", "a", "z"}, []string{"a", "z", "a"}, false},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			haveBefore := append([]string(nil), tt.have...)
++			wantBefore := append([]string(nil), tt.want...)
++			gs := GroupSnapshot{SourceVolumeIDs: tt.have, SnapshotIDs: tt.have}
++			if got := gs.MatchesSourceVolumeIDs(tt.want); got != tt.equal {
++				t.Fatalf("source IDs: got %v", got)
++			}
++			if !reflect.DeepEqual(tt.have, haveBefore) || !reflect.DeepEqual(tt.want, wantBefore) {
++				t.Fatalf("comparison mutated inputs: %v %v", tt.have, tt.want)
++			}
++			if got := gs.MatchesSnapshotIDs(tt.want); got != tt.equal {
++				t.Fatalf("snapshot IDs: got %v", got)
++			}
++			if !reflect.DeepEqual(tt.have, haveBefore) || !reflect.DeepEqual(tt.want, wantBefore) {
++				t.Fatalf("comparison mutated inputs: %v %v", tt.have, tt.want)
++			}
++		})
++	}
++}
