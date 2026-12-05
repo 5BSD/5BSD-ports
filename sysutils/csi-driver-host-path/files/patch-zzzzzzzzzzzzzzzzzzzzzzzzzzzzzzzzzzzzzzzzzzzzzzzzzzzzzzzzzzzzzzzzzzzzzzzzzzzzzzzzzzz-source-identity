@@ -170,15 +170,19 @@
  	if err != nil {
  		return nil, err
  	}
-@@ -421,7 +440,7 @@
+@@ -421,9 +440,9 @@
  	hp.mutex.Lock()
  	defer hp.mutex.Unlock()
  
 -	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+-	if err != nil {
+-		return nil, status.Error(codes.NotFound, err.Error())
 +	vol, err := hp.readyVolumeByID(req.VolumeId)
- 	if err != nil {
- 		return nil, status.Error(codes.NotFound, err.Error())
++	if err != nil {
++		return nil, err
  	}
+ 
+ 	if err := requireVolumeAccessType(req.GetVolumeCapability(), vol.VolAccessType); err != nil {
 @@ -474,7 +493,7 @@
  	hp.mutex.Lock()
  	defer hp.mutex.Unlock()
@@ -203,24 +207,32 @@
  	sort.Slice(volumes, func(i, j int) bool { return volumes[i].VolID < volumes[j].VolID })
  	start := int64(0)
  	if req.GetStartingToken() != "" {
-@@ -671,7 +696,7 @@
+@@ -671,9 +696,9 @@
  	hp.mutex.Lock()
  	defer hp.mutex.Unlock()
  
 -	volume, err := hp.state.GetVolumeByID(req.GetVolumeId())
+-	if err != nil {
+-		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
 +	volume, err := hp.readyVolumeByID(req.GetVolumeId())
- 	if err != nil {
- 		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
++	if err != nil {
++		return nil, err
  	}
-@@ -715,7 +740,7 @@
+ 
+ 	nodes, err := controllerPublishedNodes(volume)
+@@ -715,9 +740,9 @@
  	defer hp.mutex.Unlock()
  
  	// Get the volume
 -	_, err := hp.state.GetVolumeByID(req.VolumeId)
+-	if err != nil {
+-		return nil, status.Error(codes.NotFound, err.Error())
 +	_, err := hp.readyVolumeByID(req.VolumeId)
- 	if err != nil {
- 		return nil, status.Error(codes.NotFound, err.Error())
++	if err != nil {
++		return nil, err
  	}
+ 
+ 	return &csi.ControllerModifyVolumeResponse{}, nil
 @@ -768,7 +793,7 @@
  	}
  
@@ -239,15 +251,17 @@
  	if err != nil {
  		return nil, err
  	}
-@@ -1069,7 +1094,7 @@
+@@ -1069,8 +1094,8 @@
  	hp.mutex.Lock()
  	defer hp.mutex.Unlock()
  
 -	if _, err := hp.state.GetVolumeByID(req.GetVolumeId()); err != nil {
+-		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
 +	if _, err := hp.readyVolumeByID(req.GetVolumeId()); err != nil {
- 		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
++		return nil, err
  	}
  
+ 	return &csi.ControllerGetVolumeHealthResponse{
 @@ -1099,7 +1124,7 @@
  	// marker or a generic "both" marker.
  	volIDs := make([]string, 0, len(markers))
@@ -268,15 +282,19 @@
  		if idErr != nil && status.Code(idErr) != codes.NotFound {
  			return nil, idErr
  		}
-@@ -119,7 +119,7 @@
+@@ -119,9 +119,9 @@
  		}
  	}
  
 -	vol, err := hp.state.GetVolumeByID(req.GetVolumeId())
+-	if err != nil {
+-		return nil, status.Error(codes.NotFound, err.Error())
 +	vol, err := hp.readyVolumeByID(req.GetVolumeId())
- 	if err != nil {
- 		return nil, status.Error(codes.NotFound, err.Error())
++	if err != nil {
++		return nil, err
  	}
+ 
+ 	if vol.Ephemeral != ephemeralVolume {
 @@ -279,7 +279,7 @@
  	hp.mutex.Lock()
  	defer hp.mutex.Unlock()
@@ -313,15 +331,17 @@
  		return nil, err
  	}
  
-@@ -578,7 +578,7 @@
+@@ -578,8 +578,8 @@
  	hp.mutex.Lock()
  	defer hp.mutex.Unlock()
  
 -	if _, err := hp.state.GetVolumeByID(req.GetVolumeId()); err != nil {
+-		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
 +	if _, err := hp.readyVolumeByID(req.GetVolumeId()); err != nil {
- 		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
++		return nil, err
  	}
  
+ 	return &csi.NodeGetVolumeHealthResponse{
 @@ -620,7 +620,7 @@
  	hp.mutex.Lock()
  	defer hp.mutex.Unlock()
@@ -528,8 +548,8 @@
 +		}},
 +	} {
 +		t.Run(test.name, func(t *testing.T) {
-+			if e := test.run(); e == nil {
-+				t.Fatal("pending volume was usable")
++			if e := test.run(); status.Code(e) != codes.FailedPrecondition {
++				t.Fatalf("pending volume: got %v, want FailedPrecondition", e)
 +			}
 +		})
 +	}
