@@ -1,0 +1,12 @@
+--- pkg/proxy/pf/proxier.go.orig
++++ pkg/proxy/pf/proxier.go
+@@ -252 +252 @@
+-		nodeIPs[v1.IPv4Protocol],
++		nodeIPs[v1.IPv6Protocol],
+@@ -576 +576 @@
+-		serving, err := udpServingClusterIPs(proxier.svcPortMap, proxier.endpointsMap, nodeIPs)
++		serving, unsupportedNodeIPs, err := udpServingClusterIPs(proxier.svcPortMap, proxier.endpointsMap, nodeIPs)
+@@ -579,0 +580,3 @@
++			if unsupportedNodeIPs != 0 {
++				proxier.logger.Info("UDP cleanup does not cover scoped or non-unicast IPv6 NodePort frontends", "count", unsupportedNodeIPs)
++			}

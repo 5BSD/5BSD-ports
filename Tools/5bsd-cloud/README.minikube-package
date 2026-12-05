@@ -1,19 +1,27 @@
 Minikube candidate package qualification
 ========================================
 
-build-minikube-package.py qualifies explicit Minikube PORTREVISION 23 in a
+build-minikube-package.py qualifies the explicitly reviewed Minikube
+PORTREVISION supplied on the command line. The current candidate is revision 24;
+the runner now rejects only when the port revision differs from that explicit
+value, while the input hashes pin the exact reviewed port source. Revision 24's
+separate package qualification is recorded in
+/usr/obj/5BSD-kubernetes-upstream/minikube24-port-selection-build-r1/result.json.
+The runner does not infer or silently select a candidate revision. It operates in a
 fresh /usr/obj work directory. It does not install packages or start a VM.
-Revision 23 completed checksum, patch, build, test, stage, check-plist and
-package checks in
-/usr/obj/5BSD-kubernetes-upstream/minikube23-package-r1/result.json. The
-package SHA256 is d5d080d160f784386ac2c159d1e78d8088a0b34de4ca257d3df6300538b0a306;
-its extracted binary matched the staged binary. The selected QEMU and driver
-Go packages passed, including the PID, state and QMP tests. This does not prove
-live QEMU startup, Kubernetes operation or upstream conformance.
+The revision-24 package build used the existing qualified pipeline and passed
+checksum, patch, build, test, stage, check-plist and package checks. It produced
+`minikube-1.37.0_24.pkg`; the receipt contains the package and binary hashes.
+The selected QEMU and driver Go packages passed, including port-range parsing,
+ephemeral host-port selection, loopback-only builtin forwards, QMP state and
+firmware selection. The maintained runner now requires the port-range and
+port-selection test functions as well as its prior runtime tests. This does not
+prove live QEMU startup, Kubernetes operation or upstream conformance.
 
-The previous revision 22 package and startup dry run are historical evidence:
-evidence/minikube22-package-20261122/build/result.json and
-minikube22-dryrun-r1-20261123. They do not qualify revision 23.
+The prior revision 23 result at
+/usr/obj/5BSD-kubernetes-upstream/minikube23-package-r1/result.json qualifies
+only that exact older source. Revision 22 package and startup dry-run results
+are older historical evidence.
 
 Use a new isolated ports checkout under /usr/obj, and pin every selected port
 and Mk input through run-heavy-build.py. Supply a verified go-bindata
@@ -41,7 +49,7 @@ and Mk file, the offline inventory, builder and bindata before the -- marker:
     --input /usr/obj/.../inventory.json --input /usr/obj/.../go-bindata -- \
     python3.12 /absolute/path/build-minikube-package.py \
     --ports /usr/obj/.../ports --work /usr/obj/.../minikube-build \
-    --expected-portrevision 23 --go-bindata /usr/obj/.../go-bindata \
+    --expected-portrevision 24 --go-bindata /usr/obj/.../go-bindata \
     --go-bindata-sha256 VERIFIED_SHA256 --offline-input /usr/obj/.../seed \
     --offline-inventory /usr/obj/.../inventory.json \
     --offline-inventory-sha256 VERIFIED_INVENTORY_SHA256

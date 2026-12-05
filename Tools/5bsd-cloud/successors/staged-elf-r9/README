@@ -1,0 +1,185 @@
+Staged ELF inventory and compiler evidence
+=========================================
+This successor audits complete staged world/kernel regular-file ELF coverage,
+using the maintained /usr/src/tools/build/bazel/elf-debug-check.py for applicable
+runtime/debug pairs. It does not build, stage, install, publish, or boot anything.
+The source is the reviewed r8 candidate; source-manifest.json binds its archive
+and the exact implementation/test files. Existing pinned tools are unchanged.
+
+Contract
+--------
+Every staged regular ELF must be accounted for in METALOG and the audit. Both
+inventory passes hash actual file contents. Consumer verification requires one
+complete world and one complete kernel report, unchanged payloads and input
+provenance; legacy pair-only mode is not acceptable for qualification.
+
+Explicit hash-bound policies permit only catalogued installation cases:
+* Same-inode aliases use the canonical debug companion and real pair checker.
+* The copied /sbin/capsule additionally matches allocated sections and all
+  program-segment bytes against /usr/sbin/capsule. Only the three ELF section-
+  table locator fields may differ in segments covering the complete ELF header.
+* Exact source-backed unsplit classes include CSU/drti link inputs, rescue,
+  static kboot/errno, selected BSDExtension fixtures and googletest programs.
+  Presence of a symbol table alone never authorizes an exception.
+
+Googletest additionally requires actual completed-world compiler evidence for
+all40 catalog programs. All44 linked objects need exact -g0 compilation, unique
+source/dependency/output identities, and one complete link per program. Six
+commands in the current clean build were interleaved: their literal fragments
+have explicit reviewed coordinates and full-log/raw-span hashes. The helper
+never heuristically discards arbitrary lines. Review records remain build-specific
+artifacts under /usr/obj; they are not embedded exemptions in maintained source.
+
+The helper revalidates the pinned recovered-world receipt, log, three config
+files, source hashes and complete command coverage. The audit proof also binds
+an externally pinned outer STAGE_WRAPPER_PASS result to its raw stage result,
+matching recovered world and exact world root. This validates the specific
+compiler/world/root relationship only. Final qualification MUST separately run
+the maintained complete transition/stage lineage validator. These are trusted-
+local evidence checks, not signatures, execution-inode attestation, protection
+against compromised root, or verified boot.
+
+Caller sequence
+---------------
+Use the maintained successor directory for every command below. All paths and
+pins are supplied by the reviewed qualification plan; never replace a supplied
+expected digest by hashing whatever happens to exist. Output files/directories
+must be fresh. Complete the normal build-bsd-backed matching stage and full
+lineage validation first. Do not change pinned world/kernel inputs.
+
+  python3.12 "$ELF_TOOLS/gtest_build_evidence.py" \
+    --world "$WORLD_RECEIPT" --world-sha256 "$WORLD_RECEIPT_PIN" \
+    --review "$COMMAND_REVIEW" --review-sha256 "$COMMAND_REVIEW_PIN" \
+    --output "$COMPILER_EVIDENCE"
+
+Independently review and pin COMPILER_EVIDENCE. Create a JSON GTEST_PROOF file
+with exactly these keys and absolute paths:
+  {"path": "COMPILER_EVIDENCE", "sha256": "REVIEWED_EVIDENCE_PIN",
+   "stage_path": "OUTER_STAGE_RESULT", "stage_sha256": "REVIEWED_STAGE_PIN"}
+Literal placeholder strings above must be replaced with the actual values.
+Each googletest unsplit-policy entry requires build_program equal to its exact
+basename, along with classification, payload sha256 and reason. debug_flags is
+not accepted. Other policy records retain their strict source-defined schemas.
+
+  python3.12 "$ELF_TOOLS/audit-staged-elf.py" \
+    --root "$STAGE/worldstage" --metalog "$STAGE/worldstage/METALOG" \
+    --checker /usr/src/tools/build/bazel/elf-debug-check.py --kind world \
+    --retain-policy "$WORLD_RETAIN_POLICY" --unsplit-policy "$UNSPLIT_POLICY" \
+    --alias-policy "$ALIAS_POLICY" --copy-policy "$COPY_POLICY" \
+    --gtest-proof "$GTEST_PROOF" --output "$WORLD_AUDIT"
+  python3.12 "$ELF_TOOLS/audit-staged-elf.py" \
+    --root "$STAGE/kernelstage/kernel" --metalog "$STAGE/kernelstage/kernel.meta" \
+    --checker /usr/src/tools/build/bazel/elf-debug-check.py --kind kernel \
+    --retain-policy "$KERNEL_RETAIN_POLICY" --output "$KERNEL_AUDIT"
+  python3.12 "$ELF_TOOLS/check-staged-elf-payload.py" --stage "$STAGE" \
+    --audit "$WORLD_AUDIT" --audit "$KERNEL_AUDIT" --work "$ELF_VERIFICATION"
+
+Full lineage must be verified again at final image/guest qualification. The
+consumer's work-directory source copies are diagnostics, not a self-contained
+replacement installation; keep this complete pinned successor directory and
+all referenced evidence available. Compiler evidence verification rereads the
+build log and belongs outside timed guest workload tests.
+
+Current build-specific review artifact
+--------------------------------------
+The approved six-span review is archived at:
+ /usr/obj/5BSD-kubernetes-upstream/staged-elf-audit-producer-r8/reviewed-log-spans/review.json
+ SHA256 bbde935c1be7782aca3b5cc5a22631a3bb9c249daea75cdae988f693606bc87e
+It binds the current clean world's original frontend.log. It does not authorize
+other build logs or stages. Regenerate and independently review evidence when
+inputs change. No actual full-stage audit or guest acceptance is claimed here.
+
+Tests and integration
+---------------------
+Run each test-*.py with python3.12 from this directory. The seven suites contain
+78 offline tests; synthetic receipt fixtures are test inputs, not real build
+proof. The implementation also extracted actual40program/44compile/40link
+coverage from the completed clean-world log; this is narrower than stage PASS.
+
+Build-bsd integration disposition: no base build input, staging target, package
+format, signing or publication contract changes. Existing build-bsd and normal
+stage-packages-world/kernel still produce the stage; this successor supplies
+qualification validation afterward. Promotion must include producer, consumer,
+compiler helper, all tests, this README and source manifest together. The lab
+qualification plan must select this complete path, pin these files, provide
+the new proof inputs and preserve full lineage checks before image assembly.
+Do not patch build-bsd.c or live /usr/src while queued build pins are pending.
+If this lab validation later becomes a normal base staging/publication gate,
+add its options/backend validation, tests and manual in that same base change;
+this lab-only successor does not claim such a base gate already exists.
+
+Revision 9 source refresh (2026-11-29)
+-------------------------------------
+The r8 offline suite was run against the frozen K1 source used by this stage.
+It exposed stale exact-source fingerprints for three current install-contract
+inputs: procstat's alias Makefile, Capsule's separate /sbin copy Makefile, and
+the BSDExtension test-module Makefile. The audit logic and policy schemas are
+unchanged; r9 updates only those three fingerprints to the files in the pinned
+source tree (HEAD ee26c53626a2f2f4f4abcfc043c632246def97b7 with diff SHA256
+cb81569410666f5e1459e4dbc06e1818a9596e34c16492cd977e6600466740cd). Tests
+still exercise inode identity for aliases, allocated/program identity for the
+Capsule copy, and source-bound unsplit module classification. All 74 offline
+tests pass. This is a candidate source-policy refresh only: full audits against
+the recovered K1 stage have not run, and r9 is not promoted or runtime evidence.
+
+
+Revision 10 staged-ELF coverage follow-up (2026-11-29)
+------------------------------------------------------
+The first complete kernel scan found that three loadable test-fixture modules
+are installed under /usr/tests rather than /boot/kernel. Module validation now
+uses the staged .ko artifact suffix for every kernel-stage path, preserving the
+loader symbol-table checks and split-debug pair checks. A focused regression
+test covers a fixture module outside /boot/kernel.
+
+The complete world scan also found seven freestanding DQ test images that are
+intentionally installed without debug partners: five amd64 Linux images and two
+i386 ABI-refusal images (FreeBSD and Linux). The catalog now pins each exact
+source, the dq Makefile target/compiler rule, and dq_linux.h where used; it
+checks ELF class, encoding, type, machine, symbols, and debug sections. The
+exact static link command leaves a symbol table, so each path explicitly
+requires it. Tests cover accepted 32-bit profiles and reject class mismatches.
+This extends the source-backed catalog only for those named test paths.
+
+The first kernel audit had 733 passing pairs and correctly refused the three
+misclassified fixture modules. After the classification fix, the matching full
+kernel audit passes all 736 pairs with zero errors. The full world audit passes
+3,129 split-debug pairs, 211 source-backed unsplit ELF files, 149 hard-link
+aliases, one Capsule copy, and ten retained-symbol policies, with zero errors.
+The combined consumer rechecked both complete inventories and provenance:
+46,426 unique regular files and full world/kernel coverage. Receipts are in
+/usr/obj/5BSD-kubernetes-upstream/pf-k1-qualification-r2/stage-recovered-world-r2/qualification-r10/;
+the consumer receipt is payload-check-r11/result.json. These are ELF and stage
+payload checks only. Full lineage, image assembly, VM boot and Kubernetes
+runtime qualification remain unproven.
+
+Revision 11 current r4 staged payload qualification (2026-11-30)
+-----------------------------------------------------------------
+The exact catalog paths are now supplied to GoogleTest reuse verification;
+all 40 test binaries in the new r4 world stage match the previously audited
+stage byte-for-byte. This proves payload identity only; it does not claim that
+the r4 parent build recompiled those payloads. The reuse verifier checks the
+current world receipt and successful stage wrapper, source hashes, previous
+proof and stage pins, and all current staged executable hashes.
+
+The current r4 world audit passed: 3,130 split-debug pairs, 211 exact
+source-backed unsplit ELF files, 149 same-inode aliases, one checked Capsule
+copy, and ten retained-symbol policies. The current kernel audit passed 736
+kernel/module debug pairs. The maintained payload consumer independently
+rechecked both complete stage inventories and provenance: 46,429 files,
+`full_coverage_verified=true`. Audit receipts live in
+`/usr/obj/5BSD-kubernetes-upstream/pf-k1-qualification-r2/lineage-r4-live-r4/stage-bridgeout-r4/`
+(world-audit-r4.json, kernel-audit-r3.json); the consumer receipt is
+`.../elf-audit-r2/payload-r3/result.json`.
+
+The current build differed from earlier policy hashes for the bootloader,
+Capsule copy and bsd-build alias; new exact output hashes were pinned in
+build-local r4 policy files after validating alias inode identity and Capsule
+allocated/program identity. The Capsule install-source fingerprint now matches
+the current /usr/src Makefile. This updates qualification evidence, not the
+base build frontend or installation behavior. Seven offline test suites pass
+(81 tests total). These checks qualify staged ELF contents and provenance
+only. They do not prove a boot, PF runtime behavior, Kubernetes node or cluster
+operation, container networking, storage, or workload enforcement. The r4
+Capsule stage relink needed a manual normal-target relink after a prior
+install guard refusal; its timestamp/order cause remains open. No host install,
+reboot, or guest boot was performed.

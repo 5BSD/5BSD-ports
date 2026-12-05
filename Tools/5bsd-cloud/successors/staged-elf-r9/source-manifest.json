@@ -1,0 +1,22 @@
+{
+  "baseline": "staged-elf-r8",
+  "files_sha256": {
+    "README": "a7d9ef0c1d8b2a6d5885074900ace1b0d362918fdf474ad947226a173a951c22",
+    "audit-staged-elf.py": "c2bfb76ad5e45f9098da8fc3bf03e651597a502f15d647094aa2368fec7761f4",
+    "check-staged-elf-payload.py": "7e6f195e0f5c62f9d4a452a19f23a24815f0cce65028dcf8d5f84a026e4859d5",
+    "gtest_build_evidence.py": "b4cc8440dbce2f4476ec7d46182fb95392029ad84e4c138418ceb5eb00cd91ec",
+    "test-alias.py": "f758e7c26464e14fad8d567c0d68761f9c7557cead52473d8b081189a5999e10",
+    "test-audit.py": "ed6cb421367e8826083bc6747b4d71273755f40ef1cacd6c03bde39338a08fab",
+    "test-consumer.py": "b047e52fa12a82749baa3012e19fa2307cee33a3b2394a076df73dfd570530cd",
+    "test-gtest-evidence.py": "c9097da2e3396a11477710db9a26f67f426a9b28228b7895315369cedd4ef3dc",
+    "test-gtest-lineage.py": "e7afe91247b2435548c8e3399bb684f67a37d4ef7120db46dd7c3359c0d79efb",
+    "test-layouts.py": "6a8fdb835fc5d7a247e9055eb67a9040097aae2a9fd1e55d4cc67dc627569a06",
+    "test-segment-regression.py": "324a38b6fd181709f19d30b34f2c63afc8330fbfa1a985257244324567807a31"
+  },
+  "format": 1,
+  "manifest_sha256": "be43bb0c56df0dc2ec3d6e0517df865cad44f15edff4305a7579640ce1135abe",
+  "source_archive": "/usr/obj/5BSD-ports-kubernetes/Tools/5bsd-cloud/successors/staged-elf-r9",
+  "source_commit": "ee26c53626a2f2f4f4abcfc043c632246def97b7",
+  "source_diff_sha256": "cb81569410666f5e1459e4dbc06e1818a9596e34c16492cd977e6600466740cd",
+  "status": "STAGED_ELF_AUDIT_PASS_NOT_BOOTED_NOT_PROMOTED"
+}

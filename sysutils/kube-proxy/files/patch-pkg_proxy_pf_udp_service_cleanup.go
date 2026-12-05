@@ -1,6 +1,6 @@
 --- pkg/proxy/pf/udp_service_cleanup.go.orig
 +++ pkg/proxy/pf/udp_service_cleanup.go
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,158 @@
 +package pf
 +
 +import (
@@ -18,18 +18,23 @@
 +// endpoints, irrespective of topology/Local/terminating policy. Empty/deleted
 +// Services are omitted. A recreated nonempty Service re-evaluates the original
 +// frontend against its CURRENT endpoints, never a previous UID's endpoints.
-+func udpServingClusterIPs(services proxy.ServicePortMap, endpoints proxy.EndpointsMap, nodeIPs []net.IP) (map[netip.AddrPort]map[netip.AddrPort]bool, error) {
++func udpServingClusterIPs(services proxy.ServicePortMap, endpoints proxy.EndpointsMap, nodeIPs []net.IP) (map[netip.AddrPort]map[netip.AddrPort]bool, int, error) {
 +	out := make(map[netip.AddrPort]map[netip.AddrPort]bool)
++	unsupportedNodeIPs := 0
 +	for name, svc := range services {
 +		if svc.Protocol() != v1.ProtocolUDP {
 +			continue
 +		}
 +		ip, ok := netip.AddrFromSlice(svc.ClusterIP())
-+		if !ok || !ip.Unmap().Is4() {
++		if !ok {
 +			continue
 +		}
++		ip = ip.Unmap()
++		if ip.Is6() && !ip.IsGlobalUnicast() {
++			return nil, 0, fmt.Errorf("unsupported scoped or non-unicast IPv6 Service address")
++		}
 +		if svc.Port() < 1 || svc.Port() > 65535 {
-+			return nil, fmt.Errorf("invalid UDP Service port")
++			return nil, 0, fmt.Errorf("invalid UDP Service port")
 +		}
 +		serving := map[netip.AddrPort]bool{}
 +		for _, ep := range endpoints[name] {
@@ -37,8 +42,8 @@
 +				continue
 +			}
 +			addr, err := netip.ParseAddr(ep.IP())
-+			if err != nil || !addr.Unmap().Is4() || ep.Port() < 1 || ep.Port() > 65535 {
-+				return nil, fmt.Errorf("invalid UDP serving endpoint")
++			if err != nil || addr.Unmap().Is4() != ip.Is4() || (addr.Is6() && !addr.Is4In6() && !addr.IsGlobalUnicast()) || ep.Port() < 1 || ep.Port() > 65535 {
++				return nil, 0, fmt.Errorf("invalid UDP serving endpoint")
 +			}
 +			serving[netip.AddrPortFrom(addr.Unmap(), uint16(ep.Port()))] = true
 +		}
@@ -47,27 +52,35 @@
 +		}
 +		key := netip.AddrPortFrom(ip.Unmap(), uint16(svc.Port()))
 +		if _, duplicate := out[key]; duplicate {
-+			return nil, fmt.Errorf("ambiguous UDP Service frontend")
++			return nil, 0, fmt.Errorf("ambiguous UDP Service frontend")
 +		}
 +		out[key] = serving
 +		if svc.NodePort() != 0 {
 +			if svc.NodePort() < 1 || svc.NodePort() > 65535 {
-+				return nil, fmt.Errorf("invalid NodePort")
++				return nil, 0, fmt.Errorf("invalid NodePort")
 +			}
 +			for _, nodeIP := range nodeIPs {
 +				addr, valid := netip.AddrFromSlice(nodeIP)
-+				if !valid || !addr.Unmap().Is4() {
++				if !valid {
 +					continue
 +				}
-+				np := netip.AddrPortFrom(addr.Unmap(), uint16(svc.NodePort()))
++				addr = addr.Unmap()
++				if addr.Is4() != ip.Is4() || addr.IsLoopback() {
++					continue
++				}
++				if addr.Is6() && !addr.IsGlobalUnicast() {
++					unsupportedNodeIPs++
++					continue
++				}
++				np := netip.AddrPortFrom(addr, uint16(svc.NodePort()))
 +				if _, duplicate := out[np]; duplicate {
-+					return nil, fmt.Errorf("ambiguous NodePort frontend")
++					return nil, 0, fmt.Errorf("ambiguous NodePort frontend")
 +				}
 +				out[np] = serving
 +			}
 +		}
 +	}
-+	return out, nil
++	return out, unsupportedNodeIPs, nil
 +}
 +
 +// Existing DIOCKILLSTATES deletes by exact ID+creator, NOT by atomic tuple
@@ -120,7 +133,7 @@
 +		if !relevant {
 +			continue
 +		}
-+		if (s.Direction != 1 && s.Direction != 2) || s.Creator != snapshot.LocalCreator || s.ID == 0 || s.Wire.RoutingDomain != 0 || s.Stack.RoutingDomain != 0 || !backend.Addr().Is4() {
++		if (s.Direction != 1 && s.Direction != 2) || s.Creator != snapshot.LocalCreator || s.ID == 0 || s.Wire.RoutingDomain != 0 || s.Stack.RoutingDomain != 0 || !backend.Addr().IsValid() || (backend.Addr().Is6() && !backend.Addr().IsGlobalUnicast()) || backend.Addr().Unmap().Is4() != dst.Addr().Unmap().Is4() {
 +			result.Unsupported++
 +			continue
 +		}

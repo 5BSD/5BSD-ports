@@ -24,4 +24,10 @@ GO_BUILDFLAGS=	-ldflags="-X github.com/derailed/k9s/cmd.version=${DISTVERSIONFUL
 
 PLIST_FILES=	bin/${PORTNAME}
 
+# Bounded, offline unit coverage for port-forward parsing, client context
+# behavior, and the display model. These run through the standard ports test
+# target and are intentionally narrower than the full upstream ./... suite.
+GO_TESTTARGET= ./internal/port ./internal/client ./internal/model1
+GO_TESTFLAGS+= -count=1
+
 .include <bsd.port.mk>

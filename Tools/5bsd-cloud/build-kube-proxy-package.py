@@ -35,6 +35,7 @@ P1_TESTS = {
     'TestUDPUnknownAndChangedAnchorRefused',
 }
 PF_PACKAGE = "k8s.io/kubernetes/pkg/proxy/pf"
+CURRENT_PORTREVISION = 13
 
 
 def sha(path):
@@ -91,6 +92,20 @@ def verify_go_tests(log, package=PF_PACKAGE, required=P1_TESTS):
 
 
 CURRENT_PF_TESTS = {
+    'TestConditionalIdentityValidatesCompleteKernelCompareKey',
+    'TestConditionalIdentityEmptyAnchorUsesNoRulesShape',
+    'TestConditionalCleanupReconcileUsesDurableOwnerAndExactAnchor',
+    'TestUDPServingIncludesEmptyCurrentService',
+    'TestDeletedServiceHistoricalFrontendUsesNoRulesAndRetiredOwner',
+    'TestUDPConditionalTransactionAEmptyBAndSameFDTicket',
+    'TestUDPConditionalTransactionRejectsAmbiguousGenerationAndReleases',
+    'TestUDPConditionalTransactionPropagatesTicketReleaseError',
+    'TestUDPGenerationJournalTransitionsAndRecovery',
+    'TestUDPGenerationJournalRejectsUnsafeJournal',
+    'TestDualStackIPv6RulesUseIPv6NodeSource',
+    'TestUDPIPv6ServiceCleanupReconcile',
+    'TestUDPIPv6OutboundAndCrossFamilyPreservation',
+    'TestUDPIPv4MappedLoopbackNotFrontend',
     'TestExistingUDPEmptyDeleteThenRecreated',
     'TestExistingUDPExpiredContextNoInventory',
     'TestExistingUDPFailuresPreserveAcknowledgedCount',
@@ -154,26 +169,34 @@ def current_payload_member(listing):
     return members[0]
 
 
+def validate_current_revision(port, expected):
+    revision = port_revision(port)
+    if expected != CURRENT_PORTREVISION or revision != CURRENT_PORTREVISION:
+        raise ValueError('fresh work and actual revision'+str(CURRENT_PORTREVISION)+' required')
+    return revision
+
+
 def build_current(args):
     # Normal ports path. Historical7/8 retain their original reproduction gates.
     if args.native_candidate_config or args.native_config_sha256 or any(
             getattr(args, n.replace('-', '_')+'_review') or
             getattr(args, n.replace('-', '_')+'_review_sha256')
             for n in ('pf-cgo','pf-nocgo','app')):
-        raise ValueError('revision9 uses installed native headers and normal ports, not legacy native review arguments')
+        raise ValueError('revision'+str(CURRENT_PORTREVISION)+' uses installed native headers and normal ports, not legacy native review arguments')
     ports, work = args.ports.resolve(), args.work.resolve()
     if not all(p.is_relative_to('/usr/obj') for p in (ports, work)):
         raise ValueError('ports and work must be under /usr/obj')
     port = ports/'sysutils/kube-proxy'
-    if work.exists() or port_revision(port) != 9:
-        raise ValueError('fresh work and actual revision9 required')
+    if work.exists():
+        raise ValueError('fresh work directory required')
+    validate_current_revision(port, args.expected_portrevision)
     before = inputs(port)
     pinned = {str(p):sha(p) for p in (Path(__file__).resolve(),ports/'Mk/Uses/go.mk',
                                      ports/'Mk/bsd.port.mk',Path('/usr/include/net/pfvar.h'))}
     cpus = int(subprocess.check_output(['sysctl','-n','hw.ncpu'],text=True))
     if cpus < 1: raise ValueError('invalid logical CPU count')
     os.umask(0o077); work.mkdir()
-    report = {'result':'RUNNING','portrevision':9,'expected_portrevision':9,
+    report = {'result':'RUNNING','portrevision':CURRENT_PORTREVISION,'expected_portrevision':CURRENT_PORTREVISION,
               'port_inputs':before,'builder_sha256':sha(Path(__file__)),
               'inputs_sha256':pinned,'logical_cpus':cpus,'commands':[],
               'tests':{},'state_invalidation_verified':False,
@@ -238,7 +261,7 @@ def main():
         parser.add_argument('--'+name+'-review',type=Path)
         parser.add_argument('--'+name+'-review-sha256')
     args = parser.parse_args()
-    if args.expected_portrevision == 9:
+    if args.expected_portrevision == CURRENT_PORTREVISION:
         return build_current(args)
     integration_path=Path(__file__).with_name('proxy-integrated-gates.py')
     integration_hash=sha(integration_path)

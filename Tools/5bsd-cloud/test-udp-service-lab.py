@@ -612,8 +612,15 @@ class ClientDiagnosticsTests(unittest.TestCase):
 
     def test_nonzero_transport_exit_with_success_summary_fails(self):
         for code in (1, 255):
-            client, work = self.run_client("import sys; sys.stdin.read(); print('{\"event\":\"summary\",\"probes\":0,\"failures\":0,\"result\":\"PASS\"}'); sys.exit(" + str(code) + ")")
+            # kubectl may write WebSocket/SSH transport diagnostics after the
+            # remote process has already emitted its valid stdout summary.
+            # Keep the historical failure mode recognizable: diagnostics must
+            # not be fed to the JSON summary parser, but a broken transport
+            # still cannot turn the run into a pass.
+            client, work = self.run_client("import sys; sys.stdin.read(); sys.stderr.write('error reading from error stream: transport timeout\\n'); print('{\"event\":\"summary\",\"probes\":0,\"failures\":0,\"result\":\"PASS\"}'); sys.exit(" + str(code) + ")")
             with self.assertRaisesRegex(RuntimeError, 'transport/exit'): client.close()
+            self.assertIn('transport timeout', (work/'client-stderr-41000.txt').read_text())
+            self.assertIn('"event":"summary"', (work/'client-close-41000.txt').read_text())
 
     def test_valid_failed_probe_summary_requires_matching_exit(self):
         program = "import sys; sys.stdin.read(); print('{\"event\":\"summary\",\"probes\":1,\"failures\":1,\"result\":\"FAIL\"}'); sys.exit(1)"

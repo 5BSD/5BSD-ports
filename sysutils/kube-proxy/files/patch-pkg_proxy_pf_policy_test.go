@@ -1,6 +1,6 @@
 --- pkg/proxy/pf/policy_test.go.orig
 +++ pkg/proxy/pf/policy_test.go
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,278 @@
 +package pf
 +
 +import (
@@ -130,7 +130,7 @@
 +					if !strings.Contains(line, "from self to") {
 +						continue
 +					}
-+					if !strings.HasPrefix(line, "match out inet proto udp ") || !strings.HasSuffix(line, "nat-to 172.30.55.2") {
++					if !strings.HasPrefix(line, "match out inet proto udp ") || !strings.HasSuffix(line, "nat-to 172.30.55.2 label "+pfRuleGenerationMarker) {
 +						t.Fatalf("invalid host translation: %s", line)
 +					}
 +					if strings.Contains(line, "to 10.96.0.20 port 80") {
@@ -168,13 +168,13 @@
 +
 +func TestHostSourceIPv6AndEmptyPool(t *testing.T) {
 +	p := &Proxier{pfData: proxyutil.NewLineBuffer(), nodeIP: net.ParseIP("fd00::2")}
-+	p.policyRedirect("inet6", "tcp", "any", net.ParseIP("fd01::10"), 443, []proxy.Endpoint{policyEndpoint{ip: "fd02::3", port: 8443}}, true, "")
++	p.policyRedirect("inet6", "tcp", "any", net.ParseIP("fd01::10"), 443, []proxy.Endpoint{policyEndpoint{ip: "fd02::3", port: 8443}}, true, "", pfRuleGenerationMarker)
 +	rules := p.pfData.String()
 +	if !strings.HasPrefix(rules, "match out inet6 proto tcp from self to fd01::10 port 443") || !strings.Contains(rules, "nat-to fd00::2") {
 +		t.Fatalf("invalid IPv6 host rule: %s", rules)
 +	}
 +	p.pfData.Reset()
-+	p.policyRedirect("inet6", "tcp", "any", net.ParseIP("fd01::10"), 443, nil, true, "")
++	p.policyRedirect("inet6", "tcp", "any", net.ParseIP("fd01::10"), 443, nil, true, "", pfRuleGenerationMarker)
 +	if strings.Contains(p.pfData.String(), "nat-to") || strings.Count(p.pfData.String(), "block drop") != 2 {
 +		t.Fatal("empty pool must block without translation")
 +	}
@@ -191,7 +191,7 @@
 +			for _, line := range strings.Split(p.pfData.String(), "\n") {
 +				if strings.Contains(line, " tag ") {
 +					tagged++
-+					if externalLocal || !strings.HasPrefix(line, "match in inet proto "+proto+" from any to 172.30.55.2 port 30080 ") || !strings.HasSuffix(line, "tag "+tag) {
++					if externalLocal || !strings.HasPrefix(line, "match in inet proto "+proto+" from any to 172.30.55.2 port 30080 ") || !strings.HasSuffix(line, "tag "+tag+" label "+pfRuleGenerationMarker) {
 +						t.Fatalf("incorrect SNAT classification: %s", line)
 +					}
 +				}
@@ -207,13 +207,75 @@
 +		}
 +	}
 +	p := &Proxier{pfData: proxyutil.NewLineBuffer(), nodeIP: net.ParseIP("fd00::2")}
-+	p.policyRedirect("inet6", "udp", "any", net.ParseIP("fd00::2"), 30080, []proxy.Endpoint{policyEndpoint{ip: "fd02::3", port: 8080}}, true, "kube-np-inet6-udp-30080")
++	p.policyRedirect("inet6", "udp", "any", net.ParseIP("fd00::2"), 30080, []proxy.Endpoint{policyEndpoint{ip: "fd02::3", port: 8080}}, true, "kube-np-inet6-udp-30080", pfRuleGenerationMarker)
 +	if !strings.Contains(p.pfData.String(), "match out inet6 proto udp tagged kube-np-inet6-udp-30080 nat-to fd00::2") {
 +		t.Fatal("missing IPv6 scoped SNAT")
 +	}
 +	p.pfData.Reset()
-+	p.policyRedirect("inet6", "udp", "any", net.ParseIP("fd00::2"), 30080, nil, true, "kube-np-inet6-udp-30080")
++	p.policyRedirect("inet6", "udp", "any", net.ParseIP("fd00::2"), 30080, nil, true, "kube-np-inet6-udp-30080", pfRuleGenerationMarker)
 +	if strings.Contains(p.pfData.String(), "nat-to") || strings.Contains(p.pfData.String(), " tag ") {
 +		t.Fatal("empty endpoint pool must not translate")
++	}
++}
++
++func TestRuleGenerationLabels(t *testing.T) {
++	p := &Proxier{pfData: proxyutil.NewLineBuffer(), nodeIP: net.ParseIP("172.30.55.2"), localDetector: NewDetectLocalByCIDR("10.244.0.0/16")}
++	ep := []proxy.Endpoint{policyEndpoint{ip: "10.244.1.9", port: 8080}}
++	p.writePolicyRules("inet", "udp", policyService{external: false}, []net.IP{p.nodeIP}, ep, ep)
++	raw := p.pfData.String()
++	if !strings.Contains(raw, pfRuleGenerationMarker) {
++		t.Fatal("redirect rules lack generation marker")
++	}
++	rules := labelPFRuleGeneration("cni-rdr/kube-svc-test", raw)
++	var generation string
++	rdrCount := 0
++	for _, line := range strings.Split(rules, "\n") {
++		if line == "" {
++			continue
++		}
++		if strings.Contains(line, "rdr-to") {
++			rdrCount++
++			if !strings.Contains(line, " label k8s-") || strings.Count(line, " label ") != 1 {
++				t.Fatalf("RDR match lacks exactly one generation label: %s", line)
++			}
++			fields := strings.Fields(line)
++			label := fields[len(fields)-1]
++			if generation == "" {
++				generation = label
++			} else if generation != label {
++				t.Fatalf("one service anchor used multiple generations: %s vs %s", generation, label)
++			}
++		} else if strings.Contains(line, " label ") {
++			t.Fatalf("non-RDR rule was labeled: %s", line)
++		}
++	}
++	if rdrCount < 2 {
++		t.Fatalf("expected multiple labeled redirects, got %d: %s", rdrCount, rules)
++	}
++	if got := labelPFRuleGeneration("cni-rdr/kube-svc-test", raw); got != rules {
++		t.Fatal("unchanged service policy changed generation label")
++	}
++	if got := labelPFRuleGeneration("cni-rdr/kube-svc-other", raw); got == rules {
++		t.Fatal("different anchor reused the generation label")
++	}
++	p.pfData.Reset()
++	p.writePolicyRules("inet", "udp", policyService{external: false}, []net.IP{p.nodeIP}, []proxy.Endpoint{policyEndpoint{ip: "10.244.1.10", port: 8080}}, ep)
++	if got := labelPFRuleGeneration("cni-rdr/kube-svc-test", p.pfData.String()); got == rules {
++		t.Fatal("changed endpoint policy reused the generation label")
++	}
++	p.pfData.Reset()
++	p.writePolicyRules("inet", "tcp", policyService{internal: true, external: true}, []net.IP{p.nodeIP}, nil, nil)
++	empty := labelPFRuleGeneration("cni-rdr/kube-svc-empty", p.pfData.String())
++	if !strings.Contains(empty, "block drop") {
++		t.Fatalf("empty endpoint policy did not emit blocking rules: %s", empty)
++	}
++	if strings.Contains(empty, " label ") {
++		t.Fatalf("block-only policy received a redirect generation label: %s", empty)
++	}
++	p.pfData.Reset()
++	p.redirectRule("inet", "tcp", net.ParseIP("10.96.0.30"), 443, "{ 10.244.1.20 }", 8443)
++	legacy := labelPFRuleGeneration("cni-rdr/kube-svc-legacy", p.pfData.String())
++	if strings.Count(legacy, "rdr-to") != 2 || strings.Count(legacy, " label k8s-") != 2 {
++		t.Fatalf("legacy redirect helper emitted unlabeled rules: %s", legacy)
 +	}
 +}

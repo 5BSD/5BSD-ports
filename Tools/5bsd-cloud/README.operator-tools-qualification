@@ -1,6 +1,41 @@
 Kubernetes operator tools — local qualification matrix, 2026-11-16
 =================================================================
 
+Current ports evidence correction (audited 2026-11-29)
+-------------------------------------------------------
+The matrix below is a historical snapshot. Its kubectl and k9s build receipts
+are no longer source-current, despite the old text saying their inputs matched
+the current checkout. The current maintained ports are kubectl 1.37.1_4 and
+k9s 0.51.0_7. Their latest located package receipts are kubectl 1.37.1_2
+(`operator-kubectl-build-r1`) and k9s 0.51.0_6 (`operator-k9s-build-r1`). A
+source-input audit against each receipt reports mismatches: kubectl's Makefile,
+Makefile.orig and WebSocket close-deadline patch differ; k9s's Makefile differs.
+The live kubectl and k9s receipts use those older binary hashes, so neither
+proves the current port revisions.
+
+The Minikube section below is also historical: its candidate21 text is
+superseded by PORTREVISION 24. The rev24 package/test receipt is
+`/usr/obj/5BSD-kubernetes-upstream/minikube24-port-selection-build-r1/result.json`;
+it does not prove live VM startup. See `README.minikube-package` for its exact
+scope and the current runner contract.
+
+The maintained kubectl port runs its `remotecommand` package tests; the current
+port adds a WebSocket close-deadline patch after the retained package receipt.
+It needs a fresh package/test run before that fix is qualified. The k9s port
+now declares bounded upstream unit tests for `internal/port`, `internal/client`
+and `internal/model1`; the retained build predates this test selection and did
+not invoke the Go test target. k9s still needs current-source tests/build and
+live CLI coverage.
+No dedicated kubectl or k9s package qualification runner was found in
+`Tools/5bsd-cloud` during this audit. Use
+`audit-operator-port-receipt.py` to distinguish exact source matches from stale
+receipts; its offline regression tests are
+`test-audit-operator-port-receipt.py`.
+
+This correction does not invalidate the historical read-only cluster sessions;
+it narrows them to the exact retained binary hashes. It does not establish
+current-version kubectl or k9s behavior.
+
 Read-only audit of maintained ports and retained build/lab evidence. Versions
 below distinguish historical receipts from current candidate pins; they are not
 claims about latest upstream releases.
@@ -35,8 +70,8 @@ k9s port architecture support is amd64/aarch64; this audit's receipts are native
 amd64. Neither build receipt contains a broad upstream Go test-suite execution.
 Missing suite evidence is not a recorded suite failure.
 
-Current kubectl/k9s port input hashes match their build receipts; existing package
-and staged binary SHA256 values were re-read and matched during this audit:
+Historical kubectl/k9s package and staged binary SHA256 values recorded in the
+receipts are:
  kubectl package 577c6d30ed54dcc2c7c46ef5c17d3dc1f575d6c1e43ab139856621766c171a4a
  kubectl binary  8c391cf17bbbdd0e82b35ff2d978e4b4ca9ac597b36e2325d802c4a8194c2dd0
  k9s package     bc59121a9ff53c870b3d73eacfac0b107418bf4819f275ced4e4dd8b8769016e

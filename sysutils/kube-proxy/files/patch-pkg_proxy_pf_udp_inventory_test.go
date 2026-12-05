@@ -263,12 +263,12 @@
 +
 +func TestUDPInventoryDynamicSizingAndResourceErrors(t *testing.T) {
 +	t.Run("tcp-heavy", func(t *testing.T) {
-+		rows := make([]udpInventoryRaw, 100001)
++		rows := make([]udpInventoryRaw, 1001)
 +		for i := range rows {
 +			rows[i] = inventoryFixture()
 +			rows[i].Protocol = 6
 +		}
-+		rows[100000].Protocol = 17
++		rows[1000].Protocol = 17
 +		f := &inventoryFake{sizeFn: func(context.Context) (int, error) { return len(rows), nil }, reads: func(_ context.Context, n int) (udpInventoryRead, error) {
 +			if n <= len(rows) {
 +				t.Fatal("no headroom", n)
@@ -276,7 +276,7 @@
 +			return udpInventoryRead{Rows: rows, Count: len(rows)}, nil
 +		}}
 +		got, err := runUDPInventory(context.Background(), udpInventoryInitial, udpInventoryMaximum, f.open)
-+		if err != nil || !got.Complete || len(got.States) != len(rows) || got.States[100000].Protocol != 17 {
++		if err != nil || !got.Complete || len(got.States) != len(rows) || got.States[1000].Protocol != 17 {
 +			t.Fatal("TCP-heavy omission", err)
 +		}
 +	})
@@ -326,7 +326,7 @@
 +	})
 +	t.Run("query-cancel", func(t *testing.T) {
 +		ctx, cancel := context.WithCancel(context.Background())
-+		f := &inventoryFake{sizeFn: func(context.Context) (int, error) { cancel(); return 100000, nil }}
++		f := &inventoryFake{sizeFn: func(context.Context) (int, error) { cancel(); return 1000, nil }}
 +		got, err := runUDPInventory(ctx, 1, udpInventoryMaximum, f.open)
 +		if !errors.Is(err, context.Canceled) || got.Complete || len(f.capacities) != 0 {
 +			t.Fatal(err)

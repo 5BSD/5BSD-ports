@@ -81,9 +81,16 @@ def verify_staged_source(source_root, receipt_path):
     actual = stage_tree_digest(stage)
     if expected.get('sha256') != actual['sha256'] or expected.get('entries') != actual['entries']:
         raise ValueError('staged base does not match source provenance digest')
+    untracked = receipt.get('untracked_files')
+    untracked_digest = (hashlib.sha256(json.dumps(
+        untracked, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        if isinstance(untracked, list) else None)
     return {'receipt': str(receipt_file), 'receipt_sha256': _hash_file(receipt_file),
             'source_root': receipt.get('source_root'),
             'git_commit': receipt.get('git_commit'),
             'git_branch': receipt.get('git_branch'),
             'worktree': receipt.get('worktree'),
+            'status_sha256': receipt.get('status_sha256'),
+            'tracked_diff_sha256': receipt.get('tracked_diff_sha256'),
+            'untracked_files_sha256': untracked_digest,
             'stage_tree': actual}

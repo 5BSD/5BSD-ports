@@ -1,4 +1,4 @@
-Current status and decisions (2026-11-23)
+Current status and decisions (2026-11-29)
 =========================================
 This section is the single current status for the Kubernetes effort. It
 supersedes "current", "latest" and "next" wording elsewhere in this README,
@@ -11,8 +11,91 @@ State: resumed by owner 2026-11-22: complete integrated Kubernetes features
 and testing before optional cleanup. No QEMU guests observed on resumption.
 The two older workers were stopped 2026-11-17
 (/usr/obj/5BSD-kubernetes-upstream/retired-workers-shutdown-20261117.json).
-Branch work/kubernetes-workers is committed locally (110 commits ahead of
-origin/main on 2026-11-18) and is NOT pushed.
+The maintained worker stack is on branch work/kubernetes-workers at b89c38b65a.
+It contains uncommitted CRI-O, kube-proxy, Minikube, k9s and qualification-tool
+candidates; none is pushed. Do not treat these dirty candidates as merged or
+fully qualified.
+
+Current qualification state (2026-11-29)
+----------------------------------------
+The K1 conditional PF UDP-state deletion ABI is in the frozen source snapshot
+`pf-k1-qualification-r2` (HEAD `ee26c53626a2f2f4f4abcfc043c632246def97b7`,
+diff SHA256 `cb81569410666f5e1459e4dbc06e1818a9596e34c16492cd977e6600466740cd`).
+The original r2 `build-bsd world` compile completed successfully under `/usr/obj`
+with 16 jobs, but its parser marked the receipt FAIL because it expected a
+nonempty stage path. A separate reviewed recovery proof records the empty-stage
+case without rewriting that failure receipt; it proves world completion only,
+not bootability. The matching GENERIC kernel build completed through the maintained frontend
+with 16 jobs. Its bound receipt is `BUILD_PASS_NOT_BOOTED`, kernel SHA256
+`c160baa3840b5f83d663d2752b863c0c963fd65d6ac7a2583be0bfb5197cd8e0`; the
+frontend run is `/usr/obj/usr/src/build-runs/20261129T050028Z-33840`. Stage
+attempt 130 entered and failed before staging: the wrapper requires a guarded
+`BUILD_PASS_NOT_BOOTED` world receipt, while the reviewed empty-stage recovery
+is explicitly `RECOVERED_WORLD_COMPLETION_NOT_BOOTED`. The original parser FAIL
+receipt remains unchanged; no synthetic build pass was written. No stage
+directory or stage receipt exists. An isolated recovery-aware staging runner
+now revalidates the pinned recovery evaluator/policy, snapshot, matching kernel
+receipt, source identity, and configuration inputs. Its six focused offline
+tests pass, including the kernel frontend’s legitimate empty `stage=` marker. The
+current qualifier rejects that kernel marker, so the runner validates the receipt
+with the exact recovery-pinned qualifier; its full input-pin checks remain active. It has not invoked staging; the ABI has not booted or passed ATF in
+a guest. kube-proxy rev12 therefore remains
+fail-closed for native PF state deletion; live UDP Service cleanup is not
+qualified. Source/ABI contract checks pass 7/7 and bounded fixture checks pass
+4/4; neither compiles the kernel nor proves runtime PF behavior. A source review
+of the current kube-proxy patch found that its FreeBSD `removeUDPExistingStates`
+backend returns an error unconditionally, so stale UDP PF state is not deleted
+and reconciliation retries. This is fail-closed, but the feature is incomplete.
+Its state selector also lacks the anchor/rule-generation owner evidence required
+by K1; wiring the current selector to a legacy kill ioctl would be unsafe. The
+separate `pf-udp-integrated-source-r2` overlay contains conditional DRYRUN,
+read-only inventory, bounded journal/reconcile code and tests, but is explicitly
+source-only and still keeps runtime deletion disabled. Its source is not a safe
+drop-in for this newer patch set; do not apply its integration diff wholesale.
+Neither overlay tests nor the current port patches have been compiled or run.
+It is not a promoted or qualified fix. The recovery proof, snapshot, frontend receipt, kernel build, and
+stage queue evidence are under `/usr/obj/5BSD-kubernetes-upstream/pf-k1-qualification-r2/`.
+
+The focused operator/package qualification harnesses also pass 47/47 tests:
+kube-proxy, Minikube, k9s, selected k9s upstream test target, and operator-port
+receipt freshness. These validate qualification evidence rules, not current
+package builds or live cluster behavior. A read-only scope audit confirmed the
+major open gates remain production NetworkPolicy/CNI, both control-plane and
+worker combinations, live CSI/PV, hard CPU/memory enforcement, current-source
+tool qualification, broader upstream suites, and the requested 4–6 VM mixed
+workload/endurance run. See the corresponding sections below; none is complete
+by the focused harness results. The isolated CSI/PV evidence successor r2 is now under `successors/csi-pv-r2/`; its identity-pinned static-PV collector and verifier pass 19 mocked tests in normal and optimized Python, including CLI argument wiring, but have not run against a live cluster. It requires an already-passing guest CSI receipt and refuses existing PV/PVC names; it is evidence tooling, not proof that CSI is qualified.
+
+The read-only NetworkPolicy audit found a pinned native provider candidate at
+`/usr/obj/5BSD-kubernetes-upstream/evidence/networkpolicy-daemon-r11-native-r1/`,
+but it intentionally sets `ErrPipelineUnqualified` and has no production
+qualification setter. Its full bridge runtime remains pending, and the DAD r5
+guest assessment failed to observe duplicate IPv6 detection. Do not package or
+activate it by removing that fail-closed gate. It also differs from the current
+kube-proxy/CNI source revisions, so it needs a reviewed rebase after packet-level
+bridge/DAD evidence establishes a safe qualification contract. The active CNI
+port still has no production NetworkPolicy provider.
+
+Minikube rev24 qualification gates now accept the explicitly pinned candidate
+and require port-range and ephemeral port-selection Go tests; its builder
+harness passes 15/15, but no fresh package run used the updated builder.
+kubectl 1.37.1_4 and k9s 0.51.0_7 do not match their retained _2/_6 package and
+live receipts. A source-hash auditor reports exact drift. k9s now declares a
+bounded three-package Go test set and has an offline source-pinned package
+runner; offline harnesses pass, but its Go tests/package build and current CLI
+runtime are not yet qualified. Historical cluster results remain limited to
+the exact older binary hashes recorded in those receipts.
+
+CSI host-path has a current rev17 package/native suite result (200 tests
+started and passed, zero skips), but that receipt excludes guest and
+Kubernetes PVC testing. The separate `/tmp/native-csi-guest-r3` fixture is
+pinned to a reconstructed r12 source tree; its verification-only, inventory,
+and prior-evidence gate checks pass. Its four direct guest filesystem
+lifecycle/recovery RPC tests remain uncompiled and unrun, and its UUID and
+hostname guard is specific to one disposable guest. This is not PVC
+integration evidence: CSI registration, a static PV/PVC workload, persistence
+after pod replacement, restart recovery, and cleanup still need live
+qualification through Kubernetes.
 
 Port availability (checked 2026-11-23)
 ---------------------------------------
@@ -49,25 +132,44 @@ Owner decisions
             install them by default. Treat base integration as a final phase,
             with build-bsd/backend, package, inventory, and guest checks aligned.
 
-Acceptance gates: provenance
-----------------------------
-The gate list below ("Acceptance gates") was written by the agent from the
-2026-11-13/14 requests. Gates 1-7, the control-plane acceptance and the
-multi-VM tier follow owner requests. These details were added by agents and
-are NOT requirements until the owner confirms them:
-- Gate 8 "repeat relevant workloads on hardware": the owner asked for QEMU
-  VMs. Needs owner decision (which machine, if any).
-- Gate 6 "strict" memory semantics (page-charge limits, OOM attribution like
-  cgroup v2): superseded by the RCTL/RACCT decision. The RCTL behaviour that
-  spike K-S1 measures is the bar, with differences documented.
-- Gate 4 IPv6 and NetworkPolicy approach; gate 5 CSI backends; the minikube
-  "usable backend" definition; the conformance level: owner decisions pending
-  (questions in the method file).
-- The provenance and recovery machinery (successors/, staged ELF audits of
-  whole worlds, recovered-world receipts, run-heavy-build.py markers and
-  tokens, lab_evidence.py chains, ~120 test-*.py tests of lab tooling) is not
-  a gate. Do not extend it. The normal build-bsd path carries the build
-  integrity checks AGENTS.md requires.
+Prepared guest fixtures (not guest results): /tmp/native-csi-guest-r3 adds a
+real nullfs interrupted-unpublish case, with compilation and guest execution
+pending. /tmp/mixed-concurrent-lifecycle-r1 tests both native/Linux stop orders
+with fresh concurrent pairs; 20 mocked-boundary tests pass, but its probe images
+must be rebuilt, pinned and deployed to a disposable guest before it can run.
+
+Acceptance scope (owner-directed)
+--------------------------------
+The active goal is the owner’s full Kubernetes integration request; the older
+agent-authored gate provenance and pending-question text below has been
+superseded. Acceptance requires evidence for each of these outcomes, not just
+port presence or source-level tests:
+- An unmodified upstream Linux Kubernetes control plane can enlist and run a
+  5BSD worker; a native 5BSD control plane can manage Linux and 5BSD workers.
+  Exercise supported Linux and native 5BSD containers through CRI-O, conmon,
+  and ocijail, and state any standard cluster configuration precisely.
+- Prove node/pod networking, PF integration including UDP Service cleanup, DNS,
+  and NetworkPolicy at the advertised address-family scope.
+- Prove Kubernetes persistent-volume/CSI registration, pod I/O, persistence,
+  restart/recovery, and cleanup.
+- Prove lifecycle/recovery, authentication and certificate rotation, and
+  correctly integrated CPU/memory resource enforcement. CPU/memory behavior
+  follows the selected RCTL/RACCT design and must document its semantics and
+  limits rather than claim unmeasured Linux cgroup equivalence.
+- Run the applicable broader upstream Kubernetes test suites, then a mixed
+  workload/endurance run using 4–6 QEMU guests with two vCPUs each.
+- Deliver kubectl, Minikube, and k9s as usable maintained ports/tools, with
+  package and runtime evidence for the current source hashes.
+
+The user explicitly excluded OpenStack and deferred OpenES policy and optional
+additional Podman networking until after the Kubernetes work. After Kubernetes
+acceptance, ocijail, Kubernetes components, and Podman are to be available as
+optional base components, not installed or enabled by default. Cleanup follows
+that final integration phase.
+
+Hardware repetition was not requested; QEMU qualification is required. The
+owner’s explicit goal supersedes the earlier method-file question about whether
+NetworkPolicy, CSI/PV, and broader upstream test coverage belong in scope.
 
 Cut or held (2026-11-18)
 ------------------------
@@ -104,7 +206,19 @@ Cut or held (2026-11-18)
   ordering tests. Their fail(9) controls are recorded under the maintained
   DQ_TEST_OPEN ledger so build-bsd/VM checks retain the normal test-kernel rules.
   Runtime reaper error/descendant tests and native/Linux actual OCI phase/ACK
-  tests remain unrun. The frozen coherent runtime candidate is now
+  tests remain unrun. A matched-provider adapter for a 20-case native/Linux
+  hook fixture is in /tmp/ocijail-hooks-provider-adapter-r1; its probe build
+  is queued at /usr/obj/5BSD-kubernetes-upstream/ocijail-provider-probes-r1-
+  queue (launcher38245). Eight fixture unit tests pass; no probe build or guest
+  OCI test has passed. Source review also found ambiguous start recovery after
+  FIFO release and a possible concurrent CRI start cleanup race; the isolated
+  candidate is not promotion-ready. A recovery timeout was removed because
+  current CRI-O treats a start error as failure and removes the container. See
+  ~/5bsd-issues/2026-11-26-ocijail-crash-recovery-start-ambiguity.md. Fixture
+  state now targets the provider results export;
+  synthetic file/FIFO tar checks pass, but incomplete export, capacity and
+  abrupt guest loss can still discard evidence. Verify actual export on any
+  inconclusive run. The frozen coherent runtime candidate is now
   /tmp/ocijail-hook-resource-r3 (manifest6504c7f3ce2d168da5e2778c81c2d3c1
   dfd42bfa1c9e36d968568b922e25d72c). It preserves all46 r2 production files
   and integrates five safe test programs, normal and UBSan, into normal ports
@@ -173,11 +287,21 @@ Cut or held (2026-11-18)
   updated MAC hook contract check passes. Source review confirms the six guest
   test cases match the adapted Bazel registration and both fail-point sysctls
   are included in the current test-option ledger. The current-source world and
-  GENERIC/GENERIC-TEST batch is queued (ocijail-hook-current-build-r1-queue,
-  wrapper41922); no build or guest test has passed yet. The current build-bsd
+  GENERIC/GENERIC-TEST batch was queued but canceled before entry after a source
+  audit found current /usr/src lacks pfil_local_phys_out, required by the daemon.
+  The original reviewed bridge hook 54bb78d123e and the later 12-case bridge test
+  script now accompany the hook API on this current-source candidate; the old
+  guest bridge test had10 passes and two IPv6 failures. Source diff/shell syntax
+  pass. The older combined batch k8s-current-base-build-r2-queue was canceled
+  before entry (canceled-unentered.json) after preparing the RCTL successor.
+  The combined jail/bridge/RCTL batch is queued at k8s-rctl-successor-build-
+  r1-queue, launcher10314; no current kernel build or guest test has passed. The current build-bsd
   frontend still invokes installworld, distribution, installkernel and
   capimage-stage for private staging; the existing provider supports the needed
-  test tier and extras. Stage/provider execution requires a passing current build.
+  test tier and extras. On 2026-11-26 the prepared OCI provider manifest and all
+  17 package archives were rehashed successfully; this verifies input identity,
+  not guest binary compatibility or package execution. Stage/provider execution
+  requires a passing current build.
   Hook-context
   deployment still needs a coherent matched base plus runtime/package integration.
   The maintained build-bsd path remains the normal world/kernel path; backend
@@ -221,6 +345,10 @@ Cut or held (2026-11-18)
   remains unchanged; this does not qualify CRI resize or CPU/memory limits.
   The RCTL two-vCPU guest completed all 30 plain-jail observations and cleanup
   (evidence/k-s1-rctl-20261122). Two pcpu:throttle rules were unsupported.
+  In the direct CPU case, `pcpu:deny=50` measured aggregate CPU/wall 0.422,
+  versus 0.738 unrestricted under variable load. This is consistent with the
+  kernel's sampled RACCT throttling path but does not certify a CPU quota or
+  period bound; no kubelet/CRI/ocijail quota mapping is qualified.
   Direct SIGKILL/virtual-memory-deny rules affected workloads, but parent jail
   rules did not constrain child jails. Per-container enforcement and descendant
   handling must be wired explicitly; no pod aggregate enforcement claim.
@@ -229,6 +357,34 @@ Cut or held (2026-11-18)
   resident cap. Raw current/peak measurements are in the same evidence's rss/.
   The improved measurement helper passed 11 native tests. Resource integration
   remains unresolved; do not replace these findings with a limits PASS.
+  Current combined hook/bridge candidate at HEAD7b7340 does not yet include
+  the earlier RCTL ancestor and fractional-rule changes. Source review and
+  isolated patch application are recorded in ~/5bsd-issues/2026-11-26-
+  kubernetes-current-kernel-rctl-integration.md; the nine test cases compile
+  and enumerate, but have not run on the combined kernel. The checked-in
+  ocijail port installs sampled per-container RSS kill rules but no CPU quota;
+  an unqualified successor also experiments with sampled CPU rules. Neither
+  hard memory limits nor Kubernetes CPU enforcement is qualified. Keep the
+  earlier hook source frozen. A 42-file combined successor patch and manifest
+  are under /tmp/k8s-rctl-combined-successor-r1: clean-base replay and hashes
+  pass, and all nine RCTL cases compile and enumerate. Its full-source checkout
+  is /usr/obj/5BSD-kubernetes-rctl-successor-r1; its matched build is queued.
+  No combined build or guest has passed.
+  The experimental CRI CPU candidate also maps the infra-only cpuset to a pod
+  parent jail, potentially restricting workload children; source evidence and
+  a guest test design are in /tmp/cpu-cri-infra-affinity-review-r1/README.
+  An isolated guard rejects this optional setting until process-only affinity
+  exists; /tmp/cpu-cri-infra-affinity-fix-r1 preserves its patch and tests.
+  The former CPU integration test runner applied CRI patches in the wrong order
+  and strip mode, and left a deleted kubelet Go file empty. Source reconstruction
+  now passes with the corrected /tmp/cpu-cri-batch-r4 runner. Its focused
+  kubelet/CRI tests are queued at evidence/cpu-cri-r4-source-queue, launcher
+  59851. No Go test, guest resource enforcement or package pass follows yet.
+  A UBSan arithmetic property test against the isolated ocijail converter
+  checked 80000 modeled quota/period combinations: all16000 samples at the
+  default100000us period were exactly representable, but15920 custom-period
+  cases were rejected. See /tmp/k8s-cpu-ratio-check-r1/README. This does not
+  prove RCTL scheduling behavior; custom-period compatibility remains open.
   Reviewed ancestor inheritance and jail-subject accounting fixes are committed
   on isolated fix/ufs-resume-k8s (40f56746bc5, atop the UFS resume fix). The first
   normal development world failed linking libfidl_bsd before target libm existed
@@ -675,12 +831,24 @@ Cut or held (2026-11-18)
   Packet counters identify the bridge output address fence blocking the host
   neighbour advertisement before it reaches the member interface; this is evidence
   of a policy ordering problem, not proof of a kernel defect. Candidate daemon r12
-  adds a bridge-specific outgoing multicast neighbour-advertisement exception for
-  the exact allocated IPv6 address while preserving the data fence. Its regression
-  covers other protocols, addresses, interfaces and ICMP codes; runner offline
-  checks pass. The normal 12-tier batch is queued (networkpolicy-daemon-r12-native-
-  queue, wrapper39737); the live DAD fixture and full CNI/CRI qualification remain
-  pending. PF type/code filtering does not validate neighbour-discovery payloads.
+  proposed a bridge-specific outgoing multicast neighbour-advertisement exception
+  for the allocated IPv6 address. Independent review found two gaps: kernel source
+  selects the advertisement source independently of its target, so a multi-address
+  bridge can miss the exception; bridge output filtering can also see forwarded
+  packets, so matching headers alone do not establish host origin. R12's native
+  batch was canceled before entry (networkpolicy-daemon-r12-native-queue/
+  canceled-unentered.json); do not promote it. A revised design must retain
+  quarantine for forged/forwarded traffic and prove DAD on a bridge with both
+  link-local and colliding global addresses using captured packets and counters.
+  The live DAD fixture and full CNI/CRI qualification remain pending. The current
+  PF source drops neighbour-discovery packets with a hop
+  limit other than255 before rule evaluation; this source observation is not a
+  live packet test. PF type/code filtering does not validate neighbour-discovery
+  payloads or establish the sender identity. An isolated packet/cache guest
+  diagnostic at /tmp/k8s-dad-pcap-r1 parses captured NS/NA targets separately
+  from source addresses; seven host parser/cache tests pass. A managed guest
+  case driver is prepared for duplicate and forged advertisements; no matched-
+  guest execution has occurred, and these checks prove no policy safety yet.
   The former 5BSD test guest PID63383 and SSH listener22253 were absent on
   2026-11-26; its previous boot identity and clean inventory are historical.
   A new disposable overlay boot (kubelet-full-suites-guest-20261126, PID40448)
@@ -890,9 +1058,13 @@ Cut or held (2026-11-18)
   unpublish safety tests were removed by a subsequent patch. The r10 successor
   restored test bodies but omitted the imports and test helper; its queue was
   stopped before entry and retains canceled-unentered.json. R11 restores both
-  tests and their dependencies, with patch application and Go formatting parse
-  checked; normal hostpath build/test/package is queued at
-  native-csi-r11-hostpath-20261126-queue. No native or guest PASS follows yet.
+  tests and their dependencies. A subsequent review found the late anonymous-
+  mounts patch also removed the production guard those tests exercise: ordinary
+  os.Remove could delete an unexpected file or symlink. R11 was canceled before
+  entry (canceled-unentered.json); R12 restores empty-directory-only removal
+  using unlinkat AT_REMOVEDIR and is queued at native-csi-r12-hostpath-20261126-
+  queue. Patch replay and a direct host syscall check pass; the real Go suite,
+  normal package and guest mount/lifecycle tests remain unrun.
   The older kubelet storage-only waiter34421 was canceled after verified whole
   owned-group suspension, no entry/command markers and group disappearance;
   its canceled-unentered.json supersedes its old WAITING record. Its exact
@@ -1082,7 +1254,14 @@ What is verified (QEMU TCG guests only; no hardware)
   Source/receipt review recomputes117 Linux,67 historical native and71 candidate
   functional registrations. The four additions are two HostNetwork and two
   SupplementalGroupsPolicy cases; BeforeSuite is not another functional case.
-  Both117/71 inventories are dry runs. The remaining46 cases require real Linux
+  Both117/71 inventories are dry runs. The remaining46 cases are mapped by
+  /tmp/cri-46-broader-plan-r1; none is counted as passed. A source audit found
+  OCIjail does not apply OCI Linux sysctls and CRI-O may discard requested keys.
+  An isolated dual-guard candidate rejects unsupported nonempty requests; 14 OCI
+  and nine CRI helper cases pass. Focused host build and server tests are queued
+  at evidence/cri-sysctl-guard-r1-queue (launcher86175), with no guest or
+  end-to-end sysctl pass. This guard does not implement sysctl support.
+  The remaining46 cases require real Linux
   features or native fixture/implementation work, not just build-tag changes
   (/tmp/critest-upstream-coverage-review-r1/README). Independent kernel review
   confirms existing jail SysV keyed lookup and inherited ID visibility differ;
@@ -1172,6 +1351,13 @@ What is verified (QEMU TCG guests only; no hardware)
   Kubernetes ports branch (6626c088b4); its build, tests, stage, plist and
   package checks passed. It has no guest result, and its historical offline
   module seed has not been independently verified upstream.
+  Source review found the prior
+  containerd preload guard could race live database replacement. Isolated
+  revision23 disables snapshot extraction and uses existing image-cache or
+  registry-pull paths; uncached offline startup is not qualified. Its full
+  affected-package tests and package build pass in an isolated candidate
+  (evidence/minikube23-preload-build-r2/result.json). See
+  ~/5bsd-issues/2026-11-26-minikube-live-containerd-preload-race.md.
 - k9s revision 6 builds/packages; operator-k9s-live-r3 records its read-only
   terminal node view against stock Linux v1.36.1, then normal exit and tunnel
   cleanup. On 2026-11-22 all recorded port input hashes, binary/package hashes
@@ -2169,11 +2355,70 @@ FreeBSD kubeadm port. No base build/publication input changed; build-bsd
 integration remains unnecessary for these application/fixture changes.
 
 Worker fixture helpers: build-worker.py --work NEW_DIR --oci-root OCI_ROOT
---source-root STAGED_BASE --ports PORTS --crictl CRICTL --authorized-key PUBKEY
---conmon-build-report CONMON_REPORT --cni-build-report CNI_REPORT;
+--source-root STAGED_BASE --package-set-result PACKAGE_SET_RESULT
+--source-provenance SOURCE_PROVENANCE_JSON
+--base-repository-provenance SYSTEM_PACKAGES_PROVENANCE_JSON
+--pkg-static PKG_STATIC
+--authorized-key PUBKEY;
 run-worker.py --work NEW_DIR. SSH defaults to loopback port 22241; the private
 Ethernet link connects to the control-plane listener at loopback port 22443.
-The fixture is plane-off and mixes staged base with host runtime libraries.
+The fixture is plane-off and stages a base tree checked against the stable
+`--source-provenance` receipt produced by build-bsd. The builder checks the
+receipt's source-stability flag, stage path, and deterministic complete-stage
+digest before creating output, then records the receipt hash and source commit
+in `inputs.json`. This binds the base stage, including the GENERIC kernel and
+Linux ABI modules, to one build record. Worker runtime directories, including
+all of `/usr/lib`, are copied from that verified stage. The builder no longer
+uses host `ldd` output or host library files to satisfy staged executables.
+This removes host library injection, but does not yet prove the package set is
+from the same current ports tree or make the full image hermetic.
+`test-worker-provenance.py` checks acceptance, post-build stage mutation,
+wrong-stage receipts, unstable source, and symlink rejection. Guest acceptance
+must still verify the loaded kernel identity. `test-worker-base.py` verifies
+staged library and executable copies, symlink preservation, and fail-closed
+handling of a missing base tree.
+Runtime packages come only from the hash-verified prepared package-set receipt
+and payload, never mutable `ports/*/work/stage`. `worker_packages.py` checks the
+payload archive hash, each archive hash, package name/version/ABI, and that
+payload files equal the copies named by the receipt. The assembler installs
+them with `pkg-static -r <image-root> add --force --no-scripts`, with the root
+confined to a real directory under `/usr/obj`; it clears inherited CNI plugins
+and removes other conflicts only for paths owned by selected archives under
+`/usr/local`. Package-set schema 1 records provenance classification for every
+archive. Required custom worker packages are checked against the maintained
+port's current `PKGNAME` and static input digest, including cached sources;
+that proves version freshness only, not that an archive was built from those
+inputs. Other cached dependencies remain hash-pinned existing artifacts. Only
+CRI-O has a checked current-port build report. The older reusable receipt at
+`/usr/obj/5BSD-kubernetes-upstream/worker-lab-r19-r12-package-set-r1/result.json`
+lacks schema 1 and is intentionally rejected; regenerate it before image
+assembly.
+`test-worker-packages.py` covers tampering, identity/ABI checks, install-root
+containment, script suppression and package-owned-path cleanup. No new worker
+image has been built from this change. A disposable install attempt using the
+20 verified archives failed: the unprivileged host could not set package
+ownership, and the empty scratch root lacked a registered 5BSD base package
+set, so pkg reported missing base shlibs/dependency providers. Preserve the
+failure at /usr/obj/5BSD-kubernetes-worker-pkg-install-check-r1/result.json;
+do not use --accept-missing or synthesize pkg registration to call it a pass.
+The current stage has an empty /var/db/pkg and available latest-built predates
+that stage. A valid worker root requires a matching source-bound stage/base
+repository. `build-worker.py` now requires a build-bsd `system-packages`
+repository receipt, pins the resolved `latest-built` generation, checks its
+ABI, source-provenance digest and source identity, and hashes `meta.conf`,
+`packagesite.pkg`, `digests`, and the `5BSD-set-base` archive. It writes an
+isolated pkg repository config, installs `5BSD-set-base` before worker
+archives, then checks dependency closure and the registered base/worker
+package names. Missing, stale, or mismatched receipts fail closed. The
+consumer receipt schema is
+`org.5bsd.system-package-repository-provenance.v1`; the maintained build-bsd
+`system-packages` emitter and its tests/manual are still required before this
+gate can pass on a real artifact. No trusted receipt is synthesized by the
+ports builder. Root-authorized guest installation and closure validation are
+also still outstanding; no host install is permitted. The build-bsd
+source-provenance implementation is in /usr/src but not installed on the host;
+build its /usr/obj binary for the next stage so the run records source and
+stage digests.
 Its vfs storage and unsigned-image policy are explicit test settings, not
 production security recommendations. Fresh-image and enforced-plane gates
 remain outstanding. Earlier failed images/logs are retained as evidence.
@@ -6659,7 +6904,11 @@ The r1 install preflight correctly refused the existing binary before mutation.
 This is not a fresh dependency-closure build.
 
 prepare-native-worker-bootstrap.py prepares private standard kubeadm configs,
-a one-hour bootstrap token and CA public-key pin. native-bootstrap-phases-r1
+a one-hour bootstrap token and CA public-key pin. It defaults to the existing
+Linux worker config; `--worker-os 5bsd` prepares the native worker's CRI-O
+socket, FreeBSD taint, node IP and kubelet path/statistics patch without
+skipping PF preflight. This is preparation only; joining a 5BSD worker to the
+native 5BSD control plane remains unqualified. native-bootstrap-phases-r1
 and r2 PASSED packaged native upload-config/all and bootstrap-token phases,
 including normal discovery and CSR authorization. Tokens were not printed.
 The initial Linux join reached kubelet startup but failed because uploaded
@@ -6760,7 +7009,17 @@ For each, it requires intentional stop to leave the recorded supervisor and
 child absent beyond the configured restart delay, restarts through rc, checks
 API health and original namespace/node/Deployment/HTTP Pod UIDs, and creates
 a fresh strict DNS/HTTP/volume Job to force controller and scheduler work.
-Completed Jobs are retained with their exact UIDs. This is not VM reboot or
+Completed Jobs are retained with their exact UIDs. On 2026-11-26 the harness
+was tightened to require a successful Pod controlled by the created Job UID,
+a stable Pod UID across log retrieval, and placement on the expected Linux
+node; 14 focused checks pass normally and with Python optimization. Critical
+prerequisites and identity checks no longer rely on Python assert statements
+that optimization can remove. Earlier results were not requalified by those
+tests. Snapshot readiness also requires Deployment/ReplicaSet ownership,
+reported Linux OS and label, and ready containers; 25 focused cases pass in
+normal and optimized Python. The fixed-node Job check may conservatively fail
+in a lab with multiple Linux workers. No new cluster run has qualified these
+checks. This is not VM reboot or
 HA qualification. An interrupted service action requires process inspection;
 the harness does not blindly repeat mutations.
 
@@ -8419,6 +8678,10 @@ Fresh checksum/patch/stage/plist/package and PF package tests passed under
 717f50710e47242620e6be02d67a95f41303865147ff8185c2b6673ea6cf0866.
 The maintained `check-worker-dns.py` now verifies exact A answers via both UDP
 and TCP; `host-dns.json` there is PASS for actual DNS ClusterIP 10.96.0.10.
+On 2026-11-26 the checker was tightened to require the requested A record in
+the answer section, and rejects IPv6 expected addresses; seven focused tests
+pass. Re-evaluation of the existing captured UDP/TCP output still passes both
+cases. This is historical worker-host traffic, not a fresh pod DNS result.
 Live NodePort/Local-policy qualification remains outstanding. This is a ports
 networking fix, with no base build/staging/publication requirement change;
 build-bsd and its backends need no corresponding change.
@@ -9491,3 +9754,137 @@ live. The pinned cri-client remote_image.go PullImage uses WithCancel rather
 than the general service timeout; the host preparation process has a separate
 600-second observation budget. Expiry of that observation must not trigger a
 second pull without checking the existing guest operation and image state.
+
+CSI lab health recheck (2026-11-28 23:27 UTC)
+----------------------------------------------
+Read-only SSH inspection of the still-running csi-lab-cp-secure-r2 guest found
+that its API endpoint refused connections, kubelet/containerd remained active,
+and the etcd and control-plane static-pod tasks were stopped while workload
+tasks remained. The guest had available memory and disk space; the inspected
+kernel journal showed no OOM, killed-process, or segfault lines. Root cause is
+unknown. The paired csi-lab-worker-owner-r2 serial log contains repeated CRI-O
+conmon "Failed to create container: exit status 1" events; a read-only SSH
+attempt did not receive a banner within five seconds. This does not identify
+the worker failure cause. Preserve both guests and their logs, investigate
+static-pod exit details plus worker CRI-O/conmon/jail logs in a controlled run,
+and rerun the CSI workload before treating this lab as healthy. Evidence:
+/usr/obj/5BSD-kubernetes-upstream/csi-lab-incident-r1/result.json. No VM,
+cluster, host package, host installation, or reboot state was changed.
+
+The 23:29 UTC follow-up to that inspection attempted read-only `ctr tasks info`
+and static-pod log collection over SSH; the CP connection timed out. The worker
+serial log still records conmon create failures, but the guest did not respond
+to a read-only SSH follow-up. This only establishes that diagnostics are
+unavailable under the current VM/host load; it does not prove either guest is
+dead or identify the failure. Receipt updated at
+/usr/obj/5BSD-kubernetes-upstream/csi-lab-incident-r1/result.json. Re-run the
+same exit-status/log collection on a quiet host before changing or restarting
+either VM.
+
+CSI worker boot-config review (2026-11-28 23:33 UTC)
+----------------------------------------------------
+The retained csi-lab-worker-owner-r2 serial log shows the first boot refused
+the kubelet rc startup because /var/db/kubelet/config.yaml was absent and
+reported csi_driver_host_path_nodeid unset. This was a pre-join fixture, and
+kubeadm normally creates kubelet configuration during join, so the missing
+file alone does not demonstrate a joined-node defect. However, the builder
+root retained under /usr/obj has kubelet_enable=YES and the CSI node ID set in
+/etc/rc.conf, while its /var/db/kubelet/config.yaml is absent; the guest cannot
+currently be inspected to resolve that discrepancy. The guest did not respond
+to follow-up SSH. Treat this VM as unjoined/unqualified. A fresh worker flow
+should keep kubelet and CSI services disabled until kubeadm join has materialized
+configuration, then explicitly enable/start them and verify plugin registration
+and Node Ready. Incident receipt:
+/usr/obj/5BSD-kubernetes-upstream/csi-lab-incident-r1/result.json.
+
+CSI lab containment (2026-11-28 23:34 UTC)
+-----------------------------------------
+After confirming that the CP API was unavailable and the worker had not joined,
+both CSI lab QEMU guests were paused through their HMP monitors. `info status`
+reported `VM status: paused` for csi-lab-cp-secure-r2 and
+csi-lab-worker-owner-r2. Processes, RAM state, guest disks, seed media, logs,
+and monitor sockets remain present for later diagnosis; neither guest was
+powered off and no disk was removed. This releases their guest CPU activity
+without discarding the failed state. See the `vm_action` entry in
+/usr/obj/5BSD-kubernetes-upstream/csi-lab-incident-r1/result.json.
+
+Five-second process accounting after pause showed no increase in either
+CSI QEMU process CPU time. A one-second `kern.cp_time` delta afterward still
+showed 0% idle host ticks, so other active workloads continue to saturate the
+host; no full source/package build was started. These are separate observations:
+the CSI guests are paused, but host capacity has not yet recovered.
+
+Worker image focused regression run (2026-11-28 23:40 UTC)
+----------------------------------------------------------
+The maintained worker package verifier/installer-argument suite passed 9/9,
+and staged kernel-tree copy suite passed 5/5. Python compilation of the
+worker/package/kernel helpers and kube-proxy package builder passed; ports
+`git diff --check` passed. Durable receipt:
+/usr/obj/5BSD-kubernetes-upstream/worker-image-focused-tests-r1/result.json.
+These source tests do not prove a root-capable package installation, matching
+base package registration, image boot, kubeadm join, Node Ready, or workloads.
+
+Worker package verifier follow-up (2026-11-28 23:47 UTC)
+----------------------------------------------------------
+The verifier now checks the payload tar's selected package members in one
+sequential pass, then checks each standalone package hash and manifest. Its
+focused suite passes 10/10, including rejection of a required worker package
+with a wrong origin; Python compilation and targeted `git diff --check` pass.
+The saved 20-package offline set also passes this verifier, including all
+required worker origins, package identities, ABI values, and hashes:
+/usr/obj/5BSD-kubernetes-upstream/worker-image-focused-tests-r2/result.json.
+This verifies the exact saved set against its receipt, not against current
+ports source or a live installation/worker boot.
+
+The kube-proxy/PF source candidate now treats only PF's exact `Table does not
+exist` result for `local_sources` cleanup as idempotent absence; other command
+errors still fail sync. Its fake PF runner models an absent table and a stale
+table removed during Local-to-Cluster policy transition. The full `pkg/proxy/pf`
+Go package suite passed on the isolated patched source tree with
+`GOMAXPROCS=2 GOTOOLCHAIN=local go test -mod=vendor ./pkg/proxy/pf -count=1`.
+The patch set also applies cleanly in a fresh port work directory. This is
+source-level evidence only: stale UDP state deletion still lacks an atomic
+key/owner predicate, the IPv6 test is not a true dual-stack/live UDP test, and
+no live PF guest qualification or package build has been recorded.
+
+CSI host-path current package follow-up (2026-11-29)
+---------------------------------------------------
+The earlier r7 host-path suite failure and concern that the anonymous-mount
+patch removed safe unpublish handling are superseded by the current rev17 build.
+In the maintained patch sequence, \`patch-zzzzzz-unpublish-directory\` restores
+empty-directory-only removal with \`unlinkat(AT_REMOVEDIR)\`, and
+\`patch-zzzzz-required-unpublish-tests\` restores the unexpected file/symlink and
+unknown-volume refusal cases. The rev17 test log records 200 hostpath tests
+started and passed, zero skips, including \`TestDeleteVolumeClearsHealthMarker\`,
+\`TestFreeBSDCSIUnpublishUnexpectedTargetType\` and
+\`TestFreeBSDCSIUnknownVolumeUnpublish\`. The package version check records
+\`csi-driver-host-path-1.19.0_17\`, package SHA256
+\`6e985bfa023701d41f57e3a153d3d30fe746d9bbf3ffba19c2e1fe479401310e\`, and
+binary SHA256 \`c8e2e1bac9af2ef0b307ac6523c4831f5beaf189b7b97af3438436f789d3287f\`.
+Evidence: \`/usr/obj/5BSD-kubernetes-upstream/csi-health-pagination-r17-build/\`.
+This is a current native package/test result, not live CSI socket registration,
+PVC scheduling, mount/publish, persistence, recovery or deletion in a guest; the
+r17 receipt explicitly says NOT_GUEST_TESTED.
+
+2026-11-30 worker pre-join lifecycle correction
+----------------------------------------------
+The retained CSI worker fixture showed that the base image enabled kubelet
+before kubeadm had created `/var/db/kubelet/config.yaml`. Fresh
+`build-worker.py` images now enable CRI-O but leave kubelet disabled and omit
+the old fixed `--node-ip` rc flag; the per-node JoinConfiguration owns that
+address. Both Linux-control-plane and native-control-plane join helpers require
+the pre-join kubelet service to be disabled and no kubelet process to be
+running. After `kubeadm join` succeeds, they enable and start kubelet explicitly.
+A service-start failure is reported as a failed/inspect-before-retry join, not
+as a successful registration.
+
+Validation: `test-worker-boot-config.py` passed; the Linux-control-plane mock
+join suite passed nine cases including preflight refusal when kubelet is enabled and join-before-start ordering and service
+start failure; the native-control-plane mock suite passed 19 cases. Python
+compilation and targeted `git diff --check` passed. These tests did not boot an
+image or contact an API. Existing booted images are unchanged and retain their
+prior evidence; build a fresh source-verified image before a live retest. This
+changes only lab image assembly and orchestration, not base build inputs,
+security policy, package publication or staging. No build-bsd frontend or
+backend change is required. No image was built, no guest was started/stopped,
+and no host upgrade or reboot occurred.

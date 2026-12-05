@@ -27,7 +27,9 @@ class Recovery(unittest.TestCase):
   inputs={str(self.front):self.oldsha,**{str(p):l.digest(p) for p in [self.pred,self.receipt,*[self.original/n for n in ('src.conf','make.conf','src-env.conf')]]}}
   self.attempt={'result':'NOT_COMPLETED','jobs':os.cpu_count(),'command':command,'plan_command':[command[0],'plan',*command[1:],'--format','json'],'inputs_sha256':inputs}
   (self.original/'build-attempt.json').write_text(json.dumps(self.attempt))
-  (self.original/'frontend-plan.jsonl').write_text(json.dumps({'record':'step','argv':[v+'='+str(self.original/n) for v,n in [('SRCCONF','src.conf'),('__MAKE_CONF','make.conf'),('SRC_ENV_CONF','src-env.conf')]]}))
+  plan=[{'record':'request','action':'world','jobs':os.cpu_count(),'kernel':'GENERIC','target':'amd64','target_arch':'amd64','build_profile':'development','signing':'unsigned'},
+        {'record':'step','name':'buildworld','argv':['env','MAKEOBJDIRPREFIX=/usr/obj','make','-C','/usr/src','-j',str(os.cpu_count()),'TARGET=amd64','TARGET_ARCH=amd64',*[v+'='+str(self.original/n) for v,n in [('SRCCONF','src.conf'),('__MAKE_CONF','make.conf'),('SRC_ENV_CONF','src-env.conf')]],'buildworld']}]
+  (self.original/'frontend-plan.jsonl').write_text(''.join(json.dumps(record)+'\n' for record in plan))
   self.run=self.root/'run';self.run.mkdir();(self.run/'status').write_text('complete')
   lines=['cc -c /usr/src/usr.sbin/bsd-build/build-bsd.c -o build-bsd.pieo\n','cc -o build-bsd.full build-bsd.pieo -lmd\n','objcopy --only-keep-debug build-bsd.full build-bsd.debug\n','objcopy --strip-debug --add-gnu-debuglink=build-bsd.debug  build-bsd.full build-bsd\n']
   self.step=self.run/'world.log';self.step.write_text(''.join(lines));self.validator.frontend_completion.return_value=(self.run,self.step)
@@ -41,6 +43,21 @@ class Recovery(unittest.TestCase):
   before={p:p.read_bytes() for p in self.original.iterdir()};proof=self.evaluate()
   self.assertEqual(proof['result'],r.KIND);self.assertNotEqual(proof['self_rebuild']['before_sha256'],proof['self_rebuild']['after_sha256'])
   self.assertEqual(before,{p:p.read_bytes() for p in self.original.iterdir()})
+ def test_previous_reviewed_recovery_helper_pins_revalidated(self):
+  out=self.root/'recovered';proof=r.materialize(out,original=self.original,snapshot_path=self.sp,validator_path=self.val,validator_sha=l.digest(self.val),policy_path=self.pp,policy_sha=l.digest(self.pp))
+  names={str(Path(r.__file__).resolve()),str(Path(l.__file__).resolve())}
+  for name in names:proof['inputs_sha256'].pop(name)
+  prior={}
+  for name in ('recovered_build.py','qualification_lineage.py'):
+   old=self.root/'prior'/name;old.parent.mkdir(parents=True,exist_ok=True)
+   source=Path(r.__file__) if name=='recovered_build.py' else Path(l.__file__)
+   old.write_bytes(source.read_bytes());prior[str(old)]=l.digest(old);proof['inputs_sha256'][str(old)]=prior[str(old)]
+  (out/'result.json').write_text(json.dumps(proof))
+  with patch.dict(r.LEGACY_HELPERS,prior,clear=True):
+   self.assertEqual(r.validate(out,'world',self.snapshot),proof)
+   changed=Path(next(iter(prior)));changed.write_text('changed helper')
+   with self.assertRaisesRegex(ValueError,'input drift'):r.validate(out,'world',self.snapshot)
+
  def test_snapshot_metadata_change_rejected(self):
   data=json.loads(self.sp.read_text());data['qualification_features']=['changed'];self.sp.write_text(json.dumps(data))
   with self.assertRaisesRegex(ValueError,'snapshot/build/attempt'):self.evaluate()

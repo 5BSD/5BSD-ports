@@ -23,14 +23,28 @@ or serving-certificate renewal.
 Prepare and apply the standard phases
 -------------------------------------
 Use the existing helpers with fresh private /usr/obj work directories. The
-worker helper currently targets the specific native lab endpoint
-172.30.56.1:6443 and linux-native-worker; it is not a general worker configurator.
-Its bootstrap.yaml contains the InitConfiguration/ClusterConfiguration and a
-one-hour token. Its join.yaml contains the token and CA public-key pin.
+worker helper targets the native lab endpoint 172.30.56.1:6443. Its default
+worker is linux-native-worker; `--worker-os 5bsd` prepares a 5BSD worker named
+5bsd-native-worker unless `--node-name` and `--node-ip` override the lab
+defaults. Its bootstrap.yaml contains the InitConfiguration/ClusterConfiguration
+and a one-hour token. Its join.yaml contains the token and CA public-key pin.
 Never print either file, pass a token on a command line, enable shell tracing,
 or copy super-admin.conf/CA private keys to a worker. Keep private files and
 logs mode 0600 and their containing directory 0700. Transfer using the existing
 verified private deployment path; do not reuse historical expired tokens.
+
+For a fresh 5BSD worker bootstrap bundle, run the same helper with
+`--worker-os 5bsd --node-ip 172.30.56.3` (and a new private output directory).
+It selects CRI-O's socket, the FreeBSD node taint, and the 5BSD kubelet path
+patch with PodAndContainerStatsFromCRI. It does not skip the PF preflight or
+perform a join. The worker still needs the matching 5BSD kernel/base, kubelet,
+CRI-O/conmon/ocijail packages, network reachability, and a verified private
+transfer. A separate native-control-plane runner now exists, but only its
+mocked orchestration has been tested; no native-control-plane/5BSD-worker join
+is qualified yet. Fresh images built by `build-worker.py` leave kubelet
+disabled until a successful join creates its configuration; the join runners
+then enable and start the rc service. Do not start kubelet against a pre-join
+image with no `/var/db/kubelet/config.yaml`.
 
 On the intended native control plane, set BOOTSTRAP to the privately deployed
 bootstrap.yaml from this invocation. Verify its hash against the helper's
@@ -68,8 +82,9 @@ On the intended Linux worker, deploy the helper's per-node patch at
 /etc/kubernetes/5bsd-lab-linux-patches/kubeletconfiguration0+merge.yaml and
 use its private JoinConfiguration with stock kubeadm join --config. The patch
 changes only native control-plane path defaults to Linux paths. On a native
-worker, use the native kubeadm/rc workflow and native paths instead; do not
-apply the Linux patch. The native kubelet rc service reads
+5BSD worker, use the generated native JoinConfiguration and patch from a fresh
+`--worker-os 5bsd` bundle with the packaged kubeadm; do not apply the Linux
+patch. The native kubelet rc service reads
 /var/db/kubelet/config.yaml and /var/db/kubelet/kubeadm-flags.env, uses
 /usr/local/etc/kubernetes/{bootstrap-kubelet.conf,kubelet.conf}, and stores
 rotating certificates under /var/db/kubelet/pki. Do not require the bootstrap
@@ -128,6 +143,32 @@ https://kubernetes.io/docs/tasks/tls/certificate-rotation/
 
 Build and validation scope
 --------------------------
+`join-native-5bsd-worker.py` applies a prepared private bundle to the marked
+disposable native lab guests. It checks guest markers, API readiness and CA
+identity before writing bootstrap data, runs the ordinary kubeadm upload and
+join phases, then waits for an API-observed Ready FreeBSD node with the expected
+IP. It sends credential files over SSH stdin and removes only its transient
+files. It refuses reused work directories and reports cleanup failures for
+inspection. Use distinct unprivileged SSH ports and a fresh private work
+directory under /usr/obj:
+
+    python3.12 Tools/5bsd-cloud/join-native-5bsd-worker.py \
+        --control-plane 127.0.0.1 --worker 127.0.0.1 \
+        --control-plane-port 24031 --worker-port 24032 \
+        --configuration /usr/obj/PRIVATE/native-worker \
+        --work /usr/obj/PRIVATE/native-worker-join
+
+The helper has not been run against guests: the currently retained native
+control-plane lab is unhealthy. Its focused mock test covers stage
+failures, bootstrap endpoint/token/CA binding, CA and node identity checks,
+cleanup and credential redaction. Run it with a fresh evidence directory:
+
+    python3.12 -B Tools/5bsd-cloud/test-native-5bsd-worker-join.py \
+        --work /usr/obj/5BSD-kubernetes-upstream/native-5bsd-join-mock-test-NEW
+
+The test uses mocked SSH and never contacts a guest or cluster. A mock
+`NODE_READY` result is not live cluster qualification.
+
 This guide uses maintained packages, rc services and existing preparation
 helpers. No changes to build-bsd.c, backend build targets, staging, signing,
 verification or publication are required. It neither qualifies verified boot

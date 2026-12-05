@@ -2,6 +2,7 @@
 """Offline qualification-oracle tests; no guest, network, build, or PF access."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -236,7 +237,7 @@ class FrontendTests(unittest.TestCase):
     def test_real_installed_read_only_plan_and_negative_variants(self):
         # Read-only: never invokes a build. This checks the actual installed schema.
         records = [json.loads(line) for line in q.subprocess.check_output([
-            '/usr/sbin/build-bsd', 'plan', 'world', '--jobs', 'auto', '--kernel', 'GENERIC',
+            os.environ.get('BSD_BUILD_FRONTEND', '/usr/sbin/build-bsd'), 'plan', 'world', '--jobs', 'auto', '--kernel', 'GENERIC',
             '--build-profile', 'development', '--signing', 'unsigned', '--format', 'json'], text=True).splitlines()]
         q.check_plan(records, 'world', q.os.cpu_count())
         for field, value in [('jobs', 1), ('kernel', 'OTHER'), ('build_profile', 'production'), ('signing', 'signed')]:
@@ -244,6 +245,61 @@ class FrontendTests(unittest.TestCase):
             with self.assertRaises(ValueError): q.check_plan(changed, 'world', q.os.cpu_count())
         records.append({'record': 'step', 'name': 'installkernel', 'argv': []})
         with self.assertRaisesRegex(ValueError, 'steps'): q.check_plan(records, 'world', q.os.cpu_count())
+
+    def test_native_dtrace_provenance_is_required(self):
+        records = [json.loads(line) for line in q.subprocess.check_output([
+            os.environ.get('BSD_BUILD_FRONTEND', '/usr/sbin/build-bsd'), 'plan', 'world',
+            '--jobs', 'auto', '--kernel', 'GENERIC', '--build-profile', 'development',
+            '--signing', 'unsigned', '--format', 'json'], text=True).splitlines()]
+        q.check_plan(records, 'world', q.os.cpu_count())
+        missing_tool = json.loads(json.dumps(records))
+        missing_tool[2]['argv'].remove('DTRACE=/usr/sbin/dtrace')
+        with self.assertRaisesRegex(ValueError, 'DTrace'):
+            q.check_plan(missing_tool, 'world', q.os.cpu_count())
+        missing_capture = json.loads(json.dumps(records))
+        missing_capture[1]['argv'].remove('/usr/sbin/dtrace')
+        with self.assertRaisesRegex(ValueError, 'provenance'):
+            q.check_plan(missing_capture, 'world', q.os.cpu_count())
+
+    def test_incremental_plan_is_world_only_and_retains_clean_prior_semantics(self):
+        frontend = os.environ.get('BSD_BUILD_FRONTEND', '/usr/sbin/build-bsd')
+        records = [json.loads(line) for line in q.subprocess.check_output([
+            frontend, 'plan', 'world', '--incremental', '--jobs', 'auto', '--kernel', 'GENERIC',
+            '--build-profile', 'development', '--signing', 'unsigned', '--format', 'json'], text=True).splitlines()]
+        q.check_plan(records, 'world', q.os.cpu_count(), incremental=True)
+        build = next(r for r in records if r.get('record') == 'step' and r.get('name') == 'buildworld')
+        self.assertIn('WITHOUT_CLEAN=yes', build['argv'])
+        with self.assertRaisesRegex(ValueError, 'clean build'):
+            q.check_plan(records, 'world', q.os.cpu_count())
+        kernel = json.loads(json.dumps(records)); kernel[0]['action'] = 'kernel'
+        kernel[2]['name'] = 'buildkernel'; kernel[2]['argv'][-1] = 'buildkernel'
+        with self.assertRaisesRegex(ValueError, 'incremental build must be a world'):
+            q.check_plan(kernel, 'kernel', q.os.cpu_count(), incremental=True)
+
+    def test_incremental_parent_requires_clean_world_and_same_configs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); parent = root / 'parent'; parent.mkdir()
+            front = root / 'frontend'; front.write_text('frontend')
+            receipt = root / 'frontend-receipt'; receipt.write_text('receipt')
+            configs = {'src.conf': 'WITH_TESTS=yes\n', 'make.conf': '', 'src-env.conf': ''}
+            for name, value in configs.items(): (parent / name).write_text(value)
+            (parent / 'frontend.log').write_text('buildworld: env MAKEOBJDIRPREFIX=/usr/obj WITH_CLEAN=yes buildworld\n')
+            proof = {'result': 'BUILD_PASS_NOT_BOOTED', 'kind': 'world', 'source_stable': True,
+                     'source_snapshot': {'result': 'SOURCE_SNAPSHOT'}, 'source_head': 'h',
+                     'source_diff_sha256': 'd', 'inputs_sha256': {str(front): q.digest(front),
+                     str(receipt): q.digest(receipt)}}
+            q.save(parent / 'result.json', proof)
+            with patch.object(q, 'obj', side_effect=lambda value: Path(value).resolve()), \
+                 patch.object(q, 'validate_build_receipt', return_value=proof):
+                result = q.incremental_parent(parent, front, receipt, configs)
+                self.assertEqual(result['result_sha256'], q.digest(parent / 'result.json'))
+                (parent / 'frontend.log').write_text('buildworld: env MAKEOBJDIRPREFIX=/usr/obj WITHOUT_CLEAN=yes buildworld\n')
+                with self.assertRaisesRegex(ValueError, 'not a clean standard-root'):
+                    q.incremental_parent(parent, front, receipt, configs)
+                (parent / 'frontend.log').write_text('buildworld: env MAKEOBJDIRPREFIX=/usr/obj WITH_CLEAN=yes buildworld\n')
+                (parent / 'src.conf').write_text('different\n')
+                with self.assertRaisesRegex(ValueError, 'configuration differs'):
+                    q.incremental_parent(parent, front, receipt, configs)
 
     def test_frontend_exit_alone_not_completion(self):
         with tempfile.TemporaryDirectory() as directory:

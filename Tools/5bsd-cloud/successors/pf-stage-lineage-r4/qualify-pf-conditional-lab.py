@@ -32,6 +32,10 @@ RDOM_CASES = ['rdom_test:' + name for name in (
 RDOM_FILES = ['/usr/include/sys/rdom.h', '/usr/include/sys/jail.h',
               '/usr/tests/sys/kern/rdom_test', '/usr/tests/sys/kern/Kyuafile']
 
+# The clean predecessor receipt predates this additive incremental recorder.
+# Permit only its exact pinned verifier hash when consuming that receipt as a parent.
+SUPERSEDED_QUALIFIER_HASHES = {'50927320e9eb9b53f0cd48e9c8c59bfa45e2b6d4d8c747c4fc8b7ed449a5f445'}
+
 
 def features(value):
     if value not in ([], ['rdom']):
@@ -412,7 +416,7 @@ def prepare(snapshot, base, image, candidate, kernel_version, hostuuid, stage_re
     return result
 
 
-def check_plan(records, kind, jobs):
+def check_plan(records, kind, jobs, incremental=False):
     requests = [r for r in records if r.get('record') == 'request']
     steps = [r for r in records if r.get('record') == 'step']
     if len(requests) != 1 or requests[0].get('action') != kind or requests[0].get('jobs') != jobs or requests[0].get('kernel') != 'GENERIC':
@@ -421,13 +425,40 @@ def check_plan(records, kind, jobs):
         raise ValueError('qualification requires amd64 target and architecture')
     if requests[0].get('build_profile') != 'development' or requests[0].get('signing') != 'unsigned':
         raise ValueError('expected unsigned development build profile')
-    if [r.get('name') for r in steps] != ['build' + kind]:
+    expected_names = ['source-provenance', 'build' + kind,
+                      'source-provenance-check']
+    if [r.get('name') for r in steps] != expected_names:
         raise ValueError('unexpected frontend build steps')
-    argv = steps[0]['argv']
+    capture = steps[0]['argv']
+    build = steps[1]['argv']
+    verify = steps[2]['argv']
+    if (capture[:5] != ['/usr/local/bin/python3.12',
+                        '/usr/src/usr.sbin/bsd-build/source-provenance.py',
+                        'capture', '--source', '/usr/src'] or
+        '--output' not in capture or '--dtrace' not in capture or
+        capture.index('--output') + 1 >= len(capture) or
+        capture.index('--dtrace') + 1 >= len(capture) or
+        capture[capture.index('--dtrace') + 1] != '/usr/sbin/dtrace'):
+        raise ValueError('frontend plan does not capture native DTrace provenance')
+    receipt = capture[capture.index('--output') + 1]
+    if (verify[:3] != ['/usr/local/bin/python3.12',
+                       '/usr/src/usr.sbin/bsd-build/source-provenance.py',
+                       'check'] or '--receipt' not in verify or
+        verify[verify.index('--receipt') + 1] != receipt or
+        '--source' not in verify or verify[verify.index('--source') + 1] != '/usr/src'):
+        raise ValueError('frontend plan does not verify its source provenance receipt')
+    argv = build
     if 'MAKEOBJDIRPREFIX=/usr/obj' not in argv or '-C' not in argv or argv[argv.index('-C') + 1] != '/usr/src':
         raise ValueError('frontend changed standard source/object roots')
     if 'TARGET=amd64' not in argv or 'TARGET_ARCH=amd64' not in argv:
         raise ValueError('frontend missing explicit target assignments')
+    if 'DTRACE=/usr/sbin/dtrace' not in argv:
+        raise ValueError('frontend build lacks pinned native DTrace bootstrap')
+    if incremental:
+        if kind != 'world' or 'WITHOUT_CLEAN=yes' not in argv or 'WITH_CLEAN=yes' in argv:
+            raise ValueError('incremental build must be a world build with WITHOUT_CLEAN=yes')
+    elif 'WITH_CLEAN=yes' not in argv:
+        raise ValueError('clean build must explicitly set WITH_CLEAN=yes')
     if argv.count('-j') != 1 or argv[argv.index('-j') + 1] != str(jobs) or argv[-1] != 'build' + kind:
         raise ValueError('frontend jobs/target mismatch')
 
@@ -451,7 +482,7 @@ def frontend_completion(log, kind, run_root=Path('/usr/obj/usr/src/build-runs'))
 # Keep this list aligned with sanitize() in maintained build-bsd.c.
 SANITIZE_ENV = ('MAKEFLAGS MFLAGS MAKEOVERRIDES MAKELEVEL MAKEOBJDIRPREFIX DESTDIR DISTDIR '
     'SRCCONF SRC_ENV_CONF __MAKE_CONF ALLOW_DEBUG_MALLOC TARGET TARGET_ARCH '
-    'PKG_REPO_SIGNING_KEY HARDWARE_SIGNING_KEY KERNCONFDIR REPODIR PUBLISH_REPODIR '
+    'PKG_REPO_SIGNING_KEY HARDWARE_SIGNING_KEY KERNCONFDIR KERNFAST NO_KERNELCONFIG REPODIR PUBLISH_REPODIR '
     'BASE_REPOSITORY HARDWARE_REPO COMPLETE_REPOSITORY HARDWARE_ABI HARDWARE_ABI_FILE '
     'HARDWARE_BACKEND WSTAGEDIR KSTAGEDIR SSTAGEDIR').split()
 
@@ -490,7 +521,7 @@ def validate_stage_make_resolution(env, lines):
     return resolved
 
 
-def validate_build_receipt(path, kind, snapshot):
+def validate_build_receipt(path, kind, snapshot, allow_superseded_qualifier=False):
     proof = json.loads((path / 'result.json').read_text())
     if proof.get('result') == 'RECOVERED_WORLD_COMPLETION_NOT_BOOTED':
         from recovered_build import validate
@@ -501,13 +532,30 @@ def validate_build_receipt(path, kind, snapshot):
     if (path / 'exit-status').read_text().strip() != '0':
         raise ValueError('build exit status changed')
     for name, sha in proof['inputs_sha256'].items():
-        if digest(name) != sha: raise ValueError('build input changed: ' + name)
+        if digest(name) != sha:
+            if (allow_superseded_qualifier and Path(name).resolve() == Path(__file__).resolve() and
+                sha in SUPERSEDED_QUALIFIER_HASHES and snapshot.get('tool_sha256') == sha):
+                continue
+            raise ValueError('build input changed: ' + name)
     if digest(path / 'frontend.log') != proof['frontend_log_sha256']:
         raise ValueError('frontend completion log changed')
     run, step = frontend_completion((path / 'frontend.log').read_text(), kind)
     if (str(run) != proof['frontend_run'] or digest(run / 'status') != proof['frontend_status_sha256'] or
         digest(step) != proof['frontend_step_sha256']):
         raise ValueError('frontend run/status/step changed')
+    parent = proof.get('incremental_parent')
+    if parent is not None:
+        parent_result = Path(parent['result_path'])
+        if digest(parent_result) != parent.get('result_sha256'):
+            raise ValueError('incremental parent receipt changed')
+        parent_proof = json.loads(parent_result.read_text())
+        validate_build_receipt(parent_result.parent, 'world', parent_proof.get('source_snapshot'), allow_superseded_qualifier=True)
+        parent_obj = Path(parent['object_root']).stat()
+        after_obj = proof.get('object_root_after', {})
+        if ((parent_obj.st_dev, parent_obj.st_ino) != (parent.get('object_root_dev'), parent.get('object_root_ino')) or
+            after_obj.get('path') != parent['object_root'] or
+            (after_obj.get('dev'), after_obj.get('ino')) != (parent_obj.st_dev, parent_obj.st_ino)):
+            raise ValueError('incremental object root lineage changed')
     return proof
 
 
@@ -534,9 +582,38 @@ def check_frontend_receipt(path, frontend, snapshot):
     return receipt
 
 
-def build_record(snapshot, work, kind, frontend, frontend_receipt):
+def incremental_parent(path, frontend, frontend_receipt, configs):
+    path = obj(path)
+    proof_path = path / 'result.json'
+    proof = json.loads(proof_path.read_text())
+    if (proof.get('result') != 'BUILD_PASS_NOT_BOOTED' or proof.get('kind') != 'world' or
+        not proof.get('source_stable') or not isinstance(proof.get('source_snapshot'), dict)):
+        raise ValueError('incremental world requires a successful prior clean world receipt')
+    validate_build_receipt(path, 'world', proof['source_snapshot'], allow_superseded_qualifier=True)
+    inputs = proof.get('inputs_sha256', {})
+    if inputs.get(str(frontend)) != digest(frontend) or inputs.get(str(frontend_receipt)) != digest(frontend_receipt):
+        raise ValueError('prior world used a different frontend or frontend receipt')
+    for name, content in configs.items():
+        prior = path / name
+        if not prior.is_file() or prior.read_text() != content:
+            raise ValueError('prior world build configuration differs: ' + name)
+    lines = [line for line in (path / 'frontend.log').read_text().splitlines() if line.startswith('buildworld: ')]
+    if (len(lines) != 1 or 'MAKEOBJDIRPREFIX=/usr/obj' not in lines[0] or
+        'WITH_CLEAN=yes' not in lines[0] or 'WITHOUT_CLEAN=yes' in lines[0] or
+        not lines[0].endswith('buildworld')):
+        raise ValueError('prior world was not a clean standard-root build')
+    objroot = Path('/usr/obj/usr/src/amd64.amd64')
+    info = objroot.stat()
+    return {'result_path': str(proof_path), 'result_sha256': digest(proof_path),
+            'source_head': proof['source_head'], 'source_diff_sha256': proof['source_diff_sha256'],
+            'object_root': str(objroot), 'object_root_dev': info.st_dev, 'object_root_ino': info.st_ino}
+
+
+def build_record(snapshot, work, kind, frontend, frontend_receipt, incremental=False, prior_world=None):
     if snapshot.get('result') != 'SOURCE_SNAPSHOT':
         raise ValueError('invalid pre-build snapshot identity')
+    if incremental != (prior_world is not None) or (incremental and kind != 'world'):
+        raise ValueError('incremental mode requires exactly one prior world build and applies only to world')
     if snapshot.get('tool_sha256') != digest(__file__):
         if kind != 'kernel': raise ValueError('historical snapshot allowed only for recovered-world kernel continuation')
         from recovered_build import check_frontend
@@ -548,25 +625,34 @@ def build_record(snapshot, work, kind, frontend, frontend_receipt):
     if not os.access(frontend, os.X_OK): raise ValueError('executable source-built frontend required')
     check_frontend_receipt(frontend_receipt, frontend, snapshot)
     configs = {'src.conf': 'WITH_TESTS=yes\n', 'make.conf': '', 'src-env.conf': ''}
+    parent = incremental_parent(prior_world, frontend, frontend_receipt, configs) if incremental else None
     for name, content in configs.items(): (work / name).write_text(content)
     command = [str(frontend), kind, '--jobs', 'auto', '--kernel', 'GENERIC',
                '--build-profile', 'development', '--signing', 'unsigned',
                '--src-conf', str(work / 'src.conf'), '--make-conf', str(work / 'make.conf'),
                '--src-env-conf', str(work / 'src-env.conf')]
+    if incremental: command.append('--incremental')
     inputs = {str(path): digest(path) for path in [frontend, obj(frontend_receipt), Path(__file__), *[work / name for name in configs]]}
     if json.loads(Path(frontend_receipt).read_text()).get('result') == 'IMMUTABLE_FRONTEND_FROM_RECOVERED_WORLD':
         for helper in ('recovered_build.py','qualification_lineage.py'):
             helper_path=Path(__file__).with_name(helper)
             inputs[str(helper_path)]=digest(helper_path)
+    if incremental: inputs[str(Path(parent['result_path']))] = parent['result_sha256']
     plan_command = [command[0], 'plan', *command[1:], '--format', 'json']
     plan = subprocess.check_output(plan_command, text=True)
     (work / 'frontend-plan.jsonl').write_text(plan)
     records = [json.loads(line) for line in plan.splitlines()]
-    check_plan(records, kind, jobs)
-    step = next(record for record in records if record.get('record') == 'step')
+    check_plan(records, kind, jobs, incremental=incremental)
+    step = next(record for record in records
+                if record.get('record') == 'step' and
+                record.get('name') == 'build' + kind)
     for variable, name in [('SRCCONF', 'src.conf'), ('__MAKE_CONF', 'make.conf'), ('SRC_ENV_CONF', 'src-env.conf')]:
         if variable + '=' + str(work / name) not in step['argv']:
             raise ValueError('frontend did not propagate explicit ' + variable)
+    object_root = Path('/usr/obj/usr/src/amd64.amd64')
+    before_obj = object_root.stat()
+    if incremental and (before_obj.st_dev != parent['object_root_dev'] or before_obj.st_ino != parent['object_root_ino']):
+        raise ValueError('incremental object root changed after prior world validation')
     (work / 'source-head').write_text(snapshot['source']['head'] + '\n')
     delta = subprocess.check_output(['git', '-C', str(SOURCE), 'diff'])
     if hashlib.sha256(delta).hexdigest() != snapshot['source']['diff_sha256']:
@@ -583,6 +669,9 @@ def build_record(snapshot, work, kind, frontend, frontend_receipt):
         raise ValueError('build-bsd failed; preserve frontend.log and exit-status')
     run, step = frontend_completion((work / 'frontend.log').read_text(), kind)
     assert_stable(snapshot, source_state())
+    after_obj = object_root.stat()
+    if (before_obj.st_dev, before_obj.st_ino) != (after_obj.st_dev, after_obj.st_ino):
+        raise ValueError('world object root identity changed during build')
     if any(digest(path) != sha for path, sha in inputs.items()):
         raise ValueError('frontend/configuration/tool changed during build')
     result = {'result': 'BUILD_PASS_NOT_BOOTED', 'kind': kind, 'source_stable': True,
@@ -591,6 +680,9 @@ def build_record(snapshot, work, kind, frontend, frontend_receipt):
               'source_snapshot': snapshot, 'jobs': jobs, 'frontend_run': str(run),
               'frontend_status_sha256': digest(run / 'status'), 'frontend_step_sha256': digest(step),
               'inputs_sha256': inputs, 'scope': 'Maintained development build completion; no boot/install/publication qualification'}
+    if incremental:
+        result['incremental_parent'] = parent
+        result['object_root_after'] = {'path': str(object_root), 'dev': after_obj.st_dev, 'ino': after_obj.st_ino}
     if kind == 'kernel':
         result['kernel_sha256'] = digest('/usr/obj/usr/src/amd64.amd64/sys/GENERIC/kernel')
     return result
@@ -661,6 +753,8 @@ def main():
     parser.add_argument('--hostuuid')
     parser.add_argument('--frontend-receipt', type=Path)
     parser.add_argument('--frontend', type=Path, help='Explicit source-built build-bsd executable under /usr/obj')
+    parser.add_argument('--incremental', action='store_true', help='world only; requires --prior-world-build')
+    parser.add_argument('--prior-world-build', type=Path, help='Successful clean build-record used as incremental parent')
     parser.add_argument('--feature', action='append', choices=['rdom'], default=[])
     parser.add_argument('--tier', choices=['core', 'upstream-trans'], default='core')
     for name in ('snapshot', 'base', 'image', 'candidate', 'kernel-version', 'manifest', 'evidence', 'world-build', 'kernel-build', 'stage-work', 'stage-record', 'prerequisites'):
@@ -680,7 +774,8 @@ def main():
             if args.feature: result['qualification_features'] = args.feature
         elif args.mode == 'build-record':
             if args.kind not in ('world', 'kernel'): raise ValueError('explicit build kind required')
-            result = build_record(json.loads(obj(args.snapshot).read_text()), work, args.kind, args.frontend, args.frontend_receipt)
+            if args.incremental != (args.prior_world_build is not None): raise ValueError('--incremental requires --prior-world-build, and vice versa')
+            result = build_record(json.loads(obj(args.snapshot).read_text()), work, args.kind, args.frontend, args.frontend_receipt, args.incremental, args.prior_world_build)
         elif args.mode == 'stage-record':
             result = stage_record(json.loads(obj(args.snapshot).read_text()), work, obj(args.world_build), obj(args.kernel_build), args.stage_work)
         elif args.mode == 'prepare':

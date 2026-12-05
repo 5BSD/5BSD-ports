@@ -11,5 +11,5 @@
 +)
 +
 +func removeUDPExistingStates(context.Context, []udpExistingStateID) (int, error) {
-+	return 0, fmt.Errorf("native PF state deletion unavailable")
++	return 0, fmt.Errorf("PF state deletion disabled: DIOCUDPSTATECOND bridge is not integrated")
 +}

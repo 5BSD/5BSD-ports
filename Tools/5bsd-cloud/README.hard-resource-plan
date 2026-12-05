@@ -1,5 +1,11 @@
 Hard resource enforcement: source-backed implementation plan
 ==========================================================
+SUPERSEDED 2026-11-18 BY OWNER DECISION. Historical design only: Kubernetes
+CPU/memory resource enforcement is to use the existing RCTL/RACCT jail rules;
+the owner explicitly rejected the proposed rdom subsystem. Do not implement
+this rdom design. The current effort must qualify the selected RCTL/RACCT
+behavior as recorded in `README` and `README.crio-linux-handler`.
+
 2026-11-16. DESIGN ONLY. No kernel changes, compilation, performance measurements,
 VM tests or enforcement qualification accompany this document. Reviewed /usr/src
 HEAD 21993359c4654657484201fa3a4c0800c4924146 (clean at inspection), the current
