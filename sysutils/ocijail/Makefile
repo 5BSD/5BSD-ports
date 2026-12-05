@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	20
+PORTREVISION=	21
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -55,6 +55,10 @@ do-test:
 	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/wait-devfs-inject.cpp \
 		${LDFLAGS} -o ${WRKDIR}/test-wait-devfs-inject
 	${WRKDIR}/test-wait-devfs-inject
+
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/tmpcopyup-directory.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-tmpcopyup-directory
+	${WRKDIR}/test-tmpcopyup-directory
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin

@@ -1,0 +1,42 @@
+--- ocijail/mount.cpp
++++ ocijail/mount.cpp
+@@ -8,6 +8,7 @@
+ #include <optional>
+ 
+ #include "ocijail/wait_devfs.h"
++#include "ocijail/tmpcopyup_directory.h"
+ #include "ocijail/main.h"
+ #include "ocijail/mount.h"
+ 
+@@ -92,8 +93,7 @@
+ 
+     void before_mount(const fs::path& destination,
+                       std::string_view optval) override {
+-        char dir_template[] = "/tmp/tmpcopyup.XXXXXXXX";
+-        tmp_copy = mkdtemp(dir_template);
++        tmp_copy = make_tmpcopyup_directory();
+         fs::copy(destination,
+                  tmp_copy,
+                  fs::copy_options::recursive | fs::copy_options::copy_symlinks);
+--- /dev/null
++++ ocijail/tmpcopyup_directory.h
+@@ -0,0 +1,19 @@
++#pragma once
++#include <cerrno>
++#include <cstdlib>
++#include <filesystem>
++#include <system_error>
++
++namespace ocijail {
++inline std::filesystem::path make_tmpcopyup_directory(
++    char* (*make_directory)(char*) = ::mkdtemp) {
++    char pattern[] = "/tmp/tmpcopyup.XXXXXXXX";
++    char* directory = make_directory(pattern);
++    if (directory == nullptr) {
++        const int error = errno;
++        throw std::system_error(error, std::system_category(),
++                                "creating tmpcopyup directory");
++    }
++    return std::filesystem::path(directory);
++}
++}
