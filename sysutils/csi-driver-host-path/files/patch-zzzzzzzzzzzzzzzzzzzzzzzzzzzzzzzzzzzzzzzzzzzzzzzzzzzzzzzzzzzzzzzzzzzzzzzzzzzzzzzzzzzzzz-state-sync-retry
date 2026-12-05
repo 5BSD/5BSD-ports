@@ -1,0 +1,437 @@
+--- pkg/state/state.go
++++ pkg/state/state.go
+@@ -91,6 +91,8 @@
+ // access and change state. All error messages contain gRPC
+ // status codes and can be returned without wrapping.
+ type State interface {
++	// EnsureDurable resolves a prior uncertain directory sync before using state.
++	EnsureDurable() error
+ 	// GetVolumeByID retrieves a volume by its unique ID or returns
+ 	// an error including that ID when not found.
+ 	GetVolumeByID(volID string) (Volume, error)
+@@ -165,6 +167,7 @@
+ 
+ 	statefilePath string
+ 	committed     resources
++	uncertain     bool
+ }
+ 
+ // Copies keep callers from mutating saved state before a successful update.
+@@ -203,6 +206,16 @@
+ 		return nil, err
+ 	}
+ 	s.committed = cloneResources(s.resources)
++	if statefilePath != "" {
++		if _, err := os.Stat(statefilePath); err == nil {
++			s.uncertain = true
++			if err := s.EnsureDurable(); err != nil {
++				return nil, err
++			}
++		} else if !errors.Is(err, os.ErrNotExist) {
++			return nil, status.Errorf(codes.Internal, "inspect state file: %v", err)
++		}
++	}
+ 	return s, nil
+ }
+ 
+@@ -263,14 +276,28 @@
+ 	}
+ 	published = true
+ 	s.committed = cloneResources(s.resources)
+-	d, err := os.Open(dir)
+-	if err != nil {
+-		return status.Errorf(codes.Internal, "open state directory after publish: %v", err)
++	s.uncertain = true
++	return s.EnsureDurable()
++}
++
++// syncStateDirectory is a variable to permit deterministic failure injection.
++var syncStateDirectory = func(dir string) error {
++	d, err := os.Open(dir)
++	if err != nil {
++		return err
+ 	}
+ 	defer d.Close()
+-	if err = d.Sync(); err != nil {
++	return d.Sync()
++}
++
++func (s *state) EnsureDurable() error {
++	if !s.uncertain {
++		return nil
++	}
++	if err := syncStateDirectory(filepath.Dir(s.statefilePath)); err != nil {
+ 		return status.Errorf(codes.Internal, "sync state directory after publish: %v", err)
+ 	}
++	s.uncertain = false
+ 	return nil
+ }
+ 
+--- pkg/state/state_durability_test.go
++++ pkg/state/state_durability_test.go
+@@ -81,3 +81,39 @@
+ 		t.Fatalf("restored: %+v %v", v, err)
+ 	}
+ }
++
++func TestStateUncertainPublishRequiresSyncAndRestartRechecks(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "db")
++	s0, err := New(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	s := s0.(*state)
++	original := syncStateDirectory
++	defer func() { syncStateDirectory = original }()
++	calls := 0
++	syncStateDirectory = func(string) error { calls++; return os.ErrPermission }
++	if err = s.UpdateSnapshot(Snapshot{Id: "x", Name: "x"}); err == nil {
++		t.Fatal("expected sync failure")
++	}
++	if !s.uncertain {
++		t.Fatal("uncertainty lost")
++	}
++	if err = s.EnsureDurable(); err == nil || calls != 2 {
++		t.Fatalf("retry not gated: %v %d", err, calls)
++	}
++	if _, err = New(path); err == nil {
++		t.Fatal("restart accepted unsynced state")
++	}
++	syncStateDirectory = original
++	if err = s.EnsureDurable(); err != nil || s.uncertain {
++		t.Fatalf("sync retry: %v", err)
++	}
++	restored, err := New(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err = restored.GetSnapshotByID("x"); err != nil {
++		t.Fatal(err)
++	}
++}
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -156,6 +156,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	topologies := []*csi.Topology{}
+ 	if hp.config.EnableTopology {
+@@ -295,6 +298,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	volId := req.GetVolumeId()
+ 	vol, err := hp.state.GetVolumeByID(volId)
+@@ -340,6 +346,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	volume, err := hp.state.GetVolumeByID(req.GetVolumeId())
+ 	if err != nil {
+@@ -420,6 +429,9 @@
+ 
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+ 	if err != nil {
+@@ -473,6 +485,9 @@
+ 
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+ 	if err != nil {
+@@ -518,6 +533,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	// Topology and capabilities are irrelevant. We only
+ 	// distinguish based on the "kind" parameter, if at all.
+@@ -606,6 +624,9 @@
+ 	}
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 	volumes := hp.state.GetVolumes()
+ 	sort.Slice(volumes, func(i, j int) bool { return volumes[i].VolID < volumes[j].VolID })
+ 	start := int64(0)
+@@ -670,6 +691,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	volume, err := hp.state.GetVolumeByID(req.GetVolumeId())
+ 	if err != nil {
+@@ -713,6 +737,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	// Get the volume
+ 	_, err := hp.state.GetVolumeByID(req.VolumeId)
+@@ -743,6 +770,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	// Need to check for already existing snapshot name, and if found check for the
+ 	// requested sourceVolumeId and sourceVolumeId of snapshot that has been created.
+@@ -828,6 +858,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	// If the snapshot has a GroupSnapshotID, deletion is not allowed and should return InvalidArgument.
+ 	snapshot, err := hp.state.GetSnapshotByID(snapshotID)
+@@ -863,6 +896,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	if req.GetMaxEntries() < 0 {
+ 		return nil, status.Error(codes.InvalidArgument, "negative max_entries")
+@@ -932,6 +968,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	// case 1: SnapshotId is not empty, return snapshots that match the snapshot id,
+ 	// none if not found.
+@@ -987,6 +1026,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	exVol, err := hp.state.GetVolumeByID(volID)
+ 	if err != nil {
+@@ -1068,6 +1110,9 @@
+ 
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	if _, err := hp.state.GetVolumeByID(req.GetVolumeId()); err != nil {
+ 		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
+@@ -1087,6 +1132,9 @@
+ 	}
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	markers, err := ListVolumeHealthMarkers(hp.config.StateDir)
+ 	if err != nil {
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -77,6 +77,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	mounter := mount.New("")
+ 
+@@ -278,6 +281,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	vol, err := hp.state.GetVolumeByID(volumeID)
+ 	if err != nil {
+@@ -361,6 +367,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+ 	if err != nil {
+@@ -411,6 +420,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+ 	if err != nil {
+@@ -526,6 +538,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	if _, err := hp.state.GetVolumeByID(in.GetVolumeId()); err != nil {
+ 		return nil, err
+@@ -577,6 +592,9 @@
+ 
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	if _, err := hp.state.GetVolumeByID(req.GetVolumeId()); err != nil {
+ 		return nil, status.Errorf(codes.NotFound, "volume %q not found: %v", req.GetVolumeId(), err)
+@@ -619,6 +637,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	vol, err := hp.state.GetVolumeByID(volID)
+ 	if err != nil {
+--- pkg/hostpath/groupcontrollerserver.go
++++ pkg/hostpath/groupcontrollerserver.go
+@@ -60,6 +60,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	// Need to check for already existing groupsnapshot name, and if found check for the
+ 	// requested sourceVolumeIds and sourceVolumeIds of groupsnapshot that has been created.
+@@ -203,6 +206,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	groupSnapshot, err := hp.state.GetGroupSnapshotByID(groupSnapshotID)
+ 	if err != nil {
+@@ -283,6 +289,9 @@
+ 	// driver might use more fine-grained locking.
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
++	if err := hp.state.EnsureDurable(); err != nil {
++		return nil, err
++	}
+ 
+ 	groupSnapshot, err := hp.state.GetGroupSnapshotByID(groupSnapshotID)
+ 	if err != nil {
+--- /dev/null
++++ pkg/hostpath/state_uncertainty_test.go
+@@ -0,0 +1,57 @@
++package hostpath
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++)
++
++type uncertainState struct {
++	state.State
++	fail   bool
++	checks int
++}
++
++func (s *uncertainState) EnsureDurable() error {
++	s.checks++
++	if s.fail {
++		return status.Error(codes.Internal, "injected directory sync failure")
++	}
++	return s.State.EnsureDurable()
++}
++func TestUncertainStateBlocksIdempotentSnapshotAndAbsentDelete(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", EnableListSnapshots: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateSnapshot(state.Snapshot{Id: "snap", Name: "name", VolID: "v", ReadyToUse: false}); err != nil {
++		t.Fatal(err)
++	}
++	s := &uncertainState{State: hp.state, fail: true}
++	hp.state = s
++	_, err = hp.CreateSnapshot(context.Background(), &csi.CreateSnapshotRequest{Name: "name", SourceVolumeId: "v"})
++	if status.Code(err) != codes.Internal {
++		t.Fatalf("idempotent create: %v", err)
++	}
++	_, err = hp.DeleteSnapshot(context.Background(), &csi.DeleteSnapshotRequest{SnapshotId: "absent"})
++	if status.Code(err) != codes.Internal {
++		t.Fatalf("absent delete: %v", err)
++	}
++	_, err = hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{})
++	if status.Code(err) != codes.Internal {
++		t.Fatalf("list: %v", err)
++	}
++	s.fail = false
++	got, err := hp.CreateSnapshot(context.Background(), &csi.CreateSnapshotRequest{Name: "name", SourceVolumeId: "v"})
++	if err != nil || got.Snapshot.SnapshotId != "snap" {
++		t.Fatalf("retry: %v", err)
++	}
++	if s.checks != 4 {
++		t.Fatal(errors.New("unexpected durability checks"))
++	}
++}
