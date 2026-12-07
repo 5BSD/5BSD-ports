@@ -27,17 +27,22 @@ POLICY_TESTS = {
     'TestFreeBSDResourcePolicies', 'TestSetFreeBSDCPUAffinity',
 }
 POLICY_TEST_PATTERN = '(TestFreeBSDResourcePolicies|TestSetFreeBSDCPUAffinity)'
+# The cm subtree gate excludes the same staged E5 test (enforcement plan
+# 2026-12-05, line 48); restore it, and drop this skip, at E5. Any other
+# skipped test in the subtree fails the gate.
+SUBTREE_SKIP_PATTERN = '^TestFreeBSDStaticCPUAdmissionToJailAffinity$'
 
 
 GO_BIN = '/usr/local/bin/go126'
 
 
-def go_test_command(package, cpus, run=None, serial=False):
+def go_test_command(package, cpus, run=None, serial=False, skip=None):
     """Direct `go test` argv: the port's do-test runs only fixed packages and
     filters, so the gates that need other packages invoke Go themselves."""
     parallel = ['-p=1', '-parallel=1'] if serial else ['-p='+str(cpus)]
     return ['nice', '-n', '20', GO_BIN, 'test', '-json', '-buildvcs=false',
-            '-mod=vendor', '-count=1', *parallel, *(['-run', run] if run else []), package]
+            '-mod=vendor', '-count=1', *parallel, *(['-run', run] if run else []),
+            *(['-skip', skip] if skip else []), package]
 
 
 def go_test_env(env, wrkdir, tmpdir, cpus):
@@ -90,8 +95,8 @@ def verify_go_tests(log, package, required):
     return sorted(passed)
 
 
-def verify_go_subtree(log, prefix):
-    """Require completed packages; preserve intentional skip evidence."""
+def verify_go_subtree(log, prefix, allowed_skips=frozenset()):
+    """Require completed packages; any skipped test outside allowed_skips fails."""
     base = prefix.rstrip('/')
     events = []
     for line in log.splitlines():
@@ -109,6 +114,11 @@ def verify_go_subtree(log, prefix):
         raise ValueError('subtree package failure or no completed packages')
     if any(event.get('Package') == '.' and event.get('Action') == 'fail' for event in events):
         raise ValueError('Go subtree setup/build failed')
+    unexpected = sorted({event['Package']+'.'+event['Test'] for event in relevant
+                         if event.get('Action') == 'skip' and event.get('Test')
+                         and event['Test'] not in allowed_skips})
+    if unexpected:
+        raise ValueError('unexpected skipped tests in subtree: '+','.join(unexpected))
     return {'passed_packages': sorted(package_passes),
             'skipped_packages': sorted({event['Package'] for event in relevant
                                         if event.get('Action') == 'skip' and not event.get('Test')}),
@@ -180,7 +190,8 @@ def main():
                 command = go_test_command(
                     package, cpus,
                     run=POLICY_TEST_PATTERN if label == 'test-cm-policy' else None,
-                    serial=label == 'test-cm-subtree')
+                    serial=label == 'test-cm-subtree',
+                    skip=SUBTREE_SKIP_PATTERN if label == 'test-cm-subtree' else None)
             else:
                 command = ['nice', '-n', '20', *base, target]
             report['commands'].append(command)

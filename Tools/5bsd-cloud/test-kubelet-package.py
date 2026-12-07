@@ -28,9 +28,39 @@ class Evidence(unittest.TestCase):
             json.dumps({'Action':'skip','Package':prefix+'/device','Test':'TestPlatformSkip'}),
             json.dumps({'Action':'pass','Package':prefix+'/device'}),
         ])
-        self.assertEqual(builder.verify_go_subtree(log, prefix), {
+        self.assertEqual(builder.verify_go_subtree(log, prefix, {'TestPlatformSkip'}), {
             'passed_packages':[prefix, prefix+'/device'],
             'skipped_packages':[], 'skipped_tests':['TestPlatformSkip']})
+
+    def test_subtree_gate_fails_on_any_unlisted_skipped_test(self):
+        prefix = 'k8s.io/kubernetes/pkg/kubelet/cm'
+        log = '\n'.join([
+            json.dumps({'Action':'pass','Package':prefix}),
+            json.dumps({'Action':'skip','Package':prefix+'/device','Test':'TestOther'}),
+            json.dumps({'Action':'pass','Package':prefix+'/device'}),
+        ])
+        for allowed in (frozenset(), {builder.SUBTREE_SKIP_PATTERN.strip('^$')}):
+            with self.subTest(allowed=allowed), self.assertRaisesRegex(
+                    ValueError, 'unexpected skipped tests in subtree: .*device.TestOther'):
+                builder.verify_go_subtree(log, prefix, allowed)
+        # A package with no test files is a package-level skip, not a skipped test.
+        nofiles = '\n'.join([json.dumps({'Action':'pass','Package':prefix}),
+                             json.dumps({'Action':'skip','Package':prefix+'/empty'})])
+        self.assertEqual(builder.verify_go_subtree(nofiles, prefix)['skipped_packages'], [prefix+'/empty'])
+
+    def test_subtree_skip_flag_is_exactly_the_staged_e5_test(self):
+        self.assertEqual(builder.SUBTREE_SKIP_PATTERN,
+                         '^TestFreeBSDStaticCPUAdmissionToJailAffinity$')
+        command = builder.go_test_command('./pkg/kubelet/cm/...', 16, serial=True,
+                                          skip=builder.SUBTREE_SKIP_PATTERN)
+        index = command.index('-skip')
+        self.assertEqual(command[index:index+3],
+                         ['-skip', '^TestFreeBSDStaticCPUAdmissionToJailAffinity$',
+                          './pkg/kubelet/cm/...'])
+        self.assertEqual(command.count('-skip'), 1)
+        self.assertNotIn('-skip', builder.go_test_command('./pkg/kubelet/cadvisor', 16))
+        self.assertNotIn('-skip', builder.go_test_command(
+            './pkg/kubelet/cm', 16, run=builder.POLICY_TEST_PATTERN))
 
     def test_manager_subtree_rejects_package_or_test_failure(self):
         prefix = 'k8s.io/kubernetes/pkg/kubelet/cm/'
