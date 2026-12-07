@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -95,6 +96,80 @@ class PackageDatabaseTool(unittest.TestCase):
                 self.run_tool(Path('/tmp/crio-db-refused'), root / 'db', receipt, [spec])
             for refused in ('w1', 'w2', 'w3'):
                 self.assertFalse((root / refused).exists())
+
+    def fixture(self, root, manifest):
+        """A reviewed-looking snapshot database, its receipt and a tar 'package' holding +MANIFEST."""
+        (root / 'db').mkdir()
+        subprocess.run([tool.SQLITE, str(root / 'db/local.sqlite'), 'create table packages(name text);'], check=True)
+        receipt = root / 'result.json'
+        receipt.write_text(json.dumps({'result': 'PASS', 'database_sha256': tool.sha(root / 'db/local.sqlite')}))
+        (root / 'pkgsrc').mkdir()
+        (root / 'pkgsrc/+MANIFEST').write_text(json.dumps(manifest))
+        package = root / 'conmon.pkg'
+        subprocess.run(['tar', '-cf', str(package), '-C', str(root / 'pkgsrc'), '+MANIFEST'], check=True)
+        return receipt, package, 'conmon=%s=%s' % (package, tool.sha(package))
+
+    def test_symlink_in_source_database_refused(self):
+        with tempfile.TemporaryDirectory(dir='/usr/obj') as name:
+            root = Path(name)
+            receipt, package, spec = self.fixture(root, {'name': 'conmon', 'origin': 'sysutils/conmon', 'version': '1'})
+            (root / 'db/outside').symlink_to('/etc/passwd')
+            with self.assertRaises(SystemExit):
+                self.run_tool(root / 'w', root / 'db', receipt, [spec])
+            self.assertFalse((root / 'w').exists())
+
+    def test_non_pass_parent_receipt_refused(self):
+        with tempfile.TemporaryDirectory(dir='/usr/obj') as name:
+            root = Path(name)
+            receipt, package, spec = self.fixture(root, {'name': 'conmon', 'origin': 'sysutils/conmon', 'version': '1'})
+            receipt.write_text(json.dumps({'result': 'FAIL', 'database_sha256': tool.sha(root / 'db/local.sqlite')}))
+            with self.assertRaises(SystemExit):
+                self.run_tool(root / 'w', root / 'db', receipt, [spec])
+            self.assertFalse((root / 'w').exists())
+
+    def test_manifest_identity_mismatch_fails_the_receipt(self):
+        with tempfile.TemporaryDirectory(dir='/usr/obj') as name:
+            root = Path(name)
+            for label, manifest in (('name', {'name': 'ocijail', 'origin': 'sysutils/conmon', 'version': '1'}),
+                                    ('origin', {'name': 'conmon', 'origin': 'other/conmon', 'version': '1'})):
+                with self.subTest(label), tempfile.TemporaryDirectory(dir='/usr/obj') as sub:
+                    sub = Path(sub)
+                    receipt, package, spec = self.fixture(sub, manifest)
+                    with patch('builtins.print'):
+                        failed = self.run_tool(sub / 'w', sub / 'db', receipt, [spec])
+                    self.assertTrue(failed)
+                    result = json.loads((sub / 'w/result.json').read_text())
+                    self.assertEqual(result['result'], 'FAIL')
+                    self.assertIn('unexpected package identity', result['error'])
+                    self.assertNotIn('database_sha256', result)
+
+    def test_success_path_registers_the_manifest_that_was_hashed(self):
+        real_run = subprocess.run
+        calls = []
+
+        def fake_pkg(command, **kwargs):
+            if command[0] != tool.PKG:
+                return real_run(command, **kwargs)
+            calls.append(command[3])
+            out = 'conmon 2.2.1_16\n' if command[3] == 'query' else ''
+            return subprocess.CompletedProcess(command, 0, stdout=out, stderr='')
+
+        with tempfile.TemporaryDirectory(dir='/usr/obj') as name:
+            root = Path(name)
+            manifest = {'name': 'conmon', 'origin': 'sysutils/conmon', 'version': '2.2.1_16'}
+            receipt, package, spec = self.fixture(root, manifest)
+            with patch.object(tool.subprocess, 'run', side_effect=fake_pkg), patch('builtins.print'):
+                failed = self.run_tool(root / 'w', root / 'db', receipt, [spec])
+            self.assertFalse(failed)
+            result = json.loads((root / 'w/result.json').read_text())
+            self.assertEqual(result['result'], 'PASS')
+            self.assertEqual(result['database_sha256'], tool.sha(root / 'w/db/local.sqlite'))
+            self.assertEqual(result['packages'], [{'name': 'conmon', 'version': '2.2.1_16',
+                                                   'package_sha256': tool.sha(package)}])
+            self.assertEqual(calls, ['unregister', 'register', 'query', 'check'])
+            self.assertEqual(json.loads((root / 'w/conmon.manifest').read_text()), manifest)
+            self.assertTrue(any('not a guest-built' in x for x in result['limitations']))
+            self.assertEqual(tool.sha(root / 'db/local.sqlite'), result['source_database_sha256'])
 
 
 if __name__ == '__main__':
