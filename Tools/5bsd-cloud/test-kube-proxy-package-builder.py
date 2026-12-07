@@ -118,6 +118,39 @@ class CurrentRevision(unittest.TestCase):
    with mock.patch('sys.argv',['build-kube-proxy-package.py','--ports','/usr/obj/ports','--work','/usr/obj/work','--expected-portrevision','16']):
     self.assertEqual(m.main(),0)
    build.assert_called_once()
+ def test_current_build_retains_builder_matching_report(self):
+  # worker_package_build_provenance.verify_port_package_build requires
+  # report_path.parent/'builder.py' (a regular file, not a symlink) whose
+  # sha256 equals the report's builder_sha256.
+  import argparse,hashlib,os
+  if not os.access('/usr/obj',os.W_OK):self.skipTest('/usr/obj is not writable')
+  digest=lambda p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
+  with tempfile.TemporaryDirectory(dir='/usr/obj',prefix='kube-proxy-builder-test-') as directory:
+   root=Path(directory);ports=root/'ports';work=root/'work'
+   (ports/'Mk/Uses').mkdir(parents=True)
+   (ports/'Mk/Uses/go.mk').write_text('go\n');(ports/'Mk/bsd.port.mk').write_text('port\n')
+   (ports/'sysutils/kube-proxy').mkdir(parents=True)
+   header=root/'pfvar.h';header.write_text('pf\n')
+   args=argparse.Namespace(ports=ports,work=work,expected_portrevision=16,pf_include_root=root,
+    native_candidate_config=None,native_config_sha256=None,
+    pf_cgo_review=None,pf_cgo_review_sha256=None,pf_nocgo_review=None,pf_nocgo_review_sha256=None,
+    app_review=None,app_review_sha256=None)
+   class Stop(Exception):pass
+   with mock.patch.object(m,'validate_current_revision',return_value=16),\
+        mock.patch.object(m,'validate_pf_include_root',return_value=(root,header)),\
+        mock.patch.object(m,'PF_SOURCE_HEADER',header),\
+        mock.patch.object(m,'inputs',return_value={}),\
+        mock.patch.object(m,'sha',side_effect=lambda p:digest(p)),\
+        mock.patch.object(m.subprocess,'check_output',return_value='4\n'),\
+        mock.patch.object(m,'current_go_environment',side_effect=Stop('stop before any build')),\
+        mock.patch('builtins.print'):
+    self.assertEqual(m.build_current(args),1)
+   report=json.loads((work/'result.json').read_text())
+   retained=work/'builder.py'
+   self.assertTrue(retained.is_file() and not retained.is_symlink())
+   self.assertEqual(len(report['builder_sha256']),64)
+   self.assertEqual(digest(retained),report['builder_sha256'])
+   self.assertEqual(digest(retained),digest(m.__file__))
  def test_current_pf_receipt_requires_ipv6_and_dual_stack(self):
   required=m.CURRENT_PF_TESTS
   for name in ('TestDualStackIPv6RulesUseIPv6NodeSource','TestUDPIPv6ServiceCleanupReconcile','TestUDPIPv6OutboundAndCrossFamilyPreservation','TestUDPIPv4MappedLoopbackNotFrontend'):self.assertIn(name,required)
