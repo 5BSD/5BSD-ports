@@ -2,6 +2,7 @@
 """Focused tests for worker package receipt verification and safe install args."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import tarfile
@@ -181,6 +182,33 @@ class WorkerPackageTests(unittest.TestCase):
         (nested / 'post-build.sh').write_text('changed input\n')
         with self.assertRaisesRegex(ValueError, 'unsupported nested worker port input directory'):
             verified_worker_packages(self.result)
+
+    def test_hashes_nested_files_inputs_by_relative_path(self):
+        port = self.ports / REQUIRED_PACKAGE_ORIGINS['ocijail']
+        (port / 'files/tests/deeper').mkdir(parents=True)
+        (port / 'files/tests/a.cpp').write_text('a\n')
+        (port / 'files/tests/deeper/b.cpp').write_text('b\n')
+        inputs = port_inputs(port)
+        self.assertEqual(list(inputs), sorted(inputs))
+        self.assertEqual(inputs['files/tests/a.cpp'], sha(port / 'files/tests/a.cpp'))
+        self.assertEqual(inputs['files/tests/deeper/b.cpp'],
+                         sha(port / 'files/tests/deeper/b.cpp'))
+        (port / 'files/tests/deeper/b.cpp').write_text('changed\n')
+        self.assertNotEqual(port_inputs(port), inputs)
+
+    def test_rejects_symlink_and_fifo_in_nested_files_inputs(self):
+        port = self.ports / REQUIRED_PACKAGE_ORIGINS['ocijail']
+        (port / 'files/tests').mkdir(parents=True)
+        outside = self.base / 'outside'
+        outside.write_text('x\n')
+        link = port / 'files/tests/link'
+        link.symlink_to(outside)
+        with self.assertRaisesRegex(ValueError, 'must not contain symlinks'):
+            port_inputs(port)
+        link.unlink()
+        os.mkfifo(port / 'files/tests/pipe')
+        with self.assertRaisesRegex(ValueError, 'unsupported special worker port input'):
+            port_inputs(port)
 
     def test_rejects_symlinked_port_inputs(self):
         port = self.ports / REQUIRED_PACKAGE_ORIGINS['kubelet']

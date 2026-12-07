@@ -35,13 +35,15 @@ def port_inputs(port):
         if path.is_dir():
             if path.name != 'files':
                 raise ValueError('unsupported nested worker port input directory: ' + path.name)
+            # Nested directories under files/ (for example files/tests) are
+            # inputs; every regular file is keyed by its relative path.
             for child in path.rglob('*'):
                 if child.is_symlink():
                     raise ValueError('worker port inputs must not contain symlinks')
-                if child.is_dir():
-                    raise ValueError('nested directories under worker port files are unsupported')
                 if child.is_file():
                     paths.append(child)
+                elif not child.is_dir():
+                    raise ValueError('unsupported special worker port input')
         elif path.is_file():
             paths.append(path)
         else:
