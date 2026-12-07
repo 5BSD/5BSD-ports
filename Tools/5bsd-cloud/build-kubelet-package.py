@@ -19,11 +19,14 @@ CADVISOR_TESTS = {
     'TestFreeBSDTopologyObservationAndCapacity', 'TestFreeBSDTopologyMountIdentity',
     'TestFreeBSDTopologyBoundedRead', 'TestFreeBSDTopologyPhysicalReadGate',
 }
+# TestFreeBSDStaticCPUAdmissionToJailAffinity is staged for E5 (see
+# kubernetes-enforcement-plan-2026-12-05.md): until then the port refuses
+# reservedSystemCPUs and the static CPU policy, which
+# TestFreeBSDResourcePolicies asserts. Restore it to this list at E5.
 POLICY_TESTS = {
     'TestFreeBSDResourcePolicies', 'TestSetFreeBSDCPUAffinity',
-    'TestFreeBSDStaticCPUAdmissionToJailAffinity',
 }
-POLICY_TEST_PATTERN = '(TestFreeBSDResourcePolicies|TestSetFreeBSDCPUAffinity|TestFreeBSDStaticCPUAdmissionToJailAffinity)'
+POLICY_TEST_PATTERN = '(TestFreeBSDResourcePolicies|TestSetFreeBSDCPUAffinity)'
 
 
 GO_BIN = '/usr/local/bin/go126'

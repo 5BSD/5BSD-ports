@@ -85,13 +85,14 @@ class Evidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 builder.verify_go_tests('\n'.join(log), PACKAGE, builder.CADVISOR_TESTS)
 
-    def test_static_cpu_placement_is_a_required_package_gate(self):
-        required = {
-            'TestFreeBSDResourcePolicies',
-            'TestSetFreeBSDCPUAffinity',
-            'TestFreeBSDStaticCPUAdmissionToJailAffinity',
-        }
-        self.assertTrue(required.issubset(builder.POLICY_TESTS))
+    def test_policy_gate_required_tests_are_pinned(self):
+        # The jail-affinity admission test is staged for E5 and must be
+        # restored here then; dropping any other test must fail this pin.
+        self.assertEqual(builder.POLICY_TESTS,
+                         {'TestFreeBSDResourcePolicies', 'TestSetFreeBSDCPUAffinity'})
+        self.assertEqual(builder.POLICY_TEST_PATTERN,
+                         '(TestFreeBSDResourcePolicies|TestSetFreeBSDCPUAffinity)')
+        self.assertNotIn('TestFreeBSDStaticCPUAdmissionToJailAffinity', builder.POLICY_TEST_PATTERN)
 
     def test_real_named_completion(self):
         log = '\n'.join(['make preamble', event('run', 'TestA'), event('pass', 'TestA'), event('pass')])
