@@ -1,0 +1,67 @@
+--- server/image_platform_lifecycle_freebsd_test.go
++++ server/image_platform_lifecycle_freebsd_test.go
+@@ -47,8 +47,15 @@
+ 		Expect(generator.SaveToFile(path, generate.ExportOptions{})).To(Succeed())
+ 		saved, err := os.ReadFile(path)
+ 		Expect(err).NotTo(HaveOccurred())
+-		mockDirs(saved)
+-		createDummyState()
++		// Real sandbox directories are required: empty paths intentionally fence
++		// admission when the restored stopping markers cannot be validated.
++		infraDir := t.MustTempDir("sandbox-infra")
++		gomock.InOrder(
++			storeMock.EXPECT().FromContainerDirectory(gomock.Any(), gomock.Any()).Return(saved, nil),
++			storeMock.EXPECT().ContainerRunDirectory(gomock.Any()).Return(infraDir, nil),
++			storeMock.EXPECT().ContainerDirectory(gomock.Any()).Return(infraDir, nil),
++		)
++		Expect(os.WriteFile(filepath.Join(infraDir, "state.json"), []byte(`{}`), 0o644)).To(Succeed())
+ 		testSandbox, err = sut.LoadSandbox(context.Background(), "sandboxID")
+ 		Expect(err).NotTo(HaveOccurred())
+ 		Expect(testSandbox).NotTo(BeNil())
+@@ -154,7 +161,7 @@
+ 		loadBoundSandbox()
+ 		response, err := sut.CreateContainer(context.Background(), &types.CreateContainerRequest{PodSandboxId: testSandbox.ID(), SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{}}, Config: &types.ContainerConfig{Metadata: &types.ContainerMetadata{Name: "volume"}, Image: &types.ImageSpec{Image: "unread"}, Mounts: []*types.Mount{{Image: &types.ImageSpec{Image: "unread-volume"}}}}})
+ 		Expect(response).To(BeNil())
+-		Expect(err).To(MatchError(ContainSubstring("image volumes unsupported")))
++		Expect(err).To(MatchError(ContainSubstring("image mounts are unsupported on FreeBSD")))
+ 	})
+ 	for _, checkpoint := range []bool{false, true} {
+ 		checkpoint := checkpoint
+@@ -164,21 +171,34 @@
+ 			loadBoundSandbox()
+ 			response, err := sut.CreateContainer(context.Background(), &types.CreateContainerRequest{PodSandboxId: testSandbox.ID(), SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{}}, Config: &types.ContainerConfig{Metadata: &types.ContainerMetadata{Name: "volume"}, Image: &types.ImageSpec{Image: "unread"}, Mounts: []*types.Mount{{Image: &types.ImageSpec{Image: "unread-volume"}}}}})
+ 			Expect(response).To(BeNil())
+-			Expect(err).To(MatchError(ContainSubstring("image volumes unsupported")))
++			Expect(err).To(MatchError(ContainSubstring("image mounts are unsupported on FreeBSD")))
+ 		})
+ 	}
+ 	for _, checkpoint := range []bool{false, true} {
+ 		checkpoint := checkpoint
+-		It(fmt.Sprintf("default handler retains image lookup with image volumes checkpoint=%t", checkpoint), func() {
++		It(fmt.Sprintf("default handler rejects unsupported image volumes before lookup checkpoint=%t", checkpoint), func() {
+ 			sut.SetLifecycleCheckpointForTest(checkpoint)
+ 			Expect(sut.LifecycleCheckpointForTest()).To(Equal(checkpoint))
+ 			addContainerAndSandbox()
++			// No image-server expectation: the unsupported mount must fail before lookup.
++			response, err := sut.CreateContainer(context.Background(), &types.CreateContainerRequest{PodSandboxId: testSandbox.ID(), SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{}}, Config: &types.ContainerConfig{Metadata: &types.ContainerMetadata{Name: "default"}, Image: &types.ImageSpec{Image: "checkpoint-probe"}, Mounts: []*types.Mount{{Image: &types.ImageSpec{Image: "volume"}}}}})
++			Expect(response).To(BeNil())
++			Expect(err).To(MatchError(ContainSubstring("image mounts are unsupported on FreeBSD")))
++		})
++	}
++	// Preserve normal image-lookup coverage separately from unsupported image volumes.
++	for _, checkpoint := range []bool{false, true} {
++		checkpoint := checkpoint
++		It(fmt.Sprintf("default handler retains ordinary image lookup checkpoint=%t", checkpoint), func() {
++			sut.SetLifecycleCheckpointForTest(checkpoint)
++			Expect(sut.LifecycleCheckpointForTest()).To(Equal(checkpoint))
++			addContainerAndSandbox()
+ 			id, err := storage.ParseStorageImageIDFromOutOfProcessData(strings.Repeat("8", 64))
+ 			Expect(err).NotTo(HaveOccurred())
+ 			lookupErr := errors.New("checkpoint lookup reached")
+ 			imageServerMock.EXPECT().HeuristicallyTryResolvingStringAsIDPrefix("checkpoint-probe").Return(&id)
+ 			imageServerMock.EXPECT().ImageStatusByID(gomock.Any(), id).Return(nil, lookupErr)
+-			response, err := sut.CreateContainer(context.Background(), &types.CreateContainerRequest{PodSandboxId: testSandbox.ID(), SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{}}, Config: &types.ContainerConfig{Metadata: &types.ContainerMetadata{Name: "default"}, Image: &types.ImageSpec{Image: "checkpoint-probe"}, Mounts: []*types.Mount{{Image: &types.ImageSpec{Image: "volume"}}}}})
++			response, err := sut.CreateContainer(context.Background(), &types.CreateContainerRequest{PodSandboxId: testSandbox.ID(), SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{}}, Config: &types.ContainerConfig{Metadata: &types.ContainerMetadata{Name: "default"}, Image: &types.ImageSpec{Image: "checkpoint-probe"}}})
+ 			Expect(response).To(BeNil())
+ 			Expect(err).To(MatchError(ContainSubstring(lookupErr.Error())))
+ 		})
