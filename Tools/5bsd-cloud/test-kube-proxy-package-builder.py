@@ -108,14 +108,14 @@ class CurrentRevision(unittest.TestCase):
  def test_exact_current_revision(self):
   with tempfile.TemporaryDirectory() as directory:
    port=Path(directory)
-   for actual,requested,accept in [(14,14,True),(13,14,False),(9,9,False),(14,13,False)]:
+   for actual,requested,accept in [(16,16,True),(15,16,False),(9,9,False),(16,15,False)]:
     (port/'Makefile').write_text('PORTREVISION='+str(actual)+'\n')
-    if accept:self.assertEqual(m.validate_current_revision(port,requested),14)
+    if accept:self.assertEqual(m.validate_current_revision(port,requested),16)
     else:
      with self.assertRaises(ValueError):m.validate_current_revision(port,requested)
  def test_current_cli_revision_routes_to_normal_port_builder(self):
   with mock.patch.object(m,'build_current',return_value=0) as build:
-   with mock.patch('sys.argv',['build-kube-proxy-package.py','--ports','/usr/obj/ports','--work','/usr/obj/work','--expected-portrevision','14']):
+   with mock.patch('sys.argv',['build-kube-proxy-package.py','--ports','/usr/obj/ports','--work','/usr/obj/work','--expected-portrevision','16']):
     self.assertEqual(m.main(),0)
    build.assert_called_once()
  def test_current_pf_receipt_requires_ipv6_and_dual_stack(self):
