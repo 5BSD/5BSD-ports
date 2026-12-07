@@ -75,13 +75,15 @@ def main(argv=None):
     parser.add_argument('--work', type=Path, required=True,
                         help='new isolated build directory under /usr/obj')
     args = parser.parse_args(argv)
+    if args.ports.is_symlink():
+        parser.error('ports and source roots must not be symlinks')
     ports, work = args.ports.resolve(), args.work.resolve()
     root = Path(__file__).resolve().parents[2]
     port = root / 'sysutils/ocijail'
     if (not ports.is_relative_to('/usr/obj') or not work.is_relative_to('/usr/obj')
             or not port.is_relative_to('/usr/obj') or work.exists()):
         parser.error('ports, source and new work paths must be under /usr/obj')
-    if ports.is_symlink() or port.is_symlink():
+    if port.is_symlink():
         parser.error('ports and source roots must not be symlinks')
     inputs = port_inputs(port)
     cpus = int(subprocess.check_output(['/sbin/sysctl', '-n', 'hw.ncpu'], text=True))

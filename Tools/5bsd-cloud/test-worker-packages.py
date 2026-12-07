@@ -210,6 +210,36 @@ class WorkerPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unsupported special worker port input'):
             port_inputs(port)
 
+    def test_flat_port_map_equals_the_previous_algorithm(self):
+        port = self.ports / REQUIRED_PACKAGE_ORIGINS['kubelet']
+        (port / 'files').mkdir()
+        (port / 'files/patch-a').write_text('a\n')
+        (port / 'files/patch-b').write_text('b\n')
+        (port / 'distinfo').write_text('d\n')
+        (port / 'work').mkdir()
+        (port / 'work/ignored').write_text('x\n')
+        previous = []
+        for path in port.iterdir():
+            if path.name in ('.git', 'work'):
+                continue
+            if path.is_dir():
+                previous += [c for c in path.rglob('*') if c.is_file()]
+            elif path.is_file():
+                previous.append(path)
+        expected = {str(p.relative_to(port)): sha(p) for p in sorted(previous)}
+        self.assertEqual(port_inputs(port), expected)
+        self.assertNotIn('work/ignored', expected)
+
+    def test_rejects_symlinked_directory_under_files(self):
+        port = self.ports / REQUIRED_PACKAGE_ORIGINS['ocijail']
+        (port / 'files').mkdir()
+        outside = self.base / 'outside-dir'
+        outside.mkdir()
+        (outside / 'x').write_text('x\n')
+        (port / 'files/tests').symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'must not contain symlinks'):
+            port_inputs(port)
+
     def test_rejects_symlinked_port_inputs(self):
         port = self.ports / REQUIRED_PACKAGE_ORIGINS['kubelet']
         target = self.base / 'external-input'

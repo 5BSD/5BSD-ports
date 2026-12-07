@@ -79,10 +79,12 @@ def main():
     (work / 'gocache').mkdir()
     shutil.copyfile(__file__, work / 'builder.py')
     env = dict(os.environ)
-    env.update(HOME=str(work), TMPDIR=str(work / 'gotmp'), GOTMPDIR=str(work / 'gotmp'),
+    env.update(HOME=str(work), INSTALL_AS_USER='true', TMPDIR=str(work / 'gotmp'),
+               GOTMPDIR=str(work / 'gotmp'),
                GOCACHE=str(work / 'gocache'), GOTOOLCHAIN='local',
                GOPROXY='off', GOSUMDB='off', GOFLAGS='-mod=vendor')
     base = ['make', '-C', str(port), 'PORTSDIR=' + str(ports), '__MAKE_CONF=/dev/null',
+            'DISTDIR=' + str(ports / 'distfiles'), 'FETCH_CMD=/usr/bin/false',
             'WRKDIRPREFIX=' + str(work / 'workdirs'), 'PORT_DBDIR=' + str(work / 'options'),
             'DEFAULT_VERSIONS=go=1.26', 'NO_DEPENDS=yes', 'BATCH=yes',
             'MAKE_JOBS_NUMBER=' + str(cpus)]
