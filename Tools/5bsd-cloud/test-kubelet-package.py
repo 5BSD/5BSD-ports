@@ -3,7 +3,6 @@
 import importlib.util
 import json
 from pathlib import Path
-import shlex
 import tempfile
 import unittest
 
@@ -43,9 +42,48 @@ class Evidence(unittest.TestCase):
             with self.subTest(events=events), self.assertRaises(ValueError):
                 builder.verify_go_subtree('\n'.join(map(json.dumps, events)), prefix)
 
-    def test_policy_test_regex_survives_the_ports_shell(self):
-        self.assertEqual(shlex.split(builder.policy_test_flag()),
-                         ['-run='+builder.POLICY_TEST_PATTERN])
+    def test_policy_gate_runs_go_test_directly_with_its_exact_filter(self):
+        command = builder.go_test_command('./pkg/kubelet/cm', 16, run=builder.POLICY_TEST_PATTERN)
+        self.assertEqual(command[:5], ['nice', '-n', '20', builder.GO_BIN, 'test'])
+        self.assertEqual(command[-3:], ['-run', builder.POLICY_TEST_PATTERN, './pkg/kubelet/cm'])
+        self.assertIn('-json', command)
+        self.assertIn('-count=1', command)
+        self.assertIn('-p=16', command)
+        self.assertFalse(any(arg.startswith('GO_TEST') for arg in command))
+        for name in builder.POLICY_TESTS:
+            self.assertRegex(name, '^' + builder.POLICY_TEST_PATTERN + '$')
+
+    def test_cadvisor_gate_runs_the_whole_package_directly(self):
+        command = builder.go_test_command('./pkg/kubelet/cadvisor', 16)
+        self.assertNotIn('-run', command)
+        self.assertEqual(command[-1], './pkg/kubelet/cadvisor')
+        self.assertEqual(builder.go_test_command('./pkg/kubelet/cm/...', 16, serial=True)[-3:],
+                         ['-p=1', '-parallel=1', './pkg/kubelet/cm/...'][-3:])
+
+    def test_go_test_environment_is_offline_and_private(self):
+        env = builder.go_test_env({'PATH': '/bin'}, Path('/w'), '/t', 4)
+        self.assertEqual((env['GOPROXY'], env['GOTOOLCHAIN'], env['GOMAXPROCS'],
+                          env['TMPDIR'], env['GOCACHE']),
+                         ('off', 'local', '4', '/t', '/w/.cache/go-build'))
+
+    def test_port_do_test_output_cannot_satisfy_the_cadvisor_gate(self):
+        # The port's do-test runs only kuberuntime and cm; that output must fail closed.
+        events = [event('run', 'TestFreeBSDResourcePolicies', 'k8s.io/kubernetes/pkg/kubelet/cm'),
+                  event('pass', 'TestFreeBSDResourcePolicies', 'k8s.io/kubernetes/pkg/kubelet/cm'),
+                  event('pass', package='k8s.io/kubernetes/pkg/kubelet/cm')]
+        with self.assertRaisesRegex(ValueError, 'missing test/package completion'):
+            builder.verify_go_tests('\n'.join(events), PACKAGE, builder.CADVISOR_TESTS)
+
+    def test_a_missing_or_skipped_cadvisor_test_fails_closed(self):
+        names = sorted(builder.CADVISOR_TESTS)
+        good = [e for n in names for e in (event('run', n), event('pass', n))] + [event('pass')]
+        self.assertEqual(builder.verify_go_tests('\n'.join(good), PACKAGE, builder.CADVISOR_TESTS), names)
+        short = [e for n in names[1:] for e in (event('run', n), event('pass', n))] + [event('pass')]
+        skipped = [e for n in names[1:] for e in (event('run', n), event('pass', n))] + \
+                  [event('run', names[0]), event('skip', names[0]), event('pass')]
+        for log in (short, skipped):
+            with self.assertRaises(ValueError):
+                builder.verify_go_tests('\n'.join(log), PACKAGE, builder.CADVISOR_TESTS)
 
     def test_static_cpu_placement_is_a_required_package_gate(self):
         required = {

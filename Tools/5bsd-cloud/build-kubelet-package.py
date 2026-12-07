@@ -26,9 +26,22 @@ POLICY_TESTS = {
 POLICY_TEST_PATTERN = '(TestFreeBSDResourcePolicies|TestSetFreeBSDCPUAffinity|TestFreeBSDStaticCPUAdmissionToJailAffinity)'
 
 
-def policy_test_flag():
-    """Escape regex metacharacters that the ports recipe leaves unquoted."""
-    return r'-run=\(TestFreeBSDResourcePolicies\|TestSetFreeBSDCPUAffinity\|TestFreeBSDStaticCPUAdmissionToJailAffinity\)'
+GO_BIN = '/usr/local/bin/go126'
+
+
+def go_test_command(package, cpus, run=None, serial=False):
+    """Direct `go test` argv: the port's do-test runs only fixed packages and
+    filters, so the gates that need other packages invoke Go themselves."""
+    parallel = ['-p=1', '-parallel=1'] if serial else ['-p='+str(cpus)]
+    return ['nice', '-n', '20', GO_BIN, 'test', '-json', '-buildvcs=false',
+            '-mod=vendor', '-count=1', *parallel, *(['-run', run] if run else []), package]
+
+
+def go_test_env(env, wrkdir, tmpdir, cpus):
+    return dict(env, HOME=str(wrkdir), TMPDIR=tmpdir, GOTMPDIR=tmpdir,
+                GOCACHE=str(wrkdir/'.cache/go-build'), GOMAXPROCS=str(cpus),
+                GOTOOLCHAIN='local', GOPROXY='off', CGO_ENABLED='1',
+                CGO_CFLAGS='-I/usr/local/include', CGO_LDFLAGS='-L/usr/local/lib')
 
 
 def sha(path):
@@ -150,33 +163,21 @@ def main():
     try:
         for label, target, package, required in steps:
             guard()
-            extra = []
             test_env = env
             test_cwd = None
             test_tmp = None
             if package:
-                flags = '-json -buildvcs=false -mod=vendor -count=1'
-                flags += ' -p=1 -parallel=1' if label == 'test-cm-subtree' else ' -p='+str(cpus)
-                if label == 'test-cm-policy':
-                    flags += ' '+policy_test_flag()
-                if label == 'test-cm-subtree':
-                    wrkdir = work/'workdirs'/str(port).lstrip('/')/'work'
-                    roots = list(wrkdir.glob('kubernetes-*/go.mod'))
-                    if len(roots) != 1:
-                        raise RuntimeError('expected one patched kubelet source tree')
-                    test_cwd = roots[0].parent
-                    test_tmp = tempfile.TemporaryDirectory(prefix='kcm-')
-                    test_env = dict(env, HOME=str(wrkdir), TMPDIR=test_tmp.name,
-                                    GOTMPDIR=test_tmp.name, GOCACHE=str(wrkdir/'.cache/go-build'),
-                                    GOMAXPROCS=str(cpus), GOTOOLCHAIN='local', GOPROXY='off',
-                                    CGO_ENABLED='1', CGO_CFLAGS='-I/usr/local/include',
-                                    CGO_LDFLAGS='-L/usr/local/lib')
-                    command = ['nice', '-n', '20', '/usr/local/bin/go126', 'test',
-                               '-json', '-buildvcs=false', '-mod=vendor', '-count=1',
-                               '-p=1', '-parallel=1', package]
-                else:
-                    extra = ['GO_TESTTARGET='+package, 'GO_TESTFLAGS='+flags]
-                    command = ['nice', '-n', '20', *base, *extra, target]
+                wrkdir = work/'workdirs'/str(port).lstrip('/')/'work'
+                roots = list(wrkdir.glob('kubernetes-*/go.mod'))
+                if len(roots) != 1:
+                    raise RuntimeError('expected one patched kubelet source tree')
+                test_cwd = roots[0].parent
+                test_tmp = tempfile.TemporaryDirectory(prefix='kcm-')
+                test_env = go_test_env(env, wrkdir, test_tmp.name, cpus)
+                command = go_test_command(
+                    package, cpus,
+                    run=POLICY_TEST_PATTERN if label == 'test-cm-policy' else None,
+                    serial=label == 'test-cm-subtree')
             else:
                 command = ['nice', '-n', '20', *base, target]
             report['commands'].append(command)
