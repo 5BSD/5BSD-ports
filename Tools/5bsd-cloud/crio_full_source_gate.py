@@ -68,6 +68,7 @@ def verify_tiers(tiers):
    if not isinstance(tier.get(key),str) or not tier[key].strip():raise ValueError('invalid tier '+key)
   tests=tier.get('required_tests')
   if not isinstance(tests,list) or not tests or any(not isinstance(x,str) or not x.strip() for x in tests) or len(set(tests))!=len(tests):raise ValueError('named Go tests required')
+  if 'extra_tags' in tier and tier['extra_tags'] != ['criostats_test']:raise ValueError('unsupported extra tags')
   if 'ginkgo' in tier:
    specs=tier['ginkgo']
    if not isinstance(specs,list) or not specs or any(not isinstance(x,list) or len(x)!=2 or any(not isinstance(y,str) or not y.strip() for y in x) for x in specs):raise ValueError('named Ginkgo specs required')
@@ -87,7 +88,8 @@ def qualify(source,work,env,cpus,record_path,expected_hash,expected_revision):
  for tier in record['tiers']:
   verify_source(source,record)
   log=work/(tier['name']+'.go.json'); ginkgo=work/(tier['name']+'.ginkgo.json')
-  command=['nice','-n','20','/usr/local/bin/go126','test','-mod=vendor','-trimpath','-count=1','-json','-p',str(cpus),'-tags=test,containers_image_openpgp,containers_image_ostree_stub','-run',tier['run'],tier['target']]
+  tags=['test','containers_image_openpgp','containers_image_ostree_stub'] + tier.get('extra_tags',[])
+  command=['nice','-n','20','/usr/local/bin/go126','test','-mod=vendor','-trimpath','-count=1','-json','-p',str(cpus),'-tags='+','.join(tags),'-run',tier['run'],tier['target']]
   if tier.get('ginkgo'):command+=['-args','-ginkgo.focus='+tier['focus'],'-ginkgo.json-report='+str(ginkgo)]
   with log.open('xb') as out, (work/(tier['name']+'.stderr')).open('xb') as err:
    subprocess.run(command,cwd=source,env=test_env,stdout=out,stderr=err,check=True)

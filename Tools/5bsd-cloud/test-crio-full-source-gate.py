@@ -77,6 +77,27 @@ class Gates(unittest.TestCase):
    with patch.object(g.subprocess,'run') as cmd:
     with self.assertRaisesRegex(ValueError,'full source input mismatch'):g.qualify(source,work,{},2,path,g.sha(path),18)
     cmd.assert_not_called()
+ def test_extra_tags_are_explicit_and_cannot_replace_base_tags(self):
+  valid={'name':'tier','package':'p','target':'./p','run':'^TestX$','required_tests':['TestX']}
+  g.verify_tiers([dict(valid,extra_tags=['criostats_test'])])
+  for tags in ([],['test'],['criostats_test','test'],['criostats_test','criostats_test'],'criostats_test',None):
+   with self.subTest(tags=tags):
+    with self.assertRaises(ValueError):g.verify_tiers([dict(valid,extra_tags=tags)])
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d); source=root/'source';source.mkdir();work=root/'work';work.mkdir();(source/'vendor').mkdir()
+   for n in ('go.mod','go.sum','vendor/modules.txt'):(source/n).write_text(n)
+   tiers=[dict(valid,name='ordinary'),dict(valid,name='stats',extra_tags=['criostats_test'])]
+   record={'revision':15,'status':'SOURCE_ONLY_NOT_COMPILED_NOT_RUN','source_files':g.tree(source),'workspace_presence':{'go.work':False,'go.work.sum':False},'tiers':tiers}
+   record_path=root/'record.json';record_path.write_text(json.dumps(record))
+   commands=[]
+   def simulated_go(command,**kwargs):
+    commands.append(command)
+    rows=[dict(Action='run',Package='p',Test='TestX'),dict(Action='pass',Package='p',Test='TestX'),dict(Action='pass',Package='p')]
+    kwargs['stdout'].write((''.join(json.dumps(x)+'\n' for x in rows)).encode());kwargs['stdout'].flush()
+   with patch.object(g.subprocess,'run',side_effect=simulated_go):g.qualify(source,work,{},2,record_path,g.sha(record_path),15)
+   self.assertIn('-tags=test,containers_image_openpgp,containers_image_ostree_stub',commands[0])
+   self.assertIn('-tags=test,containers_image_openpgp,containers_image_ostree_stub,criostats_test',commands[1])
+
  def test_revision_read_from_make(self):
   spec=importlib.util.spec_from_file_location('crio_builder',Path(__file__).with_name('build-crio-package.py'))
   b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
