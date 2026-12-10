@@ -23,10 +23,14 @@ p.add_argument('--node-name', default='5bsd-worker')
 p.add_argument('--diagnostic-missing-pf-sysctl', action='store_true', help='lab only: skip the FreeBSD-specific PF sysctl check; leaves networking qualification incomplete')
 p.add_argument('--pf-sample', type=Path, help='PF ruleset to apply to the worker (native-pf-phases.py pf phase) before kubeadm join, so the net.pf.filter_local preflight passes')
 p.add_argument('--cni-supernet', help='cluster pod network (for example 10.244.0.0/16); after the join, write the worker CNI conflist for its assigned PodCIDR (needs --pf-sample)')
+p.add_argument('--loopback-registry', action='store_true', help='lab only: before the join run guest-loopback-registry.sh so CRI-O may pull from the authenticated loopback registry tunnel (the tunnel itself is started by the caller)')
+p.add_argument('--cp-pod-route', action='store_true', help='with --cni-supernet: add the worker PodCIDR route via the worker on the control plane (non-persistent ip route replace)')
 p.add_argument('--worker-hostname', help='guest hostname checked by the PF phase (required with --pf-sample)')
 a = p.parse_args()
 if bool(a.pf_sample) != bool(a.worker_hostname):
     p.error('--pf-sample and --worker-hostname go together')
+if a.cp_pod_route and not a.cni_supernet:
+    p.error('--cp-pod-route needs --cni-supernet')
 if a.cni_supernet and not a.pf_sample:
     p.error('--cni-supernet needs --pf-sample')
 if a.pf_sample and a.diagnostic_missing_pf_sysctl:
@@ -87,6 +91,10 @@ try:
         ssh('worker', 'sh -s', pf_pre)
         ssh('worker', 'sh -s', pf_apply)
         report['pf_phase_applied'] = True
+    if a.loopback_registry:
+        # Needs an idle CRI-O (no pods) and writes only the registries.conf.d drop-in.
+        ssh('worker', 'sh -s', Path(__file__).with_name('guest-loopback-registry.sh').read_text())
+        report['loopback_registry_configured'] = True
     # A reused address or node name can make the API target a different guest.
     # Refuse before issuing credentials; the API snapshot is not a reservation,
     # so the caller must still prevent concurrent joins during this lab run.
@@ -141,6 +149,9 @@ try:
         report['rules_sha256'] = hashlib.sha256((rules.rstrip('\n') + '\n').encode()).hexdigest()
         ssh('worker', 'sh -s', phases.cni_phase(a.worker_hostname, pod_cidr, report['pf_sha256'], report['rules_sha256'], a.cni_supernet))
         report['cni_conflist_written'] = pod_cidr
+        if a.cp_pod_route:
+            ssh('cp', 'sudo ip route replace ' + shlex.quote(pod_cidr) + ' via ' + shlex.quote(a.node_ip))
+            report['cp_pod_route'] = pod_cidr + ' via ' + a.node_ip
     report['result'] = 'JOIN_AND_KUBELET_START_PASS'
 except Exception:
     # SSH errors can leave a remote command active. Do not retry automatically
