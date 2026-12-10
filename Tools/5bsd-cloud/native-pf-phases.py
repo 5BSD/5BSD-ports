@@ -45,9 +45,9 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin; export PATH
     return pre,apply,hashlib.sha256(pf.encode()).hexdigest()
 
 
-def cni_phase(hostname,network,pf_sha,rules_sha):
+def cni_phase(hostname,network,pf_sha,rules_sha,supernet='10.245.0.0/16'):
     network=ipaddress.IPv4Network(network,strict=True)
-    if (network.prefixlen!=24 or not network.subnet_of(ipaddress.IPv4Network('10.245.0.0/16')) or
+    if (network.prefixlen!=24 or not network.subnet_of(ipaddress.IPv4Network(supernet)) or
         not all(re.fullmatch('[0-9a-f]{64}',x or '') for x in (pf_sha,rules_sha)) or
         not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',hostname)):
         raise ValueError('native assigned pod /24 and pinned PF evidence required')

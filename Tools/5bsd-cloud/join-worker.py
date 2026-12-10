@@ -22,10 +22,13 @@ p.add_argument('--node-ip', default='172.30.55.2')
 p.add_argument('--node-name', default='5bsd-worker')
 p.add_argument('--diagnostic-missing-pf-sysctl', action='store_true', help='lab only: skip the FreeBSD-specific PF sysctl check; leaves networking qualification incomplete')
 p.add_argument('--pf-sample', type=Path, help='PF ruleset to apply to the worker (native-pf-phases.py pf phase) before kubeadm join, so the net.pf.filter_local preflight passes')
+p.add_argument('--cni-supernet', help='cluster pod network (for example 10.244.0.0/16); after the join, write the worker CNI conflist for its assigned PodCIDR (needs --pf-sample)')
 p.add_argument('--worker-hostname', help='guest hostname checked by the PF phase (required with --pf-sample)')
 a = p.parse_args()
 if bool(a.pf_sample) != bool(a.worker_hostname):
     p.error('--pf-sample and --worker-hostname go together')
+if a.cni_supernet and not a.pf_sample:
+    p.error('--cni-supernet needs --pf-sample')
 if a.pf_sample and a.diagnostic_missing_pf_sysctl:
     p.error('--pf-sample replaces --diagnostic-missing-pf-sysctl')
 cp, worker = a.control_plane.resolve(), a.worker.resolve()
@@ -128,6 +131,16 @@ try:
     ssh('worker', 'PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin; export PATH; '
         'umask 077; kubeadm join --config /root/join-config.json > /root/kubeadm-join.log 2>&1')
     ssh('worker', 'service kubelet status')
+    if a.cni_supernet:
+        # The node's PodCIDR is assigned by the controller manager after the join;
+        # wait for it with the API's own watch (no polling), then write the
+        # conflist while the PF phase's pinned ruleset is still the active one.
+        ssh('cp', 'sudo kubectl wait --for=jsonpath={.spec.podCIDR} node/' + shlex.quote(a.node_name) + ' --timeout=180s')
+        pod_cidr = ssh('cp', 'sudo kubectl get node ' + shlex.quote(a.node_name) + ' -o jsonpath={.spec.podCIDR}').stdout.strip()
+        rules = ssh('worker', 'set -eu; test "$(sha256 -q /etc/pf.conf)" = ' + shlex.quote(report['pf_sha256']) + '; pfctl -sr').stdout
+        report['rules_sha256'] = hashlib.sha256((rules.rstrip('\n') + '\n').encode()).hexdigest()
+        ssh('worker', 'sh -s', phases.cni_phase(a.worker_hostname, pod_cidr, report['pf_sha256'], report['rules_sha256'], a.cni_supernet))
+        report['cni_conflist_written'] = pod_cidr
     report['result'] = 'JOIN_AND_KUBELET_START_PASS'
 except Exception:
     # SSH errors can leave a remote command active. Do not retry automatically

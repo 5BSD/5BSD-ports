@@ -19,7 +19,7 @@ source=Path(__file__).with_name('join-worker.py')
 token='abcdef.0123456789abcdef';ca='sha256:'+'a'*64
 report={'result':'RUNNING','scope':'Mocked SSH protocol and failure guards only; no token issuance or guest join', 'runner_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'cases':[]}
 try:
- for case in ('success','wrong-endpoint','bad-token','worker-preflight-fails','kubelet-enabled','join-fails','kubelet-enable-fails','kubelet-status-fails','config-write-fails','cleanup-fails','duplicate-name','duplicate-ip','invalid-node-list','generic-list','pf-success','pf-preflight-fails'):
+ for case in ('success','wrong-endpoint','bad-token','worker-preflight-fails','kubelet-enabled','join-fails','kubelet-enable-fails','kubelet-status-fails','config-write-fails','cleanup-fails','duplicate-name','duplicate-ip','invalid-node-list','generic-list','pf-success','pf-preflight-fails','pf-cni-success'):
   calls=[]
   def fake_run(command,**kwargs):
    remote=command[-1];calls.append((command,kwargs))
@@ -28,6 +28,10 @@ try:
    if (('test -f /tests/5bsd-cloud-disposable' in remote and case=='worker-preflight-fails') or
        ('sysrc -n kubelet_enable' in remote and case=='kubelet-enabled')):
     raise subprocess.CalledProcessError(1,command)
+   if 'jsonpath={.spec.podCIDR}' in remote and 'kubectl get node' in remote:
+    return subprocess.CompletedProcess(command,0,'10.244.2.0/24','')
+   if 'pfctl -sr' in remote and 'sha256 -q /etc/pf.conf' in remote:
+    return subprocess.CompletedProcess(command,0,'pass all\n','')
    if 'kubectl get nodes -o json' in remote:
     nodes = []
     if case=='duplicate-name':nodes=[{'metadata':{'name':'5bsd-matching-worker'}}]
@@ -49,23 +53,27 @@ try:
   args=[str(source),'--control-plane',str(w/'cp'),'--worker',str(w/'worker'),'--worker-key',str(w/'worker-key'),'--work',str(out),'--control-plane-port','22245','--worker-port','22244','--api-endpoint','172.30.57.1:6443','--node-ip','172.30.57.3','--node-name','5bsd-matching-worker']
   if case.startswith('pf-'):
    (w/'pf.conf').write_text('pass all\n');args+=['--pf-sample',str(w/'pf.conf'),'--worker-hostname','5bsd-worker1']
+   if case=='pf-cni-success':args+=['--cni-supernet','10.244.0.0/16']
   stdout=io.StringIO()
   with patch.object(sys,'argv',args),patch('subprocess.run',side_effect=fake_run),contextlib.redirect_stdout(stdout):
    try:runpy.run_path(str(source),run_name='__main__')
    except SystemExit as error:code=error.code
   result=json.loads((out/'result.json').read_text())
-  assert code==(0 if case in ('success','generic-list','pf-success') else 1)
+  assert code==(0 if case in ('success','generic-list','pf-success','pf-cni-success') else 1)
   assert token not in stdout.getvalue() and ca not in stdout.getvalue()
   assert token not in (out/'result.json').read_text()
   commands=[command[-1] for command,_ in calls]
   assert all(command.startswith('sh -c ') for command in commands)
   token_calls=[i for i,command in enumerate(commands) if 'kubeadm token create' in command]
   if case in ('worker-preflight-fails','kubelet-enabled','duplicate-name','duplicate-ip','invalid-node-list','pf-preflight-fails'):assert not token_calls
-  else:assert token_calls==([5] if case=='pf-success' else [3])
+  else:assert token_calls==([5] if case in ('pf-success','pf-cni-success') else [3])
   pf_inputs=[(kw.get('input') or '') for _,kw in calls if 'pfctl -e' in (kw.get('input') or '')]
-  assert len(pf_inputs)==(1 if case=='pf-success' else 0)
-  assert result['pf_phase_applied']==(case=='pf-success')
-  if case=='pf-success':assert [i for i,c in enumerate(commands) if c=='sh -c \'sh -s\'']==[2,3]
+  assert len(pf_inputs)==(1 if case in ('pf-success','pf-cni-success') else 0)
+  assert result['pf_phase_applied']==(case in ('pf-success','pf-cni-success'))
+  conf=[(kw.get('input') or '') for _,kw in calls if '10-matching.conflist' in (kw.get('input') or '')]
+  assert len(conf)==(1 if case=='pf-cni-success' else 0)
+  if conf:assert '10.244.2.0/24' in conf[0] and 'hairpinMode' not in conf[0] and result['cni_conflist_written']=='10.244.2.0/24'
+  if case in ('pf-success',):assert [i for i,c in enumerate(commands) if c=='sh -c \'sh -s\'']==[2,3]
   join_calls=[command for command in commands if 'kubeadm join --config' in command]
   writes=[(command,kw) for command,kw in calls if 'cat > /root/join-config.json' in command[-1]]
   preflight=next(command for command in commands if 'test -f /tests/5bsd-cloud-disposable' in command)
@@ -93,7 +101,7 @@ try:
    if join_calls:assert enable_calls[0] < commands.index(join_calls[0])
    if case in ('join-fails','config-write-fails','kubelet-enable-fails'):assert not status_calls
    else:assert len(status_calls)==1 and commands.index(join_calls[0]) < status_calls[0]
-   if case in ('success','generic-list','pf-success'):assert result['result']=='JOIN_AND_KUBELET_START_PASS'
+   if case in ('success','generic-list','pf-success','pf-cni-success'):assert result['result']=='JOIN_AND_KUBELET_START_PASS'
    if case in ('kubelet-enable-fails','kubelet-status-fails','join-fails'):assert result['result']=='FAILED_INSPECT_BEFORE_RETRY'
   report['cases'].append(case)
  report['result']='PASS'
