@@ -37,6 +37,7 @@ def worker_generated_ownership():
         'usr/local/etc/containers/storage.conf',
         'usr/local/etc/containers/registries.conf',
         'usr/local/etc/crio/crio.conf', 'usr/local/etc/crictl.yaml',
+        'tests/5bsd-cloud-disposable',
     }
     rescue_names = ('hostname', 'ifconfig', 'route', 'ps', 'kill',
                     'rm', 'chmod', 'chown', 'tar')
@@ -47,6 +48,7 @@ def worker_generated_ownership():
         'usr/local/etc/cni', 'usr/local/etc/cni/net.d', 'root/.ssh', 'var/log',
         'var/empty', 'var/db', 'var/db/crio', 'var/run', 'usr/local/etc/kubernetes',
         'var/lib', 'var/lib/kubelet', 'tests',
+        'usr/local/etc/kubernetes/manifests',
     })
     metadata = {
         'root/.ssh': ('dir', 0o700),
@@ -63,6 +65,7 @@ def worker_generated_ownership():
         'usr/local/etc/containers/registries.conf': ('file', 0o644),
         'usr/local/etc/crio/crio.conf': ('file', 0o644),
         'usr/local/etc/crictl.yaml': ('file', 0o644),
+        'tests/5bsd-cloud-disposable': ('file', 0o644),
         'var/tmp': ('dir', 0o1777), 'tmp': ('dir', 0o1777),
         'usr/local/etc/crio': ('dir', 0o755),
         'usr/local/etc/containers': ('dir', 0o755),
@@ -72,6 +75,7 @@ def worker_generated_ownership():
         'var/db': ('dir', 0o755), 'var/db/crio': ('dir', 0o755),
         'var/run': ('dir', 0o755),
         'usr/local/etc/kubernetes': ('dir', 0o755),
+        'usr/local/etc/kubernetes/manifests': ('dir', 0o755),
         'var/lib': ('dir', 0o755), 'var/lib/kubelet': ('dir', 0o755),
         'tests': ('dir', 0o755),
     }

@@ -6,7 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from worker_boot_config import prejoin_rc_conf, prejoin_sysctl_conf
+from worker_boot_config import (DEFAULT_PAUSE_IMAGE, parse_pause_image,
+                                prejoin_rc_conf, prejoin_sysctl_conf)
 
 
 TOOLS = Path(__file__).parent
@@ -28,7 +29,7 @@ assert "add_argument('--source-root-receipt-path'" in builder
 assert "receipt_stage_root=a.source_root_receipt_path" in builder
 assert "add_argument('--local-ports-root'" in builder
 assert "local_ports_root=a.local_ports_root" in builder
-assert 'write_text(prejoin_rc_conf(a.hostname, a.cluster_ip))' in builder
+assert 'prejoin_rc_conf(a.hostname, a.cluster_ip))' in builder
 assert 'enable_ipv4_forwarding=a.cluster_ip is not None' in builder
 assert prejoin_sysctl_conf('foo=bar\n', enable_ipv4_forwarding=True) == (
     'foo=bar\nkern.elf64.fallback_brand=3\nnet.link.bridge.pfil_member=1\nnet.inet.ip.forwarding=1\n')
@@ -82,6 +83,26 @@ check = subprocess.run([
 ], capture_output=True, text=True, check=False)
 assert check.returncode == 2 and 'cluster IP' in check.stderr, check.stderr
 assert not invalid_cluster_work.exists(), 'invalid cluster IP must be rejected before worker-tree mutation'
+# Run-25 gaps: marker, kubelet static-pod directory, pause image, no stale plane text.
+assert "write_generated_file(r / 'tests/5bsd-cloud-disposable'" in builder
+assert 'plane off' not in builder
+from worker_mtree import worker_generated_ownership
+_paths, _metadata, _ = worker_generated_ownership()
+for name, kind in (('tests/5bsd-cloud-disposable', 'file'),
+                   ('usr/local/etc/kubernetes/manifests', 'dir')):
+    assert name in _paths and _metadata[name][0] == kind, name
+assert parse_pause_image(DEFAULT_PAUSE_IMAGE) == DEFAULT_PAUSE_IMAGE
+assert 'a.pause_image' in builder and 'quay.io' not in builder
+local_pause = '127.0.0.1:5000/5bsd/pause@sha256:' + '9' * 64
+assert parse_pause_image(local_pause) == local_pause
+for invalid in ('pause@sha256:' + '9' * 64, 'r/pause:latest', 'r/pause@sha256:abc',
+                'r/pause@sha256:' + '9' * 64 + '"\n[crio]'):
+    try:
+        parse_pause_image(invalid)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('accepted invalid pause image: ' + repr(invalid))
 assert "worker_boot_config_sha256" in builder
 assert "virtio_random_load=\"YES\"" in builder
 assert "virtio-rng-pci,rng=rng0" in launcher and "/dev/urandom" in launcher

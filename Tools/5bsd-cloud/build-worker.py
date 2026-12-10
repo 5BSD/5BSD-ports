@@ -12,7 +12,8 @@ from worker_packages import verified_worker_packages
 from worker_base_repository import (verify_base_repository,
                                     install_base_then_worker_packages)
 from worker_provenance import verify_staged_source
-from worker_boot_config import prejoin_rc_conf, prejoin_sysctl_conf
+from worker_boot_config import (DEFAULT_PAUSE_IMAGE, parse_pause_image,
+                                prejoin_rc_conf, prejoin_sysctl_conf)
 from worker_mtree import (apply_metalog_ownership, copy_staged_root,
                           append_generated_file, ensure_generated_directories,
                           parse_root_size_gib, read_metalog_owners,
@@ -62,6 +63,10 @@ p.add_argument('--local-workdisk', action='store_true',
                help='allow --work and --source-root under a mounted local /mnt/workdisk in the disposable builder VM')
 p.add_argument('--resume-root', action='store_true',
                help='resume a verified root copy recorded in root-copy.json')
+p.add_argument('--pause-image', default=DEFAULT_PAUSE_IMAGE, type=parse_pause_image,
+               help='digest-pinned pause image reference for crio.conf; use a locally served '
+                    'reference (for example 127.0.0.1:5000/5bsd/pause@sha256:...) when the lab '
+                    'has no route to the default registry')
 p.add_argument('--root-size-gib', type=parse_root_size_gib, default=16,
                help='bounded UFS image size in GiB (6..64; default 16)')
 a = p.parse_args()
@@ -168,11 +173,14 @@ conmon = "/usr/local/bin/conmon"
 runtime_path = "/usr/local/bin/ocijail"
 runtime_root = "/var/run/ocijail"
 [crio.image]
-pause_image = "quay.io/dougrabson/pause@sha256:cc02d4cafcd813d02fb4137d83a9fbde86830d684329be422e3ce1df2ab1d583"
+pause_image = "'''+a.pause_image+'''"
 [crio.network]
 network_dir = "/usr/local/etc/cni/net.d"
 plugin_dirs = ["/usr/local/libexec/cni"]
 ''')
+# join-worker.py, guest-worker.sh and the lab checks refuse a guest without this
+# marker. Every image this builder produces is a disposable lab worker.
+write_generated_file(r / 'tests/5bsd-cloud-disposable', 'disposable 5BSD Kubernetes lab worker\n')
 write_generated_file(r / 'usr/local/etc/crictl.yaml', 'runtime-endpoint: unix:///var/run/crio/crio.sock\ntimeout: 60\n')
 write_generated_file(r / 'etc/rc.conf', prejoin_rc_conf(a.hostname, a.cluster_ip))
 sysctl_conf = r/'etc/sysctl.conf'
@@ -191,7 +199,7 @@ try:
         generated_hardlinks=generated_hardlinks)
 except (OSError, ValueError) as error:
     p.error('cannot establish complete worker image ownership: ' + str(error))
-manifest = {'scope':'source-bound staged base and provenance-classified package archives; plane off; experimental worker',
+manifest = {'scope':'source-bound staged base and provenance-classified package archives; experimental worker; capability plane state is reported by the booted kernel, not asserted here',
  'worker_boot_config_sha256':hashlib.file_digest(Path(__file__).with_name('worker_boot_config.py').open('rb'),'sha256').hexdigest(),
  'builder_inputs_sha256':builder_inputs,
  'package_set_result':str(a.package_set_result.resolve()),
@@ -204,6 +212,7 @@ manifest = {'scope':'source-bound staged base and provenance-classified package 
  'root_copy_receipt_sha256':hashlib.file_digest(copy_receipt.open('rb'),'sha256').hexdigest(),
  'resumed_root_copy':a.resume_root,
  'hostname':a.hostname,
+ 'pause_image':a.pause_image,
  'cluster_ip':a.cluster_ip,
  'root_size_gib':a.root_size_gib,
  'linux_elf_fallback_brand':3,

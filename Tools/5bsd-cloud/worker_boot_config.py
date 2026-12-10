@@ -43,3 +43,16 @@ def prejoin_sysctl_conf(existing, enable_ipv4_forwarding=False):
     if enable_ipv4_forwarding:
         lines.append('net.inet.ip.forwarding=1')
     return '\n'.join(lines) + '\n'
+
+
+DEFAULT_PAUSE_IMAGE = ('quay.io/dougrabson/pause@sha256:'
+                       'cc02d4cafcd813d02fb4137d83a9fbde86830d684329be422e3ce1df2ab1d583')
+
+
+def parse_pause_image(value):
+    """Accept only a digest-pinned image reference that is safe inside TOML."""
+    if not isinstance(value, str) or not re.fullmatch(
+            r'[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+'
+            r'@sha256:[0-9a-f]{64}', value):
+        raise ValueError('pause image must be registry/name@sha256:<64 hex>')
+    return value
