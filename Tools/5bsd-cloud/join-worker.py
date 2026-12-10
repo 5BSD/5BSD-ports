@@ -2,6 +2,7 @@
 """Join a marked disposable 5BSD worker to an explicitly selected stock lab API."""
 import argparse
 import hashlib
+import importlib.util
 import ipaddress
 import json
 from pathlib import Path
@@ -20,7 +21,13 @@ p.add_argument('--api-endpoint', default='172.30.55.1:6443')
 p.add_argument('--node-ip', default='172.30.55.2')
 p.add_argument('--node-name', default='5bsd-worker')
 p.add_argument('--diagnostic-missing-pf-sysctl', action='store_true', help='lab only: skip the FreeBSD-specific PF sysctl check; leaves networking qualification incomplete')
+p.add_argument('--pf-sample', type=Path, help='PF ruleset to apply to the worker (native-pf-phases.py pf phase) before kubeadm join, so the net.pf.filter_local preflight passes')
+p.add_argument('--worker-hostname', help='guest hostname checked by the PF phase (required with --pf-sample)')
 a = p.parse_args()
+if bool(a.pf_sample) != bool(a.worker_hostname):
+    p.error('--pf-sample and --worker-hostname go together')
+if a.pf_sample and a.diagnostic_missing_pf_sysctl:
+    p.error('--pf-sample replaces --diagnostic-missing-pf-sysctl')
 cp, worker = a.control_plane.resolve(), a.worker.resolve()
 key = (a.worker_key or cp / 'id_ed25519').resolve()
 paths = [cp, worker, key] + ([a.work.resolve()] if a.work else [])
@@ -46,7 +53,7 @@ if w:
 report = {'result': 'RUNNING', 'scope': 'kubeadm join and kubelet service start; authenticated node identity, Ready and workloads require separate verification',
           'api_endpoint': a.api_endpoint, 'node_ip': a.node_ip, 'node_name': a.node_name,
           'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-          'diagnostic_missing_pf_sysctl': a.diagnostic_missing_pf_sysctl}
+          'diagnostic_missing_pf_sysctl': a.diagnostic_missing_pf_sysctl, 'pf_phase_applied': False}
 def save():
     if w:
         (w / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
@@ -67,6 +74,16 @@ try:
         'test ! -e /root/join-config.json; test ! -e /root/kubeadm-patches/kubeletconfiguration0+merge.json; '
         'probe_status=0; pgrep -x kubelet > /dev/null || probe_status=$?; test "$probe_status" = 1; '
         'probe_status=0; pgrep -x critest > /dev/null || probe_status=$?; test "$probe_status" = 1')
+    if a.pf_sample:
+        # The PF phase belongs before the join: kubeadm preflight requires
+        # net.pf.filter_local=1, and its guards want an idle worker.
+        spec = importlib.util.spec_from_file_location('native_pf_phases', Path(__file__).with_name('native-pf-phases.py'))
+        phases = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(phases)
+        pf_pre, pf_apply, report['pf_sha256'] = phases.pf_phase(a.worker_hostname, a.pf_sample.read_text())
+        ssh('worker', 'sh -s', pf_pre)
+        ssh('worker', 'sh -s', pf_apply)
+        report['pf_phase_applied'] = True
     # A reused address or node name can make the API target a different guest.
     # Refuse before issuing credentials; the API snapshot is not a reservation,
     # so the caller must still prevent concurrent joins during this lab run.
