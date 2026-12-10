@@ -18,6 +18,7 @@ class Phases(unittest.TestCase):
   for expected in ('net.pf.filter_local)" = 1',pin,'b'*64,'10.245.1.0/24','10.245.1.1','crictl','10-matching.conflist'):
    self.assertIn(expected,cni)
   self.assertNotIn('pfctl -e',cni);self.assertIn('\"ipMasq\": false',cni)
+  self.assertNotIn('hairpinMode',cni)  # the FreeBSD bridge plugin refuses it
  def test_invalid_inputs_refused(self):
   for cidr,pf,rules in [('10.246.1.0/24','a'*64,'b'*64),('10.245.1.0/25','a'*64,'b'*64),('10.245.1.0/24','x'*64,'b'*64)]:
    with self.subTest(cidr=cidr),self.assertRaises(ValueError):m.cni_phase('worker-qualification-r3',cidr,pf,rules)

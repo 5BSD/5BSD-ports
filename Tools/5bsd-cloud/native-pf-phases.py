@@ -51,7 +51,7 @@ def cni_phase(hostname,network,pf_sha,rules_sha):
         not all(re.fullmatch('[0-9a-f]{64}',x or '') for x in (pf_sha,rules_sha)) or
         not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',hostname)):
         raise ValueError('native assigned pod /24 and pinned PF evidence required')
-    config={'cniVersion':'0.4.0','name':'matching-lab','plugins':[{'type':'bridge','bridge':'cni-match','isGateway':True,'ipMasq':False,'hairpinMode':True,'ipam':{'type':'host-local','ranges':[[{'subnet':str(network),'gateway':str(network.network_address+1)}]],'routes':[{'dst':'0.0.0.0/0'}]}},{'type':'portmap','capabilities':{'portMappings':True},'snat':True}]}
+    config={'cniVersion':'0.4.0','name':'matching-lab','plugins':[{'type':'bridge','bridge':'cni-match','isGateway':True,'ipMasq':False,'ipam':{'type':'host-local','ranges':[[{'subnet':str(network),'gateway':str(network.network_address+1)}]],'routes':[{'dst':'0.0.0.0/0'}]}},{'type':'portmap','capabilities':{'portMappings':True},'snat':True}]}
     q=shlex.quote
     script='''set -eu
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin; export PATH

@@ -8,7 +8,7 @@ p.add_argument('--ssh-port',type=int,required=True);p.add_argument('--pod-cidr',
 w=a.work.resolve();network=ipaddress.IPv4Network(a.pod_cidr)
 if w.exists() or not all(x.resolve().is_relative_to('/usr/obj') for x in (w,a.worker,a.key,a.pf_sample)) or not 1024<=a.ssh_port<=65535:p.error('new lab work and input paths under /usr/obj required')
 if network.prefixlen!=24 or not network.is_private or network.overlaps(ipaddress.ip_network('10.0.2.0/24')) or network.overlaps(ipaddress.ip_network('172.30.57.0/24')):p.error('isolated private /24 pod subnet required')
-config={'cniVersion':'0.4.0','name':'matching-lab','plugins':[{'type':'bridge','bridge':'cni-match','isGateway':True,'ipMasq':True,'hairpinMode':True,'ipam':{'type':'host-local','ranges':[[{'subnet':str(network),'gateway':str(network.network_address+1)}]],'routes':[{'dst':'0.0.0.0/0'}]}},{'type':'portmap','capabilities':{'portMappings':True},'snat':True}]}
+config={'cniVersion':'0.4.0','name':'matching-lab','plugins':[{'type':'bridge','bridge':'cni-match','isGateway':True,'ipMasq':True,'ipam':{'type':'host-local','ranges':[[{'subnet':str(network),'gateway':str(network.network_address+1)}]],'routes':[{'dst':'0.0.0.0/0'}]}},{'type':'portmap','capabilities':{'portMappings':True},'snat':True}]}
 pf=a.pf_sample.read_text();os.umask(0o077);w.mkdir();(w/'runner.py').write_bytes(Path(__file__).read_bytes());(w/'pf.conf').write_text(pf);(w/'10-matching.conflist').write_text(json.dumps(config,indent=2)+'\n')
 script='''set -eu
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin

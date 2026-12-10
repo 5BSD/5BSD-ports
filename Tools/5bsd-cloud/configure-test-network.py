@@ -43,7 +43,7 @@ if a.linux_route_only:
     configure_linux_route()
     sys.exit(0)
 ssh('worker','test -f /tests/5bsd-cloud-disposable')
-config={'cniVersion':'0.4.0','name':'cloud-test','plugins':[{'type':'bridge','bridge':'cni-cloud','isGateway':True,'ipMasq':False,'hairpinMode':True,'ipam':{'type':'host-local','ranges':[[{'subnet':'10.244.1.0/24','gateway':'10.244.1.1'}]],'routes':[{'dst':'0.0.0.0/0'}]}}]}
+config={'cniVersion':'0.4.0','name':'cloud-test','plugins':[{'type':'bridge','bridge':'cni-cloud','isGateway':True,'ipMasq':False,'ipam':{'type':'host-local','ranges':[[{'subnet':'10.244.1.0/24','gateway':'10.244.1.1'}]],'routes':[{'dst':'0.0.0.0/0'}]}}]}
 config['plugins'].append({'type':'portmap','capabilities':{'portMappings':True},'snat':True})
 if a.worker_cni_only:
     path='/usr/local/etc/cni/net.d/10-cloud-test.conflist'
