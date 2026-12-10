@@ -14,6 +14,8 @@ pod_cidr=${3:-10.244.0.0/16}
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y containerd curl ca-certificates
+# Lab fixture: background apt work steals CPU from etcd on a TCG guest.
+systemctl mask --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service || true
 modprobe overlay
 modprobe br_netfilter
 cat >/etc/sysctl.d/90-kubernetes.conf <<'SYSCTL'

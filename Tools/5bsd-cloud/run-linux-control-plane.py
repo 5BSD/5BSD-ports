@@ -13,8 +13,11 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--work', type=Path, required=True)
 p.add_argument('--ssh-port', type=int, help='default: control-plane 22240, worker 22243')
 p.add_argument('--worker-link-port', type=int, help='default: control-plane listens on 22443, worker connects to 22444')
+p.add_argument('--cpus', type=int, default=2, help='guest vCPUs (default 2; 4 avoids the etcd wedge seen under host load)')
 p.add_argument('--switch', type=Path, help='private VDE switch; replaces the point-to-point link')
 a = p.parse_args()
+if not 1 <= a.cpus <= 8:
+    p.error('--cpus must be 1..8')
 b = a.work.resolve()
 if not b.is_relative_to('/usr/obj') or not all((b / f).is_file() for f in ['seed.iso', 'guest.qcow2']):
     p.error('expected a prepared guest under /usr/obj')
@@ -47,7 +50,7 @@ if qemu is None:
     p.error('QEMU is required')
 if (b / 'serial.log').exists():
     p.error('serial.log already exists; archive previous run evidence before resuming')
-cmd = [qemu, '-accel', 'tcg', '-machine', 'q35', '-cpu', 'max', '-m', str(memory), '-smp', '2',
+cmd = [qemu, '-accel', 'tcg', '-machine', 'q35', '-cpu', 'max', '-m', str(memory), '-smp', str(a.cpus),
  '-drive', f'file={b}/guest.qcow2,format=qcow2,if=virtio',
  '-drive', f'file={b}/seed.iso,format=raw,media=cdrom,readonly=on',
  '-netdev', f'user,id=nat,hostfwd=tcp:127.0.0.1:{a.ssh_port}-:22',
@@ -56,7 +59,7 @@ cmd = [qemu, '-accel', 'tcg', '-machine', 'q35', '-cpu', 'max', '-m', str(memory
  '-device', f'virtio-net-pci,netdev=cluster,mac={mac_prefix}:02',
  '-display', 'none', '-monitor', f'unix:{b}/monitor.sock,server=on,wait=off',
  '-serial', f'file:{b}/serial.log']
-(b / 'run-command.json').write_text(json.dumps({'command': cmd, 'cpus': 2,
+(b / 'run-command.json').write_text(json.dumps({'command': cmd, 'cpus': a.cpus,
  'memory_mib': memory, 'role': role, 'scope': role+' fixture; readiness assessed separately'}, indent=2) + '\n')
 with (b / 'qemu.log').open('wb') as log:
     raise SystemExit(subprocess.call(cmd, stdout=log, stderr=subprocess.STDOUT))
