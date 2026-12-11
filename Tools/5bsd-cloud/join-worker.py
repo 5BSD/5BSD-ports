@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--control-plane', type=Path, required=True)
@@ -25,10 +26,14 @@ p.add_argument('--pf-sample', type=Path, help='PF ruleset to apply to the worker
 p.add_argument('--cni-supernet', help='cluster pod network (for example 10.244.0.0/16); after the join, write the worker CNI conflist for its assigned PodCIDR (needs --pf-sample)')
 p.add_argument('--loopback-registry', action='store_true', help='lab only: before the join run guest-loopback-registry.sh so CRI-O may pull from the authenticated loopback registry tunnel (the tunnel itself is started by the caller)')
 p.add_argument('--cp-pod-route', action='store_true', help='with --cni-supernet: add the worker PodCIDR route via the worker on the control plane (non-persistent ip route replace)')
+p.add_argument('--kube-proxy', action='store_true', help='with --cni-supernet and --work: after the node is Ready run configure-matching-proxy.py (PF kube-proxy with a one-hour token)')
+p.add_argument('--kube-proxy-sha256', help='expected sha256 of /usr/local/bin/kube-proxy on the worker (default: the observed value, which proves nothing about provenance)')
 p.add_argument('--worker-hostname', help='guest hostname checked by the PF phase (required with --pf-sample)')
 a = p.parse_args()
 if bool(a.pf_sample) != bool(a.worker_hostname):
     p.error('--pf-sample and --worker-hostname go together')
+if a.kube_proxy and not (a.cni_supernet and a.work):
+    p.error('--kube-proxy needs --cni-supernet and --work')
 if a.cp_pod_route and not a.cni_supernet:
     p.error('--cp-pod-route needs --cni-supernet')
 if a.cni_supernet and not a.pf_sample:
@@ -150,8 +155,29 @@ try:
         ssh('worker', 'sh -s', phases.cni_phase(a.worker_hostname, pod_cidr, report['pf_sha256'], report['rules_sha256'], a.cni_supernet))
         report['cni_conflist_written'] = pod_cidr
         if a.cp_pod_route:
-            ssh('cp', 'sudo ip route replace ' + shlex.quote(pod_cidr) + ' via ' + shlex.quote(a.node_ip))
-            report['cp_pod_route'] = pod_cidr + ' via ' + a.node_ip
+            network = str(ipaddress.IPv4Network(pod_cidr))
+            # /etc/5bsd/pod-routes is re-applied at control-plane boot by 5bsd-pod-routes.service.
+            ssh('cp', 'sudo sh -c ' + shlex.quote(
+                'install -d /etc/5bsd && touch /etc/5bsd/pod-routes && sed -i "\\#^' + network + ' #d" /etc/5bsd/pod-routes && '
+                'echo "' + network + ' via ' + a.node_ip + '" >> /etc/5bsd/pod-routes && ip route replace ' + network + ' via ' + a.node_ip))
+            report['cp_pod_route'] = network + ' via ' + a.node_ip + ' (persistent)'
+            # Reverse direction: the control plane's own PodCIDR (CoreDNS) via the control plane.
+            cp_cidr = ssh('cp', 'sudo kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath={.items[0].spec.podCIDR}').stdout.strip()
+            if cp_cidr:
+                cp_network, gateway = str(ipaddress.IPv4Network(cp_cidr)), str(ipaddress.IPv4Address(endpoint_ip))
+                ssh('worker', 'set -eu; route -n delete -net ' + cp_network + ' > /dev/null 2>&1 || true; route -n add -net ' + cp_network + ' ' + gateway +
+                    '; cur=$(sysrc -n static_routes 2>/dev/null || true); if [ -z "$cur" ] || [ "$cur" = cppods ]; then '
+                    'sysrc static_routes=cppods > /dev/null; sysrc route_cppods="-net ' + cp_network + ' ' + gateway + '" > /dev/null; fi')
+                report['worker_cp_pod_route'] = cp_network + ' via ' + gateway
+    if a.kube_proxy:
+        ssh('cp', 'sudo kubectl wait --for=condition=Ready node/' + shlex.quote(a.node_name) + ' --timeout=300s')
+        proxy_sha = a.kube_proxy_sha256 or ssh('worker', 'sha256 -q /usr/local/bin/kube-proxy').stdout.strip()
+        proxy = subprocess.run([sys.executable, str(Path(__file__).with_name('configure-matching-proxy.py')),
+            '--control-plane', str(cp), '--worker', str(worker), '--key', str(key), '--work', str(w / 'kube-proxy'),
+            '--cp-port', str(a.control_plane_port), '--worker-port', str(a.worker_port), '--cp-address', endpoint_ip,
+            '--worker-address', a.node_ip, '--cluster-cidr', a.cni_supernet, '--node', a.node_name, '--proxy-sha256', proxy_sha],
+            capture_output=True, text=True, check=True)
+        report['kube_proxy'] = json.loads(proxy.stdout)['result']
     report['result'] = 'JOIN_AND_KUBELET_START_PASS'
 except Exception:
     # SSH errors can leave a remote command active. Do not retry automatically

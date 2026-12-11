@@ -20,7 +20,7 @@ token='abcdef.0123456789abcdef';ca='sha256:'+'a'*64
 report={'result':'RUNNING','scope':'Mocked SSH protocol and failure guards only; no token issuance or guest join', 'runner_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'cases':[]}
 try:
  for case in ('success','wrong-endpoint','bad-token','worker-preflight-fails','kubelet-enabled','join-fails','kubelet-enable-fails','kubelet-status-fails','config-write-fails','cleanup-fails','duplicate-name','duplicate-ip','invalid-node-list','generic-list','pf-success','pf-preflight-fails','pf-cni-success'):
-  calls=[]
+  calls=[];proxy_calls=[]
   def fake_run(command,**kwargs):
    remote=command[-1];calls.append((command,kwargs))
    if case=='pf-preflight-fails' and 'net.pf.filter_local)" = 0' in (kwargs.get('input') or ''):
@@ -28,6 +28,13 @@ try:
    if (('test -f /tests/5bsd-cloud-disposable' in remote and case=='worker-preflight-fails') or
        ('sysrc -n kubelet_enable' in remote and case=='kubelet-enabled')):
     raise subprocess.CalledProcessError(1,command)
+   if 'configure-matching-proxy.py' in command[1]:
+    proxy_calls.append(command)
+    return subprocess.CompletedProcess(command,0,json.dumps({'result':'START_REQUESTED_NOT_QUALIFIED'}),'')
+   if 'node-role.kubernetes.io/control-plane' in remote and 'jsonpath' in remote:
+    return subprocess.CompletedProcess(command,0,'10.244.0.0/24','')
+   if 'sha256 -q /usr/local/bin/kube-proxy' in remote:
+    return subprocess.CompletedProcess(command,0,'a'*64+'\n','')
    if 'jsonpath={.spec.podCIDR}' in remote and 'kubectl get node' in remote:
     return subprocess.CompletedProcess(command,0,'10.244.2.0/24','')
    if 'pfctl -sr' in remote and 'sha256 -q /etc/pf.conf' in remote:
@@ -53,7 +60,7 @@ try:
   args=[str(source),'--control-plane',str(w/'cp'),'--worker',str(w/'worker'),'--worker-key',str(w/'worker-key'),'--work',str(out),'--control-plane-port','22245','--worker-port','22244','--api-endpoint','172.30.57.1:6443','--node-ip','172.30.57.3','--node-name','5bsd-matching-worker']
   if case.startswith('pf-'):
    (w/'pf.conf').write_text('pass all\n');args+=['--pf-sample',str(w/'pf.conf'),'--worker-hostname','5bsd-worker1']
-   if case=='pf-cni-success':args+=['--cni-supernet','10.244.0.0/16','--loopback-registry','--cp-pod-route']
+   if case=='pf-cni-success':args+=['--cni-supernet','10.244.0.0/16','--loopback-registry','--cp-pod-route','--kube-proxy']
   stdout=io.StringIO()
   with patch.object(sys,'argv',args),patch('subprocess.run',side_effect=fake_run),contextlib.redirect_stdout(stdout):
    try:runpy.run_path(str(source),run_name='__main__')
@@ -62,7 +69,7 @@ try:
   assert code==(0 if case in ('success','generic-list','pf-success','pf-cni-success') else 1)
   assert token not in stdout.getvalue() and ca not in stdout.getvalue()
   assert token not in (out/'result.json').read_text()
-  commands=[command[-1] for command,_ in calls]
+  commands=[command[-1] for command,_ in calls if 'configure-matching-proxy.py' not in command[1]]
   assert all(command.startswith('sh -c ') for command in commands)
   token_calls=[i for i,command in enumerate(commands) if 'kubeadm token create' in command]
   if case in ('worker-preflight-fails','kubelet-enabled','duplicate-name','duplicate-ip','invalid-node-list','pf-preflight-fails'):assert not token_calls
@@ -74,6 +81,10 @@ try:
   assert len(conf)==(1 if case=='pf-cni-success' else 0)
   reg=[kw.get('input') or '' for _,kw in calls if 'registries.conf.d' in (kw.get('input') or '')]
   assert len(reg)==(1 if case=='pf-cni-success' else 0)
+  assert len(proxy_calls)==(1 if case=='pf-cni-success' else 0)
+  if proxy_calls:assert proxy_calls[0][proxy_calls[0].index('--proxy-sha256')+1]=='a'*64 and '--cluster-cidr' in proxy_calls[0]
+  assert any('route -n add -net 10.244.0.0/24 172.30.57.1' in c for c in commands)==(case=='pf-cni-success')
+  assert any('/etc/5bsd/pod-routes' in c and '10.244.2.0/24 via 172.30.57.3' in c for c in commands)==(case=='pf-cni-success')
   assert any('ip route replace' in c and '10.244.2.0/24' in c for c in commands)==(case=='pf-cni-success')
   if conf:assert '10.244.2.0/24' in conf[0] and 'hairpinMode' not in conf[0] and result['cni_conflist_written']=='10.244.2.0/24'
   if case in ('pf-success',):assert [i for i,c in enumerate(commands) if c=='sh -c \'sh -s\'']==[2,3]
