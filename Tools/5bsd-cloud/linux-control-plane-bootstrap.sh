@@ -4,6 +4,24 @@ set -euxo pipefail
 [ -f /etc/5bsd-cloud-disposable ]
 [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ]
 
+# BEGIN recover_runtime
+# A control-plane reboot or host-load stall can leave containerd with dead shim state for the static pods;
+# the kubelet then loops on KillPodSandbox (DeadlineExceeded) and never starts a new etcd/kube-apiserver.
+# Stop the kubelet, remove every stale container and task from containerd's k8s.io namespace, restart
+# containerd and start the kubelet again. etcd data (/var/lib/etcd) is not touched.
+recover_runtime() {
+    systemctl stop kubelet
+    for id in $(ctr -n k8s.io tasks ls | awk 'NR>1 {print $1}'); do
+        timeout 60 ctr -n k8s.io tasks delete -f "$id" >/dev/null 2>&1 || true
+    done
+    for id in $(ctr -n k8s.io containers ls -q); do
+        timeout 60 ctr -n k8s.io containers delete "$id" >/dev/null 2>&1 || true
+    done
+    systemctl restart containerd
+    systemctl start kubelet
+}
+# END recover_runtime
+
 # Lab fixups for a control plane (idempotent; also runnable on a live one: `bootstrap-control-plane fixups`).
 lab_fixups() {
     export KUBECONFIG=/etc/kubernetes/admin.conf
@@ -57,6 +75,7 @@ UNIT
     systemctl enable --now 5bsd-pod-routes.service
 }
 role=${1:-control-plane}
+if [ "$role" = recover-runtime ]; then recover_runtime; printf 'LINUX_CONTROL_PLANE_RUNTIME_RECOVERED\n'; exit 0; fi
 if [ "$role" = fixups ]; then lab_fixups; printf 'LINUX_CONTROL_PLANE_FIXUPS_COMPLETE\n'; exit 0; fi
 case "$role" in
  control-plane) node_ip=172.30.55.1 ;;
