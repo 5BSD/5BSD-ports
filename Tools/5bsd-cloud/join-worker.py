@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--control-plane', type=Path, required=True)
@@ -28,6 +29,8 @@ p.add_argument('--loopback-registry', action='store_true', help='lab only: befor
 p.add_argument('--cp-pod-route', action='store_true', help='with --cni-supernet: add the worker PodCIDR route via the worker on the control plane (non-persistent ip route replace)')
 p.add_argument('--kube-proxy', action='store_true', help='with --cni-supernet and --work: after the node is Ready run configure-matching-proxy.py (PF kube-proxy with a one-hour token)')
 p.add_argument('--kube-proxy-sha256', help='expected sha256 of /usr/local/bin/kube-proxy on the worker (default: the observed value, which proves nothing about provenance)')
+p.add_argument('--api-retries', type=int, default=4, help='attempts for each idempotent post-join control-plane API call (an overloaded lab API server answers late)')
+p.add_argument('--api-retry-delay', type=float, default=20, help='seconds between those attempts')
 p.add_argument('--worker-hostname', help='guest hostname checked by the PF phase (required with --pf-sample)')
 a = p.parse_args()
 if bool(a.pf_sample) != bool(a.worker_hostname):
@@ -77,6 +80,18 @@ def ssh(which, command, data=None):
         '-i', str(identity), '-p', str(port), user + '@127.0.0.1', 'sh -c ' + shlex.quote(command)],
         input=data, text=True, capture_output=True, check=True)
 written = False
+def post(stage, which, command, data=None):
+    # Idempotent post-join call: bounded retries, and the failing stage is recorded in the report.
+    report['stage'] = stage
+    for attempt in range(1, max(a.api_retries, 1) + 1):
+        try:
+            result = ssh(which, command, data)
+            report.setdefault('retries', {})[stage] = attempt - 1
+            return result
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt >= max(a.api_retries, 1):
+                raise
+            time.sleep(a.api_retry_delay)
 save()
 try:
     ssh('cp', 'test -f /etc/5bsd-cloud-disposable')
@@ -148,8 +163,8 @@ try:
         # The node's PodCIDR is assigned by the controller manager after the join;
         # wait for it with the API's own watch (no polling), then write the
         # conflist while the PF phase's pinned ruleset is still the active one.
-        ssh('cp', 'sudo kubectl wait --for=jsonpath={.spec.podCIDR} node/' + shlex.quote(a.node_name) + ' --timeout=180s')
-        pod_cidr = ssh('cp', 'sudo kubectl get node ' + shlex.quote(a.node_name) + ' -o jsonpath={.spec.podCIDR}').stdout.strip()
+        post('wait-podcidr', 'cp', 'sudo kubectl wait --for=jsonpath={.spec.podCIDR} node/' + shlex.quote(a.node_name) + ' --timeout=180s')
+        pod_cidr = post('get-podcidr', 'cp', 'sudo kubectl get node ' + shlex.quote(a.node_name) + ' -o jsonpath={.spec.podCIDR}').stdout.strip()
         rules = ssh('worker', 'set -eu; test "$(sha256 -q /etc/pf.conf)" = ' + shlex.quote(report['pf_sha256']) + '; pfctl -sr').stdout
         report['rules_sha256'] = hashlib.sha256((rules.rstrip('\n') + '\n').encode()).hexdigest()
         ssh('worker', 'sh -s', phases.cni_phase(a.worker_hostname, pod_cidr, report['pf_sha256'], report['rules_sha256'], a.cni_supernet))
@@ -157,21 +172,22 @@ try:
         if a.cp_pod_route:
             network = str(ipaddress.IPv4Network(pod_cidr))
             # /etc/5bsd/pod-routes is re-applied at control-plane boot by 5bsd-pod-routes.service.
-            ssh('cp', 'sudo sh -c ' + shlex.quote(
+            post('cp-pod-route', 'cp', 'sudo sh -c ' + shlex.quote(
                 'install -d /etc/5bsd && touch /etc/5bsd/pod-routes && sed -i "\\#^' + network + ' #d" /etc/5bsd/pod-routes && '
                 'echo "' + network + ' via ' + a.node_ip + '" >> /etc/5bsd/pod-routes && ip route replace ' + network + ' via ' + a.node_ip))
             report['cp_pod_route'] = network + ' via ' + a.node_ip + ' (persistent)'
             # Reverse direction: the control plane's own PodCIDR (CoreDNS) via the control plane.
-            cp_cidr = ssh('cp', 'sudo kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath={.items[0].spec.podCIDR}').stdout.strip()
+            cp_cidr = post('get-cp-podcidr', 'cp', 'sudo kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath={.items[0].spec.podCIDR}').stdout.strip()
             if cp_cidr:
                 cp_network, gateway = str(ipaddress.IPv4Network(cp_cidr)), str(ipaddress.IPv4Address(endpoint_ip))
-                ssh('worker', 'set -eu; route -n delete -net ' + cp_network + ' > /dev/null 2>&1 || true; route -n add -net ' + cp_network + ' ' + gateway +
+                post('worker-cp-route', 'worker', 'set -eu; route -n delete -net ' + cp_network + ' > /dev/null 2>&1 || true; route -n add -net ' + cp_network + ' ' + gateway +
                     '; cur=$(sysrc -n static_routes 2>/dev/null || true); if [ -z "$cur" ] || [ "$cur" = cppods ]; then '
                     'sysrc static_routes=cppods > /dev/null; sysrc route_cppods="-net ' + cp_network + ' ' + gateway + '" > /dev/null; fi')
                 report['worker_cp_pod_route'] = cp_network + ' via ' + gateway
     if a.kube_proxy:
-        ssh('cp', 'sudo kubectl wait --for=condition=Ready node/' + shlex.quote(a.node_name) + ' --timeout=300s')
+        post('wait-node-ready', 'cp', 'sudo kubectl wait --for=condition=Ready node/' + shlex.quote(a.node_name) + ' --timeout=300s')
         proxy_sha = a.kube_proxy_sha256 or ssh('worker', 'sha256 -q /usr/local/bin/kube-proxy').stdout.strip()
+        report['stage'] = 'kube-proxy'
         proxy = subprocess.run([sys.executable, str(Path(__file__).with_name('configure-matching-proxy.py')),
             '--control-plane', str(cp), '--worker', str(worker), '--key', str(key), '--work', str(w / 'kube-proxy'),
             '--cp-port', str(a.control_plane_port), '--worker-port', str(a.worker_port), '--cp-address', endpoint_ip,
@@ -179,10 +195,11 @@ try:
             capture_output=True, text=True, check=True)
         report['kube_proxy'] = json.loads(proxy.stdout)['result']
     report['result'] = 'JOIN_AND_KUBELET_START_PASS'
+    report.pop('stage', None)
 except Exception:
     # SSH errors can leave a remote command active. Do not retry automatically
     # and do not print exceptions that might include bootstrap response text.
-    report.update(result='FAILED_INSPECT_BEFORE_RETRY', error='Inspect guest state and /root/kubeadm-join.log; remote completion may be unknown')
+    report.update(result='FAILED_INSPECT_BEFORE_RETRY', error='Inspect guest state and /root/kubeadm-join.log; remote completion may be unknown' + (' (failed stage: ' + report['stage'] + ')' if report.get('stage') else ''))
 finally:
     if written:
         try:
