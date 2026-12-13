@@ -46,7 +46,7 @@ post-patch:
 do-test-rdom-features:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
-		-tags=containers_image_openpgp,containers_image_ostree_stub \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
 		-run '^(Test5BSDRDOMFeaturesParse|Test5BSDRDOMFeaturesAccessors|Test5BSDRDOMRuntimeProbe|TestContainerStoppingAccessor)$$' ./internal/oci)
 
 do-test-ocicni:
