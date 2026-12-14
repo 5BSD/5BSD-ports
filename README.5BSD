@@ -189,6 +189,11 @@ The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
 must retain current advisories and any applicable 5BSD backport ranges.
 
+The synced zstd 1.6.0 port keeps legacy v0.5-v0.7 decoding enabled by
+default and passes staged-library legacy tests. Upstream removed two
+experimental shared-library symbols without changing the soname; consumer
+compatibility and clean package qualification remain under review.
+
 Upstream: https://github.com/espressif/esp-idf
 The 5BSD ports work targets ESP-IDF 6.1.1 and its ten RISC-V targets,
 including ESP32-C3, C6, P4 and S31. Sandboxed Bazel hello-world builds passed
