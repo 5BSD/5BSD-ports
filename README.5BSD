@@ -181,8 +181,9 @@ ESP-IDF RISC-V integration (work in progress)
 FreeBSD ports sync candidate: the merged tree includes upstream through
 2026-12-14 and Python 3.12.16. The 5BSD SDK origins remain present; a
 reduced-fixture dependency graph resolves the same 203 origins, and all
-30 versioned direct SDK dependency bounds pass. This is not a clean
-dependency build or installation test. Bazel 9.3.3 and Python 3.12.16
+30 versioned direct SDK dependency bounds pass. All 193 selected source
+files for the 50 dependency origins with changed distinfo pass checksum
+verification. This is not a clean dependency build or installation test. Bazel 9.3.3 and Python 3.12.16
 still require native package qualification before release.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
@@ -195,8 +196,11 @@ experimental shared-library symbols without changing the soname; consumer
 compatibility and clean package qualification remain under review.
 
 The setuptools download-path security candidate is revision 5 in the
-synced tree. Focused tests pass, but its advisory range and clean package
-qualification are unresolved; the current vulnerability audit still flags it.
+synced tree. Its four port tests, including a local HTTP traversal regression,
+passed, as did staged packing-list and QA checks and package creation. These
+used private build tools and bypassed dependency and vulnerability checks.
+Its advisory range and clean package qualification remain unresolved; the
+current vulnerability audit still flags it.
 
 Upstream: https://github.com/espressif/esp-idf
 The 5BSD ports work targets ESP-IDF 6.1.1 and its ten RISC-V targets,
