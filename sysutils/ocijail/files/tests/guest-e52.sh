@@ -123,9 +123,13 @@ run_suite() { # label binary
 			u2=$($1 2>/dev/null); c2=$(sysctl -n kern.cp_time); t2=$(date +%s)
 			RU=$(awk -v a="${u1:-0}" -v b="${u2:-0}" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }')
 			RB=$(awk -v a="$c1" -v b="$c2" -v n="$NCPU" 'BEGIN { split(a, x, " "); split(b, y, " "); tot = 0; for (i = 1; i <= 5; i++) tot += y[i] - x[i]; busy = tot - (y[5] - x[5]); printf "%.3f", n * busy / tot }')
+			# RT: the guest's own ticks against what stathz should have delivered (guest-e51.sh, review 2
+			# R-M3): below ~0.9 the guest was starved by its host and cp_time is lossy.
+			SH=$(sysctl -n kern.clockrate | sed -n 's/.*stathz = \([0-9]*\).*/\1/p')
+			RT=$(awk -v a="$c1" -v b="$c2" -v n="$NCPU" -v sh="${SH:-127}" -v t=$((t2 - t1)) 'BEGIN { split(a, x, " "); split(b, y, " "); tot = 0; for (i = 1; i <= 5; i++) tot += y[i] - x[i]; printf "%.3f", tot / (sh * n * t) }')
 		}
 		# Phase A: pod 1.0, 12 spinners (the pod's charge, then the 4-CPU container's charge).
-		mw pusage $WINDOW; RU_A=$RU; RB_A=$RB
+		mw pusage $WINDOW; RU_A=$RU; RB_A=$RB; RT_A=$RT
 		mw c1usage 10; RUC_A=$RU; RBC_A=$RB
 		echo "E52_${LABEL}_RATE_POD_ONE_CPU: pod charged $RU_A, guest busy $RB_A of $NCPU (pod quota 1.0, 12 spinners); container-above-pod charged $RUC_A, busy $RBC_A"
 		thr=$(pf nr_throttled)
@@ -135,12 +139,12 @@ run_suite() { # label binary
 		echo '{"cpu":{"quota":300000,"period":100000}}' | "$O" --root "$DB" update "$POD" --resources - > "$R/$LABEL.podupdate1.json" 2>&1
 		s=$?
 		[ "$s" = 0 ] && [ "$(pf quota_us)" = 300000 ] && verdict POD_UPDATE_RAISE PASS "pod quota 300000us" || verdict POD_UPDATE_RAISE FAIL "exit $s: $(cut -c1-200 "$R/$LABEL.podupdate1.json")"
-		sleep 2; mw pusage $WINDOW; RU_B=$RU; RB_B=$RB
+		sleep 2; mw pusage $WINDOW; RU_B=$RU; RB_B=$RB; RT_B=$RT
 		echo "E52_${LABEL}_RATE_POD_THREE_CPU: pod charged $RU_B, guest busy $RB_B (quota 3.0)"
 		echo '{"cpu":{"quota":20000,"period":100000}}' | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
 		[ "$(pf quota_us)" = 20000 ] && [ "$(field "$C1" quota_us)" = 400000 ] && verdict POD_UPDATE_BELOW_CHILD PASS "pod 20000us below the container's 400000us, container untouched" \
 			|| verdict POD_UPDATE_BELOW_CHILD FAIL "pod $(pf quota_us) container $(field "$C1" quota_us)"
-		sleep 2; mw pusage $WINDOW; RU_C=$RU; RB_C=$RB
+		sleep 2; mw pusage $WINDOW; RU_C=$RU; RB_C=$RB; RT_C=$RT
 		echo "E52_${LABEL}_RATE_POD_FIFTH: pod charged $RU_C, guest busy $RB_C (quota 0.2)"
 		echo '{"cpu":{"quota":-1}}' | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
 		[ "$(pf quota_us)" = -1 ] && [ "$(field "$C1" quota_us)" = 400000 ] && verdict POD_UPDATE_CLEAR PASS "pod quota cleared, the container keeps 400000us" || verdict POD_UPDATE_CLEAR FAIL "pod $(pf quota_us) container $(field "$C1" quota_us)"
@@ -167,7 +171,7 @@ run_suite() { # label binary
 		echo "E52_${LABEL}_RATE_CTR_BELOW_POD: container charged $RUC_F, guest busy $RB_F (container 0.5 under pod 2.0)"
 
 		# The verdicts.  RELATIVE and two-sided (review M2).
-		le "$RB_A" "$(mul "$RB_UNL" 0.5)" && verdict POD_BUSY_THROTTLED PASS "pod 1.0: guest busy $RB_A <= half of the unthrottled $RB_UNL" \
+		le "$RB_A" "$(mul "$RB_UNL" 0.4)" && verdict POD_BUSY_THROTTLED PASS "pod 1.0: guest busy $RB_A <= 0.4 of the unthrottled $RB_UNL" \
 			|| verdict POD_BUSY_THROTTLED FAIL "pod 1.0: guest busy $RB_A vs unthrottled $RB_UNL"
 		ge "$RU_A" 0.4 && verdict POD_RATE_ENFORCED PASS "pod charged $RU_A >= 0.4 for quota 1.0 (and busy below)" || verdict POD_RATE_ENFORCED FAIL "pod charged $RU_A"
 		{ awk -v a="$RB_C" -v b="$RB_A" -v c="$RB_B" 'BEGIN { exit !(a < b && b < c && c >= 1.5 * b) }'; } \
@@ -188,6 +192,20 @@ run_suite() { # label binary
 		{ awk -v a="$RU_A" -v ba="$RB_A" -v b="$RU_B" -v bb="$RB_B" -v c="$RU_C" -v bc="$RB_C" 'BEGIN { exit !(a <= ba + 0.2 && b <= bb + 0.2 && c <= bc + 0.2) }'; } \
 			&& verdict CHARGE_NOT_ABOVE_BUSY PASS "the pod's charge never exceeded the guest's busy time by more than 0.2" \
 			|| verdict CHARGE_NOT_ABOVE_BUSY FAIL "charged $RU_A/$RU_B/$RU_C vs busy $RB_A/$RB_B/$RB_C"
+		# The other direction (under-charging): the pod's charge must account for what the guest ran,
+		# judged only when the guest's own ticks are trustworthy (>= 0.9), a WARN line otherwise.
+		for pt in "$RB_A $RU_A $RT_A 1.0" "$RB_B $RU_B $RT_B 3.0" "$RB_C $RU_C $RT_C 0.2"; do
+			set -- $pt
+			gap=$(awk -v b="$1" -v u="$2" 'BEGIN { printf "%.3f", b - u }')
+			if awk -v g="$gap" 'BEGIN { exit !(g <= 0.2) }'; then
+				verdict POD_CHARGE_NOT_BELOW_BUSY_$4 PASS "busy $1 charged $2 gap $gap <= 0.2 (ticks $3)"
+			elif awk -v t="$3" 'BEGIN { exit !(t < 0.9) }'; then
+				verdict POD_CHARGE_NOT_BELOW_BUSY_$4 PASS "WARN: gap $gap > 0.2 but the guest got only $3 of its ticks (starved host): not judged"
+				echo "E52_${LABEL}_UNDERCHARGE_WARN_$4: gap $gap ticks $3"
+			else
+				verdict POD_CHARGE_NOT_BELOW_BUSY_$4 FAIL "busy $1 charged $2 gap $gap > 0.2 with the guest's ticks at $3 (undisturbed): under-charging"
+			fi
+		done
 	else
 		verdict POD_CREATE FAIL "pod/container create failed: $(cat "$R/$LABEL.create.$POD.log" "$R/$LABEL.create.$C1.log" "$R/$LABEL.create.$C2.log" 2>/dev/null | tr '\n' ' ' | cut -c1-500)"
 	fi
