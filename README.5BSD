@@ -262,7 +262,11 @@ its native suite: 438 cases passed, 13 skipped and none failed, using a
 bounded 10x test timeout without dependency or vulnerability bypasses.
 A complete license and notice
 review remains open; the port's license field currently identifies only the
-SDK root license. See https://github.com/espressif/esp-idf/releases/tag/v6.1.1
+SDK root license. Staged RISC-V libc source headers explicitly state
+`BSD-2-Clause-FreeBSD AND Apache-2.0`; Zigbee example headers include
+additional terms. SPDX text matches also include documentation examples
+and do not settle the package-wide terms or redistribution review.
+See https://github.com/espressif/esp-idf/releases/tag/v6.1.1
 and the work notes.
 Clean package installation and physical board tests remain unverified.
 The normal ports vulnerability gate currently flags Python 3.12.15 for
