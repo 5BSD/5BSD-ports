@@ -209,8 +209,12 @@ ABI on 5BSD 16 and checks its bootstrap filesystem ABI. Its native full
 port test passed; the privileged credential test was skipped on the host.
 A fresh build passed packing-list and stage QA and produced a package with
 NO_DEPENDS; its archive contains no patch backups. FreeBSD 15 without
-COMPAT14 remains an unresolved compatibility case, and a privileged guest
-check is in progress. This candidate is not included in the synced tree.
+COMPAT14 remains an unresolved compatibility case. In a 5BSD guest, the
+ABI-selection test passed, but the privileged credential case skipped after
+the nobody child received EACCES; the guest script reported failure. Its
+temporary-directory permissions are a possible cause, not a proven diagnosis.
+Privileged credential behavior remains unverified. This candidate is not
+included in the synced tree.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
