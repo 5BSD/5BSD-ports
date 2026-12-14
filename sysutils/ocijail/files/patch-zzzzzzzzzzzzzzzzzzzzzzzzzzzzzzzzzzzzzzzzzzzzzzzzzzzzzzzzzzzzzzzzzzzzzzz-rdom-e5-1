@@ -76,17 +76,26 @@
              if (config_mounts.is_array())
                  unmount_volumes(app_, state, root_path, config_mounts);
              if (root_readonly) {
-@@ -529,7 +570,59 @@
+@@ -529,7 +570,66 @@
              auto maximum = pj.get<uint32_t>("children.max");
              if (count >= maximum) pj.set("children.max", count + 1);
          }
 -        owned_jail = jail::create(jconf);
++        int e = 0;
 +        if (want_domain) {
-+            int e = 0;
 +            rdom_device = rdom::open_real_device(&e);
-+            if (!rdom_device)
-+                throw std::system_error(e, std::system_category(),
-+                                        "resource domains are unavailable (/dev/rdom)");
++            if (!rdom_device) {
++                // A container with no quota starts as before where the device is
++                // not reachable (a nested jail without it); one with a quota
++                // must not start unlimited.
++                if (finite_quota)
++                    throw std::system_error(e, std::system_category(),
++                                            "resource domains are unavailable (/dev/rdom)");
++                app_.log() << "resource domains are unavailable (/dev/rdom: "
++                           << std::strerror(e) << "); starting without a domain";
++            }
++        }
++        if (rdom_device) {
 +            rdom_client = std::make_unique<rdom::client>(*rdom_device);
 +            rdom::handle root;
 +            if ((e = rdom_client->open_root(&root)) != 0)
@@ -116,8 +125,6 @@
 +                app_.log() << "pod has no resource domain; starting without one: " << msg;
 +                state.json_state().erase("rdom");
 +                state.save();
-+                rdom_client.reset();
-+                rdom_device.reset();
 +            } else if (e != 0) {
 +                throw std::runtime_error(msg);
 +            } else {
@@ -137,7 +144,7 @@
          state["jid"] = owned_jail->jid();
          if (!memory_rule.empty()) state["rss_rule"] = memory_rule;
          state.save();
-@@ -598,6 +691,7 @@
+@@ -598,6 +698,7 @@
                  throw std::runtime_error("container identity changed during create cleanup");
              remove_rss_rule(memory_rule);
              j.remove();
@@ -145,7 +152,7 @@
              if (config_mounts.is_array()) {
                  unmount_volumes(app_, state, root_path, config_mounts);
              }
-@@ -653,7 +747,11 @@
+@@ -653,7 +754,11 @@
              hook::run_hooks(app_, config_hooks, "createContainer", state);
  
              // Enter the jail and set the requested working directory.
