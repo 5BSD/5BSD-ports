@@ -1,0 +1,205 @@
+#!/bin/sh
+# E5-2 guest checks: the POD-LEVEL CPU quota (nested quotas) through the real ocijail
+# and the real /dev/rdom on a kernel with RDOM_CAP_CPU_NESTED
+# (run by vm-provider.sh as EXTRA_SCRIPT, as root, before the suites).  Every
+# verdict is one greppable line "E52_<LABEL>_<NAME>=PASS|FAIL ..."; the final
+# line of each suite is "E52_<LABEL>_VERDICT=PASS|FAIL".
+#
+# The suite runs twice: with the shipped ocijail (label REAL), which must
+# pass, and with the mutation build (label MUT, OCIJAIL_TEST_SKIP_RDOM_POLICY,
+# compile-time only), which must FAIL the enforcement checks (design 6).
+D=/root/vm-extra.d
+R=/tmp/kyua-results/e52
+mkdir -p "$R"
+echo "E52_BEGIN"
+uname -a
+sysctl kern.rdom 2>&1 | sed 's/^/E52_SYSCTL: /'
+sysctl -n hw.ncpu | sed 's/^/E52_NCPU: /'
+
+SPIN=8          # spinning processes per container
+WINDOW=20       # seconds per measurement
+
+# ---- helpers ---------------------------------------------------------------
+# $O and $DB are set by run_suite.
+res()    { "$O" --root "$DB" resources "$1" 2>&1; }
+field()  { res "$1" | grep -o "\"$2\":[-0-9a-z.]*" | head -1 | cut -d: -f2; }
+usage()  { field "$1" usage_ns; }
+rate() { # id seconds -> CPUs used over the window (3 decimals)
+	u1=$(usage "$1"); t1=$(date +%s); sleep "$2"; u2=$(usage "$1"); t2=$(date +%s)
+	awk -v a="$u1" -v b="$u2" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }'
+}
+ge() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
+le() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a <= b) }'; }
+verdict() { # name PASS|FAIL detail
+	echo "E52_${LABEL}_$1=$2 $3"
+	[ "$2" = PASS ] || FAILED=$((FAILED + 1))
+}
+check() { # name detail cmd...
+	n=$1; d=$2; shift 2
+	if "$@"; then verdict "$n" PASS "$d"; else verdict "$n" FAIL "$d"; fi
+}
+diag() { # what: processes, jails and the create logs, for a failed run
+	echo "E52_${LABEL}_DIAG_BEGIN $1"
+	ps -axo pid,jid,state,time,command 2>&1 | grep -v "ps -axo" | cut -c1-110 | sed "s/^/E52_${LABEL}_DIAG_PS: /" | head -40
+	jls 2>&1 | cut -c1-120 | sed "s/^/E52_${LABEL}_DIAG_JLS: /" | head -10
+	for f in "$R"/$LABEL.create.*.log; do [ -s "$f" ] && { echo "E52_${LABEL}_DIAG_LOG $f"; head -c 600 "$f"; echo; }; done
+}
+domains() { "$D/rdom-conformance" list 2>&1; }
+count()   { sysctl -n kern.rdom.count; }
+
+mkbundle() { # dir cpu-json [parent-id]
+	b=$1; mkdir -p "$b/root/dev"
+	if [ ! -d "$SHARED/rescue" ]; then cp -a /rescue "$SHARED/rescue"; fi
+	[ -d "$b/root/rescue" ] || cp -al "$SHARED/rescue" "$b/root/rescue"
+	ann=""
+	[ -z "$3" ] || ann="\"org.freebsd.parentJail\":\"$3\""
+	[ -z "$4" ] || ann="${ann:+$ann,}\"io.5bsd.resources.rdom\":\"$4\""
+	cmd='i=0; while [ $i -lt '$SPIN' ]; do (while :; do :; done) & i=$((i+1)); done; wait'
+	[ -n "$SPINCMD" ] && cmd=$SPINCMD
+	cat > "$b/config.json" <<JSON
+{"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","$cmd"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"mounts":[{"destination":"/dev","type":"devfs","source":"devfs"}],"linux":{"resources":{"cpu":$2}},"annotations":{$ann}}
+JSON
+}
+mkidle() { # dir id parent-less idle infra container
+	b=$1; mkdir -p "$b/root/dev"
+	cpu=${2:-'{"shares":2,"quota":-1,"period":100000}'}
+	if [ ! -d "$SHARED/rescue" ]; then cp -a /rescue "$SHARED/rescue"; fi
+	[ -d "$b/root/rescue" ] || cp -al "$SHARED/rescue" "$b/root/rescue"
+	cat > "$b/config.json" <<JSON
+{"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","sleep 100000"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"mounts":[{"destination":"/dev","type":"devfs","source":"devfs"}],"linux":{"resources":{"cpu":$cpu}}}
+JSON
+}
+newid() { printf '%s' "$1" | awk '{ s = $0; while (length(s) < 64) s = s "x"; print substr(s, 1, 64) }'; }
+up() { # id bundle: create and start, 0 on success
+	"$O" --root "$DB" create --bundle "$2" "$1" > "$R/$LABEL.create.$1.log" 2>&1 || return 1
+	"$O" --root "$DB" start "$1" >> "$R/$LABEL.create.$1.log" 2>&1
+}
+down() { "$O" --root "$DB" kill "$1" KILL >/dev/null 2>&1; "$O" --root "$DB" delete --force "$1" >/dev/null 2>&1; }
+
+run_suite() { # label binary
+	LABEL=$1; O=$2; FAILED=0
+	DB=/tmp/e52-state-$LABEL; SHARED=/tmp/e52-shared; mkdir -p "$DB" "$SHARED"
+	: > "$DB/.ocijail-state.lock"
+	base=$(count)
+	# The runtime root domain 5bsd-cri is made by the first create and kept by design.
+	rootmade=0; domains | grep -q "no 5bsd-cri" && rootmade=1
+	echo "E52_${LABEL}_BEGIN binary=$O"
+	"$O" features | grep -o '"enforce[^]]*]' | sed "s/^/E52_${LABEL}_FEATURES: /"
+	check FEATURES_ENFORCE_NESTED "ocijail lists cpu.nested" sh -c '"$0" features | grep -q "cpu.nested"' "$O"
+	bits=$(sysctl -n kern.rdom.features)
+	[ $((bits & 9)) -eq 9 ] && verdict KERNEL_BITS PASS "kern.rdom.features=$bits has RDOM_CAP_CPU_BANDWIDTH and RDOM_CAP_CPU_NESTED" \
+		|| verdict KERNEL_BITS FAIL "kern.rdom.features=$bits"
+
+	# A pod with a quota of one CPU; one container ABOVE it (4 CPUs, 8 spinners),
+	# one without a quota (4 spinners).  The pod binds: the two together get ~1 CPU.
+	POD=$(newid pod); C1=$(newid c1); C2=$(newid c2)
+	BP=/tmp/e52-b-$LABEL-pod; rm -rf "$BP"; mkidle "$BP" '{"shares":2,"quota":100000,"period":100000}'
+	SPINCMD=; B1=/tmp/e52-b-$LABEL-c1; B2=/tmp/e52-b-$LABEL-c2; rm -rf "$B1" "$B2"
+	mkbundle "$B1" '{"shares":2,"quota":400000,"period":100000}' "$POD"
+	SPINCMD='i=0; while [ $i -lt 4 ]; do (while :; do :; done) & i=$((i+1)); done; wait'
+	mkbundle "$B2" '{"shares":2,"quota":-1,"period":100000}' "$POD"
+	SPINCMD=
+	if up "$POD" "$BP" && up "$C1" "$B1" && up "$C2" "$B2"; then
+		sleep 5
+		diag after-start
+		domains | sed "s/^/E52_${LABEL}_PODTREE: /" | cut -c1-60
+		pr() { "$O" --root "$DB" resources --pod "$POD"; }
+		pf() { pr | grep -o "\"$1\":[-0-9a-z.]*" | head -1 | cut -d: -f2; }
+		[ "$(pf quota_us)" = 100000 ] && verdict POD_QUOTA_READBACK PASS "pod quota 100000us" || verdict POD_QUOTA_READBACK FAIL "$(pr | cut -c1-300)"
+		[ "$(field "$C1" quota_us)" = 400000 ] && verdict CTR_ABOVE_POD_READBACK PASS "container quota 400000us above the pod's" || verdict CTR_ABOVE_POD_READBACK FAIL "$(res "$C1" | cut -c1-300)"
+		res "$C1" | grep -q "\"effective\":{\"key\":\"$POD\"" && verdict EFFECTIVE_IS_THE_POD PASS "effective quota is the pod's level" \
+			|| verdict EFFECTIVE_IS_THE_POD FAIL "$(res "$C1" | cut -c1-400)"
+		pu() { u1=$(pf usage_ns); t1=$(date +%s); sleep "$1"; u2=$(pf usage_ns); t2=$(date +%s); awk -v a="$u1" -v b="$u2" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }'; }
+		r1=$(pu $WINDOW)
+		echo "E52_${LABEL}_RATE_POD_ONE_CPU: $r1 CPUs over ${WINDOW}s (pod quota 1.0, 12 spinners)"
+		le "$r1" 1.5 && ge "$r1" 0.4 && verdict POD_RATE_ENFORCED PASS "pod rate $r1 within [0.4, 1.5] for quota 1.0" \
+			|| verdict POD_RATE_ENFORCED FAIL "pod rate $r1 outside [0.4, 1.5] for quota 1.0"
+		a=$(rate "$C1" 10); b=$(rate "$C2" 10)
+		echo "E52_${LABEL}_RATE_CTRS: container-above-pod=$a unlimited-sibling=$b"
+		le "$a" 1.5 && verdict CTR_ABOVE_POD_BOUND PASS "a container with 4 CPUs of quota under a 1 CPU pod uses $a" || verdict CTR_ABOVE_POD_BOUND FAIL "uses $a"
+		thr=$(pf nr_throttled)
+		[ "${thr:-0}" -gt 0 ] 2>/dev/null && verdict POD_THROTTLED PASS "pod nr_throttled=$thr" || verdict POD_THROTTLED FAIL "pod nr_throttled=$thr"
+
+		# update the pod quota through ocijail on the infra container: raise, lower, clear
+		echo '{"cpu":{"quota":300000,"period":100000}}' | "$O" --root "$DB" update "$POD" --resources - > "$R/$LABEL.podupdate1.json" 2>&1
+		s=$?
+		[ "$s" = 0 ] && [ "$(pf quota_us)" = 300000 ] && verdict POD_UPDATE_RAISE PASS "pod quota 300000us" || verdict POD_UPDATE_RAISE FAIL "exit $s: $(cut -c1-200 "$R/$LABEL.podupdate1.json")"
+		sleep 2; r2=$(pu $WINDOW)
+		echo "E52_${LABEL}_RATE_POD_THREE_CPU: $r2"
+		ge "$r2" 1.8 && verdict POD_RATE_RAISED PASS "pod rate $r2 >= 1.8 after raising to 3 CPUs" || verdict POD_RATE_RAISED FAIL "pod rate $r2"
+		echo '{"cpu":{"quota":20000,"period":100000}}' | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
+		[ "$(pf quota_us)" = 20000 ] && [ "$(field "$C1" quota_us)" = 400000 ] && verdict POD_UPDATE_BELOW_CHILD PASS "pod 20000us below the container's 400000us, container untouched" \
+			|| verdict POD_UPDATE_BELOW_CHILD FAIL "pod $(pf quota_us) container $(field "$C1" quota_us)"
+		sleep 2; r3=$(pu $WINDOW)
+		echo "E52_${LABEL}_RATE_POD_FIFTH: $r3"
+		le "$r3" 0.45 && verdict POD_RATE_LOWERED PASS "pod rate $r3 <= 0.45 at quota 0.2" || verdict POD_RATE_LOWERED FAIL "pod rate $r3"
+		echo '{"cpu":{"quota":-1}}' | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
+		[ "$(pf quota_us)" = -1 ] && [ "$(field "$C1" quota_us)" = 400000 ] && verdict POD_UPDATE_CLEAR PASS "pod quota cleared, the container keeps 400000us" || verdict POD_UPDATE_CLEAR FAIL "pod $(pf quota_us) container $(field "$C1" quota_us)"
+		# A cleared quota's group is no longer charged (its usage stops), so the rate is that of
+		# the container whose own 4 CPU quota binds now.
+		for w in 1 2 3; do
+			rw=$(rate "$C1" 10)
+			echo "E52_${LABEL}_RATE_OUTER_CLEARED_WINDOW$w: $rw"
+			ps -axo pid,jid,state,wchan,time,command | awk '$2 > 0' | cut -c1-90 | head -30 | sed "s/^/E52_${LABEL}_DIAG_PS$w: /"
+			echo "E52_${LABEL}_DIAG_C1_AFTER_CLEAR$w: $(res "$C1" | cut -c1-420)"
+			echo "E52_${LABEL}_DIAG_POD_AFTER_CLEAR$w: $(pr | cut -c1-420)"
+		done
+		r4=$(rate "$C1" $WINDOW)
+		echo "E52_${LABEL}_RATE_OUTER_CLEARED: $r4 (the container's 4 CPU quota binds now)"
+		ge "$r4" 1.5 && verdict RATE_AFTER_OUTER_CLEARED PASS "container rate $r4 >= 1.5 once only its own quota binds" || verdict RATE_AFTER_OUTER_CLEARED FAIL "container rate $r4"
+		# refusals leave the kernel as it was
+		for bad in '{"cpu":{"quota":999}}' '{"cpu":{"period":999}}' '{"cpu":{"quota":50000,"period":1000001}}'; do
+			echo "$bad" | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
+			s=$?
+			[ "$s" != 0 ] && [ "$(pf quota_us)" = -1 ] && verdict POD_BAD_REFUSED PASS "$bad refused (exit $s), pod quota still unlimited" || verdict POD_BAD_REFUSED FAIL "$bad exit $s pod quota $(pf quota_us)"
+		done
+		# the container below the pod: the container binds
+		echo '{"cpu":{"quota":200000,"period":100000}}' | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
+		echo '{"cpu":{"quota":50000,"period":100000}}' | "$O" --root "$DB" update "$C1" --resources - > /dev/null 2>&1
+		res "$C1" | grep -q "\"effective\":{\"key\":\"$C1\"" && verdict EFFECTIVE_IS_THE_CONTAINER PASS "container 0.5 under pod 2.0: the container binds" || verdict EFFECTIVE_IS_THE_CONTAINER FAIL "$(res "$C1" | cut -c1-400)"
+		sleep 2; r5=$(rate "$C1" $WINDOW)
+		echo "E52_${LABEL}_RATE_CTR_BELOW_POD: $r5"
+		le "$r5" 0.75 && ge "$r5" 0.2 && verdict CTR_BELOW_POD_RATE PASS "container rate $r5 within [0.2, 0.75]" || verdict CTR_BELOW_POD_RATE FAIL "container rate $r5"
+	else
+		verdict POD_CREATE FAIL "pod/container create failed: $(cat "$R/$LABEL.create.$POD.log" "$R/$LABEL.create.$C1.log" "$R/$LABEL.create.$C2.log" 2>/dev/null | tr '\n' ' ' | cut -c1-500)"
+	fi
+	down "$C2"; down "$C1"; down "$POD"
+	sleep 1
+	want=$((base + rootmade))
+	[ "$(count)" = "$want" ] && verdict DELETE_RETIRES PASS "count back to $want (baseline $base, runtime root $rootmade)" || verdict DELETE_RETIRES FAIL "count $(count) want $want: $(domains | tr '\n' ' ')"
+
+	# A container quota below a limited pod, on a kernel that would not nest, is
+	# refused by the runtime: here the kernel nests, so it is accepted.  The
+	# negative case is the unit suite's (fake without the bit) and CRI-O's.
+	if [ "$FAILED" = 0 ]; then echo "E52_${LABEL}_VERDICT=PASS"; else echo "E52_${LABEL}_VERDICT=FAIL failed=$FAILED"; fi
+	echo "E52_${LABEL}_END"
+}
+
+# ---- 0. the fake against the kernel, with the E5-1 and E5-2 scenarios ---------------------
+"$D/rdom-conformance" real > "$R/conformance-real.txt" 2>&1; echo "E52_REAL_STATUS=$?"
+"$D/rdom-conformance" fake > "$R/conformance-fake.txt" 2>&1; echo "E52_FAKE_STATUS=$?"
+"$D/rdom-conformance" diff > "$R/conformance-diff.txt" 2>&1; st=$?
+sed 's/^/E52_CONF: /' "$R/conformance-diff.txt" | head -60
+echo "E52_CONFORMANCE_STATUS=$st"
+grep -E '^S1[01]' "$R/conformance-real.txt" | sed 's/^/E52_S1X_REAL: /'
+
+# ---- 1. the real binary, then the mutation build ----------------------------------
+if [ -x "$D/ocijail" ]; then
+	run_suite REAL "$D/ocijail" > "$R/suite-REAL.txt" 2>&1; cat "$R/suite-REAL.txt"
+else
+	echo "E52_OCIJAIL_NOT_STAGED"
+fi
+if [ -x "$D/ocijail-mut" ]; then
+	run_suite MUT "$D/ocijail-mut" > "$R/suite-MUT.txt" 2>&1; cat "$R/suite-MUT.txt"
+	# The mutation build keeps every validation and skips the policy call: the
+	# enforcement checks MUST fail on it.  A pass would mean the tests do not
+	# measure enforcement.
+	if grep -q 'E52_MUT_POD_RATE_ENFORCED=FAIL' "$R/suite-MUT.txt" \
+	    && grep -q 'E52_REAL_POD_RATE_ENFORCED=PASS' "$R/suite-REAL.txt"; then
+		echo "E52_MUTATION_PROOF=PASS the shipped build enforces and the mutation build does not"
+	else
+		echo "E52_MUTATION_PROOF=FAIL"
+	fi
+fi
+echo "E52_END"
+exit 0

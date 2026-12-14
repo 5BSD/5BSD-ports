@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	27
+PORTREVISION=	29
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -34,6 +34,12 @@ RDOM_INCLUDE_ROOT?=
 .if !empty(RDOM_INCLUDE_ROOT)
 CXXFLAGS+=	-I${RDOM_INCLUDE_ROOT}
 .endif
+# Mutation-check builds only (design 6): the tests of enforcement must FAIL on a
+# binary built with OCIJAIL_TEST_SKIP_RDOM_POLICY.  A build-time define and
+# nothing else: no runtime switch exists, and a binary carrying the define's
+# string fails the shipped-binary scan.
+OCIJAIL_TEST_CXXFLAGS?=
+CXXFLAGS+=	${OCIJAIL_TEST_CXXFLAGS}
 MAKE_ARGS+=	CXX="${CXX}" CXXFLAGS="${CXXFLAGS}" LDFLAGS="${LDFLAGS}"
 PLIST_FILES=	bin/ocijail
 
@@ -46,6 +52,8 @@ post-patch:
 	${INSTALL_DATA} ${FILESDIR}/rdom/rdom_client.h ${FILESDIR}/rdom/rdom_client.cpp \
 		${FILESDIR}/rdom/rdom_runtime.h ${FILESDIR}/rdom/rdom_runtime.cpp \
 		${FILESDIR}/rdom/rdom_cmd.h ${FILESDIR}/rdom/rdom_cmd.cpp \
+		${FILESDIR}/rdom/rdom_cpu.h \
+		${FILESDIR}/rdom/rdom_apply.h ${FILESDIR}/rdom/rdom_apply.cpp \
 		${WRKSRC}/ocijail/
 .if !empty(RDOM_INCLUDE_ROOT)
 	/sbin/sha256 -q ${RDOM_INCLUDE_ROOT}/sys/rdom.h > ${WRKDIR}/rdom-header.sha256
@@ -112,6 +120,11 @@ do-test:
 		${FILESDIR}/tests/rdom-runtime.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
 		${WRKSRC}/ocijail/rdom_runtime.cpp ${LDFLAGS} -o ${WRKDIR}/test-rdom-runtime
 	${WRKDIR}/test-rdom-runtime
+	${CXX} ${CXXFLAGS} -Wall -Wextra -I${FILESDIR}/tests \
+		${FILESDIR}/tests/rdom-apply.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
+		${WRKSRC}/ocijail/rdom_runtime.cpp ${WRKSRC}/ocijail/rdom_apply.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-rdom-apply
+	${WRKDIR}/test-rdom-apply
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin

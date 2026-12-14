@@ -42,3 +42,91 @@ or touches host /dev/rdom; the conformance binary refuses to run without /dev/rd
 Ports-only code, no new kernel ABI, no world/kernel/staging/signing/publication change:
 no build-bsd change is needed (the worker image is built by build-worker.py from a
 build-bsd stage; see design 15.3).
+
+E5-1: CPU quota (design kubernetes-e5-runtime-enforcement.md rev 5, slice E5-1)
+------------------------------------------------------------------------------
+ocijail now applies linux.resources.cpu.quota/period (microseconds, converted to the kernel's
+nanoseconds) through a per-container resource domain, when the running kernel has
+RDOM_CAP_CPU_BANDWIDTH (rdom::current_caps(), read from kern.rdom.features).  On any other
+kernel the E5-0 behaviour is unchanged: the quota is rejected, never accepted and dropped.
+Memory (RDOM_CAP_MEMORY), nested quotas (RDOM_CAP_CPU_NESTED), CPU weight, realtime, idle and
+burst stay rejected whatever the kernel has.
+
+  rdom/rdom_cpu.h        cpu_request, resource_caps (header only)
+  patch-ocijail_update_resources.h
+                         parse_create_resources/parse_update_resources(json, caps): the gate
+                         O1-O3; update_cpu_mask/create_cpu_mask keep the strict (no-capability)
+                         behaviour, pinned by Tools/5bsd-cloud/ocijail-update-resources-test.cpp
+  rdom/rdom_apply.{h,cpp} create_domain (pod/container chain, quota, retire on failure),
+                         update_cpu (resolve against the live values, verify, restore),
+                         retire_record_domain, describe_error, rethrow_attach_error
+  patch-z..z-rdom-e5-1   create (intent record first, domain, rdom_fd, retire on failure), update
+                         (readback JSON on stdout, undo if the affinity then fails), delete (final
+                         readback, retire), state (a create that died before its jail reports
+                         stopped), exec (EPERM at attach names the scheduling class), jail
+                         (rdom_id, rdom_fd), features (enforce lists cpu.quota on a capable kernel)
+  tests/rdom-apply.cpp   unit tests against the fake (host-safe; no kernel call)
+  tests/rdom-conformance.cpp
+                         scenario S10: the same sequences against the fake and /dev/rdom
+
+Annotations: org.freebsd.parentJail names the pod (the infra container's id); the infra
+container's domain is 5bsd-cri/<id>, a container's 5bsd-cri/<pod>/<id>.
+io.5bsd.resources.rdom=off creates no domain (and refuses a quota).  A container of a pod made
+before the upgrade (no pod domain) starts without a domain and without a quota, and is refused
+with a quota.
+
+Mutation check: `make OCIJAIL_TEST_CXXFLAGS=-DOCIJAIL_TEST_SKIP_RDOM_POLICY` builds an ocijail
+that validates everything and skips the one policy call; the guest suite (guest-extra.sh) must
+FAIL its rate checks on it.  The define is build-time only; its name fails the shipped-binary
+scan.
+
+Guest run: /usr/obj/5BSD-e51-wrk/drive-e51.sh builds (heavy-build queue) then runs
+guest/guest-extra.sh through the fair slot; verdict lines are E51_<REAL|MUT>_<NAME>=PASS|FAIL.
+
+E5-1 review 1 follow-up
+-----------------------
+  ocijail-fault          a third build, -DOCIJAIL_TEST_RDOM_FAULT_POINT (OCIJAIL_TEST_CXXFLAGS): create
+                         pauses between the domain and the jail with the state lock held, on the fifos
+                         <root>/fault.<id>.reached and .go.  The guest suite kills it there and runs
+                         state, delete and the sweep on what a crash leaves (M1).
+  restore_cpu            the placement-failure rollback restores from the kernel values read before the
+                         change (M2); delete runs the OCI poststop hooks again (H1).
+  tests/guest-e51.sh     poststop, rollback, crash-window and live-pod-sweep cases (E51_REAL_H1_*,
+                         M2_*, M1_*, SWEEP_LIVE_POD_KEPT), 100 leak cycles, a banded CTR_RATE.
+The guest kernel is the E2N stage (/usr/obj/5BSD-e2n-stage), a superset of dev E2; the S10 line that
+pins dev's one-quota-per-chain EBUSY is printed only on a kernel without RDOM_CAP_CPU_NESTED.
+
+E5-2: pod-level CPU quota, nested (design kubernetes-e5-runtime-enforcement.md rev 5, slice E5-2)
+------------------------------------------------------------------------------------------------
+The pod quota is the quota of the infra container's domain, which is the pod domain; the containers'
+domains are below it.  It is applied only where the kernel nests quotas: BOTH RDOM_CAP_CPU_BANDWIDTH (0x1)
+and RDOM_CAP_CPU_NESTED (0x8) in kern.rdom.features, i.e. 0x9.  A kernel with one bit of the two keeps the
+E5-1 behaviour (one quota per chain) and never enables nesting.
+
+  ocijail features          enforce lists "cpu.nested" only on such a kernel; `ocijail rdom check` needs 0x9
+                            for it (rdom_runtime.cpp: caps_for_features, needed_bits)
+  create_domain/update_cpu  take the resource_caps; a container quota below a limited pod is refused BEFORE any
+                            kernel call, and before any domain is made, when the runtime does not nest (EBUSY,
+                            message names RDOM_CAP_CPU_NESTED); a refused policy call says which cause it is
+                            from the domain's own capability bits (no nesting, or more than
+                            RDOM_CPU_NEST_MAX = 4 quotas on one chain)
+  ocijail resources         cpu.chain: every level's quota/period/usage/throttling (container first, pod last);
+                            cpu.effective: the level that binds (least quota/period rate, the innermost on a
+                            tie), or null.  cpu.quota_us stays the container's OWN quota: a pod quota below it
+                            limits the container although it is larger
+  attach (start, exec)      EPERM at jail attach names the realtime/idle class when the container's own quota OR
+                            any quota on its chain (a pod quota above a container with none) is the cause
+                            (chain_has_quota, read only on that error path)
+  Semantics (kernel, E2N): the effective quota is the least on the chain; an inner quota above the outer is
+  accepted and does not raise the limit; clearing the outer leaves the inner; a fifth limited level is EBUSY.
+
+Consumers: CRI-O RDOMCaps.CPUNested (runtime lists cpu.nested AND kernel 0x9); the kubelet gate
+KUBELET_FREEBSD_POD_CPU_QUOTA=1, set by the rc script from `kubelet-rdom-labels --pod-quota`, with the label
+5bsd.io/cpu-quota-nested=enforced.  Without nesting a pod quota is a loud error at RunPodSandbox, never dropped.
+
+Tests: tests/rdom-apply.cpp and rdom-runtime.cpp (fake models the nesting rule; host-safe), rdom-conformance.cpp
+scenario S11 (fake against /dev/rdom), tests/guest-e52.sh (real ocijail on an E2N kernel: pod rate, update,
+clear, mutation build must FAIL POD_RATE_ENFORCED).  The ocijail build header must be the E2N rdom.h (the
+guest kernel tree's): --rdom-include-root.
+
+Mutation checks (compile-time define only, as E5-1): make OCIJAIL_TEST_CXXFLAGS=-DOCIJAIL_TEST_SKIP_RDOM_POLICY.

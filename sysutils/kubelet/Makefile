@@ -1,6 +1,6 @@
 PORTNAME=	kubelet
 DISTVERSION=	1.36.1.g20260724
-PORTREVISION=	37
+PORTREVISION=	39
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -49,10 +49,21 @@ post-patch:
 do-test:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
-		-run '^(TestCreatePodSandboxRequestedOSBinding|TestRequestedPodOS|TestRequestedPodOSCapability|TestCreatePodSandbox_RuntimeClass|TestFreeBSDCPUIntentBeforeCreateAndResize|TestFreeBSDPodResizeRejectsQuantizedCPUIntent|TestFreeBSDMultiContainerResizePreflight|TestFreeBSDMinimumSharesStatusIsNotPositiveRequest|TestFreeBSDLegacyCPUResizePreflightBeforeCRI|TestFreeBSDDoPodResizePreflightBeforeAnyMutation)$$' \
+		-run '^(TestCreatePodSandboxRequestedOSBinding|TestRequestedPodOS|TestRequestedPodOSCapability|TestCreatePodSandbox_RuntimeClass|TestFreeBSDCPUIntentBeforeCreateAndResize|TestFreeBSDPodResizeRejectsQuantizedCPUIntent|TestFreeBSDMultiContainerResizePreflight|TestFreeBSDMinimumSharesStatusIsNotPositiveRequest|TestFreeBSDLegacyCPUResizePreflightBeforeCRI|TestFreeBSDDoPodResizePreflightBeforeAnyMutation|TestFreeBSDCPUResourceEnvelope|TestFreeBSDSandboxCPUInitialAndUpdate|TestFreeBSDSandboxDoesNotCapUnlimitedSibling|TestFreeBSDSandboxSidecarAndPodLevelResources|TestFreeBSDE51SharesAlwaysNeutralAndLimitIsQuota|TestFreeBSDE51SandboxCarriesNeutralCPU|TestFreeBSDE51SplitIntentChecks|TestFreeBSDE51NoResizeLoopForAnyQoSClass|TestFreeBSDE51CPURequestEventOncePerPod|TestFreeBSDE52PodCPUQuotaGateComesFromTheEnvironment|TestFreeBSDE52SandboxCarriesTheDeclaredAllQuota|TestFreeBSDE52GateOffKeepsTheInterimRule|TestFreeBSDE52PodLevelCPU|TestFreeBSDE52ResizeStaysRefusedWithTheGateOn)$$' \
 		./pkg/kubelet/kuberuntime)
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
 		-run '^TestFreeBSDResourcePolicies$$' ./pkg/kubelet/cm)
+
+# E5-1 review 1 L1: go vet on both platforms and gofmt of what E5-1 added.
+do-vet-e51:
+	-(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} vet ./pkg/kubelet/kuberuntime 2>&1)
+	-(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off GOOS=linux GOARCH=amd64 CGO_ENABLED=0 ${GO_CMD} vet ./pkg/kubelet/kuberuntime 2>&1)
+	(cd ${GO_WRKSRC}/pkg/kubelet/kuberuntime; ${LOCALBASE}/bin/gofmt126 -l \
+		cpu_intent_freebsd_test.go kuberuntime_container_freebsd.go kuberuntime_cpu_freebsd.go \
+		kuberuntime_cpu_freebsd_test.go kuberuntime_sandbox_freebsd.go kuberuntime_cpu_request_freebsd.go \
+		cpu_quota_e51_freebsd_test.go; echo GOFMT_DONE)
 
 .include <bsd.port.mk>

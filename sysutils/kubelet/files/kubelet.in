@@ -24,12 +24,17 @@ kubelet_child_pidfile="/var/run/${name}.pid"
 # resource labels the runtime and kernel really support.  Empty today, so the
 # command line is unchanged; the check's own report goes to the kubelet log.
 kubelet_rdom_args=""
+# E5-2: "1" only when the node nests CPU quotas (same check), so the kubelet
+# sends a pod's quota to the runtime; always passed explicitly, never inherited.
+kubelet_pod_cpu_quota=0
 case "$1" in
 start|faststart|quietstart|forcestart|restart|fastrestart)
     kubelet_rdom_args=$(%%PREFIX%%/libexec/5bsd/kubelet-rdom-labels 2>>"${kubelet_log}") || kubelet_rdom_args=""
+    kubelet_pod_cpu_quota=$(%%PREFIX%%/libexec/5bsd/kubelet-rdom-labels --pod-quota 2>>"${kubelet_log}") || kubelet_pod_cpu_quota=0
+    [ "${kubelet_pod_cpu_quota}" = 1 ] || kubelet_pod_cpu_quota=0
     ;;
 esac
 kubelet_args="${KUBELET_KUBEADM_ARGS} ${kubelet_flags} ${kubelet_rdom_args}"
 kubelet_flags=""
-command_args="-f -H -o ${kubelet_log} -R 5 -P ${pidfile} -p ${kubelet_child_pidfile} ${kubelet_exec} --config=${kubelet_config} --kubeconfig=%%PREFIX%%/etc/kubernetes/kubelet.conf --bootstrap-kubeconfig=%%PREFIX%%/etc/kubernetes/bootstrap-kubelet.conf ${kubelet_args}"
+command_args="-f -H -o ${kubelet_log} -R 5 -P ${pidfile} -p ${kubelet_child_pidfile} /usr/bin/env KUBELET_FREEBSD_POD_CPU_QUOTA=${kubelet_pod_cpu_quota} ${kubelet_exec} --config=${kubelet_config} --kubeconfig=%%PREFIX%%/etc/kubernetes/kubelet.conf --bootstrap-kubeconfig=%%PREFIX%%/etc/kubernetes/bootstrap-kubelet.conf ${kubelet_args}"
 run_rc_command "$1"

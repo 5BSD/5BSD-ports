@@ -12,7 +12,7 @@
 +			return nil, err
 +		}
  		resources := req.GetConfig().GetLinux().GetResources()
- 		if err := validatePlatformResourceCreate(resources); err != nil {
+ 		if err := validatePlatformResourceCreateWith(resources, s.rdomCaps(ctx, req.GetPodSandboxId())); err != nil {
  			return nil, err
 @@ -457,6 +464,9 @@
  		return nil, fmt.Errorf("specified sandbox not found: %s: %w", req.GetPodSandboxId(), err)

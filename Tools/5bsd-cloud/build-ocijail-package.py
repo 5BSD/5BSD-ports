@@ -222,6 +222,9 @@ def main(argv=None):
                  'rdom client checks'),
                 ('rdom-runtime', ['tests/rdom-runtime.cpp', str(wrksrc / 'ocijail/rdom_client.cpp'),
                                   str(wrksrc / 'ocijail/rdom_runtime.cpp')], 'rdom runtime checks'),
+                ('rdom-apply', ['tests/rdom-apply.cpp', str(wrksrc / 'ocijail/rdom_client.cpp'),
+                                str(wrksrc / 'ocijail/rdom_runtime.cpp'),
+                                str(wrksrc / 'ocijail/rdom_apply.cpp')], 'rdom apply checks'),
             ):
                 binary = work / (name + '-test')
                 run(name + '-test-build',

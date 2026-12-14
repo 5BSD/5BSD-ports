@@ -88,9 +88,31 @@ std::optional<uint64_t> read_kernel_features() {
     return bits;
 }
 
-runtime_features current_features() {
+resource_caps caps_for_features(std::optional<uint64_t> kernel_features) {
+    resource_caps caps;
+    // E5-1 enables the CPU quota; E5-2 nested quotas, which need BOTH bits (a
+    // kernel with the nested bit and no bandwidth bit enables nothing, and one
+    // with the bandwidth bit only keeps one quota per chain).  Memory
+    // (RDOM_CAP_MEMORY) stays rejected whatever the kernel has.
+    caps.cpu_quota =
+        kernel_features && (*kernel_features & RDOM_CAP_CPU_BANDWIDTH) != 0;
+    caps.cpu_nested =
+        caps.cpu_quota && (*kernel_features & RDOM_CAP_CPU_NESTED) != 0;
+    return caps;
+}
+
+resource_caps current_caps() { return caps_for_features(read_kernel_features()); }
+
+runtime_features current_features() { return features_for_kernel(read_kernel_features()); }
+
+runtime_features features_for_kernel(std::optional<uint64_t> kernel_features) {
     runtime_features f;
-    f.kernel_features = read_kernel_features();
+    f.kernel_features = kernel_features;
+    // The runtime lists what it applies on THIS kernel: a kernel without the
+    // bit gets the E5-0 behaviour (nothing enforced, the limits rejected).
+    const resource_caps caps = caps_for_features(f.kernel_features);
+    if (caps.cpu_quota) f.enforce.push_back("cpu.quota");
+    if (caps.cpu_nested) f.enforce.push_back("cpu.nested");
     return f;
 }
 
@@ -111,6 +133,8 @@ uint64_t needed_bits(const std::vector<std::string>& enforce) {
     for (const auto& c : enforce) {
         if (c == "cpu.quota")
             need |= RDOM_CAP_CPU_BANDWIDTH;
+        else if (c == "cpu.nested")
+            need |= RDOM_CAP_CPU_BANDWIDTH | RDOM_CAP_CPU_NESTED;
         else if (c == "memory.limit")
             need |= RDOM_CAP_MEMORY;
         else
@@ -264,6 +288,36 @@ json build_readback(const std::string& id, const json& state,
              {"oomerr_baseline",
               e.oomerr_baseline ? json(*e.oomerr_baseline) : json(nullptr)}});
     }
+    // E5-2: every level's CPU bandwidth, container first, and the level that
+    // binds (the least quota/period rate on the chain; the innermost on a tie).
+    // A quota at an outer level limits the container although the container's
+    // own quota is larger, so the container's own number alone would mislead.
+    json cpu_chain = json::array();
+    const chain_entry* binding = nullptr;
+    for (const auto& e : chain) {
+        const bool finite = e.info.cpu_quota != RDOM_CPU_UNLIMITED;
+        cpu_chain.push_back(
+            {{"key", e.info.key},
+             {"quota_us", finite ? json(e.info.cpu_quota / 1000) : json(-1)},
+             {"period_us", e.info.cpu_period / 1000},
+             {"usage_ns", e.info.cpu_usage_ns},
+             {"nr_periods", e.info.cpu_nr_periods},
+             {"nr_throttled", e.info.cpu_nr_throttled},
+             {"throttled_ns", e.info.cpu_throttled_ns}});
+        if (!finite || e.info.cpu_period == 0) continue;
+        // quota/period < best quota/period, without division or overflow.
+        if (binding == nullptr ||
+            static_cast<unsigned __int128>(e.info.cpu_quota) * binding->info.cpu_period <
+                static_cast<unsigned __int128>(binding->info.cpu_quota) * e.info.cpu_period)
+            binding = &e;
+    }
+    cpu["chain"] = cpu_chain;
+    cpu["effective"] =
+        binding == nullptr
+            ? json(nullptr)
+            : json({{"key", binding->info.key},
+                    {"quota_us", binding->info.cpu_quota / 1000},
+                    {"period_us", binding->info.cpu_period / 1000}});
     r["cpu"] = cpu;
     r["memory"] = mem;
     r["cpus"] = cpus ? json(*cpus) : json(nullptr);
