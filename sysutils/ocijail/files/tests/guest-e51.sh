@@ -27,6 +27,20 @@ rate() { # id seconds -> CPUs used over the window (3 decimals)
 	u1=$(usage "$1"); t1=$(date +%s); sleep "$2"; u2=$(usage "$1"); t2=$(date +%s)
 	awk -v a="$u1" -v b="$u2" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }'
 }
+# One window, two independent readings (globals RU and RB):
+#   RU  the domain's own usage_ns (what the kernel charged), in CPUs; rdom charges
+#       a domain only when a quota group is on it, so an unlimited container reads 0.
+#   RB  CPUs the whole guest was busy, from kern.cp_time (user+nice+sys+intr over
+#       all ticks, times hw.ncpu): independent of rdom.  The guest is otherwise idle,
+#       so a throttled container shows as idle CPUs here, an unthrottled one does not.
+NCPU=$(sysctl -n hw.ncpu)
+mrate() { # id seconds
+	u1=$(usage "$1" 2>/dev/null); c1=$(sysctl -n kern.cp_time); t1=$(date +%s)
+	sleep "$2"
+	u2=$(usage "$1" 2>/dev/null); c2=$(sysctl -n kern.cp_time); t2=$(date +%s)
+	RU=$(awk -v a="${u1:-0}" -v b="${u2:-0}" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }')
+	RB=$(awk -v a="$c1" -v b="$c2" -v n="$NCPU" 'BEGIN { split(a, x, " "); split(b, y, " "); tot = 0; for (i = 1; i <= 5; i++) tot += y[i] - x[i]; busy = tot - (y[5] - x[5]); printf "%.3f", n * busy / tot }')
+}
 ge() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 le() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a <= b) }'; }
 verdict() { # name PASS|FAIL detail
@@ -47,7 +61,9 @@ mkbundle() { # dir cpu-json [parent-id]
 	ann=""
 	[ -z "$3" ] || ann="\"org.freebsd.parentJail\":\"$3\""
 	[ -z "$4" ] || ann="${ann:+$ann,}\"io.5bsd.resources.rdom\":\"$4\""
-	cmd='i=0; while [ $i -lt '$SPIN' ]; do (while :; do :; done) & i=$((i+1)); done; wait'
+	# One spinner as the main process.  A shell's background job opens /dev/null,
+	# which the bare jail does not have, so the other spinners are `ocijail exec`.
+	cmd='while :; do :; done'
 	[ -n "$SPINCMD" ] && cmd=$SPINCMD
 	cat > "$b/config.json" <<JSON
 {"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","$cmd"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"linux":{"resources":{"cpu":$2}},"annotations":{$ann}}
@@ -61,9 +77,17 @@ mkidle() { # dir id parent-less idle infra container
 JSON
 }
 newid() { printf '%s' "$1" | awk '{ s = $0; while (length(s) < 64) s = s "x"; print substr(s, 1, 64) }'; }
-up() { # id bundle: create and start, 0 on success
+up() { # id bundle [extra-spinners]: create and start, 0 on success
 	"$O" --root "$DB" create --bundle "$2" "$1" > "$R/$LABEL.create.$1.log" 2>&1 || return 1
-	"$O" --root "$DB" start "$1" >> "$R/$LABEL.create.$1.log" 2>&1
+	"$O" --root "$DB" start "$1" >> "$R/$LABEL.create.$1.log" 2>&1 || return 1
+	n=${3:-0}
+	cat > "$SHARED/spin.json" <<JSON
+{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","while :; do :; done"],"env":["PATH=/rescue"],"cwd":"/"}
+JSON
+	while [ "$n" -gt 0 ]; do
+		"$O" --root "$DB" exec --detach --process "$SHARED/spin.json" "$1" >> "$R/$LABEL.create.$1.log" 2>&1 || return 1
+		n=$((n - 1))
+	done
 }
 down() { "$O" --root "$DB" kill "$1" KILL >/dev/null 2>&1; "$O" --root "$DB" delete --force "$1" >/dev/null 2>&1; }
 
@@ -71,6 +95,8 @@ run_suite() { # label binary
 	LABEL=$1; O=$2; FAILED=0
 	DB=/tmp/e51-state-$LABEL; SHARED=/tmp/e51-shared; mkdir -p "$DB" "$SHARED"
 	: > "$DB/.ocijail-state.lock"
+	# The runtime root domain 5bsd-cri persists (one per runtime manager): make it first.
+	"$D/rdom-conformance" seed
 	base=$(count)
 	echo "E51_${LABEL}_BEGIN binary=$O"
 	"$O" features | grep -o '"enforce[^]]*]' | sed "s/^/E51_${LABEL}_FEATURES: /"
@@ -79,18 +105,21 @@ run_suite() { # label binary
 	# 1. a container with half a CPU, 8 spinners
 	Q=$(newid q); B1=/tmp/e51-b-$LABEL-q; SPINCMD=
 	mkbundle "$B1" '{"shares":2,"quota":50000,"period":100000}'
-	if up "$Q" "$B1"; then
+	if up "$Q" "$B1" 3; then
 		sleep 5
 		[ "$(field "$Q" quota_us)" = 50000 ] && [ "$(field "$Q" period_us)" = 100000 ] \
 			&& verdict Q_READBACK PASS "quota 50000us period 100000us" \
 			|| verdict Q_READBACK FAIL "$(res "$Q" | cut -c1-300)"
-		r1=$(rate "$Q" $WINDOW)
-		echo "E51_${LABEL}_RATE_HALF: $r1 CPUs over ${WINDOW}s (quota 0.5)"
+		mrate "$Q" $WINDOW; r1=$RU
+		echo "E51_${LABEL}_RATE_HALF: charged $RU CPUs, guest busy $RB of $NCPU CPUs over ${WINDOW}s (quota 0.5, 4 spinners)"
 		# The charged CPU is quota * time plus the measured overdraw band; under
 		# TCG the window is coarse, so the band is wide but still far below the
 		# unlimited rate of the same container (checked next).
-		le "$r1" 0.75 && ge "$r1" 0.2 && verdict Q_RATE_ENFORCED PASS "rate $r1 within [0.2, 0.75] for quota 0.5" \
-			|| verdict Q_RATE_ENFORCED FAIL "rate $r1 outside [0.2, 0.75] for quota 0.5"
+		# Enforcement is measured by the guest's own CPU time, which rdom does not
+		# produce: 4 spinners busy 4 CPUs unless the quota holds them near 0.5.
+		le "$RB" 1.0 && ge "$RB" 0.2 && verdict Q_RATE_ENFORCED PASS "guest busy $RB CPUs (charged $r1) for quota 0.5, 4 spinners" \
+			|| verdict Q_RATE_ENFORCED FAIL "guest busy $RB CPUs (charged $r1) outside [0.2, 1.0] for quota 0.5"
+		le "$r1" 0.75 && ge "$r1" 0.2 && verdict Q_CHARGED PASS "charged $r1 within [0.2, 0.75]" || verdict Q_CHARGED FAIL "charged $r1"
 		thr=$(field "$Q" nr_throttled)
 		[ "${thr:-0}" -gt 0 ] 2>/dev/null && verdict Q_THROTTLED PASS "nr_throttled=$thr" || verdict Q_THROTTLED FAIL "nr_throttled=$thr"
 		domains | sed "s/^/E51_${LABEL}_TREE: /" | cut -c1-60
@@ -102,9 +131,9 @@ run_suite() { # label binary
 		grep -q '"source":"live"' "$R/$LABEL.update1.json" && verdict U_READBACK_JSON PASS "update printed the live readback" || verdict U_READBACK_JSON FAIL "$(cut -c1-200 "$R/$LABEL.update1.json")"
 		[ "$(field "$Q" quota_us)" = 200000 ] && verdict U_READBACK PASS "quota_us=200000" || verdict U_READBACK FAIL "$(res "$Q" | cut -c1-300)"
 		sleep 2
-		r2=$(rate "$Q" $WINDOW)
-		echo "E51_${LABEL}_RATE_TWO: $r2 CPUs (quota 2.0)"
-		ge "$r2" 1.2 && verdict U_RATE_RAISED PASS "rate $r2 >= 1.2 after raising the quota to 2 CPUs" || verdict U_RATE_RAISED FAIL "rate $r2"
+		mrate "$Q" $WINDOW; r2=$RU
+		echo "E51_${LABEL}_RATE_TWO: charged $RU, guest busy $RB (quota 2.0)"
+		ge "$RB" 1.4 && le "$RB" 2.6 && verdict U_RATE_RAISED PASS "guest busy $RB CPUs (charged $r2) after raising the quota to 2 CPUs" || verdict U_RATE_RAISED FAIL "guest busy $RB charged $r2"
 		# failures leave state and kernel untouched
 		for bad in '{"cpu":{"quota":999}}' '{"cpu":{"period":999}}' '{"cpu":{"quota":50000,"period":1000001}}' '{"memory":{"limit":67108864}}' '{"cpu":{"shares":1024}}'; do
 			echo "$bad" | "$O" --root "$DB" update "$Q" --resources - > /dev/null 2>"$R/$LABEL.update-bad.err"
@@ -116,9 +145,9 @@ run_suite() { # label binary
 		echo '{"cpu":{"quota":-1}}' | "$O" --root "$DB" update "$Q" --resources - > /dev/null 2>&1
 		[ "$(field "$Q" quota_us)" = -1 ] && verdict U_CLEAR PASS "quota cleared" || verdict U_CLEAR FAIL "$(res "$Q" | cut -c1-300)"
 		sleep 2
-		r3=$(rate "$Q" $WINDOW)
-		echo "E51_${LABEL}_RATE_UNLIMITED: $r3 CPUs"
-		ge "$r3" 2.0 && verdict U_RATE_UNLIMITED PASS "rate $r3 >= 2.0 unlimited" || verdict U_RATE_UNLIMITED FAIL "rate $r3"
+		mrate "$Q" $WINDOW
+		echo "E51_${LABEL}_RATE_UNLIMITED: guest busy $RB CPUs (charged $RU: not accounted without a quota)"
+		ge "$RB" 3.0 && verdict U_RATE_UNLIMITED PASS "guest busy $RB >= 3.0 of $NCPU unlimited" || verdict U_RATE_UNLIMITED FAIL "guest busy $RB"
 		echo '{"cpu":{"quota":50000}}' | "$O" --root "$DB" update "$Q" --resources - > /dev/null 2>&1
 		[ "$(field "$Q" quota_us)" = 50000 ] && [ "$(field "$Q" period_us)" = 100000 ] \
 			&& verdict U_REMEMBERED_PERIOD PASS "quota back on with the remembered period" \
@@ -137,21 +166,22 @@ run_suite() { # label binary
 	BP=/tmp/e51-b-$LABEL-pod; mkidle "$BP"
 	SPINCMD=; B2=/tmp/e51-b-$LABEL-c1; B3=/tmp/e51-b-$LABEL-c2
 	mkbundle "$B2" '{"shares":2,"quota":50000,"period":100000}' "$POD"
-	SPINCMD='i=0; while [ $i -lt 4 ]; do (while :; do :; done) & i=$((i+1)); done; wait'
+	SPINCMD=
 	mkbundle "$B3" '{"shares":2,"quota":-1,"period":100000}' "$POD"
 	SPINCMD=
-	if up "$POD" "$BP" && up "$C1" "$B2" && up "$C2" "$B3"; then
+	if up "$POD" "$BP" && up "$C1" "$B2" 3 && up "$C2" "$B3" 3; then
 		sleep 5
 		domains | sed "s/^/E51_${LABEL}_PODTREE: /" | cut -c1-60
 		[ "$(res "$POD" >/dev/null; "$O" --root "$DB" resources --pod "$POD" | grep -o '"quota_us":[-0-9]*' | head -1)" = '"quota_us":-1' ] \
 			&& verdict POD_UNLIMITED PASS "pod domain carries no quota" || verdict POD_UNLIMITED FAIL "$("$O" --root "$DB" resources --pod "$POD" | cut -c1-300)"
 		[ "$(field "$C1" quota_us)" = 50000 ] && verdict CTR_LIMITED PASS "container quota 50000us under the pod" || verdict CTR_LIMITED FAIL "$(res "$C1" | cut -c1-300)"
-		a=$(rate "$C1" $WINDOW)
-		echo "E51_${LABEL}_RATE_POD_LIMITED: $a"
-		le "$a" 0.75 && verdict CTR_RATE PASS "limited container $a <= 0.75" || verdict CTR_RATE FAIL "limited container $a"
-		b=$(rate "$C2" $WINDOW)
-		echo "E51_${LABEL}_RATE_POD_NEIGHBOUR: $b"
-		ge "$b" 1.2 && verdict NEIGHBOUR_NOT_THROTTLED PASS "unlimited sibling $b >= 1.2" || verdict NEIGHBOUR_NOT_THROTTLED FAIL "unlimited sibling $b"
+		# C1 (limited, 4 spinners) and C2 (unlimited, 4 spinners) run together.
+		mrate "$C1" $WINDOW; a=$RU
+		echo "E51_${LABEL}_RATE_POD: limited container charged $RU, guest busy $RB of $NCPU"
+		le "$a" 0.75 && verdict CTR_RATE PASS "limited container charged $a <= 0.75" || verdict CTR_RATE FAIL "limited container charged $a"
+		# The unlimited sibling is not throttled by its limited sibling: the guest
+		# is busy well beyond the 0.5 the limited one may use.
+		ge "$RB" 2.5 && verdict NEIGHBOUR_NOT_THROTTLED PASS "guest busy $RB >= 2.5 with the limited sibling at ~0.5" || verdict NEIGHBOUR_NOT_THROTTLED FAIL "guest busy $RB"
 	else
 		verdict POD_CREATE FAIL "pod/container create failed: $(cat "$R/$LABEL.create.$POD.log" "$R/$LABEL.create.$C1.log" "$R/$LABEL.create.$C2.log" 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
 	fi
