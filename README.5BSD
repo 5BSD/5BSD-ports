@@ -618,9 +618,11 @@ Its SDK and pinned submodules, including the nested Mbed TLS framework,
 staged with normal dependency and vulnerability checks, passed packing-list
 and stage QA, and produced a package. Its Bazel runner test passed both
 platform mocks and unsafe-path checks. The package records Bash 5.3.20
-and Python 3.12.15_1 from the build host; a clean updated dependency build
-and guest installation remain unverified. The draft declares Python and
-Bash for bundled executable scripts.
+and Python 3.12.15_1 from the build host. A 5BSD guest installed it
+with newer Bash, Python, gettext and libffi candidate packages and selected
+previously built dependencies; pkg dependency and installed-file checks
+passed and the guest returned VM_CLEAN. A clean updated dependency build
+remains unverified. The draft declares Python and Bash for bundled scripts.
 
 The pico-sdk port currently declares only its BSD-3-Clause root license.
 The staged source also includes 82 notice-like filenames, including BTstack
