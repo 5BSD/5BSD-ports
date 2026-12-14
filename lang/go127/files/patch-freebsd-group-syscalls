@@ -341,7 +341,11 @@
  			}
 --- /dev/null
 +++ src/syscall/group_abi_export_freebsd_test.go
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,11 @@
++// Copyright 2026 5BSD contributors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
 +//go:build freebsd
 +
 +package syscall
@@ -351,18 +355,25 @@
 +}
 --- /dev/null
 +++ src/syscall/group_abi_freebsd_test.go
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,29 @@
++// Copyright 2026 5BSD contributors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
 +//go:build freebsd
 +
 +package syscall_test
 +
 +import (
-+	"testing"
 +	"syscall"
++	"testing"
 +)
 +
 +func TestGroupCallsForVersion(t *testing.T) {
-+	for _, tc := range []struct { version uint32; get, set uintptr }{
++	for _, tc := range []struct {
++		version  uint32
++		get, set uintptr
++	}{
 +		{1400000, syscall.SYS_GETGROUPS, syscall.SYS_SETGROUPS},
 +		{1500060, syscall.SYS_GETGROUPS, syscall.SYS_SETGROUPS},
 +		{1600000, 595, 596},
@@ -376,7 +387,11 @@
 +}
 --- /dev/null
 +++ src/cmd/vendor/golang.org/x/sys/unix/group_abi_freebsd_test.go
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,26 @@
++// Copyright 2026 5BSD contributors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
 +//go:build freebsd
 +
 +package unix
@@ -384,7 +399,10 @@
 +import "testing"
 +
 +func TestGroupCallsForVersion(t *testing.T) {
-+	for _, tc := range []struct { version uint32; get, set uintptr }{
++	for _, tc := range []struct {
++		version  uint32
++		get, set uintptr
++	}{
 +		{1400000, SYS_GETGROUPS, SYS_SETGROUPS},
 +		{1500060, SYS_GETGROUPS, SYS_SETGROUPS},
 +		{1600000, 595, 596},
