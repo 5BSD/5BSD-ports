@@ -173,3 +173,20 @@ E5-1 review 2 re-review follow-up (R-M1..R-M3)
         measurement of rate accuracy.
   Aborted runs of the first campaign: 2 and 10 (SIGINT from an unidentified sh, pids 14195 and 74090), 3 (stopped by
   me), 4-5 (script iterations), 7 (red), 8 (handshake defects), 9 (absolute rate band, host load 20-47).
+
+E5-2 guest evidence note (what each run can and cannot be cited for)
+--------------------------------------------------------------------
+Verdict lines carry an `unjudged=N` count in both suites (E51_*_VERDICT and E52_*_VERDICT): `PASS unjudged=0` means
+every gate was judged and held; `UNJUDGED unjudged=N` means the judged gates passed and N could not be judged
+because the guest's own ticks showed a starved host; `FAIL` carries the count too.
+
+  E2N stage (kern.rdom.features 9, /usr/obj/5BSD-e2n-stage, GENERIC-TEST)
+    E52 suite: E52_REAL_VERDICT=PASS, E52_MUTATION_PROOF=PASS, conformance 171 lines identical (run 9).
+  features-1 stage (kern.rdom.features 1, /usr/obj/5BSD-s0-stage, test/sched-s0-pins kernel, dev E2)
+    E52 negative suite: E52_REAL_VERDICT=PASS, conformance 173 lines identical.
+    THE RUN WAS VM_NOT_CLEAN AND CANNOT BE CITED AS VM_CLEAN: kyua reported 8/32 for sys/kern/rdom_test (24 failed),
+    and the shutdown showed a lock order reversal (devfs/tmpfs) that this stage's known-lor list does not cover.
+    The rdom_test binary in that stage was compiled from /usr/obj/5BSD-src-e1 and run against the sched-s0-pins
+    kernel; that mismatch is the INFERRED cause of the 24 failures (the first failures name
+    /usr/obj/5BSD-src-e1/tests/sys/kern/rdom_test.c).  Nobody reran a matching rdom_test binary, so the inference is
+    unconfirmed.  The E52_* lines of that run are the verdicts of the extra script only.
