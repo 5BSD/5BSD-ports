@@ -340,22 +340,35 @@
  				goto childerror
  			}
 --- /dev/null
-+++ src/syscall/group_abi_freebsd_test.go
-@@ -0,0 +1,19 @@
++++ src/syscall/group_abi_export_freebsd_test.go
+@@ -0,0 +1,7 @@
 +//go:build freebsd
 +
 +package syscall
 +
-+import "testing"
++func GroupCallsForVersionTest(version uint32) (uintptr, uintptr) {
++	return groupCallsForVersion(version)
++}
+--- /dev/null
++++ src/syscall/group_abi_freebsd_test.go
+@@ -0,0 +1,22 @@
++//go:build freebsd
++
++package syscall_test
++
++import (
++	"testing"
++	"syscall"
++)
 +
 +func TestGroupCallsForVersion(t *testing.T) {
 +	for _, tc := range []struct { version uint32; get, set uintptr }{
-+		{1400000, SYS_GETGROUPS, SYS_SETGROUPS},
-+		{1500060, SYS_GETGROUPS, SYS_SETGROUPS},
++		{1400000, syscall.SYS_GETGROUPS, syscall.SYS_SETGROUPS},
++		{1500060, syscall.SYS_GETGROUPS, syscall.SYS_SETGROUPS},
 +		{1600000, 595, 596},
 +		{1600027, 595, 596},
 +	} {
-+		get, set := groupCallsForVersion(tc.version)
++		get, set := syscall.GroupCallsForVersionTest(tc.version)
 +		if get != tc.get || set != tc.set {
 +			t.Errorf("version %d: got %d/%d, want %d/%d", tc.version, get, set, tc.get, tc.set)
 +		}
