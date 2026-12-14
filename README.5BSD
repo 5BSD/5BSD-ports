@@ -616,6 +616,11 @@ show no floating-point extensions and its link map names only Picolibc. A
 C++ vector/allocation probe also links with the Picolibc C and C++ archives
 and has no undefined symbols or floating-point ISA attributes. Runtime on
 hardware, multicore, and package integration remain unverified.
+A separate Pico 2 W wireless-driver probe using the same modified SDK and
+experimental Picolibc setup linked an RP2350 RISC-V ELF and generated a
+UF2. Its ELF has no undefined symbols or floating-point ISA extensions.
+The linker warned that environ is not implemented. This was a build-only
+probe: wireless operation, hardware, and package integration remain untested.
 This compiler is not yet qualified for general Pico firmware. Both SDK Bazel
 rules use untracked local tools; Bazel can reuse local
 action results, so run `bazel clean` after changing those inputs. Record
