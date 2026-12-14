@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	68
+PORTREVISION=	69
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -47,14 +47,14 @@ do-test-rdom-features:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^(Test5BSDRDOMFeaturesParse|Test5BSDRDOMFeaturesAccessors|Test5BSDRDOMRuntimeProbe|TestContainerStoppingAccessor|Test5BSDRDOMCapsMatrix|TestRDOMCapsForPathProbesOnceAndDoesNotCacheFailure|TestRuntimeRDOMCapsUnknownOrEmptyHandler|TestRDOMSweepArgs)$$' ./internal/oci)
+		-run '^(Test5BSDRDOMFeaturesParse|Test5BSDRDOMFeaturesAccessors|Test5BSDRDOMRuntimeProbe|TestContainerStoppingAccessor|Test5BSDRDOMCapsMatrix|Test5BSDRDOMCapsNested|TestRDOMCapsForPathProbesOnceAndDoesNotCacheFailure|TestRuntimeRDOMCapsUnknownOrEmptyHandler|TestRDOMSweepArgs)$$' ./internal/oci)
 
 # E5-1: the CPU quota gate flip (per-bit gating) and the pins that stay strict.
 do-test-resource-cpu:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^(TestFreeBSDCPUBandwidthRule|TestFreeBSDCreateWithCapabilityKeepsTheOtherGates|TestFreeBSDUpdateWithCapability|TestFreeBSDPodQuotaStaysRejectedInE51|TestValidatePlatformResourceUpdate|TestFreeBSDPodCPUComposition|TestFreeBSDPodCPUGenerator)$$' ./server)
+		-run '^(TestFreeBSDCPUBandwidthRule|TestFreeBSDCreateWithCapabilityKeepsTheOtherGates|TestFreeBSDUpdateWithCapability|TestFreeBSDPodQuotaStaysRejectedInE51|TestFreeBSDPodCPUBandwidthRule|TestFreeBSDPodCPUWithNestedQuota|TestFreeBSDPodUpdateValidationWithNestedQuota|TestPodSandboxCPUUsesTheRuntimeHandlersCapabilities|TestValidatePlatformResourceUpdate|TestFreeBSDPodCPUComposition|TestFreeBSDPodCPUGenerator)$$' ./server)
 
 do-test: do-test-resource-cpu
 

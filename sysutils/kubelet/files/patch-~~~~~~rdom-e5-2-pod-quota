@@ -1,0 +1,323 @@
+--- pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
+@@ -65,9 +65,10 @@
+ 	return &runtimeapi.ContainerResources{Linux: m.generateFreeBSDContainerResources(pod, container)}
+ }
+ 
+-// validateFreeBSDOverheadIntent keeps what E5-1 does not enforce rejected: pod
+-// overhead CPU (the aggregate cannot be split from the infra process) and
+-// pod-level CPU requests and limits (a pod quota needs nested quotas, E5-2).
++// validateFreeBSDOverheadIntent keeps what is not enforced rejected: pod
++// overhead CPU (the aggregate cannot be split from the infra process, in v1) and,
++// unless the node nests quotas (E5-2, validateFreeBSDPodLevelCPU), pod-level CPU
++// requests and limits.
+ // Container requests and limits are not checked here: they are admitted.
+ func validateFreeBSDOverheadIntent(pod *v1.Pod) error {
+ 	if pod == nil {
+@@ -76,10 +77,8 @@
+ 	if !pod.Spec.Overhead.Cpu().IsZero() {
+ 		return fmt.Errorf("FreeBSD pod CPU overhead is unsupported")
+ 	}
+-	if pod.Spec.Resources != nil && (!pod.Spec.Resources.Requests.Cpu().IsZero() || !pod.Spec.Resources.Limits.Cpu().IsZero()) {
+-		return fmt.Errorf("FreeBSD pod CPU requests and limits are unsupported")
+-	}
+-	return nil
++	// Pod-level CPU needs the pod quota (nested quotas), enabled per node (E5-2).
++	return validateFreeBSDPodLevelCPU(pod)
+ }
+ 
+ // validateFreeBSDPodCPUIntent is the pod-wide check: the pod must exist and
+--- pkg/kubelet/kuberuntime/kuberuntime_sandbox_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_sandbox_freebsd.go
+@@ -74,12 +74,12 @@
+ 		return nil
+ 	}
+ 	config.Linux.Resources = m.calculateSandboxResources(ctx, pod)
+-	// E5-1 applies no pod quota (design 3.3): the pod domain is created
+-	// unlimited and the container domains under it carry the quotas.  The
+-	// declared-all aggregate that calculateSandboxResources computes is applied
+-	// by E5-2, which needs nested quotas; until then the sandbox carries the
+-	// neutral CPU triple, whatever the containers declare.
+-	neutralizeSandboxCPU(config.Linux.Resources)
++	// E5-1 applied no pod quota (design 3.3): the pod domain was created
++	// unlimited and the container domains under it carry the quotas.  E5-2 sends
++	// the declared-all aggregate that calculateSandboxResources computes where
++	// the node nests quotas (freeBSDPodCPUQuotaEnabled); elsewhere the sandbox
++	// still carries the neutral CPU triple, whatever the containers declare.
++	applySandboxCPUPolicy(config.Linux.Resources, freeBSDPodCPUQuotaEnabled())
+ 	config.Linux.Overhead = m.convertOverheadToLinuxResources(pod)
+ 
+ 	return nil
+--- pkg/kubelet/kuberuntime/kuberuntime_cpu_request_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_cpu_request_freebsd.go
+@@ -7,9 +7,7 @@
+ 
+ 	v1 "k8s.io/api/core/v1"
+ 	"k8s.io/apimachinery/pkg/types"
+-	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
+ 	"k8s.io/klog/v2"
+-	"k8s.io/kubernetes/pkg/kubelet/cm"
+ )
+ 
+ const (
+@@ -67,14 +65,3 @@
+ 		m.recorder.Eventf(pod, v1.EventTypeNormal, cpuRequestAdmissionOnlyReason, cpuRequestAdmissionOnlyMessage)
+ 	}
+ }
+-
+-// neutralizeSandboxCPU gives the sandbox the neutral CPU triple: the CRI
+-// minimum shares, no quota, no period (design 3.3, the E5-1 interim rule).
+-func neutralizeSandboxCPU(r *runtimeapi.LinuxContainerResources) {
+-	if r == nil {
+-		return
+-	}
+-	r.CpuShares = int64(cm.MinShares)
+-	r.CpuQuota = 0
+-	r.CpuPeriod = 0
+-}
+--- /dev/null
++++ pkg/kubelet/kuberuntime/kuberuntime_pod_cpu_quota_freebsd.go
+@@ -0,0 +1,69 @@
++//go:build freebsd
++
++package kuberuntime
++
++import (
++	"fmt"
++	"os"
++
++	v1 "k8s.io/api/core/v1"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/kubernetes/pkg/features"
++	"k8s.io/kubernetes/pkg/kubelet/cm"
++)
++
++// podCPUQuotaEnv is set to "1" by the kubelet's rc script (through
++// kubelet-rdom-labels) exactly when the node's runtime and kernel nest CPU
++// quotas (RDOM_CAP_CPU_BANDWIDTH and RDOM_CAP_CPU_NESTED, design
++// kubernetes-e5-runtime-enforcement.md 3.3, slice E5-2).  The kubelet cannot
++// see the runtime's capabilities itself.  It is only a request to send the pod
++// quota: a runtime that cannot apply one refuses the sandbox loudly (CRI-O
++// RunPodSandbox), it never accepts and drops it.
++const podCPUQuotaEnv = "KUBELET_FREEBSD_POD_CPU_QUOTA"
++
++// freeBSDPodCPUQuotaEnabled reports whether the sandbox carries the pod CPU
++// quota.  A variable so that a test can answer for the node.
++var freeBSDPodCPUQuotaEnabled = func() bool { return os.Getenv(podCPUQuotaEnv) == "1" }
++
++// applySandboxCPUPolicy gives the sandbox its CPU settings: the CRI minimum
++// shares always (no CPU weight on this node), and, with the pod quota enabled,
++// the declared-all aggregate quota and period calculateSandboxResources made
++// (the kubelet's ResourceConfigForPod: a pod quota only when every container, or
++// the pod itself, declares a CPU limit, so an unlimited sibling is never
++// throttled by the sum of the others).  Without it the sandbox carries no quota,
++// as in E5-1: the container domains carry the quotas.
++func applySandboxCPUPolicy(r *runtimeapi.LinuxContainerResources, quotaEnabled bool) {
++	if r == nil {
++		return
++	}
++	r.CpuShares = int64(cm.MinShares)
++	if !quotaEnabled || r.CpuQuota <= 0 || r.CpuPeriod <= 0 {
++		r.CpuQuota = 0
++		r.CpuPeriod = 0
++	}
++}
++
++// podLevelCPUSet reports whether the pod declares CPU in spec.resources.
++func podLevelCPUSet(pod *v1.Pod) bool {
++	return pod.Spec.Resources != nil &&
++		(!pod.Spec.Resources.Requests.Cpu().IsZero() || !pod.Spec.Resources.Limits.Cpu().IsZero())
++}
++
++// validateFreeBSDPodLevelCPU is the pod-level CPU check of the pod-wide intent
++// validation.  Pod-level CPU is accepted only with the pod quota enabled
++// (nested quotas), and then only if this kubelet reads spec.resources at all:
++// with PodLevelResources off the kubelet's aggregate ignores it, which would
++// accept a pod limit and drop it.
++func validateFreeBSDPodLevelCPU(pod *v1.Pod) error {
++	if !podLevelCPUSet(pod) {
++		return nil
++	}
++	if !freeBSDPodCPUQuotaEnabled() {
++		return fmt.Errorf("FreeBSD pod CPU requests and limits are unsupported")
++	}
++	if !utilfeature.DefaultFeatureGate.Enabled(features.PodLevelResources) {
++		return fmt.Errorf("FreeBSD pod-level CPU resources need the PodLevelResources feature gate, which is off: the pod limit would be ignored")
++	}
++	return nil
++}
+--- /dev/null
++++ pkg/kubelet/kuberuntime/cpu_pod_quota_e52_freebsd_test.go
+@@ -0,0 +1,171 @@
++//go:build freebsd
++
++package kuberuntime
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	v1 "k8s.io/api/core/v1"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	featuregatetesting "k8s.io/component-base/featuregate/testing"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/kubernetes/pkg/features"
++)
++
++// withPodCPUQuota turns the node's pod CPU quota gate on or off for one test.
++func withPodCPUQuota(t *testing.T, on bool) {
++	t.Helper()
++	old := freeBSDPodCPUQuotaEnabled
++	freeBSDPodCPUQuotaEnabled = func() bool { return on }
++	t.Cleanup(func() { freeBSDPodCPUQuotaEnabled = old })
++}
++
++func e52Gates(t *testing.T, podLevel bool) {
++	t.Helper()
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PodLevelResources, podLevel)
++}
++
++func sandboxCPU(t *testing.T, m *kubeGenericRuntimeManager, pod *v1.Pod) (*runtimeapi.LinuxContainerResources, error) {
++	t.Helper()
++	cfg := &runtimeapi.PodSandboxConfig{Linux: &runtimeapi.LinuxPodSandboxConfig{}}
++	err := m.applySandboxResources(context.Background(), pod, cfg)
++	return cfg.Linux.Resources, err
++}
++
++// The gate is a kubelet-side switch the worker bootstrap sets only on a kernel
++// whose runtime nests quotas: off unless the variable is exactly "1".
++func TestFreeBSDE52PodCPUQuotaGateComesFromTheEnvironment(t *testing.T) {
++	for value, want := range map[string]bool{"": false, "0": false, "yes": false, "true": false, "1": true} {
++		t.Setenv(podCPUQuotaEnv, value)
++		if got := freeBSDPodCPUQuotaEnabled(); got != want {
++			t.Fatalf("%s=%q: enabled=%v, want %v", podCPUQuotaEnv, value, got, want)
++		}
++	}
++	if podCPUQuotaEnv != "KUBELET_FREEBSD_POD_CPU_QUOTA" {
++		t.Fatalf("the rc script and the kubelet disagree on the variable: %s", podCPUQuotaEnv)
++	}
++}
++
++// With the gate on, the sandbox carries the declared-all aggregate quota exactly
++// as Linux's pod cgroup does: the pod quota is the sum (init: the larger) of the
++// container limits only when EVERY container declares one.  A mixed pod gets no
++// pod quota, so the unlimited sibling is never throttled by the sum of the
++// others (design 3.3).
++func TestFreeBSDE52SandboxCarriesTheDeclaredAllQuota(t *testing.T) {
++	e52Gates(t, false)
++	withPodCPUQuota(t, true)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	for _, tc := range []struct {
++		name  string
++		pod   v1.Pod
++		quota int64
++	}{
++		{"no CPU at all", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "", "")}}}, 0},
++		{"requests only", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", ""), e51Container("b", "50m", "")}}}, 0},
++		{"every container limited: the sum", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", "200m"), e51Container("b", "50m", "300m")}}}, 50000},
++		{"guaranteed", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "1", "1")}}}, 100000},
++		{"mixed: one limited, one not", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", "200m"), e51Container("b", "50m", "")}}}, 0},
++		{"init container larger than the sum", v1.Pod{Spec: v1.PodSpec{InitContainers: []v1.Container{e51Container("i", "1", "2")}, Containers: []v1.Container{e51Container("a", "100m", "200m")}}}, 200000},
++		{"init container smaller than the sum", v1.Pod{Spec: v1.PodSpec{InitContainers: []v1.Container{e51Container("i", "10m", "100m")}, Containers: []v1.Container{e51Container("a", "100m", "200m"), e51Container("b", "100m", "400m")}}}, 60000},
++		{"init container without a limit", v1.Pod{Spec: v1.PodSpec{InitContainers: []v1.Container{e51Container("i", "10m", "")}, Containers: []v1.Container{e51Container("a", "100m", "200m")}}}, 0},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			r, err := sandboxCPU(t, m, &tc.pod)
++			if err != nil {
++				t.Fatal(err)
++			}
++			wantPeriod := int64(100000)
++			if tc.quota == 0 {
++				wantPeriod = 0
++			}
++			if r == nil || r.CpuShares != 2 || r.CpuQuota != tc.quota || r.CpuPeriod != wantPeriod {
++				t.Fatalf("sandbox CPU %+v; want shares=2 quota=%d period=%d", r, tc.quota, wantPeriod)
++			}
++		})
++	}
++	// CFS quota off on the node: no quota anywhere, the sandbox stays neutral.
++	off := &kubeGenericRuntimeManager{cpuCFSQuota: false}
++	pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", "200m")}}}
++	if r, err := sandboxCPU(t, off, pod); err != nil || r.CpuQuota != 0 || r.CpuPeriod != 0 || r.CpuShares != 2 {
++		t.Fatalf("cpuCFSQuota off: %+v %v", r, err)
++	}
++}
++
++// With the gate off the interim rule of E5-1 holds exactly: the sandbox is
++// neutral whatever the containers declare, and pod-level CPU is refused.
++func TestFreeBSDE52GateOffKeepsTheInterimRule(t *testing.T) {
++	e52Gates(t, true)
++	withPodCPUQuota(t, false)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", "200m"), e51Container("b", "50m", "100m")}}}
++	if r, err := sandboxCPU(t, m, pod); err != nil || r.CpuQuota != 0 || r.CpuPeriod != 0 || r.CpuShares != 2 {
++		t.Fatalf("gate off, fully limited pod: %+v %v", r, err)
++	}
++	for name, p := range map[string]v1.Pod{
++		"pod-level request": {Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Requests: cpuList("1")}}},
++		"pod-level limit":   {Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Limits: cpuList("1")}}},
++	} {
++		cfg := &runtimeapi.PodSandboxConfig{Linux: &runtimeapi.LinuxPodSandboxConfig{}}
++		if err := m.applySandboxResources(context.Background(), &p, cfg); err == nil || cfg.Linux.Resources != nil {
++			t.Fatalf("%s accepted with the gate off: err=%v", name, err)
++		}
++	}
++}
++
++// Pod-level resources (spec.resources) with the gate on: the pod limit is the
++// pod quota, a request is admission only, and the kubelet's PodLevelResources
++// feature must be on, because a kubelet that ignores spec.resources would accept
++// a pod limit and drop it.  Overhead CPU stays refused in every case.
++func TestFreeBSDE52PodLevelCPU(t *testing.T) {
++	withPodCPUQuota(t, true)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++
++	e52Gates(t, true)
++	limit := v1.Pod{Spec: v1.PodSpec{
++		Resources:  &v1.ResourceRequirements{Requests: cpuList("500m"), Limits: cpuList("1")},
++		Containers: []v1.Container{e51Container("a", "", ""), e51Container("b", "", "")}}}
++	r, err := sandboxCPU(t, m, &limit)
++	if err != nil || r.CpuQuota != 100000 || r.CpuPeriod != 100000 || r.CpuShares != 2 {
++		t.Fatalf("pod-level limit: %+v %v", r, err)
++	}
++	request := v1.Pod{Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Requests: cpuList("500m")},
++		Containers: []v1.Container{e51Container("a", "", "")}}}
++	if r, err := sandboxCPU(t, m, &request); err != nil || r.CpuQuota != 0 || r.CpuShares != 2 {
++		t.Fatalf("pod-level request only: %+v %v", r, err)
++	}
++	overhead := v1.Pod{Spec: v1.PodSpec{Overhead: cpuList("100m"), Containers: []v1.Container{e51Container("a", "", "1")}}}
++	if r, err := sandboxCPU(t, m, &overhead); err == nil || r != nil {
++		t.Fatalf("overhead CPU accepted with the gate on: %+v %v", r, err)
++	}
++	// The kubelet ignoring spec.resources would drop the limit: refuse instead.
++	e52Gates(t, false)
++	if r, err := sandboxCPU(t, m, &limit); err == nil || r != nil || !strings.Contains(err.Error(), "PodLevelResources") {
++		t.Fatalf("pod-level CPU with the feature off: %+v %v", r, err)
++	}
++	// Containers are admitted either way (the validation is pod-wide only).
++	if err := validateFreeBSDPodCPUIntent(&limit); err == nil {
++		t.Fatal("the pod-wide check accepted pod-level CPU with the feature off")
++	}
++	// A pod with no pod-level resources is unaffected by the feature gate.
++	plain := v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "", "1")}}}
++	if r, err := sandboxCPU(t, m, &plain); err != nil || r.CpuQuota != 100000 {
++		t.Fatalf("plain pod with the feature off: %+v %v", r, err)
++	}
++}
++
++// Resize stays unsupported with the gate on: no pod resize action reaches CRI.
++func TestFreeBSDE52ResizeStaysRefusedWithTheGateOn(t *testing.T) {
++	withPodCPUQuota(t, true)
++	e52Gates(t, true)
++	pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", "200m")}}}
++	if err := validatePlatformPodResize(pod, podActions{UpdatePodResources: true}); err == nil {
++		t.Fatal("a pod resource update was allowed")
++	}
++	if err := validateFreeBSDResizeIntent([]containerToUpdateInfo{{}}); err == nil {
++		t.Fatal("a container resize was allowed")
++	}
++}
