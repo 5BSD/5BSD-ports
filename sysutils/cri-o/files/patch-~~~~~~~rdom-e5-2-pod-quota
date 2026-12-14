@@ -296,11 +296,10 @@
  	"github.com/opencontainers/runtime-tools/generate"
  	types "k8s.io/cri-api/pkg/apis/runtime/v1"
  	"math"
-@@ -13,11 +15,27 @@
+@@ -13,11 +15,25 @@
  // therefore describe the pod aggregate, not merely the pause process. The latter
  // consumes this same aggregate entitlement; it has no separate child group.
  func freeBSDPodCPU(resources, overhead *types.LinuxContainerResources) (*types.LinuxContainerResources, error) {
--	for _, r := range []*types.LinuxContainerResources{resources, overhead} {
 +	return freeBSDPodCPUWith(resources, overhead, oci.RDOMCaps{})
 +}
 +
@@ -313,20 +312,18 @@
 +	if overhead != nil && overhead.CpuQuota > 0 {
 +		return nil, fmt.Errorf("FreeBSD pod CPU overhead is unsupported")
 +	}
-+	for i, r := range []*types.LinuxContainerResources{resources, overhead} {
+ 	for _, r := range []*types.LinuxContainerResources{resources, overhead} {
  		if r == nil {
  			continue
  		}
 -		if err := validatePlatformPodResourceInputs(r, nil); err != nil {
-+		podCaps := caps
-+		if i == 1 {
-+			podCaps = oci.RDOMCaps{} // overhead has no quota to apply
-+		}
-+		if err := validatePlatformPodResourceInputsWith(r, nil, podCaps); err != nil {
++		// Overhead cannot carry a quota (refused above), so the same
++		// capabilities decide only the pod's own.
++		if err := validatePlatformPodResourceInputsWith(r, nil, caps); err != nil {
  			return nil, err
  		}
  		if r.CpusetMems != "" || r.CpusetCpus != "" {
-@@ -41,6 +59,12 @@
+@@ -41,6 +57,12 @@
  	shares := int64(2)
  	period := int64(100000)
  	quota := int64(-1)
@@ -339,7 +336,7 @@
  	memory := resources.GetMemoryLimitInBytes()
  	if memory > 0 {
  		if memory > math.MaxInt64-overhead.GetMemoryLimitInBytes() {
-@@ -61,3 +85,10 @@
+@@ -61,3 +83,10 @@
  	g.SetLinuxResourcesCPUPeriod(uint64(cpu.CpuPeriod))
  	return nil
  }
