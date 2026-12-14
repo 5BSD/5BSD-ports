@@ -46,6 +46,9 @@ struct created_domain {
     uint64_t period_ns{0};
 };
 
+// A name is usable as one domain key: 1 to RDOM_KEY_MAX bytes, no '/' or NUL.
+bool key_fits(const std::string& name);
+
 // A message for a failed domain operation that names the limit or the rule
 // behind the errno (design 3.4, 4.1).  `what` says which step.
 std::string describe_error(int err, const std::string& what);

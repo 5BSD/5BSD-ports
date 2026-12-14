@@ -71,6 +71,11 @@ int apply_quota(client& c, const handle& h, uint64_t quota_ns, uint64_t period_n
 
 }  // namespace
 
+bool key_fits(const std::string& name) {
+    return !name.empty() && name.size() <= RDOM_KEY_MAX &&
+           name.find_first_of(std::string("/\0", 2)) == std::string::npos;
+}
+
 domain_target make_target(const std::string& container_id,
                           const std::string& parent_jail, uint64_t pod_id) {
     domain_target t;

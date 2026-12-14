@@ -76,13 +76,25 @@
              if (config_mounts.is_array())
                  unmount_volumes(app_, state, root_path, config_mounts);
              if (root_readonly) {
-@@ -529,7 +570,66 @@
+@@ -529,7 +570,78 @@
              auto maximum = pj.get<uint32_t>("children.max");
              if (count >= maximum) pj.set("children.max", count + 1);
          }
 -        owned_jail = jail::create(jconf);
 +        int e = 0;
-+        if (want_domain) {
++        // A domain key is 1 to 64 bytes: a CRI-O id is exactly 64; a longer name
++        // (another runtime manager) gets no domain, and no quota either.
++        const bool keys_fit = rdom::key_fits(id_) &&
++                              (!parent_jail || rdom::key_fits(*parent_jail));
++        if (want_domain && !keys_fit) {
++            if (finite_quota)
++                throw std::runtime_error(
++                    "a CPU quota needs a resource domain, whose key is at most 64 "
++                    "bytes: the container or pod name is too long");
++            app_.log() << "container or pod name too long for a resource domain key; "
++                          "starting without a domain";
++        }
++        if (want_domain && keys_fit) {
 +            rdom_device = rdom::open_real_device(&e);
 +            if (!rdom_device) {
 +                // A container with no quota starts as before where the device is
@@ -144,7 +156,7 @@
          state["jid"] = owned_jail->jid();
          if (!memory_rule.empty()) state["rss_rule"] = memory_rule;
          state.save();
-@@ -598,6 +698,7 @@
+@@ -598,6 +710,7 @@
                  throw std::runtime_error("container identity changed during create cleanup");
              remove_rss_rule(memory_rule);
              j.remove();
@@ -152,7 +164,7 @@
              if (config_mounts.is_array()) {
                  unmount_volumes(app_, state, root_path, config_mounts);
              }
-@@ -653,7 +754,11 @@
+@@ -653,7 +766,11 @@
              hook::run_hooks(app_, config_hooks, "createContainer", state);
  
              // Enter the jail and set the requested working directory.

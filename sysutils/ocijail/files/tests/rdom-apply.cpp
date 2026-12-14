@@ -180,6 +180,16 @@ static cpu_request req(int64_t q, uint64_t p) {
     return r;
 }
 
+static void test_key_fits() {
+    CHECK(key_fits(std::string(64, 'a')));
+    CHECK(key_fits("a"));
+    CHECK(key_fits("web-1.2_x"));
+    CHECK(!key_fits(""));
+    CHECK(!key_fits(std::string(65, 'a')));
+    CHECK(!key_fits("a/b"));
+    CHECK(!key_fits(std::string("a\0b", 3)));
+}
+
 static void test_target() {
     auto t = make_target(CTR, POD, 7);
     CHECK_EQ(join_key_path(t.path), std::string("5bsd-cri/") + POD + "/" + CTR);
@@ -462,6 +472,7 @@ int main() {
     test_the_other_gates_stay();
     test_update_parser();
     test_capability_from_the_kernel_bits();
+    test_key_fits();
     test_target();
     test_create_infra_and_container();
     test_create_clamps_and_says_so();
