@@ -433,15 +433,21 @@
  }
 --- server/sandbox_cpu_update_freebsd_test.go
 +++ server/sandbox_cpu_update_freebsd_test.go
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,13 @@
  	"encoding/json"
  	"errors"
  	"github.com/cri-o/cri-o/internal/oci"
++	"github.com/cri-o/cri-o/internal/hostport"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	"github.com/cri-o/cri-o/internal/memorystore"
++	"github.com/cri-o/cri-o/pkg/config"
 +	"github.com/cri-o/cri-o/server"
++	"os/exec"
++	"time"
  	. "github.com/onsi/ginkgo/v2"
  	. "github.com/onsi/gomega"
  	specs "github.com/opencontainers/runtime-spec/specs-go"
-@@ -45,6 +46,73 @@
+@@ -45,6 +52,123 @@
  		Expect(testSandbox.PodLinuxResources()).To(BeNil())
  		Expect(testContainer.Spec().Linux.Resources.CPU.Quota).To(BeNil())
  	})
@@ -504,6 +510,56 @@
 +			Expect(testSandbox.PodLinuxResources()).To(BeNil())
 +		})
 +	})
++	// The capabilities are those of the SANDBOX's runtime handler, not the default.
++	It("asks the capabilities of the sandbox's own runtime handler", func() {
++		echo, err := exec.LookPath("echo")
++		Expect(err).NotTo(HaveOccurred())
++		serverConfig.Runtimes["native"] = &config.RuntimeHandler{RuntimePath: echo}
++		sbox := sandbox.NewBuilder()
++		sbox.SetID("otherpod")
++		sbox.SetName("otherpodname")
++		sbox.SetLogDir("test")
++		sbox.SetShmPath("test")
++		sbox.SetNamespace("")
++		sbox.SetKubeName("")
++		sbox.SetMountLabel("")
++		sbox.SetProcessLabel("")
++		sbox.SetCgroupParent("")
++		sbox.SetRuntimeHandler("native")
++		sbox.SetResolvPath("")
++		sbox.SetHostname("")
++		sbox.SetPortMappings([]*hostport.PortMapping{})
++		sbox.SetHostNetwork(false)
++		sbox.SetUsernsMode("")
++		sbox.SetPodLinuxOverhead(nil)
++		sbox.SetPodLinuxResources(nil)
++		sbox.SetCreatedAt(time.Now())
++		Expect(sbox.SetCRISandbox(sbox.ID(), map[string]string{}, map[string]string{}, &types.PodSandboxMetadata{})).To(Succeed())
++		sbox.SetPrivileged(false)
++		sbox.SetContainers(memorystore.New[*oci.Container]())
++		sb2, err := sbox.GetSandbox()
++		Expect(err).NotTo(HaveOccurred())
++		infra, err := oci.NewContainer("otherctr", "", "", "", map[string]string{}, map[string]string{}, map[string]string{}, "pauseImage", nil, nil, "", &types.ContainerMetadata{}, "otherpod", false, false, false, "native", "", time.Now(), "")
++		Expect(err).NotTo(HaveOccurred())
++		infra.SetSpec(&specs.Spec{Annotations: map[string]string{"pod-linux-overhead.crio.io": "null"}, Linux: &specs.Linux{Resources: &specs.LinuxResources{CPU: &specs.LinuxCPU{}}}})
++		infra.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
++		Expect(sut.AddSandbox(context.Background(), sb2)).To(Succeed())
++		Expect(sb2.SetInfraContainer(infra)).To(Succeed())
++		sut.AddContainer(context.Background(), infra)
++		Expect(sut.CtrIDIndex().Add(infra.ID())).To(Succeed())
++		Expect(sut.PodIDIndex().Add(sb2.ID())).To(Succeed())
++		infra.SetCreated()
++		sb2.SetCreated()
++		sut.Runtime().SetImagePolicyTestRuntime(infra, ociRuntimeMock)
++		// Only "native" nests: the default handler's answer would refuse.
++		defer server.SetRDOMCapsForHandlerForTest("native", oci.RDOMCaps{CPUQuota: true, CPUNested: true})()
++		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), infra, gomock.Any()).Return(nil)
++		_, err = sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: sb2.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 150000, CpuPeriod: 100000}})
++		Expect(err).NotTo(HaveOccurred())
++		// The default-handler sandbox is refused under the same hook.
++		_, err = sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 150000, CpuPeriod: 100000}})
++		Expect(err).To(MatchError(ContainSubstring("nested CPU quotas")))
++	})
 +	It("rejects a pod quota when the runtime has quotas but no nesting, before the runtime or state", func() {
 +		defer server.SetRDOMCapsForTest(oci.RDOMCaps{CPUQuota: true})()
 +		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 150000, CpuPeriod: 100000}})
@@ -517,7 +573,7 @@
  		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).Return(sentinel)
 --- /dev/null
 +++ server/rdom_caps_export_test.go
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,31 @@
 +//go:build freebsd
 +
 +package server
@@ -533,5 +589,19 @@
 +func SetRDOMCapsForTest(c oci.RDOMCaps) func() {
 +	old := serverRDOMCaps
 +	serverRDOMCaps = func(*Server, context.Context, string) oci.RDOMCaps { return c }
++	return func() { serverRDOMCaps = old }
++}
++
++// SetRDOMCapsForHandlerForTest makes only the named handler report c (every other
++// handler, the default "" included, reports none), so a test can tell the
++// sandbox's own handler from the default one.
++func SetRDOMCapsForHandlerForTest(handler string, c oci.RDOMCaps) func() {
++	old := serverRDOMCaps
++	serverRDOMCaps = func(_ *Server, _ context.Context, h string) oci.RDOMCaps {
++		if h == handler {
++			return c
++		}
++		return oci.RDOMCaps{}
++	}
 +	return func() { serverRDOMCaps = old }
 +}
