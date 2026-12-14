@@ -76,7 +76,7 @@
              if (config_mounts.is_array())
                  unmount_volumes(app_, state, root_path, config_mounts);
              if (root_readonly) {
-@@ -529,7 +570,81 @@
+@@ -529,7 +570,86 @@
              auto maximum = pj.get<uint32_t>("children.max");
              if (count >= maximum) pj.set("children.max", count + 1);
          }
@@ -145,7 +145,7 @@
 +                rec.update(rdom::cpu_record_fields(parsed_resources.cpu, made.clamped));
 +                rdom_record = rec;
 +#ifdef OCIJAIL_TEST_RDOM_FAULT_POINT
-+                rdom::fault_point(state.get_state_dir().parent_path(), id_);
++                rdom::fault_point(state.get_state_dir().parent_path(), id_, "pre");
 +#endif
 +                if (made.clamped)
 +                    app_.log() << "warning: CPU quota above the kernel maximum; clamped";
@@ -156,10 +156,15 @@
 +            }
 +        }
 +        if (!owned_jail) owned_jail = jail::create(jconf);
++#ifdef OCIJAIL_TEST_RDOM_FAULT_POINT
++        // The window the jid is not yet in the state: a live jail, a domain bound
++        // to it, a state without jid (review 2 M1).
++        rdom::fault_point(state.get_state_dir().parent_path(), id_, "post");
++#endif
          state["jid"] = owned_jail->jid();
          if (!memory_rule.empty()) state["rss_rule"] = memory_rule;
          state.save();
-@@ -598,6 +713,7 @@
+@@ -598,6 +718,7 @@
                  throw std::runtime_error("container identity changed during create cleanup");
              remove_rss_rule(memory_rule);
              j.remove();
@@ -167,7 +172,7 @@
              if (config_mounts.is_array()) {
                  unmount_volumes(app_, state, root_path, config_mounts);
              }
-@@ -653,7 +769,11 @@
+@@ -653,7 +774,11 @@
              hook::run_hooks(app_, config_hooks, "createContainer", state);
  
              // Enter the jail and set the requested working directory.
@@ -280,7 +285,7 @@
  
  namespace fs = std::filesystem;
  
-@@ -73,11 +76,18 @@
+@@ -73,11 +76,30 @@
          throw std::runtime_error(ss.str());
      }
  
@@ -300,27 +305,54 @@
 +            if (e.code().value()!=ENOENT) throw;
 +            // Exact name is absent: ordinary idempotent delete still cleans mounts.
 +        }
++    } else {
++        // A creator killed after jail::create and before it saved the jid leaves
++        // a live jail with no jid in the state (review 2 M1): look it up by its
++        // name, the only identity there is, and remove it, or its name blocks
++        // every later create of this id.
++        std::string name = id_;
++        if (state.contains("parent_jail"))
++            name = state["parent_jail"].get<std::string>() + "." + name;
++        try { target = jail::find(name); }
++        catch (const std::system_error& e) {
++            if (e.code().value() != ENOENT) throw;
++        }
      }
      if (target) target->remove();
      if (state.contains("rss_rule"))
-@@ -104,8 +114,47 @@
+@@ -104,8 +126,70 @@
          }
      }
  
+-    hook::run_hooks(app_, state["config"]["hooks"], "poststop", state);
 +    // The OCI poststop hooks, as before E5-1 (the same place, the same failure
-+    // semantics): after the unmounts, before the domain goes.
-     hook::run_hooks(app_, state["config"]["hooks"], "poststop", state);
++    // semantics): after the unmounts, before the domain goes.  Not for a state
++    // with no jail: its create never reached the hooks (create.cpp runs poststop
++    // only after the child was forked), and a hook would tear down what was
++    // never set up (review 2 M3).  Once run they are recorded, so a retry of a
++    // delete that failed later does not run them twice (review 2 M2).
++    if (!jail_less && !state.json_state().value("poststop_done", false)) {
++        hook::run_hooks(app_, state["config"]["hooks"], "poststop", state);
++        state.json_state()["poststop_done"] = true;
++        try {
++            state.save();
++        } catch (const std::exception& e) {
++            app_.log() << "recording that the poststop hooks ran: " << e.what();
++        }
++    }
  
-+    // The last readback, then the domain.  A failure here is logged and does
-+    // not fail the delete: the hooks have run and must not run again on a
-+    // retry, and a domain whose state file is gone is an orphan by rule, which
-+    // the sweep (CRI-O start, container GC) retires.
++    // The last readback, then the domain.  A retire that fails keeps the state
++    // (with poststop_done) and fails the delete, so CRI-O's retry retries the
++    // retire, up to a bound; only then is the domain left for the sweep that
++    // runs once at CRI-O start (review 2 M2).  The device being unreachable is
++    // not retried: nothing a retry does would change that.
 +    if (rdom::has_record(state.json_state())) {
++        std::optional<rdom::retire_result> outcome;
++        std::string msg;
 +        try {
 +            auto device = rdom::open_real_device(nullptr);
 +            if (device) {
 +                rdom::client client(*device);
-+                const auto record = state.json_state()["rdom"];
 +                try {
 +                    rdom::chain_source source = [&client](const nlohmann::json& rec,
 +                                                          rdom::chain_t* out) {
@@ -336,16 +368,25 @@
 +                } catch (const std::exception& e) {
 +                    app_.log() << "rdom final readback: " << e.what();
 +                }
-+                std::string msg;
-+                if (rdom::retire_record_domain(client, record, &msg) != 0)
-+                    app_.log() << "retiring resource domain (left for the sweep): " << msg;
++                outcome = rdom::retire_for_delete(client, state.json_state()["rdom"], &msg);
 +            } else {
 +                app_.log() << "resource domains are unavailable; the domain is left "
 +                              "for the sweep";
 +            }
 +        } catch (const std::exception& e) {
-+            app_.log() << "retiring resource domain (left for the sweep): " << e.what();
++            app_.log() << "retiring the resource domain (left for the sweep): " << e.what();
 +        }
++        if (outcome == rdom::retire_result::retry) {
++            try { state.save(); } catch (const std::exception& e) {
++                app_.log() << "keeping the state for a retry: " << e.what();
++            }
++            throw std::runtime_error(
++                "retiring the resource domain failed: " + msg +
++                "; the container state is kept and a later delete retries");
++        }
++        if (outcome == rdom::retire_result::gave_up)
++            app_.log() << "retiring the resource domain failed repeatedly; left for the "
++                          "sweep: " << msg;
 +    }
 +
      state.remove_all();
