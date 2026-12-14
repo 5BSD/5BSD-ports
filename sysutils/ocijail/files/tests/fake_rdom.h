@@ -56,6 +56,12 @@ class fake_device final : public device {
     uint64_t features{RDOM_CAP_CPU_BANDWIDTH};
     bool memory_supported{false};  // dev before E4a: EOPNOTSUPP
     bool privileged{true};         // PRIV_RDOM_CREATE
+    // The kernel's RDOM_CPU_NEST_MAX (E2N): at most this many limited domains
+    // on one chain when features has RDOM_CAP_CPU_NESTED.
+    unsigned nest_max{4};
+    // Successful or refused CPU policy calls that reached the claim rule (a test
+    // asserts that a refusal made before any kernel call made none).
+    unsigned policy_calls{0};
 
     fake_device() {
         root_.id = 1;
@@ -151,6 +157,17 @@ class fake_device final : public device {
         entries_--;
         uid_made_--;
         owned_.erase(d->id);
+    }
+    // The longest run of limited domains on a path below d (the kernel's
+    // rdom_cpu_depth_below).
+    static unsigned limited_run_below(const dom* d) {
+        unsigned best = 0;
+        for (const auto& kv : d->by_id) {
+            const dom* c = kv.second;
+            unsigned n = (c->cpu_has ? 1u : 0u) + limited_run_below(c);
+            if (n > best) best = n;
+        }
+        return best;
     }
     void adjust_below(dom* d, int delta) {
         for (dom* a = d->parent; a != nullptr && a != &root_; a = a->parent)
@@ -324,12 +341,23 @@ class fake_device final : public device {
             return 0;
         }
         // rdom_cpu_claim: the root cannot carry one; a domain with a group
-        // keeps it; a limited descendant or ancestor is EBUSY (dev, no E2N).
+        // keeps it.  Without RDOM_CAP_CPU_NESTED (dev E2) a limited descendant
+        // or ancestor is EBUSY; with it (E2N) the limited ancestors, the domain
+        // and the longest run of limited descendants may be RDOM_CPU_NEST_MAX
+        // levels at most, else EBUSY.
         if (d == &root_) return EINVAL;
+        policy_calls++;
         if (!d->cpu_has) {
-            if (d->cpu_below != 0) return EBUSY;
-            for (dom* a = d->parent; a != nullptr && a != &root_; a = a->parent)
-                if (a->cpu_has) return EBUSY;
+            if ((features & RDOM_CAP_CPU_NESTED) == 0) {
+                if (d->cpu_below != 0) return EBUSY;
+                for (dom* a = d->parent; a != nullptr && a != &root_; a = a->parent)
+                    if (a->cpu_has) return EBUSY;
+            } else {
+                unsigned above = 0;
+                for (dom* a = d->parent; a != nullptr && a != &root_; a = a->parent)
+                    if (a->cpu_has) above++;
+                if (above + 1 + limited_run_below(d) > nest_max) return EBUSY;
+            }
             d->cpu_has = true;
             adjust_below(d, +1);
         }

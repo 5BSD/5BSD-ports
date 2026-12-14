@@ -144,6 +144,90 @@ static void make_chain(fake_device& dev, client& c, uint64_t* pod_id,
     (void)dev;
 }
 
+// E5-2: the readback carries the POD level of the CPU quota and the effective
+// quota (the least rate on the chain), so a reader sees which level binds.
+static void test_readback_pod_level_cpu() {
+    fake_device dev;
+    dev.features = RDOM_CAP_CPU_BANDWIDTH | RDOM_CAP_CPU_NESTED;
+    client c(dev);
+    uint64_t pod_id, ctr_id;
+    make_chain(dev, c, &pod_id, &ctr_id);
+    handle root, rt, ph, ch;
+    CHECK_EQ(c.open_root(&root), 0);
+    CHECK_EQ(c.open_key(root, runtime_root_key, false, 0, &rt), 0);
+    CHECK_EQ(c.open_key(rt, POD, false, 0, &ph), 0);
+    CHECK_EQ(c.open_key(ph, CTR, false, 0, &ch), 0);
+    json st = {{"status", "running"}, {"jid", 3}};
+    st["rdom"] = make_intent_record(c.boot(), std::string("5bsd-cri/") + POD + "/" + CTR);
+    make_record_ready(st["rdom"], ctr_id);
+    chain_t chain;
+    auto rb_of = [&]() {
+        CHECK_EQ(read_chain(c, st["rdom"], &chain), 0);
+        return build_readback("ctr", st, chain, std::nullopt, "live");
+    };
+
+    // Nothing limited: both levels listed, nothing effective.
+    json rb = rb_of();
+    CHECK_EQ(rb["cpu"]["chain"].size(), size_t{2});
+    CHECK_EQ(rb["cpu"]["chain"][0]["key"].get<std::string>(), CTR);
+    CHECK_EQ(rb["cpu"]["chain"][1]["key"].get<std::string>(), POD);
+    CHECK_EQ(rb["cpu"]["chain"][1]["quota_us"].get<int64_t>(), int64_t{-1});
+    CHECK(rb["cpu"]["effective"].is_null());
+
+    // Pod 100000/100000 (1 CPU), container 400000/100000 (4 CPUs): the pod binds
+    // although the container's own quota is the larger.
+    CHECK_EQ(c.set_cpu(ph, 100000000, 100000000), 0);
+    CHECK_EQ(c.set_cpu(ch, 400000000, 100000000), 0);
+    rb = rb_of();
+    CHECK_EQ(rb["cpu"]["quota_us"].get<int64_t>(), int64_t{400000});  // own, as before
+    CHECK_EQ(rb["cpu"]["chain"][0]["quota_us"].get<int64_t>(), int64_t{400000});
+    CHECK_EQ(rb["cpu"]["chain"][1]["quota_us"].get<int64_t>(), int64_t{100000});
+    CHECK_EQ(rb["cpu"]["chain"][1]["period_us"].get<int64_t>(), int64_t{100000});
+    CHECK(rb["cpu"]["chain"][1].contains("usage_ns") && rb["cpu"]["chain"][1].contains("nr_throttled") &&
+          rb["cpu"]["chain"][1].contains("throttled_ns"));
+    CHECK_EQ(rb["cpu"]["effective"]["key"].get<std::string>(), POD);
+    CHECK_EQ(rb["cpu"]["effective"]["quota_us"].get<int64_t>(), int64_t{100000});
+    CHECK_EQ(rb["cpu"]["effective"]["period_us"].get<int64_t>(), int64_t{100000});
+
+    // The container's quota is the smaller: it binds.
+    CHECK_EQ(c.set_cpu(ch, 50000000, 100000000), 0);
+    rb = rb_of();
+    CHECK_EQ(rb["cpu"]["effective"]["key"].get<std::string>(), CTR);
+    CHECK_EQ(rb["cpu"]["effective"]["quota_us"].get<int64_t>(), int64_t{50000});
+
+    // Different periods compare by rate: pod 50 ms per 100 ms (0.5 CPU) against
+    // container 20 ms per 10 ms (2 CPUs): the pod binds.
+    CHECK_EQ(c.set_cpu(ph, 50000000, 100000000), 0);
+    CHECK_EQ(c.set_cpu(ch, 20000000, 10000000), 0);
+    rb = rb_of();
+    CHECK_EQ(rb["cpu"]["effective"]["key"].get<std::string>(), POD);
+
+    // Equal rates: the innermost (the container) is named.
+    CHECK_EQ(c.set_cpu(ch, 50000000, 100000000), 0);
+    rb = rb_of();
+    CHECK_EQ(rb["cpu"]["effective"]["key"].get<std::string>(), CTR);
+
+    // Outer cleared: the container is the only limit.
+    CHECK_EQ(c.clear_cpu(ph), 0);
+    rb = rb_of();
+    CHECK_EQ(rb["cpu"]["chain"][1]["quota_us"].get<int64_t>(), int64_t{-1});
+    CHECK_EQ(rb["cpu"]["effective"]["key"].get<std::string>(), CTR);
+
+    // A pod readback (only the pod entry) has the pod as its own level.
+    CHECK_EQ(c.set_cpu(ph, 100000000, 100000000), 0);
+    chain_t pod_chain;
+    CHECK_EQ(read_pod_chain(c, POD, &pod_chain), 0);
+    json prb = build_readback(POD, json::object(), pod_chain, std::nullopt, "live");
+    CHECK_EQ(prb["cpu"]["chain"].size(), size_t{1});
+    CHECK_EQ(prb["cpu"]["effective"]["key"].get<std::string>(), POD);
+    CHECK_EQ(prb["cpu"]["quota_us"].get<int64_t>(), int64_t{100000});
+
+    // No record, no chain: the same well-formed readback as before.
+    json none = build_readback("ctr", json{{"status", "running"}}, {}, std::nullopt, "live");
+    CHECK(none["cpu"]["chain"].is_array() && none["cpu"]["chain"].empty());
+    CHECK(none["cpu"]["effective"].is_null());
+}
+
 static void test_readback_and_evidence() {
     fake_device dev;
     client c(dev);
@@ -636,6 +720,7 @@ int main() {
     test_features();
     test_record_and_stop();
     test_readback_and_evidence();
+    test_readback_pod_level_cpu();
     test_finalize(tmp);
     test_sweep(tmp);
     test_probe(tmp);
