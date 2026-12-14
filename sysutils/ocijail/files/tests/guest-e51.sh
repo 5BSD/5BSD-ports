@@ -39,6 +39,11 @@ mrate() { # id seconds
 	sleep "$2"
 	u2=$(usage "$1" 2>/dev/null); c2=$(sysctl -n kern.cp_time); t2=$(date +%s)
 	RU=$(awk -v a="${u1:-0}" -v b="${u2:-0}" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }')
+	# RT: the guest's own tick count over the window against what the statistics clock should have
+	# delivered (stathz x ncpu x seconds).  Below ~0.9 the guest was starved by its host and cp_time
+	# is a lossy reading; at ~1 it is trustworthy (review 2 R-M3).
+	SH=$(sysctl -n kern.clockrate | sed -n 's/.*stathz = \([0-9]*\).*/\1/p')
+	RT=$(awk -v a="$c1" -v b="$c2" -v n="$NCPU" -v sh="${SH:-127}" -v t=$((t2 - t1)) 'BEGIN { split(a, x, " "); split(b, y, " "); tot = 0; for (i = 1; i <= 5; i++) tot += y[i] - x[i]; printf "%.3f", tot / (sh * n * t) }')
 	RB=$(awk -v a="$c1" -v b="$c2" -v n="$NCPU" 'BEGIN { split(a, x, " "); split(b, y, " "); tot = 0; for (i = 1; i <= 5; i++) tot += y[i] - x[i]; busy = tot - (y[5] - x[5]); printf "%.3f", n * busy / tot }')
 }
 mul() { awk -v a="$1" -v k="$2" 'BEGIN { printf "%.3f", a * k }'; }
@@ -258,6 +263,48 @@ extra_cases() {
 		verdict M2_FAILED_RETIRE_KEEPS_THE_STATE FAIL "create/start failed: $(cut -c1-200 "$R/$LABEL.fg.log")"
 		down "$F7"
 	fi
+
+	# h. (R-M1) a same-name jail that is NOT this container's: its create failed after the
+	# domain was made and the state stayed (here: a create killed at the pre fault point).  delete
+	# must leave the foreign jail alone, retire the domain and remove the state.
+	F8=$(newid fh); BF=/tmp/e51-b-$LABEL-fh; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
+	OCIJAIL_TEST_RDOM_FAULT=pre "$OF" --root "$DB" create --bundle "$BF" "$F8" > "$R/$LABEL.fh.log" 2>&1 &
+	fpid=$!
+	if wait_fifo "$DB/fault.$F8.reached" && timeout 60 sh -c 'dd bs=1 count=1 of=/dev/null 2>/dev/null < "$1"' sh "$DB/fault.$F8.reached"; then
+		kill -9 $fpid; wait $fpid 2>/dev/null
+		jail -c name="$F8" path=/tmp persist > /dev/null 2>&1
+		"$O" --root "$DB" delete "$F8" > "$R/$LABEL.fh.delete.log" 2>&1
+		s=$?
+		kept=no; jls -j "$F8" jid > /dev/null 2>&1 && kept=yes
+		jail -r "$F8" > /dev/null 2>&1
+		[ "$s" = 0 ] && [ "$kept" = yes ] && [ ! -d "$DB/$F8" ] && [ "$(count)" = "$base2" ] \
+			&& verdict R_M1_FOREIGN_JAIL_LEFT_ALONE PASS "delete left the foreign same-name jail, retired the domain, removed the state" \
+			|| verdict R_M1_FOREIGN_JAIL_LEFT_ALONE FAIL "exit $s foreign jail kept=$kept count $(count): $(cut -c1-200 "$R/$LABEL.fh.delete.log")"
+	else
+		kill -9 $fpid 2>/dev/null; verdict R_M1_FOREIGN_JAIL_LEFT_ALONE FAIL "fault point never reached"
+	fi
+
+	# i. (R-M2) the state a failed retire keeps carries no jid, so the sweep (CRI-O start) reclaims
+	# the domain even if CRI-O never calls delete again.
+	F9=$(newid fi); BF=/tmp/e51-b-$LABEL-fi; rm -rf "$BF" /tmp/e51-failonce
+	SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
+	if "$OF" --root "$DB" create --bundle "$BF" "$F9" > "$R/$LABEL.fi.log" 2>&1 && "$OF" --root "$DB" start "$F9" >> "$R/$LABEL.fi.log" 2>&1; then
+		: > /tmp/e51-failonce
+		OCIJAIL_TEST_RETIRE_FAIL_ONCE=/tmp/e51-failonce "$OF" --root "$DB" delete --force "$F9" > "$R/$LABEL.fi.delete.log" 2>&1
+		s1=$?
+		[ "$s1" != 0 ] && [ -d "$DB/$F9" ] && ! grep -q '"jid"' "$DB/$F9/state.json" && [ "$(count)" = $((base2 + 1)) ] \
+			&& verdict R_M2_RETRY_STATE_HAS_NO_JID PASS "failed retire kept the state without a jid; domain still there" \
+			|| verdict R_M2_RETRY_STATE_HAS_NO_JID FAIL "exit $s1 state $([ -d "$DB/$F9" ] && echo kept || echo gone) jid=$(grep -c '"jid"' "$DB/$F9/state.json" 2>/dev/null) count $(count)"
+		"$O" --root "$DB" rdom sweep > "$R/$LABEL.fi.sweep.json" 2>&1
+		sw=$?
+		[ "$sw" = 0 ] && [ "$(count)" = "$base2" ] && grep -q '"action":"retired"' "$R/$LABEL.fi.sweep.json" \
+			&& verdict R_M2_SWEEP_RECLAIMS_A_RETRY_STATE PASS "the sweep retired the domain of an abandoned retry state" \
+			|| verdict R_M2_SWEEP_RECLAIMS_A_RETRY_STATE FAIL "exit $sw count $(count): $(cut -c1-300 "$R/$LABEL.fi.sweep.json")"
+		"$O" --root "$DB" delete --force "$F9" > /dev/null 2>&1
+	else
+		verdict R_M2_RETRY_STATE_HAS_NO_JID FAIL "create/start failed: $(cut -c1-200 "$R/$LABEL.fi.log")"
+		down "$F9"
+	fi
 }
 
 run_suite() { # label binary
@@ -286,7 +333,7 @@ run_suite() { # label binary
 		# unlimited rate of the same container (checked next).
 		# Enforcement is measured by the guest's own CPU time, which rdom does not
 		# produce: 4 spinners busy 4 CPUs unless the quota holds them near 0.5.
-		RB_HALF=$RB; RU_HALF=$r1
+		RB_HALF=$RB; RU_HALF=$r1; RT_HALF=$RT
 		thr=$(field "$Q" nr_throttled)
 		[ "${thr:-0}" -gt 0 ] 2>/dev/null && verdict Q_THROTTLED PASS "nr_throttled=$thr" || verdict Q_THROTTLED FAIL "nr_throttled=$thr"
 		domains | sed "s/^/E51_${LABEL}_TREE: /" | cut -c1-60
@@ -300,7 +347,7 @@ run_suite() { # label binary
 		sleep 2
 		mrate "$Q" $WINDOW; r2=$RU
 		echo "E51_${LABEL}_RATE_TWO: charged $RU, guest busy $RB (quota 2.0)"
-		RB_TWO=$RB; RU_TWO=$r2
+		RB_TWO=$RB; RU_TWO=$r2; RT_TWO=$RT
 		# failures leave state and kernel untouched
 		for bad in '{"cpu":{"quota":999}}' '{"cpu":{"period":999}}' '{"cpu":{"quota":50000,"period":1000001}}' '{"memory":{"limit":67108864}}' '{"cpu":{"shares":1024}}'; do
 			echo "$bad" | "$O" --root "$DB" update "$Q" --resources - > /dev/null 2>"$R/$LABEL.update-bad.err"
@@ -320,11 +367,11 @@ run_suite() { # label binary
 		# no absolute CPU number is asserted, so host load that scales every reading
 		# does not move a verdict, and nothing here claims rate accuracy.
 		#  - throttled: the half-CPU container ran at most half of what the same four
-		#    spinners ran unthrottled (the quota is 1/8 of that);
+		#    spinners ran unthrottled (the quota is 1/8 of that, so 2x margin);
 		#  - ordered: quota 0.5 < quota 2.0 < unlimited, and the 4x quota gave at least 1.5x the CPU;
 		#  - charged: the domain was charged, the 4x quota was charged 1.5x..8x as much, and
 		#    never more than the machine ran (charged <= busy + 0.2).
-		le "$RB_HALF" "$(mul "$RB_UNL" 0.5)" && verdict Q_RATE_ENFORCED PASS "busy $RB_HALF <= half of the unthrottled $RB_UNL (quota 0.5, 4 spinners)" \
+		le "$RB_HALF" "$(mul "$RB_UNL" 0.25)" && verdict Q_RATE_ENFORCED PASS "busy $RB_HALF <= a quarter of the unthrottled $RB_UNL (quota 0.5, 4 spinners)" \
 			|| verdict Q_RATE_ENFORCED FAIL "busy $RB_HALF vs unthrottled $RB_UNL"
 		{ awk -v a="$RB_HALF" -v b="$RB_TWO" -v c="$RB_UNL" 'BEGIN { exit !(a < b && b < c && b >= 1.5 * a) }'; } \
 			&& verdict U_RATE_RAISED PASS "busy $RB_HALF (0.5) < $RB_TWO (2.0) < $RB_UNL (unlimited), 4x quota gave >= 1.5x" \
@@ -335,6 +382,21 @@ run_suite() { # label binary
 		{ awk -v h="$RU_HALF" -v bh="$RB_HALF" -v t="$RU_TWO" -v bt="$RB_TWO" 'BEGIN { exit !(h <= bh + 0.2 && t <= bt + 0.2) }'; } \
 			&& verdict CHARGE_NOT_ABOVE_BUSY PASS "charged never exceeded the guest's busy time by more than 0.2" \
 			|| verdict CHARGE_NOT_ABOVE_BUSY FAIL "charged $RU_HALF/$RU_TWO vs busy $RB_HALF/$RB_TWO"
+		# The other direction (under-charging: the domain ran more than it was charged).  The gap is only
+		# a verdict when the guest's own ticks show cp_time is a trustworthy reading (tick ratio >= 0.9);
+		# on a starved guest it is a WARN line, never silently a pass.
+		for pt in "$RB_HALF $RU_HALF $RT_HALF 0.5" "$RB_TWO $RU_TWO $RT_TWO 2.0"; do
+			set -- $pt
+			gap=$(awk -v b="$1" -v u="$2" 'BEGIN { printf "%.3f", b - u }')
+			if awk -v g="$gap" 'BEGIN { exit !(g <= 0.2) }'; then
+				verdict CHARGE_NOT_BELOW_BUSY_$4 PASS "busy $1 charged $2 gap $gap <= 0.2 (ticks $3)"
+			elif awk -v t="$3" 'BEGIN { exit !(t < 0.9) }'; then
+				verdict CHARGE_NOT_BELOW_BUSY_$4 PASS "WARN: gap $gap > 0.2 but the guest got only $3 of its ticks (starved host): not judged"
+				echo "E51_${LABEL}_UNDERCHARGE_WARN_$4: gap $gap ticks $3"
+			else
+				verdict CHARGE_NOT_BELOW_BUSY_$4 FAIL "busy $1 charged $2 gap $gap > 0.2 with the guest's ticks at $3 (undisturbed): under-charging"
+			fi
+		done
 		# Informational, not a gate: busy minus charged.  Run 9 of the first campaign showed
 		# 0.34 and 1.57 CPUs at host load 20-47; its cause is not established (see the README).
 		echo "E51_${LABEL}_GAP: busy-charged $(awk -v a="$RB_HALF" -v b="$RU_HALF" 'BEGIN { printf "%.3f", a - b }') at 0.5, $(awk -v a="$RB_TWO" -v b="$RU_TWO" 'BEGIN { printf "%.3f", a - b }') at 2.0"

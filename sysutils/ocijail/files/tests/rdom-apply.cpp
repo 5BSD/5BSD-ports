@@ -825,6 +825,39 @@ static void test_retire_for_delete() {
     CHECK(msg.size() > 0);
 }
 
+// Review 2 R-M1: a jail found by name is removed only when it is bound to this record's domain.
+static void test_jail_belongs_to_record() {
+    fake_device dev;
+    client c(dev);
+    handle root;
+    CHECK_EQ(c.open_root(&root), 0);
+    created_domain pod, d, other;
+    std::string msg, why;
+    CHECK_EQ(create_domain(c, root, make_target(POD, "", 0), {}, &pod, &msg), 0);
+    CHECK_EQ(create_domain(c, root, make_target(CTR, POD, pod.id), req(50000, 100000), &d, &msg), 0);
+    CHECK_EQ(create_domain(c, root, make_target(std::string(64, 'o'), POD, pod.id), req(50000, 100000), &other, &msg), 0);
+    d.domain.reset();
+    json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+    CHECK(jail_belongs_to_record(c, rec, d.id, &why));
+    // A foreign jail: another domain's id, the pod's, none at all.
+    CHECK(!jail_belongs_to_record(c, rec, other.id, &why));
+    CHECK(why.size() > 0);
+    CHECK(!jail_belongs_to_record(c, rec, pod.id, &why));
+    CHECK(!jail_belongs_to_record(c, rec, std::nullopt, &why));
+    // The domain is gone: nothing proves the jail is ours.
+    json gone = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+    CHECK_EQ(retire_record_domain(c, gone, &msg), 0);
+    CHECK(!jail_belongs_to_record(c, rec, d.id, &why));
+}
+
+// Review 2 R-M2: a device that could not be used counts like a failed retire.
+static void test_note_retire_failure_is_bounded() {
+    json rec = json::object();
+    for (int i = 1; i < 5; i++) CHECK(note_retire_failure(rec) == retire_result::retry);
+    CHECK(note_retire_failure(rec) == retire_result::gave_up);
+    CHECK_EQ(rec["retire_attempts"].get<int>(), 5);
+}
+
 static void test_features_list_the_quota_only_with_the_bit() {
     // enforce is derived from the kernel: read from the sysctl on a real
     // host, so only the pure function is checked here.
@@ -849,6 +882,8 @@ int main() {
     test_features_list_nested_only_with_both_bits();
     test_key_fits();
     test_retire_for_delete();
+    test_jail_belongs_to_record();
+    test_note_retire_failure_is_bounded();
     test_the_oci_cpu_sections_crio_generates();
     test_restore_uses_the_live_values();
     test_a_record_from_another_boot_is_gone();

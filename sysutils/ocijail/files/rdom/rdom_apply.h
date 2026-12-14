@@ -9,6 +9,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -89,6 +90,15 @@ int retire_record_domain(client& c, const json& record, std::string* msg,
 // domain is left to the sweep, which runs once at CRI-O start.  A retire of
 // something already gone is "done".
 enum class retire_result { done, retry, gave_up };
+// Count one failed retire in the record and say whether to retry or give up.
+retire_result note_retire_failure(json& record, int max_attempts = 5);
+
+// Is a jail (found by name) the one this record's create made?  True only when the
+// jail's rdom_id is the id of the domain at the record's key path (review 2 R-M1).
+// A jail without a domain id, a domain that is gone, or any lookup error is "not
+// ours": a jail removed by mistake is worse than one left behind.  `why` says which.
+bool jail_belongs_to_record(client& c, const json& record, std::optional<uint64_t> jail_rdom_id,
+                            std::string* why);
 retire_result retire_for_delete(client& c, json& record, std::string* msg,
                                 int max_attempts = 5);
 
