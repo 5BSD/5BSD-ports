@@ -176,15 +176,338 @@ dependencies. Qualify Java/native helpers, headless analysis, GUI, and the
 Python-enabled LLDB debugger path. Its llvm19/Python 3.11 examples are not
 our package version policy; use one explicitly matched, supported pair.
 
-ESP SDK: planned, interpreted here as Espressif ESP-IDF. A 5BSD-specific
-source repository was not found in the public organization inventory;
-confirm its source and maintainer before adding a claimed fork URL.
+ESP-IDF RISC-V integration (work in progress)
+----------------------------------------------
 Upstream: https://github.com/espressif/esp-idf
-Existing upstream-derived comms/py-esptool covers flashing tooling, not the
-whole SDK. Package the supported compiler/toolchain, Python dependencies,
-CMake/Ninja, OpenOCD and target support with pinned versions and offline
-inputs. Test native 5BSD builds, flashing and debugging on selected Xtensa
-and RISC-V ESP boards. Do not describe Linux prebuilt tools as native support.
+The 5BSD ports work targets ESP-IDF 6.1.1 and its ten RISC-V targets,
+including ESP32-C3, C6, P4 and S31. Sandboxed Bazel hello-world builds passed
+for all ten using the staged SDK, compiler and private Python dependencies;
+esptool verified each image's target ID, checksum and hash. H21 and H4 are
+upstream preview targets. A 5BSD guest built the SDK from verified source
+archives, passed port tests, packing-list and stage QA, created and installed
+its package, checked installed dependencies, and ran the launcher; the guest
+verdict was clean. This used bootstrap dependency packages, NO_DEPENDS and
+DISABLE_VULNERABILITIES, so a clean dependency build and audit remain open.
+The three exported SDK, Textual and linkify archives contain their current
+direct runtime dependency origins; this does not prove transitive closure.
+The staged SDK also passed its port tests, packing-list
+and stage QA with dependencies bypassed. An earlier test package is missing
+runtime dependency metadata and is not installable. The SDK package target
+now refuses missing or wrong-origin declared runtime dependencies; this does
+not verify the dependencies' own metadata. A screen of 114 available
+candidate archives found 32 missing at least one current direct dependency
+origin. It does not verify versions, options, provenance or installation.
+A compiler guest also failed before its test because the cached host GCC
+package requires 32-bit compatibility libraries absent from that guest. A
+native host GCC package without that optional multilib was built and installed
+in a guest; the compiler package validation is still in progress. This does
+not change the RISC-V target scope.
+The native libuv dependency is patched for nested kqueues and FreeBSD
+unspecified-address behavior. Revision 2 passed staging, package checks and
+its native suite: 438 cases passed, 13 skipped and none failed, using a
+bounded 10x test timeout without dependency or vulnerability bypasses.
+A complete license and notice
+review remains open; the port's license field currently identifies only the
+SDK root license. See https://github.com/espressif/esp-idf/releases/tag/v6.1.1
+and the work notes.
+Clean package installation and physical board tests remain unverified.
+The normal ports vulnerability gate currently flags Python 3.12.15 for
+CVE-2025-15366 and CVE-2025-15367; source-only fetch/checksum used an
+override. The dependency-input checksum gate also flags py-setuptools
+63.1.0_3 for CVE-2025-47273 and zstd 1.5.7_2 for CVE-2026-124851.
+Their source hashes pass with the vulnerability gate bypassed, which does not
+resolve the advisories. A disposable guest bootstrap test installed Python 3.12.15_1
+for isolated testing; no release build or installation exemption is claimed.
+A later disposable guest installed the locally patched Python 3.12.15_2,
+passed IMAP and POP3 tests, and checked the patched package and an unpatched
+control against a locally amended vulnerability database. The guest completed
+VM_CLEAN; this does not change the upstream vulnerability database.
+A separate guest regenerated and installed the Rich, Markdown, Rich Click,
+license-expression, esp-pylib and SBOM candidate package metadata, checked
+direct dependency records, and validated good and bad manifests. That guest
+completed VM_CLEAN using dependency and vulnerability bypasses. A repeat
+also completed VM_CLEAN and exported six rebuilt candidate archives; it used
+the older Python 3.12.15_1 and bypassed dependency and vulnerability checks.
+A Pydantic guest using Python 3.12.15_2 passed its installed stack and
+registered-package checks, completed VM_CLEAN and exported three candidates;
+its inputs and rebuilds also used bypasses. A filename screen now finds all
+116 expected archive names, but does not prove dependency metadata, versions,
+options, provenance or installation. A clean CMake guest rebuilt and installed
+a candidate, verified its direct origins and built and ran a Ninja C probe;
+its staged input and repackage used dependency and vulnerability bypasses.
+A component-manager guest also completed VM_CLEAN after installed-stack and
+functional checks; all 14 exported archives passed a current identity and
+direct-origin screen. Its staged inputs and rebuilds used dependency and
+vulnerability bypasses, so this does not qualify release packages.
+Separate clean guests passed the
+Expect/Ruby PTY and parser package tests and exported four candidate packages;
+a current direct-origin screen passed for those four and the nine SBOM and
+Pydantic candidates. These tests used staged inputs and dependency or
+vulnerability bypasses and are not release-package builds.
+ESP-IDF, the native compiler and their new dependency origins are enabled
+in this checkout. Clean package installation remains unverified. The
+existing pyserial port contains
+the serial discovery fix, and the esptool port is updated to 5.3.1.
+These SDK drafts are not verified release packages.
+
+5BSD-maintained origins and integration in progress:
+  devel/esp-idf                 SDK, pinned component source and host fixes
+  devel/riscv32-esp-elf         Native Espressif RISC-V cross compiler;
+                                runtime origins include devel/elfutils,
+                                devel/gettext-runtime, converters/libiconv,
+                                devel/ncurses, lang/gcc14 and lang/python312
+                                for the current Python flavor. Its native build
+                                also requires Rust, Meson, GNU binutils and
+                                GNU build tools; see the port for the full list.
+  devel/riscv32-esp-elf-gdb     Native Espressif RISC-V debugger 17.1.20260402;
+                                runtime origins: textproc/expat2, math/gmp,
+                                math/mpfr, devel/xxhash, archivers/zstd,
+                                devel/gettext-runtime, devel/readline,
+                                converters/libiconv for wide-character support,
+                                and lang/python312 for the current flavor.
+  devel/esp-rom-elfs            20260528 RISC-V ROM debugging symbols, including
+                                S31; staged tests and 6.0/6.1 SDK manifest
+                                checks pass, with dependencies bypassed
+  devel/openocd-esp32           Espressif USB JTAG debugger server, release
+                                20260831; depends on devel/capstone. Staged
+                                configuration tests pass for ten RISC-V targets
+  devel/esp-toolchain-master    Shared port implementation for that compiler
+  devel/py-reedsolo1            1.7 compatibility port for esptool 5;
+                                conflicts with existing reedsolo 2 package
+  devel/py-setuptools-esp-idf   Private setuptools 84.2.1 for SDK builds
+  devel/py-pyparsing-esp-idf    Draft private pyparsing 3.2.5
+  devel/py-click-esp-idf        Draft private Click 8.1.8
+  security/py-cryptography-esp-idf Draft private cryptography 46.0.7
+  devel/py-esp-pylib            Draft 1.2.1 Espressif Python utilities
+  devel/py-esp-idf-kconfig      Draft 3.15.0 configuration tooling
+  devel/py-esp-idf-size         Draft 2.4.0 firmware size analyzer
+  devel/py-esp-idf-panic-decoder Draft 1.5.0 RISC-V panic decoder
+  devel/py-esp-idf-sbom         Draft 1.5.0 SBOM tool for ESP-IDF 6.1;
+                                depends on devel/py-schema,
+                                textproc/py-license-expression, pyparsing,
+                                PyYAML, rich-click and esp-pylib. The staged
+                                manifest validation smoke test passes; package
+                                dependency registration remains unverified.
+  devel/py-esp-coredump         Draft 1.18.1 core dump tooling; dependencies
+                                include devel/py-construct, devel/py-pygdbmi,
+                                devel/py-pyelftools and comms/py-esptool
+                                (see port for the full list)
+  devel/py-esp-idf-monitor      Draft 1.11.0 serial monitor
+  devel/py-esp-idf-nvs-partition-gen Draft 0.4.0 NVS image generator
+  devel/py-idf-component-manager Draft 3.1.3 component manager; dependencies
+                                include devel/py-pathvalidate, devel/py-pydantic2,
+                                www/py-requests, devel/py-ruamel.yaml and
+                                sysutils/py-psutil (see port for full list)
+  devel/py-esp-idf-diag        Draft 0.2.0 diagnostics
+  devel/py-freertos-gdb         Draft 1.0.4 debugger helpers
+  devel/py-idf-drivers-gdb      Draft 0.1.1 driver helper for ESP-IDF 6.1;
+                                command registration tested with staged GDB
+                                16.3 and 17.1. Optional
+                                TERMIMAGE adds graphics/py-term-image for
+                                terminal framebuffer rendering.
+  devel/py-pyclang              Draft 0.7.0 clang-tidy integration
+  comms/py-esptool              Updated to 5.3.1 in checkout; built with private
+                                setuptools. Runtime origins for Python 3.12:
+                                lang/python312,
+                                devel/py-bitstring, devel/py-click,
+                                devel/py-intelhex, comms/py-pyserial,
+                                devel/py-pyyaml, devel/py-reedsolo1,
+                                devel/py-rich-click and security/py-cryptography.
+                                The SDK additionally uses its private Click and
+                                cryptography ports for its constrained environment.
+  comms/py-pyserial             FreeBSD serial discovery fix in checkout (3.5_5)
+  textproc/py-textual           Declares linkify-it-py for markdown-it linkify;
+                                linkify-it-py depends on py-uc-micro-py.
+  Mk/Uses/python.mk             Wheel and RECORD normalization includes dots;
+                                required by devel/py-boolean.py, a transitive
+                                dependency of textproc/py-license-expression.
+  ESP-IDF dependencies          All 30 versioned direct 6.1.1 dependency
+                                constraints match the checkout origins; package
+                                resolution and installation remain unverified.
+                                A 6.0.1 graph audit also covered 211 constraints.
+  Bazel integration             Draft local action invoking SDK CMake/Ninja;
+                                sandboxed builds for all ten 6.1.1 RISC-V
+                                targets passed with staged tools; GDB loaded C3
+                                symbols after a 6.0.1 sandbox exited.
+                                Port tests check the SDK RISC-V target list and
+                                exercise the staged runner with mock tools;
+                                H21 and H4 are upstream preview targets.
+
+The compiler work starts from https://github.com/trombik/xtensa-esp32-elf,
+commit dac739d, using the idf61 flavor (esp-15.2.0_20251204), matching the
+SDK's recommended RISC-V compiler. Its distfiles passed checksum
+verification, its native build and staging completed, and a compiler package
+was built with dependencies bypassed; it is not release-qualified. Its ESP32-P4 RISC-V
+binutils wrapper built offline with the ports-pinned FreeBSD Rust bootstrap
+and passed a backend-selection smoke test. With ESP-IDF 6.0.1, ESP32-C3
+hello_world built a bootloader, partition table and application with both
+Newlib and the default Picolibc using the native compiler, staged SDK and
+private host dependencies. A clean C3 build also passed using the staged
+compiler.
+ESP32-C2, C5, C6, C61, H2, H21, H4 and P4 hello_world also built with the default Picolibc configuration; H21 and H4 are preview
+targets. esptool reports the expected chip ID and valid checksum and hash
+for each application image. A draft package supplies the SDK-pinned RISC-V ROM debug symbols;
+its ELF, staging, packing-list and stage QA checks pass, and an SDK test
+checks all manifest references. The 6.1.1 SDK manifest lists C61 symbols;
+it does not list symbols for H21 or H4. The compiler port is enabled; its staged native build,
+packing-list check and stage QA passed with dependency checks bypassed. QA
+reported a possible unused libintl dependency warning. The SDK and its top-level and nested
+submodule archives have been checksummed and extracted. Staging, stage QA and the
+packing-list check passed with dependency checks bypassed, and a local test package was created; it is
+incomplete and must not be installed or published. License and redistribution
+review remain open: the SDK port declares Apache 2.0, while a preliminary
+scan found additional license texts in bundled subtrees, including an LGPL
+2.1 notice, a source file marked BSD-4-Clause-UC, and Zigbee example drivers
+with additional binary-use restrictions. Package metadata, native host
+integration, and dependencies also remain open. A screen found 54 notice-like
+files in the 6.1.1 source; all 54 are present in the dependency-bypassed test
+archive and match staged copies by SHA-256. The screen is not exhaustive and
+does not settle license classification or redistribution.
+The draft reedsolo 1.7 package stages, its port test verifies a published codeword, correction limits and the
+ESP eFuse format, and
+stage QA passed in a temporary ports-tree layout with dependencies bypassed. The
+existing reedsolo 2.x port conflicts with esptool 5.3; the draft legacy package
+declares an installation conflict. An esptool 5.3.1 wheel was built in a
+private Python environment; 192 host tests and 56 virtual C3 eFuse tests
+passed (52 virtual tests skipped) with system cryptography 50.0.1. The checkout port test passed with dependency checks bypassed and private
+test dependencies: 990 passed and 798 skipped across nine host suites and
+14 simulated-chip eFuse suites, including all nine SDK 6.0.1 RISC-V targets. These
+are source tests, not a clean ports package installation test. A draft pyserial update fixes FreeBSD multiport device enumeration, quoted
+USB serial numbers and uninitialized port metadata. Its staged discovery, PTY
+transfer and upstream loopback tests pass with dependencies bypassed. The corrected package also passed registration, dependency checking and
+serial tests in an isolated guest using dependency-bypassed packages and an
+affected Python version. Hardware detection remains unverified. The draft esptool port stages,
+and its packing-list and stage QA checks pass using private Python build tools
+and bypassed dependency checks; 192 host tests also passed against staged files with
+private runtime dependencies. Four more host suites pass 84 cases, including
+serial-port sorting, stub plugins and NAND command validation. Native tty
+transport, an esptool ROM register exchange, simulated C3 detection and a
+simulated flash-block transfer pass over a pseudo-terminal with a ROM responder; this is not a physical board test. A local test package lacks registered
+dependencies and must not be installed. In a disposable guest, esptool was
+repackaged with its direct dependencies registered, installed, checked, and
+used for the simulated C3 transfer; the guest run completed cleanly. Its input
+archives were built with dependency checks bypassed. A second clean guest run
+repackaged four transitive dependencies and verified seven previously missing
+metadata edges before repeating the simulated transfer. A later clean guest
+repeated simulated detection and transfer with Python 3.12.15_2 and exported
+five candidates; each records all current declared direct dependency origins.
+Its staged inputs and rebuilds used dependency and vulnerability bypasses.
+Full transitive closure and physical-device operation remain unverified. The SDK draft declares Python, Bash,
+Expect and Ruby for bundled executable scripts; dependency validation remains open.
+ESP-IDF constrains Click, cryptography and pyparsing below the versions in
+this tree. Draft private versions, plus setuptools, stage and pass package-list
+and QA checks without replacing system packages; their builds bypass dependency
+checks. The private setuptools port test builds a PEP 621 wheel. The private
+pyparsing port test passes 1,823 upstream tests (six
+skipped), with a test-only tolerance for a one-ULP libm difference. The private
+cryptography passes SHA-256 and AES-GCM known-answer tests,
+AES-XTS round trip and an NVS encryption/decryption round trip. The rebuilt
+private wheel excludes generic top-level tests and docs; 109 upstream crypto
+tests pass with three skips using temporary vector dependencies. ESP-IDF dependency checking and version output
+pass in an assembled private test environment, including a staged launcher and
+constraints file; this is not a clean package installation. Esptool and
+esp-pylib rebuilt with private setuptools and temporary build helpers. The Espressif Python drafts pass staged packing-list and QA checks
+with dependencies bypassed; diagnostic recipes pass staged listing and validation, and esp-pylib passes
+342 staged upstream tests,
+including simulated serial discovery and reset, and Kconfig passes a configuration and header
+smoke test and 102 upstream parser tests through its port test target. The size analyzer parses a RISC-V map fixture and its source
+passed 56 upstream parser, format and memory-map tests, including C3, C6 and
+P4 artifacts (artifact revision 5cbc56a000d867554bddb1a62285e03759d87fa3).
+Its port test now uses pinned, checksummed test and artifact archives without
+a network clone and passes those 56 tests against staged code.
+The panic decoder passes a staged RISC-V register and stack parsing smoke test.
+The coredump draft passes a RISC-V frame smoke test and eight upstream tests,
+including conversion of C3, C6 and P4 samples, through its port test target
+using pinned fixtures. Generic native GDB loads the FreeRTOS helper commands
+in RISC-V mode but fails an ESP32-C3 core-dump inspection: registers are
+unavailable and thread ID parsing fails. The earlier Espressif GDB
+16.3.20250913 draft builds natively, stages, passes its Python, packing-list
+and stage QA checks, and recovers the C3 fixture task, registers and stack
+with staged coredump tooling and private dependencies. QA exposed missing
+gettext, iconv and xxHash declarations; a fresh build with those declarations
+passed staging, packing-list, QA and the C3 core-dump test. It uses base
+iconv. The FreeRTOS helper command
+registration test also passes against staged Espressif GDB. The newer
+17.1.20260402 draft also passes the staged C3 core-dump test and FreeRTOS and
+driver helper registration tests; its native staging, plist and QA checks pass
+with dependency checks bypassed. A later symbol test found that build used a
+single-charset fallback. Revision 1 requires wide-character libiconv; its
+UTF-8 test passes, it loads P4 symbols without the conversion warning, and it
+still recovers the C3 core fixture. Its plist and QA checks pass with
+dependencies bypassed. Hardware debugging is untested. A separate port of the Espressif OpenOCD fork built
+natively with the ESP USB JTAG driver; the existing OpenOCD ports
+are generic upstream versions, not this vendor fork.
+The monitor port test passes 122 host tests from a pinned upstream test
+archive, including a simulated serial connection; no physical device was tested. The NVS draft passes five upstream unit tests and an encrypted-image round
+trip using system cryptography 50.0.1 and staged private cryptography
+46.0.7. The component-manager also passes 183 manifest/solver tests and 308 subtests.
+The component-manager, diagnostics, FreeRTOS
+GDB and pyclang drafts also pass staging and QA with dependencies bypassed.
+The latter three have not passed full SDK or debugger integration tests; the
+component-manager passed 127 upstream manifest tests using private test
+dependencies; its native package dependency closure remains unverified.
+These ports are enabled; clean package and dependency checks remain incomplete.
+
+Upstream ports such as comms/py-esptool, CMake, Ninja and Python are
+external dependencies, not automatically 5BSD-maintained forks. Record any
+new or modified dependency origin and its source, revision and maintainer here
+when it is added. Pin and checksum build inputs; do not silently download Linux
+host binaries. Verify native package builds and ESP32-C3, C6 and P4 firmware
+builds, including the Bazel path; test flashing and debugging with hardware
+before claiming those operations work. No Xtensa toolchain is in scope.
+
+
+Raspberry Pi Pico SDK (work in progress)
+-----------------------------------------
+Upstream: https://github.com/raspberrypi/pico-sdk
+Draft ports for devel/pico-sdk 2.3.1, pico-sdk-suite, pioasm and picotool
+are in this checkout for Pico 2 and Pico 2 W (RP2350). The SDK, pioasm and
+picotool ports are enabled; the suite remains disabled until toolchain and
+package testing is complete. None are verified release packages.
+Its SDK and pinned submodules, including the nested Mbed TLS framework,
+extract and stage successfully; stage QA and the packing-list check pass
+with dependency checks bypassed. The draft declares Python and Bash for
+bundled executable scripts. A disabled devel/pico-sdk-suite draft declares the
+SDK, pioasm, picotool, CMake and Ninja together without introducing a build
+dependency cycle. Its CMake discovery and version test passes with staged
+host tools and dependency checks bypassed; its throwaway dependency-bypassed package lacks registered dependencies and is
+not installable. Target cross-toolchains are not yet included. The existing
+devel/riscv32-unknown-elf-gcc port builds GCC and libgcc without target
+headers or a C library, so it is not a complete Pico SDK toolchain.
+Both Arm and RISC-V targets need native 5BSD-hosted cross toolchains, picotool,
+pioasm, pinned dependencies and real firmware build tests. Draft devel/pioasm
+2.3.1 built and packaged natively; its staged-binary PIO version 1 test, stage QA and
+packing-list check passed with privately built CMake and Ninja and dependency
+checks bypassed. Draft devel/picotool 2.3.1 built and packaged with native
+USB support; its staged-binary version and USB command smoke tests, stage QA and packing-list
+check passed using the same private tools and dependency bypass; an RP2350
+RISC-V UF2 conversion test also passed. It uses
+upstream bundled device-side helper firmware. A read-only info command found no
+accessible BOOTSEL device; detection and flashing remain untested on a board.
+An opt-in hardware test requires an explicit firmware file and performs a
+verified flash write, overwriting the selected device's existing contents. The existing
+upstream-derived devel/gcc-arm-embedded and devel/riscv32-unknown-elf-gcc
+ports are candidates, not established compatible toolchains; the RISC-V port
+is GCC 11.3 and the required RP2350 instruction support must be verified.
+The staged ESP compiler accepts the Pico SDK preferred ISA flags but
+selects its default rv32gc multilib, whose object attributes include floating
+point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
+Upstream's Bazel support currently lists RP2350 RISC-V as unsupported and
+provides host-specific toolchains for other operating systems. A draft local Bazel-to-CMake action passes a Pico 2 W mock sandbox build and
+rejects the incompatible ESP compiler prefix; a port test exercises the
+staged runner with mock tools. An experimental blink firmware build passed
+only after forcing an integer-only multilib in a temporary SDK copy; calloc
+then exposed a null-returning Newlib reentrancy stub. A second temporary
+probe selected the integer-only Espressif Picolibc and built a calloc-using
+UF2 after adjusting the SDK standard-stream declarations. Its ELF attributes
+show no floating-point extensions and its link map names only Picolibc. A
+C++ vector/allocation probe also links with the Picolibc C and C++ archives
+and has no undefined symbols or floating-point ISA attributes. Runtime on
+hardware, multicore, and package integration remain unverified.
+This compiler is not yet qualified for general Pico firmware. Both SDK Bazel
+rules use untracked local tools; Bazel can reuse local
+action results, so run `bazel clean` after changing those inputs. Record
+actual maintained origins, versions, licenses and validation as they are added.
 
 5BSD project repository directory
 --------------------------------

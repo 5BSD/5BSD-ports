@@ -700,6 +700,8 @@
     SUBDIR += erlang-rebar3_hex
     SUBDIR += erlang-recon
     SUBDIR += esbuild
+    SUBDIR += esp-idf
+    SUBDIR += esp-rom-elfs
     SUBDIR += estd
     SUBDIR += etcd
     SUBDIR += etcd34
@@ -1926,6 +1928,7 @@
     SUBDIR += opengrok
     SUBDIR += openocd
     SUBDIR += openocd-devel
+    SUBDIR += openocd-esp32
     SUBDIR += opentelemetry-cpp
     SUBDIR += opentelemetry-proto
     SUBDIR += openvino
@@ -4412,11 +4415,15 @@
     SUBDIR += phpunit9
     SUBDIR += physfs
     SUBDIR += pickle
+    SUBDIR += pico-sdk
+    SUBDIR += pico-sdk-suite
     SUBDIR += picojson
+    SUBDIR += picotool
     SUBDIR += picprog
     SUBDIR += pijul
     SUBDIR += pika
     SUBDIR += pinact
+    SUBDIR += pioasm
     SUBDIR += pipelight
     SUBDIR += pipestatus
     SUBDIR += pire
@@ -4828,6 +4835,7 @@
     SUBDIR += py-click-default-group
     SUBDIR += py-click-default-group-wheel
     SUBDIR += py-click-didyoumean
+    SUBDIR += py-click-esp-idf
     SUBDIR += py-click-help-colors
     SUBDIR += py-click-log
     SUBDIR += py-click-option-group
@@ -5043,6 +5051,15 @@
     SUBDIR += py-epc
     SUBDIR += py-epdb
     SUBDIR += py-epsilon
+    SUBDIR += py-esp-coredump
+    SUBDIR += py-esp-idf-diag
+    SUBDIR += py-esp-idf-kconfig
+    SUBDIR += py-esp-idf-monitor
+    SUBDIR += py-esp-idf-nvs-partition-gen
+    SUBDIR += py-esp-idf-panic-decoder
+    SUBDIR += py-esp-idf-sbom
+    SUBDIR += py-esp-idf-size
+    SUBDIR += py-esp-pylib
     SUBDIR += py-essentials
     SUBDIR += py-etcd3gw
     SUBDIR += py-etils
@@ -5133,6 +5150,7 @@
     SUBDIR += py-freebsd
     SUBDIR += py-freebsd-sysctl
     SUBDIR += py-freenas.utils
+    SUBDIR += py-freertos-gdb
     SUBDIR += py-freezegun
     SUBDIR += py-frictionless
     SUBDIR += py-frictionless-ckan-mapper
@@ -5249,6 +5267,8 @@
     SUBDIR += py-icecream
     SUBDIR += py-id
     SUBDIR += py-identify
+    SUBDIR += py-idf-component-manager
+    SUBDIR += py-idf-drivers-gdb
     SUBDIR += py-ijson
     SUBDIR += py-immutabledict
     SUBDIR += py-immutables
@@ -5863,6 +5883,7 @@
     SUBDIR += py-pycallgraph
     SUBDIR += py-pycapsicum
     SUBDIR += py-pycerberus
+    SUBDIR += py-pyclang
     SUBDIR += py-pycmd
     SUBDIR += py-pycnite
     SUBDIR += py-pycocotools
@@ -5939,6 +5960,7 @@
     SUBDIR += py-pynvml
     SUBDIR += py-pyopencl
     SUBDIR += py-pyparsing
+    SUBDIR += py-pyparsing-esp-idf
     SUBDIR += py-pyparsing2
     SUBDIR += py-pypemicro
     SUBDIR += py-pyperclip
@@ -6160,6 +6182,7 @@
     SUBDIR += py-recurring-ical-events
     SUBDIR += py-red-black-tree-mod
     SUBDIR += py-reedsolo
+    SUBDIR += py-reedsolo1
     SUBDIR += py-referencing
     SUBDIR += py-regress
     SUBDIR += py-remote-pdb
@@ -6247,6 +6270,7 @@
     SUBDIR += py-setuptools-changelog-shortener
     SUBDIR += py-setuptools-declarative-requirements
     SUBDIR += py-setuptools-dso
+    SUBDIR += py-setuptools-esp-idf
     SUBDIR += py-setuptools-gettext
     SUBDIR += py-setuptools-git
     SUBDIR += py-setuptools-git-versioning
@@ -6763,6 +6787,8 @@
     SUBDIR += rhg
     SUBDIR += rhtvision
     SUBDIR += rinutils
+    SUBDIR += riscv32-esp-elf
+    SUBDIR += riscv32-esp-elf-gdb
     SUBDIR += riscv32-unknown-elf-gcc
     SUBDIR += riscv64-none-elf-gcc
     SUBDIR += rkcommon

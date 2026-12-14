@@ -1,0 +1,3 @@
+Espressif IoT Development Framework provides the libraries, build tools,
+and examples for creating firmware for Espressif systems on chip.
+This port is being developed for Espressif's RISC-V targets.

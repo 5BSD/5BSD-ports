@@ -1,0 +1,2 @@
+PIO assembler from the Raspberry Pi Pico SDK. It produces code for the
+programmable I/O engines in RP2040 and RP2350 microcontrollers.
