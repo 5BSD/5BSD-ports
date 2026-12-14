@@ -3114,6 +3114,7 @@ check-vulnerable:
 	@${SETENV} \
 			dp_ECHO_MSG="${ECHO_MSG}" \
 			dp_PKG_BIN="${PKG_BIN}" \
+			dp_AUDITFILE=${AUDITFILE:Q} \
 			dp_PORTNAME="${PORTNAME}" \
 			dp_PKGNAME="${PKGNAME}" \
 			dp_SCRIPTSDIR="${SCRIPTSDIR}" \

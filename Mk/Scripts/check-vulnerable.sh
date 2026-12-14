@@ -7,7 +7,7 @@ set -o pipefail
 
 . "${dp_SCRIPTSDIR}/functions.sh"
 
-validate_env dp_ECHO_MSG dp_PKG_BIN dp_PORTNAME dp_PKGNAME
+validate_env dp_ECHO_MSG dp_PKG_BIN dp_AUDITFILE dp_PORTNAME dp_PKGNAME
 
 [ -n "${DEBUG_MK_SCRIPTS}" -o -n "${DEBUG_MK_SCRIPTS_CHECK_VULNERABLE}" ] && set -x
 
@@ -24,7 +24,7 @@ if [ ! -x "${dp_PKG_BIN}" ]; then
 	exit 0
 fi
 
-if ! vlist=$(${dp_PKG_BIN} audit "${dp_PKGNAME}"); then
+if ! vlist=$(${dp_PKG_BIN} audit -f "${dp_AUDITFILE}" "${dp_PKGNAME}"); then
 	${dp_ECHO_MSG} "===>  ${dp_PKGNAME} has known vulnerabilities:"
 	${dp_ECHO_MSG} "$vlist"
 	${dp_ECHO_MSG} "=> Please update your ports tree and try again."
