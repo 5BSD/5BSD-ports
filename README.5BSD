@@ -241,7 +241,7 @@ A separate 5BSD 16 guest ran Go as root, queried parent groups, and used
 `syscall.Credential` to launch /usr/bin/id as nobody with an explicit
 supplementary group; uid and group checks passed. This used an earlier
 candidate archive and does not explain the skipped death-signal test or
-cover other kernels or policies. Its final guest verdict is pending.
+cover other kernels or policies. The guest verdict was VM_CLEAN.
 This candidate is not included in the synced tree.
 
 A separate unmerged libffi 3.8.3 candidate uses GNU Make: the BSD make
