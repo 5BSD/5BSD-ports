@@ -36,7 +36,7 @@ static std::string error_of(const std::function<void()>& f) {
 
 // RDOM_CAP_CPU_NESTED (E2N, not in dev's rdom.h yet): bit 0x8.
 static constexpr uint64_t kCapCpuNested = 0x8;
-static const resource_caps ON{true};
+static const resource_caps ON{true, false};
 static const resource_caps OFF{};
 
 static void test_create_parser_without_the_capability() {
@@ -155,6 +155,47 @@ static void test_capability_from_the_kernel_bits() {
     // The memory and nested bits alone enable nothing in E5-1.
     CHECK(!caps_for_features(uint64_t{RDOM_CAP_MEMORY}).cpu_quota);
     CHECK(!caps_for_features(uint64_t{kCapCpuNested}).cpu_quota);
+}
+
+// E5-2: nested quotas need BOTH bits.  The nested bit alone enables nothing, and
+// a kernel with the bandwidth bit only keeps the E5-1 behaviour (one quota per
+// chain), so a consumer never takes a one-level kernel for a nesting one.
+static void test_nested_capability_needs_both_bits() {
+    CHECK(!caps_for_features(std::nullopt).cpu_nested);
+    CHECK(!caps_for_features(uint64_t{0}).cpu_nested);
+    CHECK(!caps_for_features(uint64_t{RDOM_CAP_CPU_BANDWIDTH}).cpu_nested);
+    CHECK(!caps_for_features(uint64_t{kCapCpuNested}).cpu_nested);
+    CHECK(!caps_for_features(uint64_t{RDOM_CAP_MEMORY | kCapCpuNested}).cpu_nested);
+    CHECK(caps_for_features(uint64_t{RDOM_CAP_CPU_BANDWIDTH | kCapCpuNested}).cpu_nested);
+    CHECK(caps_for_features(uint64_t{RDOM_CAP_CPU_BANDWIDTH | kCapCpuNested}).cpu_quota);
+    CHECK(caps_for_features(uint64_t{RDOM_CAP_CPU_BANDWIDTH | RDOM_CAP_MEMORY | kCapCpuNested}).cpu_nested);
+}
+
+// `ocijail features` lists cpu.nested only when the capability holds, and the
+// check names the bits it needs (kernel_features is the number of the sysctl).
+static void test_features_list_nested_only_with_both_bits() {
+    runtime_features f;
+    f.kernel_features = RDOM_CAP_CPU_BANDWIDTH;
+    bool ok = false;
+    f.enforce = {"cpu.quota", "cpu.nested"};
+    auto lines = check_lines(f, &ok);
+    CHECK(!ok);  // the runtime says it nests, the kernel cannot
+    f.kernel_features = RDOM_CAP_CPU_BANDWIDTH | kCapCpuNested;
+    lines = check_lines(f, &ok);
+    CHECK(ok);
+    CHECK_EQ(needed_bits({"cpu.nested"}), uint64_t{RDOM_CAP_CPU_BANDWIDTH | kCapCpuNested});
+    CHECK_EQ(needed_bits({"cpu.quota", "cpu.nested"}),
+             uint64_t{RDOM_CAP_CPU_BANDWIDTH | kCapCpuNested});
+    // The runtime lists what it applies on THIS kernel.
+    auto listed = [](uint64_t bits) {
+        runtime_features g = features_for_kernel(bits);
+        return g.enforce;
+    };
+    CHECK_EQ(listed(RDOM_CAP_CPU_BANDWIDTH), (std::vector<std::string>{"cpu.quota"}));
+    CHECK_EQ(listed(RDOM_CAP_CPU_BANDWIDTH | kCapCpuNested),
+             (std::vector<std::string>{"cpu.quota", "cpu.nested"}));
+    CHECK(listed(kCapCpuNested).empty());
+    CHECK(listed(0).empty());
 }
 
 // ---- domain operations ---------------------------------------------------
@@ -452,6 +493,161 @@ static void test_retire() {
     CHECK_EQ(w.dev.count(), base - 1);
 }
 
+// ---- E5-2: pod-level quota (nested) -----------------------------------------
+
+static const resource_caps NESTED{true, true};
+static const uint64_t kBoth = RDOM_CAP_CPU_BANDWIDTH | kCapCpuNested;
+
+static std::string ctr_name(char c) { return std::string(64, c); }
+
+// The pod domain of the infra container carries the pod quota (the infra's own
+// create applies it); containers under it carry theirs.  With nesting the
+// effective quota of a container is the least on its chain: an inner quota
+// ABOVE the outer one is accepted and does not raise the limit.
+static void test_pod_quota_nests_with_the_capability() {
+    world w;
+    w.dev.features = kBoth;
+    created_domain pod;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(POD, "", 0), req(100000, 100000), &pod, &msg, NESTED), 0);
+    auto* pd = w.dev.find("5bsd-cri/" + POD);
+    CHECK(pd != nullptr && pd->cpu_has);
+    CHECK_EQ(pd->cpu_quota, uint64_t{100000} * 1000);
+
+    created_domain c1, c2;
+    // Below the pod quota, and ABOVE it (the pod still binds).
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod.id), req(50000, 100000), &c1, &msg, NESTED), 0);
+    CHECK_EQ(create_domain(w.c, w.root, make_target(ctr_name('c'), POD, pod.id), req(300000, 100000), &c2, &msg, NESTED), 0);
+    CHECK_EQ(w.dev.find("5bsd-cri/" + POD + "/" + CTR)->cpu_quota, uint64_t{50000} * 1000);
+    CHECK_EQ(w.dev.find("5bsd-cri/" + POD + "/" + ctr_name('c'))->cpu_quota, uint64_t{300000} * 1000);
+    CHECK_EQ(pd->cpu_quota, uint64_t{100000} * 1000);
+    // A container with no quota under a limited pod needs no nesting at all.
+    created_domain c3;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(ctr_name('d'), POD, pod.id), cpu_request{}, &c3, &msg, NESTED), 0);
+    CHECK(!w.dev.find("5bsd-cri/" + POD + "/" + ctr_name('d'))->cpu_has);
+}
+
+// Without RDOM_CAP_CPU_NESTED a quota below a limited pod is refused BEFORE any
+// kernel policy call, with the reason in the message, and leaves no domain.
+static void test_container_quota_under_a_pod_quota_refused_without_nesting() {
+    world w;  // fake kernel: bandwidth only
+    created_domain pod;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(POD, "", 0), req(100000, 100000), &pod, &msg), 0);
+    const unsigned base = w.dev.count();
+    const unsigned calls = w.dev.policy_calls;
+    created_domain c1;
+    const int e = create_domain(w.c, w.root, make_target(CTR, POD, pod.id), req(50000, 100000), &c1, &msg);
+    CHECK_EQ(e, EBUSY);
+    CHECK(msg.find("RDOM_CAP_CPU_NESTED") != std::string::npos);
+    CHECK(msg.find("pod") != std::string::npos);
+    CHECK_EQ(w.dev.policy_calls, calls);  // refused before the kernel was asked
+    CHECK_EQ(w.dev.count(), base);        // and no domain was left
+    CHECK(w.dev.find("5bsd-cri/" + POD + "/" + CTR) == nullptr);
+    // The same with the kernel's own refusal (a runtime that believes in nesting
+    // on a kernel that has none): EBUSY, the message names the missing bit.
+    created_domain c2;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod.id), req(50000, 100000), &c2, &msg, NESTED), EBUSY);
+    CHECK(msg.find("RDOM_CAP_CPU_NESTED") != std::string::npos);
+    CHECK_EQ(w.dev.count(), base);
+    // A container with no quota is still fine.
+    created_domain c3;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod.id), cpu_request{}, &c3, &msg), 0);
+}
+
+// Updating the POD quota while its containers are limited: raise, lower below
+// a container's quota, clear (the outer cleared: the containers keep theirs).
+static void test_update_the_pod_quota_under_limited_containers() {
+    world w;
+    w.dev.features = kBoth;
+    std::string msg;
+    created_domain pod, c1;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(POD, "", 0), req(100000, 100000), &pod, &msg, NESTED), 0);
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod.id), req(80000, 100000), &c1, &msg, NESTED), 0);
+    json prec = ready_record("5bsd-cri/" + POD, pod.id);
+    prec["quota_us"] = 100000;
+    prec["period_us"] = 100000;
+    auto* pd = w.dev.find("5bsd-cri/" + POD);
+    auto* cd = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
+
+    CHECK_EQ(update_cpu(w.c, prec, req(200000, 0), &msg, nullptr, NESTED), 0);
+    CHECK_EQ(pd->cpu_quota, uint64_t{200000} * 1000);
+    CHECK_EQ(prec["quota_us"].get<int64_t>(), int64_t{200000});
+    // Below the container's own quota: the pod binds from now on, no error.
+    CHECK_EQ(update_cpu(w.c, prec, req(20000, 0), &msg, nullptr, NESTED), 0);
+    CHECK_EQ(pd->cpu_quota, uint64_t{20000} * 1000);
+    CHECK_EQ(cd->cpu_quota, uint64_t{80000} * 1000);
+    // Outer cleared: the container's quota stays, the pod is unlimited again.
+    CHECK_EQ(update_cpu(w.c, prec, req(-1, 0), &msg, nullptr, NESTED), 0);
+    CHECK(!pd->cpu_has);
+    CHECK_EQ(pd->cpu_period, uint64_t{0});
+    CHECK(cd->cpu_has);
+    CHECK_EQ(cd->cpu_quota, uint64_t{80000} * 1000);
+    CHECK_EQ(prec["quota_us"].get<int64_t>(), int64_t{-1});
+    // And back on with the remembered period.
+    CHECK_EQ(update_cpu(w.c, prec, req(50000, 0), &msg, nullptr, NESTED), 0);
+    CHECK_EQ(pd->cpu_period, uint64_t{100000} * 1000);
+    // The inner quota can be cleared and set again under a limited pod.
+    json crec = ready_record("5bsd-cri/" + POD + "/" + CTR, c1.id);
+    crec["quota_us"] = 80000;
+    crec["period_us"] = 100000;
+    CHECK_EQ(update_cpu(w.c, crec, req(-1, 0), &msg, nullptr, NESTED), 0);
+    CHECK(!cd->cpu_has);
+    CHECK_EQ(update_cpu(w.c, crec, req(400000, 0), &msg, nullptr, NESTED), 0);  // above the pod's
+    CHECK_EQ(cd->cpu_quota, uint64_t{400000} * 1000);
+}
+
+// A kernel without nesting refuses the pod quota while a container is limited,
+// and a failed update leaves the kernel and the record as they were.
+static void test_update_the_pod_quota_refused_without_nesting() {
+    world w;  // bandwidth only
+    std::string msg;
+    const uint64_t pod_id = w.make_pod();
+    created_domain c1;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(80000, 100000), &c1, &msg), 0);
+    json prec = ready_record("5bsd-cri/" + POD, pod_id);
+    const json before = prec;
+    auto* pd = w.dev.find("5bsd-cri/" + POD);
+    CHECK_EQ(update_cpu(w.c, prec, req(100000, 100000), &msg), EBUSY);
+    CHECK(msg.find("RDOM_CAP_CPU_NESTED") != std::string::npos);
+    CHECK(!pd->cpu_has);
+    CHECK(prec == before);
+    // The same with the runtime believing in nesting.
+    CHECK_EQ(update_cpu(w.c, prec, req(100000, 100000), &msg, nullptr, NESTED), EBUSY);
+    CHECK(msg.find("RDOM_CAP_CPU_NESTED") != std::string::npos);
+    CHECK(!pd->cpu_has);
+    CHECK(prec == before);
+}
+
+// RDOM_CPU_NEST_MAX = 4: limited domains on one chain.  The fifth is EBUSY and
+// the message says so; nothing changes.
+static void test_nesting_depth_limit() {
+    world w;
+    w.dev.features = kBoth;
+    std::string msg;
+    // 5bsd-cri/a/b/c/d/e, as a runtime that nested deeper than the layout does.
+    handle h[6];
+    const char* keys[] = {"5bsd-cri", "a", "b", "c", "d", "e"};
+    CHECK_EQ(w.c.open_key(w.root, keys[0], true, 0, &h[0]), 0);
+    uint64_t ids[6] = {};
+    for (int i = 1; i < 6; i++) CHECK_EQ(w.c.open_key(h[i - 1], keys[i], true, 0, &h[i], &ids[i]), 0);
+    // Limit b, c, d, e (levels 3..6 of the path): four limited levels.
+    for (int i = 5; i >= 2; i--) CHECK_EQ(w.c.set_cpu(h[i], 50000000, 100000000), 0);
+    // A fifth (a) is refused by the kernel ...
+    CHECK_EQ(w.c.set_cpu(h[1], 50000000, 100000000), EBUSY);
+    // ... and through update_cpu, with the bound named, and nothing changes.
+    json rec = ready_record("5bsd-cri/a", ids[1]);
+    const json before = rec;
+    CHECK_EQ(update_cpu(w.c, rec, req(50000, 100000), &msg, nullptr, NESTED), EBUSY);
+    CHECK(msg.find("RDOM_CPU_NEST_MAX") != std::string::npos);
+    CHECK(msg.find("4") != std::string::npos);
+    CHECK(rec == before);
+    CHECK(!w.dev.find("5bsd-cri/a")->cpu_has);
+    // Freeing one level lets it in: the bound is per chain, not global.
+    CHECK_EQ(w.c.clear_cpu(h[2]), 0);
+    CHECK_EQ(update_cpu(w.c, rec, req(50000, 100000), &msg, nullptr, NESTED), 0);
+}
+
 static void test_features_list_the_quota_only_with_the_bit() {
     // enforce is derived from the kernel: read from the sysctl on a real
     // host, so only the pure function is checked here.
@@ -472,6 +668,8 @@ int main() {
     test_the_other_gates_stay();
     test_update_parser();
     test_capability_from_the_kernel_bits();
+    test_nested_capability_needs_both_bits();
+    test_features_list_nested_only_with_both_bits();
     test_key_fits();
     test_target();
     test_create_infra_and_container();
@@ -482,5 +680,10 @@ int main() {
     test_update_on_a_gone_domain();
     test_retire();
     test_features_list_the_quota_only_with_the_bit();
+    test_pod_quota_nests_with_the_capability();
+    test_container_quota_under_a_pod_quota_refused_without_nesting();
+    test_update_the_pod_quota_under_limited_containers();
+    test_update_the_pod_quota_refused_without_nesting();
+    test_nesting_depth_limit();
     return finish("rdom apply");
 }
