@@ -608,9 +608,18 @@ are in this checkout for Pico 2 and Pico 2 W (RP2350). The SDK, pioasm and
 picotool ports are enabled; the suite remains disabled until toolchain and
 package testing is complete. None are verified release packages.
 Its SDK and pinned submodules, including the nested Mbed TLS framework,
-extract and stage successfully; stage QA and the packing-list check pass
-with dependency checks bypassed. The draft declares Python and Bash for
-bundled executable scripts. A disabled devel/pico-sdk-suite draft declares the
+staged with normal dependency and vulnerability checks, passed packing-list
+and stage QA, and produced a package. Its Bazel runner test passed both
+platform mocks and unsafe-path checks. The package records Bash 5.3.20
+and Python 3.12.15_1 from the build host; a clean updated dependency build
+and guest installation remain unverified. The draft declares Python and
+Bash for bundled executable scripts.
+
+The pico-sdk port currently declares only its BSD-3-Clause root license.
+The staged source also includes 82 notice-like filenames, including BTstack
+and CYW43 notices with noncommercial terms and separate Raspberry Pi terms.
+This filename screen is not exhaustive, and the component terms, package
+license metadata and redistribution conditions require a complete review. A disabled devel/pico-sdk-suite draft declares the
 SDK, pioasm, picotool, CMake and Ninja together without introducing a build
 dependency cycle. Its CMake discovery and version test passes with staged
 host tools and dependency checks bypassed; its throwaway dependency-bypassed package lacks registered dependencies and is
