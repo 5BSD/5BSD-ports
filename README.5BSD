@@ -192,7 +192,8 @@ stage QA checks, produced a package with NO_DEPENDS, and passed virtual-thread
 and child-process smoke tests. A clean dependency build and guest install are
 still needed. The staged Bazel executable built
 C3 firmware using the current SDK Bazel rule in a sandbox without repository
-downloads; esptool verified the target ID, checksum and hash. S31 analysis
+downloads; esptool verified the target ID, checksum and hash. A repeat with
+the staged OpenJDK 21.0.13.1 also built and verified the C3 image. S31 analysis
 passed and Xtensa analysis was rejected; this was not an S31 firmware build.
 Python 3.12.16_3 staged and packaged with NO_DEPENDS and an experimental
 local audit overlay. Its staged interpreter passed 178 IMAP and POP tests
