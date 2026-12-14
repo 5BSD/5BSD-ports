@@ -759,8 +759,13 @@ sonames() {
 		[ -z "${f}" ] && continue
 		# Ignore symlinks
 		[ -f "${f}" -a ! -L "${f}" ] || continue
-		# Ignore .debug files
+		# Ignore debug symbols and GDB's Python auto-load scripts.
 		[ "${f}" == "${f%.debug}" ] || continue
+		case "${f}" in
+		*-gdb.py)
+			file -b "${f}" | grep -q "^Python script" && continue
+			;;
+		esac
 		if ! readelf -d ${f} | grep SONAME > /dev/null; then
 			warn "${f} doesn't have a SONAME."
 			warn "pkg(8) will not register it as being provided by the port."

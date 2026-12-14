@@ -191,9 +191,9 @@ downloads; esptool verified the target ID, checksum and hash. S31 analysis
 passed and Xtensa analysis was rejected; this was not an S31 firmware build.
 Python 3.12.16_3 staged and packaged with NO_DEPENDS and an experimental
 local audit overlay. Its staged interpreter passed 178 IMAP and POP tests
-(six skipped). Stage QA returned success but misidentified the GDB Python
-helper as a shared library and emitted a SONAME warning. Clean package
-qualification and installation remain outstanding.
+(six skipped). The ports SONAME QA check now identifies GDB Python helpers correctly;
+its regression also checks that a real ELF without a SONAME still warns.
+Clean package qualification and installation remain outstanding.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
