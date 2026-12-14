@@ -1,6 +1,6 @@
 PORTNAME=	setuptools
 PORTVERSION=	63.1.0
-PORTREVISION=	4
+PORTREVISION=	5
 CATEGORIES=	devel python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -28,5 +28,8 @@ USE_PYTHON=	allflavors autoplist concurrent pep517 # pytest to return later
 CPE_VENDOR=	python
 
 NO_ARCH=	yes
+
+do-test:
+	@cd ${WRKSRC} && ${SETENV} PYTHONPATH=${WRKSRC} ${PYTHON_CMD} ${FILESDIR}/test-download-path.py
 
 .include <bsd.port.mk>

@@ -194,6 +194,10 @@ default and passes staged-library legacy tests. Upstream removed two
 experimental shared-library symbols without changing the soname; consumer
 compatibility and clean package qualification remain under review.
 
+The setuptools download-path security candidate is revision 5 in the
+synced tree. Focused tests pass, but its advisory range and clean package
+qualification are unresolved; the current vulnerability audit still flags it.
+
 Upstream: https://github.com/espressif/esp-idf
 The 5BSD ports work targets ESP-IDF 6.1.1 and its ten RISC-V targets,
 including ESP32-C3, C6, P4 and S31. Sandboxed Bazel hello-world builds passed
