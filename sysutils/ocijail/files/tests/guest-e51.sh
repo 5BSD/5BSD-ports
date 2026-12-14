@@ -136,13 +136,14 @@ extra_cases() {
 	F1=$(newid fa); BF=/tmp/e51-b-$LABEL-fa; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
 	"$OF" --root "$DB" create --bundle "$BF" "$F1" > "$R/$LABEL.fa.log" 2>&1 &
 	fpid=$!
-	if wait_fifo "$DB/fault.$F1.reached" && read x < "$DB/fault.$F1.reached"; then
+	if wait_fifo "$DB/fault.$F1.reached" && timeout 60 dd bs=1 count=1 of=/dev/null 2>/dev/null < "$DB/fault.$F1.reached"; then
 		[ "$(count)" = $((base2 + 1)) ] && verdict M1_PAUSED_CREATE_HAS_DOMAIN PASS "domain exists while the create is paused" || verdict M1_PAUSED_CREATE_HAS_DOMAIN FAIL "count $(count) base $base2"
 		"$O" --root "$DB" rdom sweep > "$R/$LABEL.sweep-paused.json" 2>&1
 		[ "$(count)" = $((base2 + 1)) ] && [ -d "$DB/$F1" ] && verdict M1_SWEEP_LEAVES_CREATE_IN_PROGRESS PASS "sweep skipped the create in progress" \
 			|| verdict M1_SWEEP_LEAVES_CREATE_IN_PROGRESS FAIL "count $(count); $(cut -c1-300 "$R/$LABEL.sweep-paused.json")"
-		echo go > "$DB/fault.$F1.go"
-		wait $fpid; s=$?
+		timeout 60 sh -c 'echo go > "$1"' sh "$DB/fault.$F1.go"
+		n=0; while kill -0 $fpid 2>/dev/null && [ $n -lt 300 ]; do sleep 0.5; n=$((n + 1)); done
+		if kill -0 $fpid 2>/dev/null; then kill -9 $fpid; s=99; else wait $fpid; s=$?; fi
 		"$O" --root "$DB" start "$F1" > /dev/null 2>&1
 		[ "$s" = 0 ] && [ "$(field "$F1" quota_us)" = 50000 ] && verdict M1_PAUSED_CREATE_COMPLETES PASS "released create finished with its quota" || verdict M1_PAUSED_CREATE_COMPLETES FAIL "exit $s"
 	else
@@ -153,7 +154,7 @@ extra_cases() {
 	F2=$(newid fb); BF=/tmp/e51-b-$LABEL-fb; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
 	"$OF" --root "$DB" create --bundle "$BF" "$F2" > "$R/$LABEL.fb.log" 2>&1 &
 	fpid=$!
-	if wait_fifo "$DB/fault.$F2.reached" && read x < "$DB/fault.$F2.reached"; then
+	if wait_fifo "$DB/fault.$F2.reached" && timeout 60 dd bs=1 count=1 of=/dev/null 2>/dev/null < "$DB/fault.$F2.reached"; then
 		kill -9 $fpid; wait $fpid 2>/dev/null
 		grep -q '"phase":"intent"\|"phase": *"intent"' "$DB/$F2/state.json" && ! grep -q '"jid"' "$DB/$F2/state.json" \
 			&& [ "$(count)" = $((base2 + 1)) ] && verdict M1_CRASH_LEAVES_INTENT_AND_DOMAIN PASS "intent record, no jail, domain exists" \
@@ -173,7 +174,7 @@ extra_cases() {
 	F3=$(newid fc); BF=/tmp/e51-b-$LABEL-fc; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
 	"$OF" --root "$DB" create --bundle "$BF" "$F3" > "$R/$LABEL.fc.log" 2>&1 &
 	fpid=$!
-	if wait_fifo "$DB/fault.$F3.reached" && read x < "$DB/fault.$F3.reached"; then
+	if wait_fifo "$DB/fault.$F3.reached" && timeout 60 dd bs=1 count=1 of=/dev/null 2>/dev/null < "$DB/fault.$F3.reached"; then
 		kill -9 $fpid; wait $fpid 2>/dev/null
 		"$O" --root "$DB" rdom sweep > "$R/$LABEL.sweep-crashed.json" 2>&1
 		[ "$(count)" = "$base2" ] && [ ! -d "$DB/$F3" ] && verdict M1_SWEEP_RECLAIMS_CRASHED_CREATE PASS "sweep retired the domain and removed the state" \
