@@ -206,9 +206,11 @@ correctly; its regression also checks that a real ELF without a SONAME still war
 A 5BSD guest installed a selected 54-archive Bazel dependency set and
 `pkg check -d -a` passed. Its offline build failed because the fresh
 project had no cached registry metadata for rules_cc available to Bazel;
-the guest verdict was VM_NOT_CLEAN. A host rerun with a matching lockfile
-and the cached artifacts passed with repository downloads disabled; a
-fresh guest rerun is pending. An origin-only audit against the synced
+the guest verdict was VM_NOT_CLEAN. A host rerun and a fresh guest rerun
+with a matching lockfile and cached artifacts passed with repository
+downloads disabled. The fresh guest installed the selected 54 archives,
+passed pkg check, built an offline genrule and returned VM_CLEAN; it did
+not build ESP firmware or establish a clean dependency build. An origin-only audit against the synced
 fixture initially found an older Textual archive missing py-linkify-it-py;
 the later corrected Textual archive has that origin. After substituting
 it, the latest exported SDK and linkify archives, and the newer Python
@@ -252,14 +254,16 @@ checks. Its DejaGnu suite reported 1,974 expected passes and 11
 unsupported cases using a privately prepared test harness. Its packing
 list, stage QA, package creation and direct-origin screen also passed.
 The guarded rerun reported the same 1,974 passes and 11 unsupported
-cases. A guest installation and runtime smoke test is in progress.
+cases. A fresh guest installed the package, passed pkg check, exercised
+ffi_call and an executable closure, and returned VM_CLEAN.
 
 The synced Bison 3.8.2_3 build staged and packaged, but its native suite
 reported one unexpected GLR C++ failure among 716 run, with 60 skips.
 A debug core showed a restored GLR stack indexing an empty lookahead
-vector. A separate unmerged candidate restores the corresponding slot;
-the failing generated parser then passed at -O0 and -O2. A full rebuild
-and suite are pending, and the candidate is not in the synced tree.
+vector. The merged 3.8.2_4 candidate restores the corresponding slot; its staged
+Bison generated the failing parser, which passed at -O0 and -O2. Package
+creation, packing-list and stage QA checks passed; the full native suite
+is running.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
