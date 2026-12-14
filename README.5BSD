@@ -297,8 +297,11 @@ it and the affected printf case passed at all four optimization levels.
 The next full run passed 487 find and 96 xargs cases but failed ten
 locate cases: the test used the installed gfrcode name in the build tree.
 A second test-only patch supplies the found build-tree helper to updatedb;
-its 32-case locate rerun passed. A complete rerun with both patches is
-in progress.
+its 32-case locate rerun passed. The full rerun with both patches passed
+487 find, 96 xargs and 32 locate cases, but six of 424 gnulib tests failed
+under zh_CN.GB18030; 373 passed and 45 skipped. A separate host-libc
+probe reproduces one classification discrepancy. This is not a passing
+full native suite, and the cause remains under investigation.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
