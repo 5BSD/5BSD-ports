@@ -446,9 +446,36 @@ retire_result retire_for_delete(client& c, json& record, std::string* msg,
 #endif
     if (e == 0) e = retire_record_domain(c, record, msg);
     if (e == 0) return retire_result::done;
+    return note_retire_failure(record, max_attempts);
+}
+
+retire_result note_retire_failure(json& record, int max_attempts) {
     const int n = record.value("retire_attempts", 0) + 1;
     record["retire_attempts"] = n;
     return n >= max_attempts ? retire_result::gave_up : retire_result::retry;
+}
+
+bool jail_belongs_to_record(client& c, const json& record, std::optional<uint64_t> jail_rdom_id,
+                            std::string* why) {
+    if (!jail_rdom_id) {
+        *why = "the jail has no resource domain id";
+        return false;
+    }
+    handle h;
+    uint64_t id = 0;
+    std::string msg;
+    const int e = open_record_domain(c, record, &h, &id, &msg, nullptr);
+    if (e != 0) {
+        *why = "this container's domain cannot be opened: " +
+               (msg.empty() ? describe_error(e, "opening it") : msg);
+        return false;
+    }
+    if (*jail_rdom_id != id) {
+        *why = "its domain is " + std::to_string(*jail_rdom_id) + ", this container's is " +
+               std::to_string(id);
+        return false;
+    }
+    return true;
 }
 
 bool record_has_quota(const json& state) {

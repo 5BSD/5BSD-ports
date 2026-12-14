@@ -123,3 +123,18 @@ but not charged to the domain, and under a starved guest take seconds, which als
 different amount each; (b) cp_time is sampled on statclock ticks while usage_ns is charged by exact runtime, and
 under host steal a descheduled vCPU resumes with ticks that were never run; (c) the kernel charging less than it lets
 run (under-charging).  Over-charging was never seen.  A quiet bhyve run is the way to tell (a)/(b) from (c).
+
+E5-1 review 2 re-review follow-up (R-M1..R-M3)
+  R-M1  a jail-less delete removes a same-name jail only when its rdom_id is the id of this record's domain
+        (jail_belongs_to_record); a foreign jail, one without a domain id, or a domain that is gone leaves the jail
+        in place and logs it.
+  R-M2  a state kept for a retry has its jid erased, so the sweep judges it jail-less and reclaims the domain if
+        CRI-O never retries; a /dev/rdom that cannot be used counts as a failed retire (bounded at 5) instead of
+        removing the state.
+  R-M3  Q_RATE_ENFORCED: busy <= 0.25 of the unthrottled run (was 0.5).  The under-charging direction is gated:
+        busy - charged <= 0.2, judged only when the guest's tick count over the window is >= 0.9 of
+        stathz x ncpu x seconds (an independent reading, from kern.cp_time, of whether the guest was starved by its
+        host); on a starved guest the gap is an E51_*_UNDERCHARGE_WARN line and is not judged.  Still not a
+        measurement of rate accuracy.
+  Aborted runs of the first campaign: 2 and 10 (SIGINT from an unidentified sh, pids 14195 and 74090), 3 (stopped by
+  me), 4-5 (script iterations), 7 (red), 8 (handshake defects), 9 (absolute rate band, host load 20-47).

@@ -285,7 +285,7 @@
  
  namespace fs = std::filesystem;
  
-@@ -73,11 +76,30 @@
+@@ -73,11 +76,55 @@
          throw std::runtime_error(ss.str());
      }
  
@@ -317,10 +317,35 @@
 +        catch (const std::system_error& e) {
 +            if (e.code().value() != ENOENT) throw;
 +        }
++        // Only a jail bound to THIS container's domain is ours (review 2 R-M1): a
++        // same-name jail somebody else made (the reason a create can fail and keep
++        // its state) is left alone and logged.
++        if (target) {
++            std::string why;
++            std::optional<uint64_t> bound;
++            try { bound = target->rdom_id(); }
++            catch (const std::exception& e) { why = e.what(); }
++            bool ours = false;
++            try {
++                auto device = rdom::open_real_device(nullptr);
++                if (device) {
++                    rdom::client client(*device);
++                    ours = rdom::jail_belongs_to_record(client, state.json_state()["rdom"],
++                                                        bound, &why);
++                } else if (why.empty()) {
++                    why = "resource domains are unavailable";
++                }
++            } catch (const std::exception& e) { why = e.what(); }
++            if (!ours) {
++                app_.log() << "a jail named " << name << " exists but is not this container's "
++                              "(" << why << "); left in place";
++                target.reset();
++            }
++        }
      }
      if (target) target->remove();
      if (state.contains("rss_rule"))
-@@ -104,8 +126,70 @@
+@@ -104,8 +151,75 @@
          }
      }
  
@@ -370,13 +395,18 @@
 +                }
 +                outcome = rdom::retire_for_delete(client, state.json_state()["rdom"], &msg);
 +            } else {
-+                app_.log() << "resource domains are unavailable; the domain is left "
-+                              "for the sweep";
++                msg = "resource domains are unavailable";
 +            }
 +        } catch (const std::exception& e) {
-+            app_.log() << "retiring the resource domain (left for the sweep): " << e.what();
++            msg = std::string("retiring the resource domain: ") + e.what();
 +        }
++        // No outcome means the device could not be used: count it as a failed retire
++        // (a transient open failure may not repeat), bounded like any other.
++        if (!outcome) outcome = rdom::note_retire_failure(state.json_state()["rdom"]);
 +        if (outcome == rdom::retire_result::retry) {
++            // The jail is gone: without its jid the sweep judges this state jail-less and
++            // reclaims the domain even if CRI-O never retries (review 2 R-M2).
++            state.json_state().erase("jid");
 +            try { state.save(); } catch (const std::exception& e) {
 +                app_.log() << "keeping the state for a retry: " << e.what();
 +            }
