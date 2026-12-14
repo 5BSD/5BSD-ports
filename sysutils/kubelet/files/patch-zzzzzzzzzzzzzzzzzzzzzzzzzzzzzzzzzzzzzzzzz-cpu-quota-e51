@@ -332,7 +332,7 @@
 +}
 --- /dev/null
 +++ pkg/kubelet/kuberuntime/cpu_quota_e51_freebsd_test.go
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,278 @@
 +//go:build freebsd
 +
 +package kuberuntime
@@ -509,6 +509,9 @@
 +// stores what the kubelet SENT, shares 2, not a value read back) gets its own
 +// case then instead of passing unseen.
 +func TestFreeBSDE51NoResizeLoopForAnyQoSClass(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PodLevelResources, false)
 +	ctx := context.Background()
 +	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
 +	pods := map[string]*v1.Pod{
