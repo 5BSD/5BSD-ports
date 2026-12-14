@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -444,11 +445,14 @@ int restore_cpu(client& c, json& record, const json& record_before,
 }
 
 #ifdef OCIJAIL_TEST_RDOM_FAULT_POINT
-void fault_point(const std::filesystem::path& root, const std::string& id) {
-    std::fprintf(stderr, "%s: paused after the domain was made\n",
-                 "OCIJAIL_TEST_RDOM_FAULT_POINT");
-    const auto reached = (root / ("fault." + id + ".reached")).string();
-    const auto go = (root / ("fault." + id + ".go")).string();
+void fault_point(const std::filesystem::path& root, const std::string& id,
+                 const char* stage) {
+    const char* armed = std::getenv("OCIJAIL_TEST_RDOM_FAULT");
+    if (armed == nullptr || std::strcmp(armed, stage) != 0) return;
+    std::fprintf(stderr, "%s: paused at %s\n", "OCIJAIL_TEST_RDOM_FAULT_POINT", stage);
+    const std::string suffix = std::strcmp(stage, "pre") == 0 ? "" : std::string(".") + stage;
+    const auto reached = (root / ("fault." + id + suffix + ".reached")).string();
+    const auto go = (root / ("fault." + id + suffix + ".go")).string();
     ::mkfifo(reached.c_str(), 0600);
     ::mkfifo(go.c_str(), 0600);
     int fd = ::open(reached.c_str(), O_WRONLY);  // until a test reads it
@@ -464,6 +468,24 @@ void fault_point(const std::filesystem::path& root, const std::string& id) {
     }
 }
 #endif
+
+retire_result retire_for_delete(client& c, json& record, std::string* msg,
+                                int max_attempts) {
+    int e = 0;
+#ifdef OCIJAIL_TEST_RDOM_FAULT_POINT
+    // Test builds only: fail the first retire once if the named file exists.
+    if (const char* f = std::getenv("OCIJAIL_TEST_RETIRE_FAIL_ONCE");
+        f != nullptr && ::unlink(f) == 0) {
+        *msg = std::string("OCIJAIL_TEST_RDOM_FAULT_POINT: retire failed (injected)");
+        e = EINTR;
+    }
+#endif
+    if (e == 0) e = retire_record_domain(c, record, msg);
+    if (e == 0) return retire_result::done;
+    const int n = record.value("retire_attempts", 0) + 1;
+    record["retire_attempts"] = n;
+    return n >= max_attempts ? retire_result::gave_up : retire_result::retry;
+}
 
 bool record_has_quota(const json& state) {
     if (!state.is_object() || !state.contains("rdom") || !state["rdom"].is_object())

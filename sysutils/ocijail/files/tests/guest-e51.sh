@@ -41,6 +41,7 @@ mrate() { # id seconds
 	RU=$(awk -v a="${u1:-0}" -v b="${u2:-0}" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }')
 	RB=$(awk -v a="$c1" -v b="$c2" -v n="$NCPU" 'BEGIN { split(a, x, " "); split(b, y, " "); tot = 0; for (i = 1; i <= 5; i++) tot += y[i] - x[i]; busy = tot - (y[5] - x[5]); printf "%.3f", n * busy / tot }')
 }
+mul() { awk -v a="$1" -v k="$2" 'BEGIN { printf "%.3f", a * k }'; }
 ge() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 le() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a <= b) }'; }
 verdict() { # name PASS|FAIL detail
@@ -134,9 +135,9 @@ extra_cases() {
 	base2=$(count)
 	# a. a sweep while a create is paused (domain made, lock held) leaves the domain.
 	F1=$(newid fa); BF=/tmp/e51-b-$LABEL-fa; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
-	"$OF" --root "$DB" create --bundle "$BF" "$F1" > "$R/$LABEL.fa.log" 2>&1 &
+	OCIJAIL_TEST_RDOM_FAULT=pre "$OF" --root "$DB" create --bundle "$BF" "$F1" > "$R/$LABEL.fa.log" 2>&1 &
 	fpid=$!
-	if wait_fifo "$DB/fault.$F1.reached" && timeout 60 dd bs=1 count=1 of=/dev/null 2>/dev/null < "$DB/fault.$F1.reached"; then
+	if wait_fifo "$DB/fault.$F1.reached" && timeout 60 sh -c 'dd bs=1 count=1 of=/dev/null 2>/dev/null < "$1"' sh "$DB/fault.$F1.reached"; then
 		[ "$(count)" = $((base2 + 1)) ] && verdict M1_PAUSED_CREATE_HAS_DOMAIN PASS "domain exists while the create is paused" || verdict M1_PAUSED_CREATE_HAS_DOMAIN FAIL "count $(count) base $base2"
 		"$O" --root "$DB" rdom sweep > "$R/$LABEL.sweep-paused.json" 2>&1
 		[ "$(count)" = $((base2 + 1)) ] && [ -d "$DB/$F1" ] && verdict M1_SWEEP_LEAVES_CREATE_IN_PROGRESS PASS "sweep skipped the create in progress" \
@@ -152,9 +153,9 @@ extra_cases() {
 	down "$F1"
 	# b. killed at the pause: intent record and domain remain; state says "create failed"; delete cleans.
 	F2=$(newid fb); BF=/tmp/e51-b-$LABEL-fb; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
-	"$OF" --root "$DB" create --bundle "$BF" "$F2" > "$R/$LABEL.fb.log" 2>&1 &
+	OCIJAIL_TEST_RDOM_FAULT=pre "$OF" --root "$DB" create --bundle "$BF" "$F2" > "$R/$LABEL.fb.log" 2>&1 &
 	fpid=$!
-	if wait_fifo "$DB/fault.$F2.reached" && timeout 60 dd bs=1 count=1 of=/dev/null 2>/dev/null < "$DB/fault.$F2.reached"; then
+	if wait_fifo "$DB/fault.$F2.reached" && timeout 60 sh -c 'dd bs=1 count=1 of=/dev/null 2>/dev/null < "$1"' sh "$DB/fault.$F2.reached"; then
 		kill -9 $fpid; wait $fpid 2>/dev/null
 		grep -q '"phase":"intent"\|"phase": *"intent"' "$DB/$F2/state.json" && ! grep -q '"jid"' "$DB/$F2/state.json" \
 			&& [ "$(count)" = $((base2 + 1)) ] && verdict M1_CRASH_LEAVES_INTENT_AND_DOMAIN PASS "intent record, no jail, domain exists" \
@@ -172,9 +173,9 @@ extra_cases() {
 	fi
 	# c. killed at the pause, then the sweep reclaims it (no keep list: nobody knows it).
 	F3=$(newid fc); BF=/tmp/e51-b-$LABEL-fc; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
-	"$OF" --root "$DB" create --bundle "$BF" "$F3" > "$R/$LABEL.fc.log" 2>&1 &
+	OCIJAIL_TEST_RDOM_FAULT=pre "$OF" --root "$DB" create --bundle "$BF" "$F3" > "$R/$LABEL.fc.log" 2>&1 &
 	fpid=$!
-	if wait_fifo "$DB/fault.$F3.reached" && timeout 60 dd bs=1 count=1 of=/dev/null 2>/dev/null < "$DB/fault.$F3.reached"; then
+	if wait_fifo "$DB/fault.$F3.reached" && timeout 60 sh -c 'dd bs=1 count=1 of=/dev/null 2>/dev/null < "$1"' sh "$DB/fault.$F3.reached"; then
 		kill -9 $fpid; wait $fpid 2>/dev/null
 		"$O" --root "$DB" rdom sweep > "$R/$LABEL.sweep-crashed.json" 2>&1
 		[ "$(count)" = "$base2" ] && [ ! -d "$DB/$F3" ] && verdict M1_SWEEP_RECLAIMS_CRASHED_CREATE PASS "sweep retired the domain and removed the state" \
@@ -190,6 +191,73 @@ extra_cases() {
 	jail -r "$F4" > /dev/null 2>&1
 	[ "$s" != 0 ] && [ "$(count)" = "$base2" ] && [ ! -d "$DB/$F4" ] && verdict M1_RETIRE_AFTER_FAILED_JAIL_CREATE PASS "jail_set failed (exit $s); domain retired, no state" \
 		|| verdict M1_RETIRE_AFTER_FAILED_JAIL_CREATE FAIL "exit $s count $(count) base $base2: $(cut -c1-250 "$R/$LABEL.fd.log")"
+
+	# e. (review 2 M1) killed AFTER jail::create and BEFORE the jid is saved: a live jail, a
+	# domain bound to it, a state with an intent/ready record and no jid.  delete must
+	# remove the jail by name, or its name blocks every later create of the id.
+	F5=$(newid fe); BF=/tmp/e51-b-$LABEL-fe; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
+	OCIJAIL_TEST_RDOM_FAULT=post "$OF" --root "$DB" create --bundle "$BF" "$F5" > "$R/$LABEL.fe.log" 2>&1 &
+	fpid=$!
+	if wait_fifo "$DB/fault.$F5.post.reached" && timeout 60 sh -c 'dd bs=1 count=1 of=/dev/null 2>/dev/null < "$1"' sh "$DB/fault.$F5.post.reached"; then
+		kill -9 $fpid; wait $fpid 2>/dev/null
+		jls -j "$F5" jid > /dev/null 2>&1 && ! grep -q '"jid"' "$DB/$F5/state.json" && [ "$(count)" = $((base2 + 1)) ] \
+			&& verdict M1_POST_JAIL_CRASH_LEAVES_A_LIVE_JAIL PASS "live jail, domain, no jid in the state" \
+			|| verdict M1_POST_JAIL_CRASH_LEAVES_A_LIVE_JAIL FAIL "jail $(jls -j "$F5" jid 2>&1 | head -1) count $(count) state $(cut -c1-160 "$DB/$F5/state.json")"
+		"$O" --root "$DB" delete "$F5" > "$R/$LABEL.fe.delete.log" 2>&1
+		s=$?
+		! jls -j "$F5" jid > /dev/null 2>&1 && [ "$s" = 0 ] && [ "$(count)" = "$base2" ] && [ ! -d "$DB/$F5" ] \
+			&& verdict M1_DELETE_REMOVES_THE_ORPHAN_JAIL PASS "delete removed the jail by name, retired the domain, removed the state" \
+			|| verdict M1_DELETE_REMOVES_THE_ORPHAN_JAIL FAIL "exit $s jail $(jls -j "$F5" jid 2>&1 | head -1) count $(count): $(cut -c1-200 "$R/$LABEL.fe.delete.log")"
+		# the id is usable again
+		"$O" --root "$DB" create --bundle "$BF" "$F5" > "$R/$LABEL.fe.recreate.log" 2>&1 \
+			&& verdict M1_ID_REUSABLE_AFTER_DELETE PASS "the same id created again" \
+			|| verdict M1_ID_REUSABLE_AFTER_DELETE FAIL "$(cut -c1-200 "$R/$LABEL.fe.recreate.log")"
+		down "$F5"
+	else
+		kill -9 $fpid 2>/dev/null; verdict M1_POST_JAIL_CRASH_LEAVES_A_LIVE_JAIL FAIL "post-jail fault point never reached: $(cut -c1-200 "$R/$LABEL.fe.log")"
+	fi
+
+	# f. (review 2 M3) a jail-less state runs no poststop hook: its create never reached the hooks.
+	F6=$(newid ff); BF=/tmp/e51-b-$LABEL-ff; rm -rf "$BF" /tmp/e51-poststop-jailless
+	SPINCMD='sleep 100000'; HOOKS='{"poststop":[{"path":"/rescue/sh","args":["sh","-c","echo ran > /tmp/e51-poststop-jailless"]}]}'
+	mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; HOOKS=; SPINCMD=
+	OCIJAIL_TEST_RDOM_FAULT=pre "$OF" --root "$DB" create --bundle "$BF" "$F6" > "$R/$LABEL.ff.log" 2>&1 &
+	fpid=$!
+	if wait_fifo "$DB/fault.$F6.reached" && timeout 60 sh -c 'dd bs=1 count=1 of=/dev/null 2>/dev/null < "$1"' sh "$DB/fault.$F6.reached"; then
+		kill -9 $fpid; wait $fpid 2>/dev/null
+		"$O" --root "$DB" delete "$F6" > "$R/$LABEL.ff.delete.log" 2>&1
+		s=$?
+		[ "$s" = 0 ] && [ ! -f /tmp/e51-poststop-jailless ] && [ "$(count)" = "$base2" ] \
+			&& verdict M3_NO_POSTSTOP_FOR_A_JAILLESS_STATE PASS "delete of a never-started create ran no poststop hook" \
+			|| verdict M3_NO_POSTSTOP_FOR_A_JAILLESS_STATE FAIL "exit $s hook-file $([ -f /tmp/e51-poststop-jailless ] && echo present || echo absent) count $(count)"
+	else
+		kill -9 $fpid 2>/dev/null; verdict M3_NO_POSTSTOP_FOR_A_JAILLESS_STATE FAIL "fault point never reached"
+	fi
+
+	# g. (review 2 M2) a retire that fails keeps the state, fails the delete, and the retry
+	# retires without running the poststop hook again.  The failure is injected once
+	# (test build only: OCIJAIL_TEST_RETIRE_FAIL_ONCE names a file the retire consumes).
+	F7=$(newid fg); BF=/tmp/e51-b-$LABEL-fg; rm -rf "$BF" /tmp/e51-poststop-count /tmp/e51-failonce
+	SPINCMD='sleep 100000'; HOOKS='{"poststop":[{"path":"/rescue/sh","args":["sh","-c","echo x >> /tmp/e51-poststop-count"]}]}'
+	mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; HOOKS=; SPINCMD=
+	if "$OF" --root "$DB" create --bundle "$BF" "$F7" > "$R/$LABEL.fg.log" 2>&1 && "$OF" --root "$DB" start "$F7" >> "$R/$LABEL.fg.log" 2>&1; then
+		: > /tmp/e51-failonce
+		OCIJAIL_TEST_RETIRE_FAIL_ONCE=/tmp/e51-failonce "$OF" --root "$DB" delete --force "$F7" > "$R/$LABEL.fg.delete1.log" 2>&1
+		s1=$?
+		hooks1=$(wc -l < /tmp/e51-poststop-count 2>/dev/null | tr -d ' ')
+		[ "$s1" != 0 ] && [ -d "$DB/$F7" ] && grep -q '"poststop_done":true' "$DB/$F7/state.json" && [ "$(count)" = $((base2 + 1)) ] && [ "$hooks1" = 1 ] \
+			&& verdict M2_FAILED_RETIRE_KEEPS_THE_STATE PASS "delete failed (exit $s1), state kept with poststop_done, domain still there, hook ran once" \
+			|| verdict M2_FAILED_RETIRE_KEEPS_THE_STATE FAIL "exit $s1 state $([ -d "$DB/$F7" ] && echo kept || echo gone) count $(count) hooks=$hooks1: $(cut -c1-200 "$R/$LABEL.fg.delete1.log")"
+		"$OF" --root "$DB" delete --force "$F7" > "$R/$LABEL.fg.delete2.log" 2>&1
+		s2=$?
+		hooks2=$(wc -l < /tmp/e51-poststop-count 2>/dev/null | tr -d ' ')
+		[ "$s2" = 0 ] && [ ! -d "$DB/$F7" ] && [ "$(count)" = "$base2" ] && [ "$hooks2" = 1 ] \
+			&& verdict M2_RETRY_RETIRES_WITHOUT_RERUNNING_HOOKS PASS "the retry retired the domain and removed the state; the hook ran once in all" \
+			|| verdict M2_RETRY_RETIRES_WITHOUT_RERUNNING_HOOKS FAIL "exit $s2 state $([ -d "$DB/$F7" ] && echo kept || echo gone) count $(count) hooks=$hooks2: $(cut -c1-200 "$R/$LABEL.fg.delete2.log")"
+	else
+		verdict M2_FAILED_RETIRE_KEEPS_THE_STATE FAIL "create/start failed: $(cut -c1-200 "$R/$LABEL.fg.log")"
+		down "$F7"
+	fi
 }
 
 run_suite() { # label binary
@@ -218,9 +286,7 @@ run_suite() { # label binary
 		# unlimited rate of the same container (checked next).
 		# Enforcement is measured by the guest's own CPU time, which rdom does not
 		# produce: 4 spinners busy 4 CPUs unless the quota holds them near 0.5.
-		le "$RB" 1.0 && ge "$RB" 0.2 && verdict Q_RATE_ENFORCED PASS "guest busy $RB CPUs (charged $r1) for quota 0.5, 4 spinners" \
-			|| verdict Q_RATE_ENFORCED FAIL "guest busy $RB CPUs (charged $r1) outside [0.2, 1.0] for quota 0.5"
-		le "$r1" 0.75 && ge "$r1" 0.2 && verdict Q_CHARGED PASS "charged $r1 within [0.2, 0.75]" || verdict Q_CHARGED FAIL "charged $r1"
+		RB_HALF=$RB; RU_HALF=$r1
 		thr=$(field "$Q" nr_throttled)
 		[ "${thr:-0}" -gt 0 ] 2>/dev/null && verdict Q_THROTTLED PASS "nr_throttled=$thr" || verdict Q_THROTTLED FAIL "nr_throttled=$thr"
 		domains | sed "s/^/E51_${LABEL}_TREE: /" | cut -c1-60
@@ -234,7 +300,7 @@ run_suite() { # label binary
 		sleep 2
 		mrate "$Q" $WINDOW; r2=$RU
 		echo "E51_${LABEL}_RATE_TWO: charged $RU, guest busy $RB (quota 2.0)"
-		ge "$RB" 1.4 && le "$RB" 2.6 && verdict U_RATE_RAISED PASS "guest busy $RB CPUs (charged $r2) after raising the quota to 2 CPUs" || verdict U_RATE_RAISED FAIL "guest busy $RB charged $r2"
+		RB_TWO=$RB; RU_TWO=$r2
 		# failures leave state and kernel untouched
 		for bad in '{"cpu":{"quota":999}}' '{"cpu":{"period":999}}' '{"cpu":{"quota":50000,"period":1000001}}' '{"memory":{"limit":67108864}}' '{"cpu":{"shares":1024}}'; do
 			echo "$bad" | "$O" --root "$DB" update "$Q" --resources - > /dev/null 2>"$R/$LABEL.update-bad.err"
@@ -249,6 +315,29 @@ run_suite() { # label binary
 		mrate "$Q" $WINDOW
 		echo "E51_${LABEL}_RATE_UNLIMITED: guest busy $RB CPUs (charged $RU: not accounted without a quota)"
 		ge "$RB" 3.0 && verdict U_RATE_UNLIMITED PASS "guest busy $RB >= 3.0 of $NCPU unlimited" || verdict U_RATE_UNLIMITED FAIL "guest busy $RB"
+		RB_UNL=$RB
+		# The rate gates are RELATIVE, within this guest and this run (review 2 M5):
+		# no absolute CPU number is asserted, so host load that scales every reading
+		# does not move a verdict, and nothing here claims rate accuracy.
+		#  - throttled: the half-CPU container ran at most half of what the same four
+		#    spinners ran unthrottled (the quota is 1/8 of that);
+		#  - ordered: quota 0.5 < quota 2.0 < unlimited, and the 4x quota gave at least 1.5x the CPU;
+		#  - charged: the domain was charged, the 4x quota was charged 1.5x..8x as much, and
+		#    never more than the machine ran (charged <= busy + 0.2).
+		le "$RB_HALF" "$(mul "$RB_UNL" 0.5)" && verdict Q_RATE_ENFORCED PASS "busy $RB_HALF <= half of the unthrottled $RB_UNL (quota 0.5, 4 spinners)" \
+			|| verdict Q_RATE_ENFORCED FAIL "busy $RB_HALF vs unthrottled $RB_UNL"
+		{ awk -v a="$RB_HALF" -v b="$RB_TWO" -v c="$RB_UNL" 'BEGIN { exit !(a < b && b < c && b >= 1.5 * a) }'; } \
+			&& verdict U_RATE_RAISED PASS "busy $RB_HALF (0.5) < $RB_TWO (2.0) < $RB_UNL (unlimited), 4x quota gave >= 1.5x" \
+			|| verdict U_RATE_RAISED FAIL "busy $RB_HALF / $RB_TWO / $RB_UNL"
+		{ awk -v h="$RU_HALF" -v t="$RU_TWO" 'BEGIN { exit !(h > 0 && t / h >= 1.5 && t / h <= 8) }'; } \
+			&& verdict Q_CHARGED PASS "charged $RU_HALF (0.5) and $RU_TWO (2.0): ratio in [1.5, 8]" \
+			|| verdict Q_CHARGED FAIL "charged $RU_HALF and $RU_TWO"
+		{ awk -v h="$RU_HALF" -v bh="$RB_HALF" -v t="$RU_TWO" -v bt="$RB_TWO" 'BEGIN { exit !(h <= bh + 0.2 && t <= bt + 0.2) }'; } \
+			&& verdict CHARGE_NOT_ABOVE_BUSY PASS "charged never exceeded the guest's busy time by more than 0.2" \
+			|| verdict CHARGE_NOT_ABOVE_BUSY FAIL "charged $RU_HALF/$RU_TWO vs busy $RB_HALF/$RB_TWO"
+		# Informational, not a gate: busy minus charged.  Run 9 of the first campaign showed
+		# 0.34 and 1.57 CPUs at host load 20-47; its cause is not established (see the README).
+		echo "E51_${LABEL}_GAP: busy-charged $(awk -v a="$RB_HALF" -v b="$RU_HALF" 'BEGIN { printf "%.3f", a - b }') at 0.5, $(awk -v a="$RB_TWO" -v b="$RU_TWO" 'BEGIN { printf "%.3f", a - b }') at 2.0"
 		echo '{"cpu":{"quota":50000}}' | "$O" --root "$DB" update "$Q" --resources - > /dev/null 2>&1
 		[ "$(field "$Q" quota_us)" = 50000 ] && [ "$(field "$Q" period_us)" = 100000 ] \
 			&& verdict U_REMEMBERED_PERIOD PASS "quota back on with the remembered period" \
@@ -280,16 +369,34 @@ run_suite() { # label binary
 		mrate "$C1" $WINDOW; a=$RU
 		echo "E51_${LABEL}_RATE_POD: limited container charged $RU, guest busy $RB of $NCPU"
 		# A band, not just an upper bound: a build that never throttles charges 0.
-		le "$a" 0.75 && ge "$a" 0.2 && verdict CTR_RATE PASS "limited container charged $a within [0.2, 0.75]" || verdict CTR_RATE FAIL "limited container charged $a outside [0.2, 0.75]"
+		# Relative: the same quota in a pod is charged like the stand-alone container's (0.5x..1.5x).
+		{ awk -v a="$a" -v h="${RU_HALF:-0}" 'BEGIN { exit !(h > 0 && a >= 0.5 * h && a <= 1.5 * h) }'; } \
+			&& verdict CTR_RATE PASS "limited container charged $a, like the stand-alone one ($RU_HALF) within 0.5x..1.5x" \
+			|| verdict CTR_RATE FAIL "limited container charged $a vs stand-alone ${RU_HALF:-unset}"
 		# The unlimited sibling is not throttled by its limited sibling: the guest
 		# is busy well beyond the 0.5 the limited one may use.
 		# M1: a sweep over a live pod (real jails, real members) retires nothing.
 		domains > "$R/$LABEL.tree-before-sweep.txt"
-		"$O" --root "$DB" rdom sweep > "$R/$LABEL.sweep-live.json" 2>&1
+		"$O" --root "$DB" rdom sweep > "$R/$LABEL.sweep-live.json" 2>&1; sw=$?
 		domains > "$R/$LABEL.tree-after-sweep.txt"
-		cmp -s "$R/$LABEL.tree-before-sweep.txt" "$R/$LABEL.tree-after-sweep.txt" && ! grep -q '"retired"' "$R/$LABEL.sweep-live.json" \
-			&& verdict SWEEP_LIVE_POD_KEPT PASS "sweep over a live pod and two running containers retired nothing" \
-			|| verdict SWEEP_LIVE_POD_KEPT FAIL "$(cut -c1-300 "$R/$LABEL.sweep-live.json")"
+		skipped=$(grep -o '"action":"skipped"' "$R/$LABEL.sweep-live.json" | wc -l)
+		[ "$sw" = 0 ] && [ "$skipped" -ge 3 ] && ! grep -q '"action":"retired"' "$R/$LABEL.sweep-live.json" \
+			&& cmp -s "$R/$LABEL.tree-before-sweep.txt" "$R/$LABEL.tree-after-sweep.txt" \
+			&& verdict SWEEP_LIVE_POD_KEPT PASS "sweep exit 0, the pod and both running containers judged skipped ($skipped), nothing retired" \
+			|| verdict SWEEP_LIVE_POD_KEPT FAIL "exit $sw skipped=$skipped: $(cut -c1-300 "$R/$LABEL.sweep-live.json")"
+		# What CRI-O passes: the pod in the keep list; and a keep list that names nothing alive.
+		"$O" --root "$DB" rdom sweep --keep "$POD" > "$R/$LABEL.sweep-keep.json" 2>&1; sw=$?
+		domains > "$R/$LABEL.tree-after-keep.txt"
+		[ "$sw" = 0 ] && grep -q '"action":"kept"' "$R/$LABEL.sweep-keep.json" && ! grep -q '"action":"retired"' "$R/$LABEL.sweep-keep.json" \
+			&& cmp -s "$R/$LABEL.tree-before-sweep.txt" "$R/$LABEL.tree-after-keep.txt" \
+			&& verdict SWEEP_KEEP_POD PASS "sweep --keep <pod>: exit 0, the pod kept, nothing retired" \
+			|| verdict SWEEP_KEEP_POD FAIL "exit $sw: $(cut -c1-300 "$R/$LABEL.sweep-keep.json")"
+		"$O" --root "$DB" rdom sweep --keep "$(newid nobody)" > "$R/$LABEL.sweep-wrongkeep.json" 2>&1; sw=$?
+		domains > "$R/$LABEL.tree-after-wrongkeep.txt"
+		[ "$sw" = 0 ] && ! grep -q '"action":"retired"' "$R/$LABEL.sweep-wrongkeep.json" \
+			&& cmp -s "$R/$LABEL.tree-before-sweep.txt" "$R/$LABEL.tree-after-wrongkeep.txt" \
+			&& verdict SWEEP_WRONG_KEEP_STILL_SAFE PASS "a keep list that names nothing alive: a live pod still protected by its jails" \
+			|| verdict SWEEP_WRONG_KEEP_STILL_SAFE FAIL "exit $sw: $(cut -c1-300 "$R/$LABEL.sweep-wrongkeep.json")"
 		"$O" --root "$DB" exec --detach --process "$SHARED/spin.json" "$C1" > "$R/$LABEL.exec-after-sweep.log" 2>&1 \
 			&& verdict EXEC_AFTER_SWEEP PASS "exec into the limited container after the sweep (not ESTALE)" \
 			|| verdict EXEC_AFTER_SWEEP FAIL "$(cut -c1-200 "$R/$LABEL.exec-after-sweep.log")"
@@ -355,7 +462,9 @@ if [ -x "$D/ocijail-mut" ]; then
 	# enforcement checks MUST fail on it.  A pass would mean the tests do not
 	# measure enforcement.
 	if grep -q 'E51_MUT_Q_RATE_ENFORCED=FAIL' "$R/suite-MUT.txt" \
-	    && grep -q 'E51_REAL_Q_RATE_ENFORCED=PASS' "$R/suite-REAL.txt"; then
+	    && grep -q 'E51_MUT_CTR_LIMITED=FAIL' "$R/suite-MUT.txt" \
+	    && grep -q 'E51_REAL_Q_RATE_ENFORCED=PASS' "$R/suite-REAL.txt" \
+	    && grep -q 'E51_REAL_CTR_LIMITED=PASS' "$R/suite-REAL.txt"; then
 		echo "E51_MUTATION_PROOF=PASS the shipped build enforces and the mutation build does not"
 	else
 		echo "E51_MUTATION_PROOF=FAIL"
