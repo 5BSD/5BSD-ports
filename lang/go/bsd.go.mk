@@ -94,6 +94,9 @@ post-extract:
 post-patch:
 	@${REINPLACE_CMD} -e 's|type -ap |type |' ${WRKSRC}/src/make.bash
 	@${REINPLACE_CMD} -e 's|^if ulimit -T|false \&\& &|' ${WRKSRC}/src/run.bash
+.if defined(GO_REMOVE_PATCH_BACKUPS)
+	@${FIND} ${WRKSRC} -type f -name '*.orig' -delete
+.endif
 
 .if defined(GO_BOOTSTRAP_ABI_CHECK)
 pre-build:
