@@ -526,17 +526,20 @@ static void test_restore_uses_the_live_values() {
 
 // L4 (review 1): a record from another boot is "already gone".
 static void test_a_record_from_another_boot_is_gone() {
-    world w;
-    const uint64_t pod_id = w.make_pod();
-    created_domain d;
-    std::string msg;
-    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(50000, 100000), &d, &msg), 0);
-    json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
-    rec["boot"] = {uint64_t{1}, uint64_t{2}};
-    CHECK_EQ(retire_record_domain(w.c, rec, &msg), 0);
-    CHECK(w.dev.find("5bsd-cri/" + POD + "/" + CTR) != nullptr);  // the live domain is untouched
-    CHECK_EQ(update_cpu(w.c, rec, req(20000, 0), &msg), ESTALE);
-    CHECK_EQ(w.dev.find("5bsd-cri/" + POD + "/" + CTR)->cpu_quota, uint64_t{50000000});
+    // Each half of the boot identity alone is enough to make it another boot.
+    for (int which = 0; which < 2; which++) {
+        world w;
+        const uint64_t pod_id = w.make_pod();
+        created_domain d;
+        std::string msg;
+        CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(50000, 100000), &d, &msg), 0);
+        json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+        rec["boot"][which] = uint64_t{12345};
+        CHECK_EQ(retire_record_domain(w.c, rec, &msg), 0);
+        CHECK(w.dev.find("5bsd-cri/" + POD + "/" + CTR) != nullptr);  // the live domain is untouched
+        CHECK_EQ(update_cpu(w.c, rec, req(20000, 0), &msg), ESTALE);
+        CHECK_EQ(w.dev.find("5bsd-cri/" + POD + "/" + CTR)->cpu_quota, uint64_t{50000000});
+    }
 }
 
 static void test_features_list_the_quota_only_with_the_bit() {

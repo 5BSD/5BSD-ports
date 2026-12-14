@@ -370,7 +370,9 @@ struct runner {
         set("change", ch, 60000000, 100000000);
         set("change period", ch, 60000000, 200000000);
         show("c1", ch);
-        set("ancestor over limited child", p, 60000000, 100000000);
+        // One quota per chain is dev E2; a nested kernel (E2N) allows these, which
+        // its own design pins.  The probes are made only without the capability.
+        if (!ev.nested()) set("ancestor over limited child", p, 60000000, 100000000);
         set("sibling", sib, 10000000, 100000000);
         set("quota below min", ch, 999999, 100000000);
         set("quota at min", ch, 1000000, 100000000);
@@ -384,9 +386,11 @@ struct runner {
         set("clear", ch, RDOM_CPU_UNLIMITED, 0);
         show("c1 cleared", ch);
         set("clear again", ch, RDOM_CPU_UNLIMITED, 0);
-        set("ancestor now", p, 60000000, 100000000);
-        set("child under limited ancestor", ch, 10000000, 100000000);
-        set("clear ancestor", p, RDOM_CPU_UNLIMITED, 0);
+        if (!ev.nested()) {
+            set("ancestor now", p, 60000000, 100000000);
+            set("child under limited ancestor", ch, 10000000, 100000000);
+            set("clear ancestor", p, RDOM_CPU_UNLIMITED, 0);
+        }
         // Other knobs.
         auto knob = [&](const char* what, const handle& h, uint32_t k, uint64_t v,
                         uint64_t v2) {
