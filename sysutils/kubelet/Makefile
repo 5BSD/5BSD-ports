@@ -1,6 +1,6 @@
 PORTNAME=	kubelet
 DISTVERSION=	1.36.1.g20260724
-PORTREVISION=	36
+PORTREVISION=	37
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -23,7 +23,18 @@ GO_LDFLAGS=	-X k8s.io/component-base/version.gitVersion=v1.36.1-5bsd.1 \
 		-X k8s.io/component-base/version.gitCommit=${GH_TAGNAME} \
 		-X k8s.io/component-base/version.gitMajor=1 \
 		-X k8s.io/component-base/version.gitMinor=36
-PLIST_FILES=	bin/kubelet
+PLIST_FILES=	bin/kubelet \
+		libexec/5bsd/kubelet-rdom-labels
+
+# The boot and runtime feature check that the rc script runs on every kubelet
+# start (E5-0): it reports, and advertises a resource label only for a control
+# the runtime enforces on a kernel that has it.
+post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/libexec/5bsd
+	${INSTALL_SCRIPT} ${FILESDIR}/kubelet-rdom-labels.sh \
+		${STAGEDIR}${PREFIX}/libexec/5bsd/kubelet-rdom-labels
+	${REINPLACE_CMD} -e 's|%%PREFIX%%|${PREFIX}|g' \
+		${STAGEDIR}${PREFIX}/libexec/5bsd/kubelet-rdom-labels
 
 # Ownership traversal uses portable os/syscall APIs. Keep the implementation
 # and its regression tests in sync with the pinned upstream Linux version.

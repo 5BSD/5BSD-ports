@@ -1,0 +1,44 @@
+ocijail resource-domain client (Kubernetes E5-0: plumbing, no behaviour change)
+==============================================================================
+Design: /home/koryheard/5bsd-designs/kubernetes-e5-runtime-enforcement.md rev 5.
+
+What it is.  ocijail is the one rdom(4) client of the runtime.  E5-0 adds the client
+library, the read-only and sweep commands, the readback JSON and the records that later
+slices fill; it creates no domain and applies no limit, and removes no gate.
+
+Files (sysutils/ocijail/files):
+  rdom/rdom_client.{h,cpp}   device interface (the six ioctls), real /dev/rdom device,
+                             request builders, unit conversion, key paths, client
+  rdom/rdom_runtime.{h,cpp}  state record, stop_requested, readback JSON, the final
+                             readback at the first stopped `state`, the sweep, the
+                             state-lock probe (LOCK_NB, no O_CREAT), the feature report
+  rdom/rdom_cmd.{h,cpp}      `ocijail resources [--pod] ID`, `ocijail rdom sweep --keep
+                             ID... [--dry-run]`, `ocijail rdom check`
+  patch-z...z-rdom-e5-0      main.h/main.cpp registration, features, kill (stop_requested),
+                             state (first-stopped trigger)
+  tests/                     rdom-client, rdom-runtime (unit, in the port's do-test),
+                             rdom-conformance (fake against /dev/rdom, guest only),
+                             fake_rdom.h (test programs only; never in the shipped binary)
+
+Commands.
+  ocijail features                     now carries annotation io.5bsd.resources.rdom (JSON)
+  ocijail resources ID                 readback of a container's domain chain (read only)
+  ocijail resources --pod SANDBOX-ID   readback of the pod domain
+  ocijail rdom sweep --keep ID...      retire orphan domains (design 3.4 rules 1-5)
+  ocijail rdom check                   key=value report; non-zero only if an enforced
+                                       control needs a kernel bit the kernel lacks
+
+Builder.  build-ocijail-package.py --rdom-include-root DIR (default: the staged world
+include root) validates that DIR/sys/rdom.h equals /usr/src/sys/sys/rdom.h, copies only
+that header into a private include directory, builds against it, checks the hash the
+port recorded, runs the two unit tests and scans the shipped binary for test-build code.
+Without the option the installed system header is used, unverified (reported as such).
+
+Tests: python3.12 -B test-ocijail-rdom-header.py; python3.12 -B test-kubelet-rdom-labels.py;
+the unit tests run in the port's do-test; the conformance suite runs in a guest through
+vm-provider.sh EXTRA_SCRIPT/EXTRA_DIR (see the E5-0 report).  No test enters a host jail
+or touches host /dev/rdom; the conformance binary refuses to run without /dev/rdom.
+
+Ports-only code, no new kernel ABI, no world/kernel/staging/signing/publication change:
+no build-bsd change is needed (the worker image is built by build-worker.py from a
+build-bsd stage; see design 15.3).
