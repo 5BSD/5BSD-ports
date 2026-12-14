@@ -186,8 +186,11 @@ files for the 50 dependency origins with changed distinfo pass checksum
 verification. This is not a clean dependency build or installation test.
 Bazel 9.3.3_3 staged, passed packing-list and stage QA checks, and produced
 a package using Go 1.26, installed OpenJDK 21.0.12, and NO_DEPENDS; the
-merged tree selects Go 1.27 and a newer OpenJDK 21.0.13.1. Neither updated
-dependency was built for this test. Its staged executable built
+merged tree selects Go 1.27 and a newer OpenJDK 21.0.13.1; neither was used
+for that Bazel build. The updated OpenJDK separately staged, passed plist and
+stage QA checks, produced a package with NO_DEPENDS, and passed virtual-thread
+and child-process smoke tests. A clean dependency build and guest install are
+still needed. Its staged Bazel executable built
 C3 firmware using the current SDK Bazel rule in a sandbox without repository
 downloads; esptool verified the target ID, checksum and hash. S31 analysis
 passed and Xtensa analysis was rejected; this was not an S31 firmware build.
