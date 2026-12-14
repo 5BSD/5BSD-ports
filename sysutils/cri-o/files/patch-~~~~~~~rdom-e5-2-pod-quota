@@ -1,0 +1,540 @@
+--- internal/oci/rdom_caps.go
++++ internal/oci/rdom_caps.go
+@@ -9,4 +9,9 @@
+ 	// bandwidth limit (the runtime lists "cpu.quota" and its kernel has
+ 	// RDOM_CAP_CPU_BANDWIDTH).
+ 	CPUQuota bool
++	// CPUNested: a pod's CPU quota may sit above its containers' quotas (the
++	// effective quota is the least on the chain, at most four limited levels).
++	// The runtime lists "cpu.nested" AND its kernel has both
++	// RDOM_CAP_CPU_BANDWIDTH and RDOM_CAP_CPU_NESTED; implies CPUQuota.
++	CPUNested bool
+ }
+--- internal/oci/rdom_caps_freebsd.go
++++ internal/oci/rdom_caps_freebsd.go
+@@ -7,8 +7,12 @@
+ 	"github.com/cri-o/cri-o/internal/log"
+ )
+ 
+-// rdomCapCPUBandwidth is RDOM_CAP_CPU_BANDWIDTH of sys/rdom.h.
+-const rdomCapCPUBandwidth uint64 = 0x1
++// rdomCapCPUBandwidth is RDOM_CAP_CPU_BANDWIDTH of sys/rdom.h; rdomCapCPUNested
++// is RDOM_CAP_CPU_NESTED (E2N).
++const (
++	rdomCapCPUBandwidth uint64 = 0x1
++	rdomCapCPUNested    uint64 = 0x8
++)
+ 
+ // capsFromRDOMFeatures decides per control: a limit is enforced only if the
+ // runtime lists it AND the kernel the runtime runs on has the bit it needs
+@@ -17,6 +21,10 @@
+ func capsFromRDOMFeatures(f RDOMFeatures, present bool) RDOMCaps {
+ 	return RDOMCaps{
+ 		CPUQuota: present && f.Enforces("cpu.quota") && f.KernelHas(rdomCapCPUBandwidth),
++		// Nesting needs the quota and BOTH kernel bits: a kernel with one quota
++		// per chain is never taken for one that nests.
++		CPUNested: present && f.Enforces("cpu.quota") && f.Enforces("cpu.nested") &&
++			f.KernelHas(rdomCapCPUBandwidth|rdomCapCPUNested),
+ 	}
+ }
+ 
+--- internal/oci/rdom_caps_freebsd_test.go
++++ internal/oci/rdom_caps_freebsd_test.go
+@@ -92,3 +92,34 @@
+ 		t.Fatal("an unknown handler enabled the quota")
+ 	}
+ }
++
++// E5-2: nested quotas (a pod quota above its containers' quotas) are enforced
++// only when the runtime lists "cpu.nested" AND the kernel has BOTH
++// RDOM_CAP_CPU_BANDWIDTH (0x1) and RDOM_CAP_CPU_NESTED (0x8): a kernel with one
++// quota per chain must never be taken for one that nests.
++func Test5BSDRDOMCapsNested(t *testing.T) {
++	for _, tc := range []struct {
++		name       string
++		f          RDOMFeatures
++		wantQuota  bool
++		wantNested bool
++	}{
++		{"both listed, both bits", rdomCapsFeatures([]string{"cpu.quota", "cpu.nested"}, rdomCapsU64(0x9)), true, true},
++		{"all kernel bits", rdomCapsFeatures([]string{"cpu.quota", "cpu.nested", "memory.limit"}, rdomCapsU64(0xf)), true, true},
++		{"runtime does not list nesting", rdomCapsFeatures([]string{"cpu.quota"}, rdomCapsU64(0x9)), true, false},
++		{"kernel has no nested bit", rdomCapsFeatures([]string{"cpu.quota", "cpu.nested"}, rdomCapsU64(0x1)), true, false},
++		{"kernel has the nested bit alone", rdomCapsFeatures([]string{"cpu.quota", "cpu.nested"}, rdomCapsU64(0x8)), false, false},
++		{"nesting listed without the quota", rdomCapsFeatures([]string{"cpu.nested"}, rdomCapsU64(0x9)), false, false},
++		{"kernel has no rdom", rdomCapsFeatures([]string{"cpu.quota", "cpu.nested"}, nil), false, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			got := capsFromRDOMFeatures(tc.f, true)
++			if got.CPUQuota != tc.wantQuota || got.CPUNested != tc.wantNested {
++				t.Fatalf("CPUQuota=%v CPUNested=%v, want %v %v", got.CPUQuota, got.CPUNested, tc.wantQuota, tc.wantNested)
++			}
++		})
++	}
++	if capsFromRDOMFeatures(RDOMFeatures{}, false).CPUNested {
++		t.Fatal("an old runtime without the key enabled nesting")
++	}
++}
+--- server/resource_cpu_freebsd.go
++++ server/resource_cpu_freebsd.go
+@@ -41,3 +41,16 @@
+ 	}
+ 	return nil
+ }
++
++// validateFreeBSDPodCPUBandwidth is the pod form of the rule (E5-2).  The infra
++// jail's domain is the pod's, and a pod quota above the containers' quotas
++// needs nested quotas in the runtime and the kernel; without them a finite pod
++// quota is an error, never accepted and dropped.  Everything else is the
++// container rule.  The message keeps the strict form's words so a client that
++// matched on them still does.
++func validateFreeBSDPodCPUBandwidth(quota, period int64, caps oci.RDOMCaps, creating bool) error {
++	if quota > 0 && !(caps.CPUQuota && caps.CPUNested) {
++		return fmt.Errorf("FreeBSD CPU quota enforcement is unsupported for a pod without nested CPU quotas (RDOM_CAP_CPU_NESTED in the runtime and the kernel)")
++	}
++	return validateFreeBSDCPUBandwidth(quota, period, caps, creating)
++}
+--- server/resource_cpu_freebsd_test.go
++++ server/resource_cpu_freebsd_test.go
+@@ -1,6 +1,7 @@
+ package server
+ 
+ import (
++	"context"
+ 	"strings"
+ 	"testing"
+ 
+@@ -133,3 +134,150 @@
+ 		t.Fatalf("neutral pod aggregate: %+v %v", got, err)
+ 	}
+ }
++
++var (
++	capsNestedOn      = oci.RDOMCaps{CPUQuota: true, CPUNested: true}
++	capsQuotaOnlyPod  = oci.RDOMCaps{CPUQuota: true}
++	podQuotaNeedsText = "nested CPU quotas"
++)
++
++// E5-2: the pod rule.  A pod quota is enforced only with nested quotas (the
++// runtime and the kernel); without them it is a LOUD error, never accepted and
++// dropped.  The rest of the bandwidth rule (ranges, the explicit period on
++// create, "no change" on update) is the container rule.
++func TestFreeBSDPodCPUBandwidthRule(t *testing.T) {
++	for _, tc := range []struct {
++		name          string
++		quota, period int64
++		caps          oci.RDOMCaps
++		creating      bool
++		want          string
++	}{
++		{"neutral, no capability", -1, 100000, capsQuotaOff, true, ""},
++		{"unset, no capability", 0, 0, capsQuotaOff, true, ""},
++		{"finite, no capability", 100000, 100000, capsQuotaOff, true, "quota enforcement is unsupported"},
++		{"finite, quota without nesting", 100000, 100000, capsQuotaOnlyPod, true, podQuotaNeedsText},
++		{"finite update, quota without nesting", 100000, 100000, capsQuotaOnlyPod, false, podQuotaNeedsText},
++		{"nesting without the quota capability", 100000, 100000, oci.RDOMCaps{CPUNested: true}, true, "quota enforcement is unsupported"},
++		{"finite, nested", 100000, 100000, capsNestedOn, true, ""},
++		{"finite, nested, other period", 20000, 50000, capsNestedOn, true, ""},
++		{"nested: quota below the minimum", 999, 100000, capsNestedOn, true, "minimum 1000"},
++		{"nested: period out of range", 5000, 1000001, capsNestedOn, true, "invalid FreeBSD CPU period"},
++		{"nested: create without a period", 100000, 0, capsNestedOn, true, "explicit CPU period"},
++		{"nested: update quota alone", 100000, 0, capsNestedOn, false, ""},
++		{"nested: unlimited", -1, 0, capsNestedOn, false, ""},
++		{"below -1", -2, 100000, capsNestedOn, true, "invalid FreeBSD CPU quota"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			err := validateFreeBSDPodCPUBandwidth(tc.quota, tc.period, tc.caps, tc.creating)
++			switch {
++			case tc.want == "" && err != nil:
++				t.Fatalf("rejected: %v", err)
++			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
++				t.Fatalf("error %v, want %q", err, tc.want)
++			}
++		})
++	}
++}
++
++// The pod aggregate carries the pod quota when it can be applied; otherwise a
++// quota is an error (E5-1's strict form is unchanged), and overhead CPU is
++// refused in every case (v1: the aggregate cannot be split from the infra).
++func TestFreeBSDPodCPUWithNestedQuota(t *testing.T) {
++	pod := &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 50000, CpuPeriod: 200000}
++	got, err := freeBSDPodCPUWith(pod, nil, capsNestedOn)
++	if err != nil || got.CpuQuota != 50000 || got.CpuPeriod != 200000 || got.CpuShares != 2 {
++		t.Fatalf("nested pod quota: %+v %v", got, err)
++	}
++	for name, caps := range map[string]oci.RDOMCaps{"none": capsQuotaOff, "quota only": capsQuotaOnlyPod} {
++		if got, err := freeBSDPodCPUWith(pod, nil, caps); err == nil || !strings.Contains(err.Error(), "quota enforcement is unsupported") {
++			t.Fatalf("pod quota with %s capabilities: %+v %v", name, got, err)
++		}
++	}
++	// The strict form is the form without capabilities.
++	if _, err := freeBSDPodCPU(pod, nil); err == nil {
++		t.Fatal("the strict form accepted a pod quota")
++	}
++	// Neutral values stay neutral, and an unlimited pod keeps CRI-O's period.
++	for _, r := range []*types.LinuxContainerResources{nil, {CpuShares: 2, CpuQuota: -1, CpuPeriod: 200000}, {CpuShares: 2}} {
++		got, err := freeBSDPodCPUWith(r, nil, capsNestedOn)
++		if err != nil || got.CpuQuota != -1 || got.CpuPeriod != 100000 {
++			t.Fatalf("neutral pod %+v: %+v %v", r, got, err)
++		}
++	}
++	// A finite quota needs an explicit period (never a guess); shares stay strict.
++	if _, err := freeBSDPodCPUWith(&types.LinuxContainerResources{CpuQuota: 50000}, nil, capsNestedOn); err == nil {
++		t.Fatal("pod quota without a period accepted")
++	}
++	if _, err := freeBSDPodCPUWith(&types.LinuxContainerResources{CpuShares: 1024, CpuQuota: 50000, CpuPeriod: 100000}, nil, capsNestedOn); err == nil {
++		t.Fatal("pod weight accepted with nesting")
++	}
++	// Overhead CPU is refused whatever the capabilities.
++	for _, h := range []*types.LinuxContainerResources{{CpuShares: 2, CpuQuota: 10000, CpuPeriod: 100000}, {CpuQuota: 10000}} {
++		if _, err := freeBSDPodCPUWith(&types.LinuxContainerResources{CpuShares: 2}, h, capsNestedOn); err == nil || !strings.Contains(err.Error(), "overhead") {
++			t.Fatalf("overhead quota %+v: %v", h, err)
++		}
++	}
++	// Overhead memory is not rejected (rev 4): it joins a pod memory limit only.
++	if _, err := freeBSDPodCPUWith(&types.LinuxContainerResources{CpuShares: 2, CpuQuota: 50000, CpuPeriod: 100000}, &types.LinuxContainerResources{MemoryLimitInBytes: 10}, capsNestedOn); err != nil {
++		t.Fatalf("overhead memory refused: %v", err)
++	}
++}
++
++// The update validation takes the same capabilities (the strict form is the
++// form without them).
++func TestFreeBSDPodUpdateValidationWithNestedQuota(t *testing.T) {
++	q := &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 100000, CpuPeriod: 100000}
++	if err := validatePlatformPodResourceUpdate(q, nil, capsNestedOn); err != nil {
++		t.Fatalf("pod quota update with nesting: %v", err)
++	}
++	if err := validatePlatformPodResourceUpdate(q, nil, capsQuotaOnlyPod); err == nil {
++		t.Fatal("pod quota update without nesting")
++	}
++	if err := validatePlatformPodResourceInputsWith(q, nil, capsNestedOn); err != nil {
++		t.Fatalf("pod inputs with nesting: %v", err)
++	}
++	if err := validatePlatformPodResourceInputs(q, nil); err == nil {
++		t.Fatal("the strict pod inputs accepted a quota")
++	}
++	for name, r := range map[string]*types.LinuxContainerResources{
++		"weight": {CpuShares: 1024, CpuQuota: 100000, CpuPeriod: 100000},
++		"numa":   {CpusetMems: "0"},
++		"low":    {CpuQuota: 999, CpuPeriod: 100000},
++		"period": {CpuQuota: 100000, CpuPeriod: 1000001},
++	} {
++		if err := validatePlatformPodResourceInputsWith(r, nil, capsNestedOn); err == nil {
++			t.Fatalf("%s accepted with nesting", name)
++		}
++	}
++}
++
++// RunPodSandbox asks the capabilities of the REQUEST's runtime handler, and the
++// sandbox gets the pod quota only when that runtime nests.
++func TestPodSandboxCPUUsesTheRuntimeHandlersCapabilities(t *testing.T) {
++	var asked []string
++	old := serverRDOMCaps
++	defer func() { serverRDOMCaps = old }()
++	caps := capsNestedOn
++	serverRDOMCaps = func(_ *Server, _ context.Context, handler string) oci.RDOMCaps {
++		asked = append(asked, handler)
++		return caps
++	}
++	req := &types.RunPodSandboxRequest{RuntimeHandler: "native", Config: &types.PodSandboxConfig{Linux: &types.LinuxPodSandboxConfig{
++		Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 80000, CpuPeriod: 100000}}}}
++	s := &Server{}
++	got, err := s.podSandboxCPU(context.Background(), req)
++	if err != nil || got.CpuQuota != 80000 || len(asked) != 1 || asked[0] != "native" {
++		t.Fatalf("with nesting: %+v %v asked=%v", got, err, asked)
++	}
++	caps = capsQuotaOnlyPod
++	if _, err := s.podSandboxCPU(context.Background(), req); err == nil {
++		t.Fatal("a pod quota was accepted by a runtime without nesting")
++	}
++	// No quota: no capability needed.
++	caps = oci.RDOMCaps{}
++	req.Config.Linux.Resources = &types.LinuxContainerResources{CpuShares: 2}
++	if got, err := s.podSandboxCPU(context.Background(), req); err != nil || got.CpuQuota != -1 {
++		t.Fatalf("neutral pod: %+v %v", got, err)
++	}
++}
+--- server/resource_update_freebsd.go
++++ server/resource_update_freebsd.go
+@@ -50,6 +50,12 @@
+ // value while changing CPU. The sandbox transaction separately verifies that
+ // the effective RSS limit matches persisted state before applying anything.
+ func validatePlatformPodResourceInputs(r *types.LinuxContainerResources, windows *types.WindowsContainerResources) error {
++	return validatePlatformPodResourceInputsWith(r, windows, oci.RDOMCaps{})
++}
++
++// validatePlatformPodResourceInputsWith accepts what the runtime enforces for a
++// pod: with nested quotas (E5-2) a pod CPU quota and period.
++func validatePlatformPodResourceInputsWith(r *types.LinuxContainerResources, windows *types.WindowsContainerResources, caps oci.RDOMCaps) error {
+ 	if r == nil {
+ 		if windows != nil {
+ 			return fmt.Errorf("Windows resource updates are unsupported on FreeBSD")
+@@ -72,12 +78,6 @@
+ 		return fmt.Errorf("NUMA memory-node affinity updates are unsupported on FreeBSD")
+ 	case r.GetCpuShares() != 0 && r.GetCpuShares() != 2:
+ 		return fmt.Errorf("FreeBSD CPU weight enforcement is unsupported")
+-	case r.GetCpuQuota() < -1:
+-		return fmt.Errorf("invalid FreeBSD CPU quota: %d", r.GetCpuQuota())
+-	case r.GetCpuQuota() > 0:
+-		return fmt.Errorf("FreeBSD CPU quota enforcement is unsupported")
+-	case r.GetCpuPeriod() != 0 && r.GetCpuPeriod() != 100000:
+-		return fmt.Errorf("FreeBSD CPU period enforcement is unsupported")
+ 	}
+-	return nil
++	return validateFreeBSDPodCPUBandwidth(r.GetCpuQuota(), r.GetCpuPeriod(), caps, false)
+ }
+--- server/sandbox_cpu_freebsd.go
++++ server/sandbox_cpu_freebsd.go
+@@ -3,7 +3,9 @@
+ package server
+ 
+ import (
++	"context"
+ 	"fmt"
++	"github.com/cri-o/cri-o/internal/oci"
+ 	"github.com/opencontainers/runtime-tools/generate"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ 	"math"
+@@ -13,11 +15,27 @@
+ // therefore describe the pod aggregate, not merely the pause process. The latter
+ // consumes this same aggregate entitlement; it has no separate child group.
+ func freeBSDPodCPU(resources, overhead *types.LinuxContainerResources) (*types.LinuxContainerResources, error) {
+-	for _, r := range []*types.LinuxContainerResources{resources, overhead} {
++	return freeBSDPodCPUWith(resources, overhead, oci.RDOMCaps{})
++}
++
++// freeBSDPodCPUWith is the pod aggregate for a runtime that enforces caps.  With
++// nested quotas (E5-2) the pod quota and period of the request are the pod
++// domain's; without them a finite pod quota is an error (never dropped).
++// Overhead CPU is refused whatever the capabilities: the aggregate cannot be
++// split from the infra process (design 3.3 item 5).
++func freeBSDPodCPUWith(resources, overhead *types.LinuxContainerResources, caps oci.RDOMCaps) (*types.LinuxContainerResources, error) {
++	if overhead != nil && overhead.CpuQuota > 0 {
++		return nil, fmt.Errorf("FreeBSD pod CPU overhead is unsupported")
++	}
++	for i, r := range []*types.LinuxContainerResources{resources, overhead} {
+ 		if r == nil {
+ 			continue
+ 		}
+-		if err := validatePlatformPodResourceInputs(r, nil); err != nil {
++		podCaps := caps
++		if i == 1 {
++			podCaps = oci.RDOMCaps{} // overhead has no quota to apply
++		}
++		if err := validatePlatformPodResourceInputsWith(r, nil, podCaps); err != nil {
+ 			return nil, err
+ 		}
+ 		if r.CpusetMems != "" || r.CpusetCpus != "" {
+@@ -41,6 +59,12 @@
+ 	shares := int64(2)
+ 	period := int64(100000)
+ 	quota := int64(-1)
++	if resources.GetCpuQuota() > 0 {
++		// Validated above: a finite quota is here only with nested quotas, and
++		// then it has an explicit, in-range period.
++		quota = resources.GetCpuQuota()
++		period = resources.GetCpuPeriod()
++	}
+ 	memory := resources.GetMemoryLimitInBytes()
+ 	if memory > 0 {
+ 		if memory > math.MaxInt64-overhead.GetMemoryLimitInBytes() {
+@@ -61,3 +85,10 @@
+ 	g.SetLinuxResourcesCPUPeriod(uint64(cpu.CpuPeriod))
+ 	return nil
+ }
++
++// podSandboxCPU is the pod aggregate of a RunPodSandbox request, for the
++// capabilities of the REQUEST's runtime handler.
++func (s *Server) podSandboxCPU(ctx context.Context, req *types.RunPodSandboxRequest) (*types.LinuxContainerResources, error) {
++	caps := serverRDOMCaps(s, ctx, req.GetRuntimeHandler())
++	return freeBSDPodCPUWith(req.GetConfig().GetLinux().GetResources(), req.GetConfig().GetLinux().GetOverhead(), caps)
++}
+--- server/sandbox_resource_update_freebsd.go
++++ server/sandbox_resource_update_freebsd.go
+@@ -15,8 +15,8 @@
+ 	"strconv"
+ )
+ 
+-func validatePlatformPodResourceUpdate(resources, overhead *types.LinuxContainerResources) error {
+-	_, err := freeBSDPodCPU(resources, overhead)
++func validatePlatformPodResourceUpdate(resources, overhead *types.LinuxContainerResources, caps oci.RDOMCaps) error {
++	_, err := freeBSDPodCPUWith(resources, overhead, caps)
+ 	return err
+ }
+ func clonePodCPU(r *types.LinuxContainerResources) *types.LinuxContainerResources {
+@@ -48,6 +48,7 @@
+ 	if c == nil || c.Spoofed() {
+ 		return fmt.Errorf("pod has no actual infra jail for aggregate resources")
+ 	}
++	caps := s.rdomCaps(ctx, sb.ID())
+ 	requested, requestedOverhead := clonePodCPU(req.GetResources()), clonePodCPU(req.GetOverhead())
+ 	var resources, overhead *types.LinuxContainerResources
+ 	var update *specs.LinuxResources
+@@ -72,7 +73,7 @@
+ 				return nil, fmt.Errorf("cannot update pod resources: acknowledged pod overhead unavailable")
+ 			}
+ 		}
+-		cpu, err := freeBSDPodCPU(resources, overhead)
++		cpu, err := freeBSDPodCPUWith(resources, overhead, caps)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+--- server/sandbox_resource_update_other.go
++++ server/sandbox_resource_update_other.go
+@@ -5,10 +5,13 @@
+ import (
+ 	"context"
+ 	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	"github.com/cri-o/cri-o/internal/oci"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ )
+ 
+-func validatePlatformPodResourceUpdate(_, _ *types.LinuxContainerResources) error { return nil }
++func validatePlatformPodResourceUpdate(_, _ *types.LinuxContainerResources, _ oci.RDOMCaps) error {
++	return nil
++}
+ func (s *Server) applyPlatformPodResourceUpdate(_ context.Context, _ *sandbox.Sandbox, _ *types.UpdatePodSandboxResourcesRequest) error {
+ 	return nil
+ }
+--- server/sandbox_update_resources.go
++++ server/sandbox_update_resources.go
+@@ -20,7 +20,7 @@
+ 		return nil, status.Errorf(codes.NotFound, "could not find pod %q: %v", req.GetPodSandboxId(), err)
+ 	}
+ 
+-	if err := validatePlatformPodResourceUpdate(req.GetResources(), req.GetOverhead()); err != nil {
++	if err := validatePlatformPodResourceUpdate(req.GetResources(), req.GetOverhead(), s.rdomCaps(ctx, sb.ID())); err != nil {
+ 		return nil, err
+ 	}
+ 	err = s.nri.updatePodSandbox(ctx, sb, req.GetOverhead(), req.GetResources())
+--- server/sandbox_run_freebsd.go
++++ server/sandbox_run_freebsd.go
+@@ -56,7 +56,7 @@
+ 	if err := validatePlatformSandboxSecurityContext(req.GetConfig()); err != nil {
+ 		return nil, err
+ 	}
+-	podCPU, err := freeBSDPodCPU(req.GetConfig().GetLinux().GetResources(), req.GetConfig().GetLinux().GetOverhead())
++	podCPU, err := s.podSandboxCPU(ctx, req)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+--- server/rdom_caps.go
++++ server/rdom_caps.go
+@@ -15,5 +15,12 @@
+ 	if sb := s.getSandbox(ctx, sandboxID); sb != nil {
+ 		handler = sb.RuntimeHandler()
+ 	}
++	return serverRDOMCaps(s, ctx, handler)
++}
++
++// serverRDOMCaps asks the runtime of a handler what it enforces.  It is the one
++// call site, so a test can answer for the runtime (server/rdom_caps_export_test.go);
++// nothing outside a test replaces it.
++var serverRDOMCaps = func(s *Server, ctx context.Context, handler string) oci.RDOMCaps {
+ 	return s.ContainerServer.Runtime().RDOMCaps(ctx, handler)
+ }
+--- server/sandbox_cpu_update_freebsd_test.go
++++ server/sandbox_cpu_update_freebsd_test.go
+@@ -7,6 +7,7 @@
+ 	"encoding/json"
+ 	"errors"
+ 	"github.com/cri-o/cri-o/internal/oci"
++	"github.com/cri-o/cri-o/server"
+ 	. "github.com/onsi/ginkgo/v2"
+ 	. "github.com/onsi/gomega"
+ 	specs "github.com/opencontainers/runtime-spec/specs-go"
+@@ -45,6 +46,73 @@
+ 		Expect(testSandbox.PodLinuxResources()).To(BeNil())
+ 		Expect(testContainer.Spec().Linux.Resources.CPU.Quota).To(BeNil())
+ 	})
++	// E5-2: a pod quota is applied only when the runtime and the kernel nest
++	// quotas; the infra jail's domain is the pod's, so it is one runtime update
++	// of the infra container, published and persisted like the other pod CPU.
++	Context("with nested quotas", func() {
++		var restore func()
++		BeforeEach(func() {
++			restore = server.SetRDOMCapsForTest(oci.RDOMCaps{CPUQuota: true, CPUNested: true})
++		})
++		AfterEach(func() { restore() })
++		It("applies the pod quota through one runtime update and publishes it", func() {
++			ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
++				Expect(*r.CPU.Shares).To(Equal(uint64(2)))
++				Expect(*r.CPU.Quota).To(Equal(int64(150000)))
++				Expect(*r.CPU.Period).To(Equal(uint64(100000)))
++				return nil
++			})
++			response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 150000, CpuPeriod: 100000}})
++			Expect(err).NotTo(HaveOccurred())
++			Expect(response).NotTo(BeNil())
++			Expect(testSandbox.PodLinuxResources().CpuQuota).To(Equal(int64(150000)))
++			Expect(*testContainer.Spec().Linux.Resources.CPU.Quota).To(Equal(int64(150000)))
++			Expect(*testContainer.Spec().Linux.Resources.CPU.Period).To(Equal(uint64(100000)))
++		})
++		It("clears the pod quota with the neutral triple", func() {
++			testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, CpuQuota: 150000, CpuPeriod: 100000}, nil)
++			ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
++				Expect(*r.CPU.Quota).To(Equal(int64(-1)))
++				return nil
++			})
++			_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}})
++			Expect(err).NotTo(HaveOccurred())
++			Expect(testSandbox.PodLinuxResources().CpuQuota).To(Equal(int64(-1)))
++		})
++		It("does not publish a pod quota the runtime refused", func() {
++			sentinel := errors.New("nested quota refused: more than 4 CPU quotas on one chain")
++			ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).Return(sentinel)
++			response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 150000, CpuPeriod: 100000}})
++			Expect(err).To(MatchError(sentinel))
++			Expect(response).To(BeNil())
++			Expect(testSandbox.PodLinuxResources()).To(BeNil())
++			Expect(testContainer.Spec().Linux.Resources.CPU.Quota).To(BeNil())
++		})
++		It("keeps an acknowledged pod quota across an overhead-only update", func() {
++			testSandbox.PublishPodResources(&types.LinuxContainerResources{CpuShares: 2, CpuQuota: 150000, CpuPeriod: 100000}, nil)
++			ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, r *specs.LinuxResources) error {
++				Expect(*r.CPU.Quota).To(Equal(int64(150000)))
++				return nil
++			})
++			_, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Overhead: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}})
++			Expect(err).NotTo(HaveOccurred())
++			Expect(testSandbox.PodLinuxResources().CpuQuota).To(Equal(int64(150000)))
++		})
++		It("still refuses overhead CPU", func() {
++			response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 150000, CpuPeriod: 100000}, Overhead: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 10000, CpuPeriod: 100000}})
++			Expect(err).To(MatchError(ContainSubstring("overhead")))
++			Expect(response).To(BeNil())
++			Expect(testSandbox.PodLinuxResources()).To(BeNil())
++		})
++	})
++	It("rejects a pod quota when the runtime has quotas but no nesting, before the runtime or state", func() {
++		defer server.SetRDOMCapsForTest(oci.RDOMCaps{CPUQuota: true})()
++		response, err := sut.UpdatePodSandboxResources(context.Background(), &types.UpdatePodSandboxResourcesRequest{PodSandboxId: testSandbox.ID(), Resources: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: 150000, CpuPeriod: 100000}})
++		Expect(err).To(MatchError(ContainSubstring("nested CPU quotas")))
++		Expect(response).To(BeNil())
++		Expect(testSandbox.PodLinuxResources()).To(BeNil())
++		Expect(testContainer.Spec().Linux.Resources.CPU.Quota).To(BeNil())
++	})
+ 	It("returns actual runtime failure without publishing desired pod resources", func() {
+ 		sentinel := errors.New("native resource transaction rejected")
+ 		ociRuntimeMock.EXPECT().UpdateContainer(gomock.Any(), testContainer, gomock.Any()).Return(sentinel)
+--- /dev/null
++++ server/rdom_caps_export_test.go
+@@ -0,0 +1,17 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++
++	"github.com/cri-o/cri-o/internal/oci"
++)
++
++// SetRDOMCapsForTest makes every handler report c; the returned function puts
++// the real probe back.  Test code only (this file is not part of the build).
++func SetRDOMCapsForTest(c oci.RDOMCaps) func() {
++	old := serverRDOMCaps
++	serverRDOMCaps = func(*Server, context.Context, string) oci.RDOMCaps { return c }
++	return func() { serverRDOMCaps = old }
++}

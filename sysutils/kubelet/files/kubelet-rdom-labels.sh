@@ -14,14 +14,25 @@
 # A label is advertised only when ocijail says it enforces the control AND the
 # running kernel has the bit it needs; a downgrade between starts is not seen
 # by a running kubelet and is caught by the CRI-O handshake.
+#
+# With --pod-quota (E5-2) it prints instead "1" when the node nests CPU quotas
+# (the runtime enforces cpu.nested AND the kernel has RDOM_CAP_CPU_BANDWIDTH and
+# RDOM_CAP_CPU_NESTED: the same test as the label) and "0" otherwise, for every
+# reason it would print no label.  The rc script hands it to the kubelet as
+# KUBELET_FREEBSD_POD_CPU_QUOTA, which makes the kubelet send the pod's quota to
+# the runtime; a runtime that cannot apply it still refuses the pod loudly.
+MODE=labels
+[ "$1" = --pod-quota ] && MODE=pod-quota
 OCIJAIL=${KUBELET_RDOM_OCIJAIL:-%%PREFIX%%/bin/ocijail}
 SYSCTL=${KUBELET_RDOM_SYSCTL:-/sbin/sysctl}
 
 say() { echo "rdom check: $*" >&2; }
+# Nothing to advertise: no label, or "0" in the pod-quota mode.
+nothing() { [ "$MODE" = pod-quota ] && echo 0; exit 0; }
 
 if [ ! -x "$OCIJAIL" ]; then
 	say "no runtime at $OCIJAIL: no resource labels"
-	exit 0
+	nothing
 fi
 # `rdom check` fails (and still prints) when the kernel lacks a bit an enforced
 # control needs, so its exit status is not used.
@@ -30,31 +41,33 @@ kf=$(echo "$out" | sed -n 's/^kernel_features=//p')
 enforce=$(echo "$out" | sed -n 's/^enforce=//p')
 if [ -z "$kf" ]; then
 	say "runtime has no resource-domain client (old ocijail): no resource labels"
-	exit 0
+	nothing
 fi
 ksys=$($SYSCTL -n kern.rdom.features 2>/dev/null)
 [ -n "$ksys" ] || ksys=none
 if [ "$kf" != "$ksys" ]; then
 	say "mismatch: runtime reports kernel_features=$kf, sysctl kern.rdom.features=$ksys: no resource labels"
-	exit 0
+	nothing
 fi
 if [ "$ksys" = none ]; then
 	say "kernel has no resource domains: no resource labels"
-	exit 0
+	nothing
 fi
 if [ "$enforce" = none ] || [ -z "$enforce" ]; then
 	say "kernel_features=$ksys, the runtime enforces no resource control yet: no resource labels"
-	exit 0
+	nothing
 fi
 
 labels=""
 add() { labels="${labels:+$labels,}$1"; }
 quota=0
+nested=0
 oldifs=$IFS
 IFS=,
 for control in $enforce; do
 	case "$control" in
 	cpu.quota) need=1 label="5bsd.io/cpu-quota=enforced" ;;
+	cpu.nested) need=9 label="5bsd.io/cpu-quota-nested=enforced" ;;
 	memory.limit) need=4 label="5bsd.io/memory-limit=enforced-swap-backed" ;;
 	*) say "withheld: unknown enforced control $control"; continue ;;
 	esac
@@ -64,8 +77,14 @@ for control in $enforce; do
 	fi
 	add "$label"
 	[ "$control" = cpu.quota ] && quota=1
+	[ "$control" = cpu.nested ] && nested=1
 done
 IFS=$oldifs
+if [ "$MODE" = pod-quota ]; then
+	# Nesting is meaningful with the quota only (the runtime lists both).
+	if [ "$nested" -eq 1 ] && [ "$quota" -eq 1 ]; then echo 1; else echo 0; fi
+	exit 0
+fi
 # There is no CPU weight on this node; say so together with the quota.
 [ "$quota" -eq 1 ] && add "5bsd.io/cpu-weight=none"
 if [ -n "$labels" ]; then
