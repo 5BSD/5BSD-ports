@@ -95,7 +95,12 @@ post-patch:
 	@${REINPLACE_CMD} -e 's|type -ap |type |' ${WRKSRC}/src/make.bash
 	@${REINPLACE_CMD} -e 's|^if ulimit -T|false \&\& &|' ${WRKSRC}/src/run.bash
 
-.if ${ARCH} != riscv64
+.if defined(GO_BOOTSTRAP_ABI_CHECK)
+pre-build:
+	@${SETENV} GOROOT=${BOOTSTRAP_WRKSRC} GOTOOLCHAIN=local GOPROXY=off \
+		GOWORK=off GOCACHE=${WRKDIR}/.go-abi-cache TMPDIR=${WRKDIR} \
+		${BOOTSTRAP_WRKSRC}/bin/go run ${FILESDIR}/bootstrap-abi.go
+.elif ${ARCH} != riscv64
 pre-build:
 	# Check that the running kernel has COMPAT_FREEBSD11 required by lang/go{,-devel} post-ino64
 	@${SETENV} CC="${CC}" OPSYS="${OPSYS}" OSVERSION="${OSVERSION}" WRKDIR="${WRKDIR}" \
