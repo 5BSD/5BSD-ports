@@ -56,7 +56,31 @@ do-test-resource-cpu:
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
 		-run '^(TestFreeBSDCPUBandwidthRule|TestFreeBSDCreateWithCapabilityKeepsTheOtherGates|TestFreeBSDUpdateWithCapability|TestFreeBSDPodQuotaStaysRejectedInE51|TestFreeBSDPodCPUBandwidthRule|TestFreeBSDPodCPUWithNestedQuota|TestFreeBSDPodUpdateValidationWithNestedQuota|TestPodSandboxCPUUsesTheRuntimeHandlersCapabilities|TestValidatePlatformResourceUpdate|TestFreeBSDPodCPUComposition|TestFreeBSDPodCPUGenerator)$$' ./server)
 
-do-test: do-test-resource-cpu
+# E5-1 review 1 M4: the OCI CPU section CRI-O writes for the kubelet's requests.
+do-test-oci-json:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestContainer$$' ./internal/factory/container)
+
+do-test: do-test-resource-cpu do-test-oci-json
+
+# E5-1 review 1 L1: go vet on both platforms and gofmt of what E5-1 added.  Prints;
+# the gate script keeps only diagnostics in E5-1 files.
+do-vet-e51:
+	-(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} vet -tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		./internal/oci ./server ./internal/factory/container 2>&1)
+	-(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off GOOS=linux GOARCH=amd64 CGO_ENABLED=0 ${GO_CMD} vet \
+		-tags=test,exclude_graphdriver_btrfs,exclude_graphdriver_devicemapper,containers_image_openpgp,containers_image_ostree_stub \
+		./internal/oci ./server 2>&1)
+	(cd ${GO_WRKSRC}; ${LOCALBASE}/bin/gofmt126 -l \
+		internal/oci/rdom_caps.go internal/oci/rdom_caps_freebsd.go internal/oci/rdom_caps_other.go \
+		internal/oci/rdom_caps_freebsd_test.go internal/oci/rdom_sweep_freebsd.go internal/oci/rdom_sweep_freebsd_test.go \
+		server/rdom_caps.go server/rdom_sweep.go server/resource_cpu_freebsd.go server/resource_cpu_freebsd_test.go \
+		server/resource_create_freebsd.go server/resource_update_freebsd.go server/resource_update_other.go \
+		server/platform_guards_linux.go internal/factory/container/container_test.go; echo GOFMT_DONE)
 
 do-test-ocicni:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \

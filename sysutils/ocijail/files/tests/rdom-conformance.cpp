@@ -65,6 +65,10 @@ struct env {
     virtual bool memory_supported() = 0;
     // kern.rdom.features of the device under test.
     virtual uint64_t features() = 0;
+    // RDOM_CAP_CPU_NESTED (E2N): a quota on a domain and on its ancestors or
+    // descendants.  Without it one quota per chain (dev E2) and the nesting
+    // probes answer EBUSY; the transcript has those lines only without it.
+    virtual bool nested() = 0;
 };
 
 struct fake_env final : env {
@@ -78,6 +82,7 @@ struct fake_env final : env {
     }
     bool memory_supported() override { return dev.memory_supported; }
     uint64_t features() override { return dev.features; }
+    bool nested() override { return (dev.features & RDOM_CAP_CPU_NESTED) != 0; }
 };
 
 struct real_env final : env {
@@ -126,6 +131,9 @@ struct real_env final : env {
         size_t len = sizeof(bits);
         sysctlbyname("kern.rdom.features", &bits, &len, nullptr, 0);
         return bits;
+    }
+    bool nested() override {
+        return (features() & RDOM_CAP_CPU_NESTED) != 0;
     }
 };
 
@@ -369,7 +377,9 @@ struct runner {
         set("change", ch, 60000000, 100000000);
         set("change period", ch, 60000000, 200000000);
         show("c1", ch);
-        set("ancestor over limited child", p, 60000000, 100000000);
+        // One quota per chain is dev E2; a nested kernel (E2N) allows these, which
+        // its own design pins.  The probes are made only without the capability.
+        if (!ev.nested()) set("ancestor over limited child", p, 60000000, 100000000);
         set("sibling", sib, 10000000, 100000000);
         set("quota below min", ch, 999999, 100000000);
         set("quota at min", ch, 1000000, 100000000);
@@ -383,9 +393,11 @@ struct runner {
         set("clear", ch, RDOM_CPU_UNLIMITED, 0);
         show("c1 cleared", ch);
         set("clear again", ch, RDOM_CPU_UNLIMITED, 0);
-        set("ancestor now", p, 60000000, 100000000);
-        set("child under limited ancestor", ch, 10000000, 100000000);
-        set("clear ancestor", p, RDOM_CPU_UNLIMITED, 0);
+        if (!ev.nested()) {
+            set("ancestor now", p, 60000000, 100000000);
+            set("child under limited ancestor", ch, 10000000, 100000000);
+            set("clear ancestor", p, RDOM_CPU_UNLIMITED, 0);
+        }
         // Other knobs.
         auto knob = [&](const char* what, const handle& h, uint32_t k, uint64_t v,
                         uint64_t v2) {
@@ -499,12 +511,11 @@ struct runner {
         e = create_domain(c, b, make_target(ctr2_key, pod_key, pod.id), req(20000, 50000), &ctr2, &msg);
         t.add("create sibling 20ms/50ms -> %s", errname(e));
         show_cpu("sibling", ctr2.domain);
-        // Without RDOM_CAP_CPU_NESTED (dev E2): one quota per chain, so a quota on
-        // the pod over limited children is EBUSY; with it (E2N) it is accepted.
-        // The transcript records whichever the device does; `diff` compares the
-        // fake, set to the same bits, with the kernel.
-        t.add("pod quota over limited children -> %s",
-              errname(c.set_cpu(pod.domain, 100000000, 100000000)));
+        // One quota per chain on dev E2: a quota on the pod over limited children is EBUSY;
+        // with RDOM_CAP_CPU_NESTED (E2N) it is accepted and scenario S11 covers nesting.
+        if (!ev.nested())
+            t.add("pod quota over limited children -> %s",
+                  errname(c.set_cpu(pod.domain, 100000000, 100000000)));
         // Refusals leave nothing behind.
         const unsigned kids = [&] {
             std::vector<domain_info> v;
@@ -637,18 +648,18 @@ struct runner {
                                {"boot", {c.boot()[0], c.boot()[1]}},
                                {"key_path", "5bsd-cri/" + pod_key},
                                {"id", pod.id}, {"quota_us", 100000}, {"period_us", 100000}};
-        e = update_cpu(c, prec, req(200000, 0), &msg, &b, caps);
+        e = update_cpu(c, prec, req(200000, 0), &msg, &b);
         t.add("update the pod quota to 200ms -> %s", errname(e));
         show_cpu("pod", pod.domain);
-        e = update_cpu(c, prec, req(20000, 0), &msg, &b, caps);
+        e = update_cpu(c, prec, req(20000, 0), &msg, &b);
         t.add("update the pod quota to 20ms (below a container's) -> %s", errname(e));
         show_cpu("pod", pod.domain);
-        e = update_cpu(c, prec, req(-1, 0), &msg, &b, caps);
+        e = update_cpu(c, prec, req(-1, 0), &msg, &b);
         t.add("clear the pod quota -> %s", errname(e));
         show_cpu("pod", pod.domain);
         if (c1.domain.fd() >= 0) show_cpu("container 1", c1.domain);
         t.add("pod record quota_us=%lld", (long long)prec["quota_us"].get<int64_t>());
-        e = update_cpu(c, prec, req(80000, 0), &msg, &b, caps);
+        e = update_cpu(c, prec, req(80000, 0), &msg, &b);
         t.add("set the pod quota again -> %s", errname(e));
         show_cpu("pod", pod.domain);
         // The bound on limited levels on one chain.

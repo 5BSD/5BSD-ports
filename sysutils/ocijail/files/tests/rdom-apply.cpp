@@ -570,30 +570,30 @@ static void test_update_the_pod_quota_under_limited_containers() {
     auto* pd = w.dev.find("5bsd-cri/" + POD);
     auto* cd = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
 
-    CHECK_EQ(update_cpu(w.c, prec, req(200000, 0), &msg, nullptr, NESTED), 0);
+    CHECK_EQ(update_cpu(w.c, prec, req(200000, 0), &msg), 0);
     CHECK_EQ(pd->cpu_quota, uint64_t{200000} * 1000);
     CHECK_EQ(prec["quota_us"].get<int64_t>(), int64_t{200000});
     // Below the container's own quota: the pod binds from now on, no error.
-    CHECK_EQ(update_cpu(w.c, prec, req(20000, 0), &msg, nullptr, NESTED), 0);
+    CHECK_EQ(update_cpu(w.c, prec, req(20000, 0), &msg), 0);
     CHECK_EQ(pd->cpu_quota, uint64_t{20000} * 1000);
     CHECK_EQ(cd->cpu_quota, uint64_t{80000} * 1000);
     // Outer cleared: the container's quota stays, the pod is unlimited again.
-    CHECK_EQ(update_cpu(w.c, prec, req(-1, 0), &msg, nullptr, NESTED), 0);
+    CHECK_EQ(update_cpu(w.c, prec, req(-1, 0), &msg), 0);
     CHECK(!pd->cpu_has);
     CHECK_EQ(pd->cpu_period, uint64_t{0});
     CHECK(cd->cpu_has);
     CHECK_EQ(cd->cpu_quota, uint64_t{80000} * 1000);
     CHECK_EQ(prec["quota_us"].get<int64_t>(), int64_t{-1});
     // And back on with the remembered period.
-    CHECK_EQ(update_cpu(w.c, prec, req(50000, 0), &msg, nullptr, NESTED), 0);
+    CHECK_EQ(update_cpu(w.c, prec, req(50000, 0), &msg), 0);
     CHECK_EQ(pd->cpu_period, uint64_t{100000} * 1000);
     // The inner quota can be cleared and set again under a limited pod.
     json crec = ready_record("5bsd-cri/" + POD + "/" + CTR, c1.id);
     crec["quota_us"] = 80000;
     crec["period_us"] = 100000;
-    CHECK_EQ(update_cpu(w.c, crec, req(-1, 0), &msg, nullptr, NESTED), 0);
+    CHECK_EQ(update_cpu(w.c, crec, req(-1, 0), &msg), 0);
     CHECK(!cd->cpu_has);
-    CHECK_EQ(update_cpu(w.c, crec, req(400000, 0), &msg, nullptr, NESTED), 0);  // above the pod's
+    CHECK_EQ(update_cpu(w.c, crec, req(400000, 0), &msg), 0);  // above the pod's
     CHECK_EQ(cd->cpu_quota, uint64_t{400000} * 1000);
 }
 
@@ -613,7 +613,7 @@ static void test_update_the_pod_quota_refused_without_nesting() {
     CHECK(!pd->cpu_has);
     CHECK(prec == before);
     // The same with the runtime believing in nesting.
-    CHECK_EQ(update_cpu(w.c, prec, req(100000, 100000), &msg, nullptr, NESTED), EBUSY);
+    CHECK_EQ(update_cpu(w.c, prec, req(100000, 100000), &msg), EBUSY);
     CHECK(msg.find("RDOM_CAP_CPU_NESTED") != std::string::npos);
     CHECK(!pd->cpu_has);
     CHECK(prec == before);
@@ -638,14 +638,14 @@ static void test_nesting_depth_limit() {
     // ... and through update_cpu, with the bound named, and nothing changes.
     json rec = ready_record("5bsd-cri/a", ids[1]);
     const json before = rec;
-    CHECK_EQ(update_cpu(w.c, rec, req(50000, 100000), &msg, nullptr, NESTED), EBUSY);
+    CHECK_EQ(update_cpu(w.c, rec, req(50000, 100000), &msg), EBUSY);
     CHECK(msg.find("RDOM_CPU_NEST_MAX") != std::string::npos);
     CHECK(msg.find("4") != std::string::npos);
     CHECK(rec == before);
     CHECK(!w.dev.find("5bsd-cri/a")->cpu_has);
     // Freeing one level lets it in: the bound is per chain, not global.
     CHECK_EQ(w.c.clear_cpu(h[2]), 0);
-    CHECK_EQ(update_cpu(w.c, rec, req(50000, 100000), &msg, nullptr, NESTED), 0);
+    CHECK_EQ(update_cpu(w.c, rec, req(50000, 100000), &msg), 0);
 }
 
 // E5-2: a jail attach (start, exec) fails with EPERM when the attaching
@@ -675,6 +675,96 @@ static void test_chain_has_quota_sees_the_pod_level() {
     CHECK(!chain_has_quota(w.c, json::object()));
 }
 
+// The exact resources CRI-O writes into the OCI spec (design 2.3, review M4).  The
+// strings are what internal/factory/container's SpecSetLinuxContainerResources
+// produces for the kubelet's requests, pinned by the CRI-O test
+// "writes the OCI CPU section the runtime accepts" (the same strings): shares are
+// always 2, a CRI quota of 0 becomes -1 on FreeBSD, the period is the CFS period.
+static const char* const kUnlimited = R"({"shares":2,"quota":-1,"period":100000})";
+static const char* const kLimited = R"({"shares":2,"quota":20000,"period":100000})";
+static const char* const kInfra = R"({"shares":2,"quota":-1,"period":100000})";
+
+static void test_the_oci_cpu_sections_crio_generates() {
+    for (const char* text : {kUnlimited, kInfra}) {
+        auto r = parse_create_resources(cfg(json::parse(text)), ON);
+        CHECK(r.cpu.quota_us && *r.cpu.quota_us == -1);
+        CHECK(r.cpu.period_us && *r.cpu.period_us == 100000);
+        // The same section parses without the capability (pre-E5-1 kernels).
+        CHECK_EQ(error_of([&] { parse_create_resources(cfg(json::parse(text)), OFF); }), std::string());
+    }
+    auto l = parse_create_resources(cfg(json::parse(kLimited)), ON);
+    CHECK(l.cpu.quota_us && *l.cpu.quota_us == 20000);
+    CHECK(l.cpu.period_us && *l.cpu.period_us == 100000);
+    // Not emitted by CRI-O (it maps a CRI quota of 0 to -1): refused, not guessed.
+    CHECK(!error_of([] {
+               parse_create_resources(cfg(json::parse(R"({"shares":2,"quota":0,"period":100000})")), ON);
+           }).empty());
+    // The generator writes "shares":0 when the CRI request carried none; neutral.
+    CHECK_EQ(error_of([] {
+                 parse_create_resources(cfg(json::parse(R"({"shares":0,"quota":-1,"period":100000})")), ON);
+             }),
+             std::string());
+}
+
+// M2 (review 1): the placement-failure rollback restores from the kernel's values
+// read before the change, not from a record that may have no quota.
+static void test_restore_uses_the_live_values() {
+    for (int shape = 0; shape < 3; shape++) {
+        world w;
+        const uint64_t pod_id = w.make_pod();
+        created_domain d;
+        std::string msg;
+        // shape 0: created without a quota (record has no quota_us or period_us);
+        // shape 1: created with a quota and a record; shape 2: record with a period only.
+        cpu_request created;
+        if (shape == 1) created = req(50000, 100000);
+        CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), created, &d, &msg), 0);
+        json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+        if (shape == 1) {
+            rec["quota_us"] = 50000;
+            rec["period_us"] = 100000;
+        } else if (shape == 2) {
+            rec["period_us"] = 100000;
+        }
+        const json before = rec;
+        auto* dom = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
+        const uint64_t q0 = dom->cpu_has ? dom->cpu_quota : RDOM_CPU_UNLIMITED;
+        const uint64_t p0 = dom->cpu_has ? dom->cpu_period : 0;
+        cpu_snapshot snap;
+        CHECK_EQ(update_cpu(w.c, rec, req(200000, 100000), &msg, nullptr, &snap), 0);
+        CHECK(snap.valid);
+        CHECK_EQ(dom->cpu_quota, uint64_t{200000000});
+        // Placement failed: restore.
+        CHECK_EQ(restore_cpu(w.c, rec, before, snap, &msg), 0);
+        CHECK_EQ(dom->cpu_has ? dom->cpu_quota : RDOM_CPU_UNLIMITED, q0);
+        CHECK_EQ(dom->cpu_has ? dom->cpu_period : 0, p0);
+        CHECK(rec == before);
+    }
+    // A snapshot that was never taken restores nothing and says so.
+    world w;
+    json rec = json::object();
+    std::string msg;
+    CHECK_EQ(restore_cpu(w.c, rec, rec, cpu_snapshot{}, &msg), EINVAL);
+}
+
+// L4 (review 1): a record from another boot is "already gone".
+static void test_a_record_from_another_boot_is_gone() {
+    // Each half of the boot identity alone is enough to make it another boot.
+    for (int which = 0; which < 2; which++) {
+        world w;
+        const uint64_t pod_id = w.make_pod();
+        created_domain d;
+        std::string msg;
+        CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(50000, 100000), &d, &msg), 0);
+        json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+        rec["boot"][which] = uint64_t{12345};
+        CHECK_EQ(retire_record_domain(w.c, rec, &msg), 0);
+        CHECK(w.dev.find("5bsd-cri/" + POD + "/" + CTR) != nullptr);  // the live domain is untouched
+        CHECK_EQ(update_cpu(w.c, rec, req(20000, 0), &msg), ESTALE);
+        CHECK_EQ(w.dev.find("5bsd-cri/" + POD + "/" + CTR)->cpu_quota, uint64_t{50000000});
+    }
+}
+
 static void test_features_list_the_quota_only_with_the_bit() {
     // enforce is derived from the kernel: read from the sysctl on a real
     // host, so only the pure function is checked here.
@@ -698,6 +788,9 @@ int main() {
     test_nested_capability_needs_both_bits();
     test_features_list_nested_only_with_both_bits();
     test_key_fits();
+    test_the_oci_cpu_sections_crio_generates();
+    test_restore_uses_the_live_values();
+    test_a_record_from_another_boot_is_gone();
     test_target();
     test_create_infra_and_container();
     test_create_clamps_and_says_so();
