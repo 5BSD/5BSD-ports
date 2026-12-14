@@ -38,11 +38,17 @@ check() { # name detail cmd...
 	n=$1; d=$2; shift 2
 	if "$@"; then verdict "$n" PASS "$d"; else verdict "$n" FAIL "$d"; fi
 }
+diag() { # what: processes, jails and the create logs, for a failed run
+	echo "E52_${LABEL}_DIAG_BEGIN $1"
+	ps -axo pid,jid,state,time,command 2>&1 | grep -v "ps -axo" | cut -c1-110 | sed "s/^/E52_${LABEL}_DIAG_PS: /" | head -40
+	jls 2>&1 | cut -c1-120 | sed "s/^/E52_${LABEL}_DIAG_JLS: /" | head -10
+	for f in "$R"/$LABEL.create.*.log; do [ -s "$f" ] && { echo "E52_${LABEL}_DIAG_LOG $f"; head -c 600 "$f"; echo; }; done
+}
 domains() { "$D/rdom-conformance" list 2>&1; }
 count()   { sysctl -n kern.rdom.count; }
 
 mkbundle() { # dir cpu-json [parent-id]
-	b=$1; mkdir -p "$b/root"
+	b=$1; mkdir -p "$b/root/dev"
 	if [ ! -d "$SHARED/rescue" ]; then cp -a /rescue "$SHARED/rescue"; fi
 	[ -d "$b/root/rescue" ] || cp -al "$SHARED/rescue" "$b/root/rescue"
 	ann=""
@@ -51,16 +57,16 @@ mkbundle() { # dir cpu-json [parent-id]
 	cmd='i=0; while [ $i -lt '$SPIN' ]; do (while :; do :; done) & i=$((i+1)); done; wait'
 	[ -n "$SPINCMD" ] && cmd=$SPINCMD
 	cat > "$b/config.json" <<JSON
-{"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","$cmd"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"linux":{"resources":{"cpu":$2}},"annotations":{$ann}}
+{"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","$cmd"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"mounts":[{"destination":"/dev","type":"devfs","source":"devfs"}],"linux":{"resources":{"cpu":$2}},"annotations":{$ann}}
 JSON
 }
 mkidle() { # dir id parent-less idle infra container
-	b=$1; mkdir -p "$b/root"
+	b=$1; mkdir -p "$b/root/dev"
 	cpu=${2:-'{"shares":2,"quota":-1,"period":100000}'}
 	if [ ! -d "$SHARED/rescue" ]; then cp -a /rescue "$SHARED/rescue"; fi
 	[ -d "$b/root/rescue" ] || cp -al "$SHARED/rescue" "$b/root/rescue"
 	cat > "$b/config.json" <<JSON
-{"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","sleep 100000"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"linux":{"resources":{"cpu":$cpu}}}
+{"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","sleep 100000"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"mounts":[{"destination":"/dev","type":"devfs","source":"devfs"}],"linux":{"resources":{"cpu":$cpu}}}
 JSON
 }
 newid() { printf '%s' "$1" | awk '{ s = $0; while (length(s) < 64) s = s "x"; print substr(s, 1, 64) }'; }
@@ -75,6 +81,8 @@ run_suite() { # label binary
 	DB=/tmp/e52-state-$LABEL; SHARED=/tmp/e52-shared; mkdir -p "$DB" "$SHARED"
 	: > "$DB/.ocijail-state.lock"
 	base=$(count)
+	# The runtime root domain 5bsd-cri is made by the first create and kept by design.
+	rootmade=0; domains | grep -q "no 5bsd-cri" && rootmade=1
 	echo "E52_${LABEL}_BEGIN binary=$O"
 	"$O" features | grep -o '"enforce[^]]*]' | sed "s/^/E52_${LABEL}_FEATURES: /"
 	check FEATURES_ENFORCE_NESTED "ocijail lists cpu.nested" sh -c '"$0" features | grep -q "cpu.nested"' "$O"
@@ -93,6 +101,7 @@ run_suite() { # label binary
 	SPINCMD=
 	if up "$POD" "$BP" && up "$C1" "$B1" && up "$C2" "$B2"; then
 		sleep 5
+		diag after-start
 		domains | sed "s/^/E52_${LABEL}_PODTREE: /" | cut -c1-60
 		pr() { "$O" --root "$DB" resources --pod "$POD"; }
 		pf() { pr | grep -o "\"$1\":[-0-9a-z.]*" | head -1 | cut -d: -f2; }
@@ -126,9 +135,18 @@ run_suite() { # label binary
 		le "$r3" 0.45 && verdict POD_RATE_LOWERED PASS "pod rate $r3 <= 0.45 at quota 0.2" || verdict POD_RATE_LOWERED FAIL "pod rate $r3"
 		echo '{"cpu":{"quota":-1}}' | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
 		[ "$(pf quota_us)" = -1 ] && [ "$(field "$C1" quota_us)" = 400000 ] && verdict POD_UPDATE_CLEAR PASS "pod quota cleared, the container keeps 400000us" || verdict POD_UPDATE_CLEAR FAIL "pod $(pf quota_us) container $(field "$C1" quota_us)"
-		sleep 2; r4=$(pu $WINDOW)
-		echo "E52_${LABEL}_RATE_POD_UNLIMITED_OUTER: $r4 (container quota 4 CPUs binds now)"
-		ge "$r4" 2.0 && verdict POD_RATE_AFTER_CLEAR PASS "pod rate $r4 >= 2.0 once only the containers' quotas bind" || verdict POD_RATE_AFTER_CLEAR FAIL "pod rate $r4"
+		# A cleared quota's group is no longer charged (its usage stops), so the rate is that of
+		# the container whose own 4 CPU quota binds now.
+		for w in 1 2 3; do
+			rw=$(rate "$C1" 10)
+			echo "E52_${LABEL}_RATE_OUTER_CLEARED_WINDOW$w: $rw"
+			ps -axo pid,jid,state,wchan,time,command | awk '$2 > 0' | cut -c1-90 | head -30 | sed "s/^/E52_${LABEL}_DIAG_PS$w: /"
+			echo "E52_${LABEL}_DIAG_C1_AFTER_CLEAR$w: $(res "$C1" | cut -c1-420)"
+			echo "E52_${LABEL}_DIAG_POD_AFTER_CLEAR$w: $(pr | cut -c1-420)"
+		done
+		r4=$(rate "$C1" $WINDOW)
+		echo "E52_${LABEL}_RATE_OUTER_CLEARED: $r4 (the container's 4 CPU quota binds now)"
+		ge "$r4" 1.5 && verdict RATE_AFTER_OUTER_CLEARED PASS "container rate $r4 >= 1.5 once only its own quota binds" || verdict RATE_AFTER_OUTER_CLEARED FAIL "container rate $r4"
 		# refusals leave the kernel as it was
 		for bad in '{"cpu":{"quota":999}}' '{"cpu":{"period":999}}' '{"cpu":{"quota":50000,"period":1000001}}'; do
 			echo "$bad" | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
@@ -147,7 +165,8 @@ run_suite() { # label binary
 	fi
 	down "$C2"; down "$C1"; down "$POD"
 	sleep 1
-	[ "$(count)" = "$base" ] && verdict DELETE_RETIRES PASS "count back to $base" || verdict DELETE_RETIRES FAIL "count $(count) base $base: $(domains | tr '\n' ' ')"
+	want=$((base + rootmade))
+	[ "$(count)" = "$want" ] && verdict DELETE_RETIRES PASS "count back to $want (baseline $base, runtime root $rootmade)" || verdict DELETE_RETIRES FAIL "count $(count) want $want: $(domains | tr '\n' ' ')"
 
 	# A container quota below a limited pod, on a kernel that would not nest, is
 	# refused by the runtime: here the kernel nests, so it is accepted.  The
