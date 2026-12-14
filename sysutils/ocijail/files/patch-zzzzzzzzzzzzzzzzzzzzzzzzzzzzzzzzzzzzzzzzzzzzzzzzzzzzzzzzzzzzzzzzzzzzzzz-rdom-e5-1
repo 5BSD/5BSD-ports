@@ -129,7 +129,7 @@
 +            rdom::created_domain made;
 +            std::string msg;
 +            e = rdom::create_domain(*rdom_client, root, target,
-+                                    parsed_resources.cpu, &made, &msg);
++                                    parsed_resources.cpu, &made, &msg, rdom_caps);
 +            if (e == ESTALE && parent_jail && !finite_quota) {
 +                // The pod predates resource domains (an infra container made
 +                // before the upgrade).  A container with no limit starts as

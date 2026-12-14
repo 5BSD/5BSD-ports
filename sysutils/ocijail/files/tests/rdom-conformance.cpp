@@ -30,6 +30,7 @@
 
 #include "ocijail/rdom_apply.h"
 #include "ocijail/rdom_client.h"
+#include "ocijail/rdom_runtime.h"
 #include "fake_rdom.h"
 
 using namespace ocijail::rdom;
@@ -62,6 +63,8 @@ struct env {
     virtual void limit_entries(unsigned k) = 0;
     virtual void restore() = 0;
     virtual bool memory_supported() = 0;
+    // kern.rdom.features of the device under test.
+    virtual uint64_t features() = 0;
 };
 
 struct fake_env final : env {
@@ -74,6 +77,7 @@ struct fake_env final : env {
         dev.max_entries = 16384;
     }
     bool memory_supported() override { return dev.memory_supported; }
+    uint64_t features() override { return dev.features; }
 };
 
 struct real_env final : env {
@@ -116,6 +120,12 @@ struct real_env final : env {
         size_t len = sizeof(bits);
         sysctlbyname("kern.rdom.features", &bits, &len, nullptr, 0);
         return (bits & RDOM_CAP_MEMORY) != 0;
+    }
+    uint64_t features() override {
+        uint64_t bits = 0;
+        size_t len = sizeof(bits);
+        sysctlbyname("kern.rdom.features", &bits, &len, nullptr, 0);
+        return bits;
     }
 };
 
@@ -228,6 +238,7 @@ struct runner {
         scenario_badfd();
         t.tag = "S10";
         scenario_e51(b);
+        scenario_e52(b);
         // Clean up the private key.
         domain_info d;
         c.info(b, &d);
@@ -488,8 +499,10 @@ struct runner {
         e = create_domain(c, b, make_target(ctr2_key, pod_key, pod.id), req(20000, 50000), &ctr2, &msg);
         t.add("create sibling 20ms/50ms -> %s", errname(e));
         show_cpu("sibling", ctr2.domain);
-        // One quota per chain on dev E2: a quota on the pod over limited
-        // children, or a quota under a limited pod, is EBUSY (E5-2 needs E2N).
+        // Without RDOM_CAP_CPU_NESTED (dev E2): one quota per chain, so a quota on
+        // the pod over limited children is EBUSY; with it (E2N) it is accepted.
+        // The transcript records whichever the device does; `diff` compares the
+        // fake, set to the same bits, with the kernel.
         t.add("pod quota over limited children -> %s",
               errname(c.set_cpu(pod.domain, 100000000, 100000000)));
         // Refusals leave nothing behind.
@@ -575,6 +588,101 @@ struct runner {
         }
     }
 
+    // E5-2: pod-level quota.  The sequences the runtime makes for a pod quota
+    // (the infra container's own create applies it), the containers under it,
+    // updates of the pod quota with limited containers below, the outer quota
+    // cleared, and the depth bound, through the same functions ocijail calls.
+    // The caps are what the device's own bits give, as the runtime decides.
+    void scenario_e52(const handle& b) {
+        using ocijail::cpu_request;
+        const auto caps = caps_for_features(ev.features());
+        const std::string pod_key(64, 'q');
+        const std::string c1_key(64, 'r');
+        const std::string c2_key(64, 's');
+        const std::string c3_key(64, 't');
+        auto req = [](int64_t q, uint64_t p) {
+            cpu_request r;
+            r.quota_us = q;
+            if (p != 0) r.period_us = p;
+            return r;
+        };
+        auto show_cpu = [&](const char* what, const handle& h) {
+            domain_info d;
+            if (c.info(h, &d) != 0) return;
+            t.add("%s cpu_quota=%s cpu_period=%ju", what,
+                  d.cpu_quota == RDOM_CPU_UNLIMITED ? "none"
+                                                    : std::to_string(d.cpu_quota).c_str(),
+                  (uintmax_t)d.cpu_period);
+        };
+        t.tag = "S11";
+        created_domain pod, c1, c2, c3;
+        std::string msg;
+        int e = create_domain(c, b, make_target(pod_key, "", 0), req(100000, 100000), &pod, &msg, caps);
+        t.add("create pod with quota 100ms/100ms -> %s", errname(e));
+        if (e != 0) return;
+        show_cpu("pod", pod.domain);
+        e = create_domain(c, b, make_target(c1_key, pod_key, pod.id), req(50000, 100000), &c1, &msg, caps);
+        t.add("create container 50ms/100ms under the pod quota -> %s", errname(e));
+        e = create_domain(c, b, make_target(c2_key, pod_key, pod.id), req(300000, 100000), &c2, &msg, caps);
+        t.add("create container 300ms/100ms (above the pod quota) -> %s", errname(e));
+        e = create_domain(c, b, make_target(c3_key, pod_key, pod.id), cpu_request{}, &c3, &msg, caps);
+        t.add("create container without a quota -> %s", errname(e));
+        show_cpu("pod", pod.domain);
+        if (c1.domain.fd() >= 0) show_cpu("container 1", c1.domain);
+        if (c2.domain.fd() >= 0) show_cpu("container 2", c2.domain);
+        std::vector<domain_info> kids;
+        c.children(pod.domain, &kids);
+        t.add("children of the pod: %zu", kids.size());
+        nlohmann::json prec = {{"version", 1}, {"phase", "ready"},
+                               {"boot", {c.boot()[0], c.boot()[1]}},
+                               {"key_path", "5bsd-cri/" + pod_key},
+                               {"id", pod.id}, {"quota_us", 100000}, {"period_us", 100000}};
+        e = update_cpu(c, prec, req(200000, 0), &msg, &b, caps);
+        t.add("update the pod quota to 200ms -> %s", errname(e));
+        show_cpu("pod", pod.domain);
+        e = update_cpu(c, prec, req(20000, 0), &msg, &b, caps);
+        t.add("update the pod quota to 20ms (below a container's) -> %s", errname(e));
+        show_cpu("pod", pod.domain);
+        e = update_cpu(c, prec, req(-1, 0), &msg, &b, caps);
+        t.add("clear the pod quota -> %s", errname(e));
+        show_cpu("pod", pod.domain);
+        if (c1.domain.fd() >= 0) show_cpu("container 1", c1.domain);
+        t.add("pod record quota_us=%lld", (long long)prec["quota_us"].get<int64_t>());
+        e = update_cpu(c, prec, req(80000, 0), &msg, &b, caps);
+        t.add("set the pod quota again -> %s", errname(e));
+        show_cpu("pod", pod.domain);
+        // The bound on limited levels on one chain.
+        handle h[6];
+        const char* keys[] = {"n0", "n1", "n2", "n3", "n4", "n5"};
+        int made = 0;
+        for (int i = 0; i < 6; i++) {
+            if (c.open_key(i == 0 ? b : h[i - 1], keys[i], true, 0, &h[i]) != 0) break;
+            made++;
+        }
+        t.add("nest chain levels made=%d", made);
+        for (int i = made - 1; i >= 1; i--) {
+            e = c.set_cpu(h[i], 50000000, 100000000);
+            t.add("limit level %d from the bottom -> %s", made - i, errname(e));
+        }
+        e = c.set_cpu(h[0], 50000000, 100000000);
+        t.add("limit the level above those -> %s", errname(e));
+        e = c.clear_cpu(h[made > 2 ? 2 : 1]);
+        t.add("clear one inside -> %s", errname(e));
+        e = c.set_cpu(h[0], 50000000, 100000000);
+        t.add("limit the level above again -> %s", errname(e));
+        for (int i = made - 1; i >= 0; i--) (void)c.clear_cpu(h[i]);
+        // The pod goes with its children.
+        pod.domain.reset();
+        c1.domain.reset();
+        c2.domain.reset();
+        c3.domain.reset();
+        nlohmann::json pod_rec = {{"version", 1}, {"phase", "ready"},
+                                  {"boot", {c.boot()[0], c.boot()[1]}},
+                                  {"key_path", "5bsd-cri/" + pod_key}, {"id", pod.id}};
+        e = retire_record_domain(c, pod_rec, &msg, &b);
+        t.add("retire pod -> %s", errname(e));
+    }
+
     void scenario_badfd() {
         rdom_info req = make_info_request(987);
         t.add("info on a closed fd -> %s", errname(dev.ioctl(RDOM_INFO, &req)));
@@ -585,9 +693,12 @@ struct runner {
     }
 };
 
-std::vector<std::string> run_fake(bool memory_supported = false) {
+// `bits` are the kernel's kern.rdom.features that the fake takes on (a stand-alone
+// `fake` run models the E2N kernel).
+std::vector<std::string> run_fake(bool memory_supported = false,
+                                  uint64_t bits = RDOM_CAP_CPU_BANDWIDTH | RDOM_CAP_CPU_NESTED) {
     fake_device dev;
-    dev.features = RDOM_CAP_CPU_BANDWIDTH;
+    dev.features = bits;
     dev.memory_supported = memory_supported;
     fake_env ev(dev);
     transcript t;
@@ -678,7 +789,7 @@ int main(int argc, char** argv) {
     uint64_t bits = 0;
     size_t blen = sizeof(bits);
     sysctlbyname("kern.rdom.features", &bits, &blen, nullptr, 0);
-    auto fake = run_fake((bits & RDOM_CAP_MEMORY) != 0);
+    auto fake = run_fake((bits & RDOM_CAP_MEMORY) != 0, bits);
     int diffs = 0;
     for (size_t i = 0; i < std::max(real.size(), fake.size()); i++) {
         const std::string r = i < real.size() ? real[i] : "<missing>";

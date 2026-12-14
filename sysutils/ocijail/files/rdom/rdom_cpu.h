@@ -8,12 +8,16 @@
 
 namespace ocijail {
 
-// What the running kernel can enforce.  The only slice E5-1 enables is the CPU
-// quota (RDOM_CAP_CPU_BANDWIDTH); memory and nested quotas stay rejected.
-// Default constructed: nothing, which is how every request was validated
-// before E5-1.
+// What the running kernel can enforce.  E5-1 enabled the CPU quota
+// (RDOM_CAP_CPU_BANDWIDTH); E5-2 adds nested quotas (a pod quota above its
+// containers' quotas), which need RDOM_CAP_CPU_NESTED as well; memory stays
+// rejected.  Default constructed: nothing, which is how every request was
+// validated before E5-1.
 struct resource_caps {
     bool cpu_quota{false};
+    // Quotas may nest on one domain chain (the effective quota is the least on
+    // the chain, at most RDOM_CPU_NEST_MAX limited levels).  Implies cpu_quota.
+    bool cpu_nested{false};
 };
 
 // A requested change to the CPU bandwidth of a domain, in the OCI and CRI unit

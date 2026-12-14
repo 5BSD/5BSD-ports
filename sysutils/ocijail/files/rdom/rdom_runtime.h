@@ -47,6 +47,7 @@ std::optional<uint64_t> read_kernel_features();  // sysctl kern.rdom.features
 resource_caps caps_for_features(std::optional<uint64_t> kernel_features);
 resource_caps current_caps();
 runtime_features current_features();
+runtime_features features_for_kernel(std::optional<uint64_t> kernel_features);
 // The value of the "io.5bsd.resources.rdom" features annotation (compact JSON).
 json features_json(const runtime_features& f);
 // The kernel feature bits the enforced controls need ("cpu.quota":
