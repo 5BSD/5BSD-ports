@@ -83,6 +83,19 @@ scan.
 Guest run: /usr/obj/5BSD-e51-wrk/drive-e51.sh builds (heavy-build queue) then runs
 guest/guest-extra.sh through the fair slot; verdict lines are E51_<REAL|MUT>_<NAME>=PASS|FAIL.
 
+E5-1 review 1 follow-up
+-----------------------
+  ocijail-fault          a third build, -DOCIJAIL_TEST_RDOM_FAULT_POINT (OCIJAIL_TEST_CXXFLAGS): create
+                         pauses between the domain and the jail with the state lock held, on the fifos
+                         <root>/fault.<id>.reached and .go.  The guest suite kills it there and runs
+                         state, delete and the sweep on what a crash leaves (M1).
+  restore_cpu            the placement-failure rollback restores from the kernel values read before the
+                         change (M2); delete runs the OCI poststop hooks again (H1).
+  tests/guest-e51.sh     poststop, rollback, crash-window and live-pod-sweep cases (E51_REAL_H1_*,
+                         M2_*, M1_*, SWEEP_LIVE_POD_KEPT), 100 leak cycles, a banded CTR_RATE.
+The guest kernel is the E2N stage (/usr/obj/5BSD-e2n-stage), a superset of dev E2; the S10 line that
+pins dev's one-quota-per-chain EBUSY is printed only on a kernel without RDOM_CAP_CPU_NESTED.
+
 E5-2: pod-level CPU quota, nested (design kubernetes-e5-runtime-enforcement.md rev 5, slice E5-2)
 ------------------------------------------------------------------------------------------------
 The pod quota is the quota of the infra container's domain, which is the pod domain; the containers'
