@@ -243,7 +243,7 @@ supplementary group; uid and group checks passed. This used an earlier
 candidate archive and does not explain the skipped death-signal test or
 cover other kernels or policies. The guest verdict was VM_CLEAN.
 
-A separate unmerged libffi 3.8.3 candidate uses GNU Make: the BSD make
+The synced libffi 3.8.3 candidate uses GNU Make: the BSD make
 build warned that it could not interpret the release's `$(shell ...)`
 expression. The test guard now rejects an unavailable DejaGnu driver and
 a missing or empty passing-test summary; both negative checks passed.
@@ -251,7 +251,8 @@ The GNU Make build staged with normal dependency and vulnerability
 checks. Its DejaGnu suite reported 1,974 expected passes and 11
 unsupported cases using a privately prepared test harness. Its packing
 list, stage QA, package creation and direct-origin screen also passed.
-A rerun through the new guard remains outstanding.
+The guarded rerun reported the same 1,974 passes and 11 unsupported
+cases. A guest installation and runtime smoke test is in progress.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
