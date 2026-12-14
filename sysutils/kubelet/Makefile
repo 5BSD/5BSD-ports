@@ -55,4 +55,15 @@ do-test:
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
 		-run '^TestFreeBSDResourcePolicies$$' ./pkg/kubelet/cm)
 
+# E5-1 review 1 L1: go vet on both platforms and gofmt of what E5-1 added.
+do-vet-e51:
+	-(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} vet ./pkg/kubelet/kuberuntime 2>&1)
+	-(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off GOOS=linux GOARCH=amd64 CGO_ENABLED=0 ${GO_CMD} vet ./pkg/kubelet/kuberuntime 2>&1)
+	(cd ${GO_WRKSRC}/pkg/kubelet/kuberuntime; ${LOCALBASE}/bin/gofmt126 -l \
+		cpu_intent_freebsd_test.go kuberuntime_container_freebsd.go kuberuntime_cpu_freebsd.go \
+		kuberuntime_cpu_freebsd_test.go kuberuntime_sandbox_freebsd.go kuberuntime_cpu_request_freebsd.go \
+		cpu_quota_e51_freebsd_test.go; echo GOFMT_DONE)
+
 .include <bsd.port.mk>
