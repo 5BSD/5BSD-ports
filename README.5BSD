@@ -197,7 +197,11 @@ the staged OpenJDK 21.0.13.1 also built and verified the C3 image. S31 analysis
 passed and Xtensa analysis was rejected; this was not an S31 firmware build.
 Python 3.12.16_3 staged and packaged with NO_DEPENDS and an experimental
 local audit overlay. Its staged interpreter passed 178 IMAP and POP tests
-(six skipped). The ports SONAME QA check now identifies GDB Python helpers
+(six skipped). A guest installed it and the setuptools candidate with
+previously built dependencies; an initial IMAP timeout case failed with
+connection refused. A diagnostic rerun passed eight instrumented repetitions,
+the full IMAP/POP and setuptools tests, and ended VM_CLEAN; the first failure
+remains unexplained. The ports SONAME QA check now identifies GDB Python helpers
 correctly; its regression also checks that a real ELF without a SONAME still warns.
 Clean package qualification and installation remain outstanding.
 
