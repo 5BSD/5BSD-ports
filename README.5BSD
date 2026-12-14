@@ -206,11 +206,16 @@ correctly; its regression also checks that a real ELF without a SONAME still war
 A 5BSD guest installed a selected 54-archive Bazel dependency set and
 `pkg check -d -a` passed. Its offline build failed because the fresh
 project had no cached registry metadata for rules_cc available to Bazel;
-the guest verdict was VM_NOT_CLEAN. An origin-only audit against the
-synced fixture found a candidate Textual archive missing its declared
-py-linkify-it-py origin; three recorded archive paths were absent. This
-screen does not validate versions, options, provenance, or transitive
-closure. Clean package qualification and installation remain outstanding.
+the guest verdict was VM_NOT_CLEAN. A host rerun with a matching lockfile
+and the cached artifacts passed with repository downloads disabled; a
+fresh guest rerun is pending. An origin-only audit against the synced
+fixture initially found an older Textual archive missing py-linkify-it-py;
+the later corrected Textual archive has that origin. After substituting
+it, the latest exported SDK and linkify archives, and the newer Python
+candidate, 118 archives passed the origin screen and two recorded tool
+archive paths were absent. This screen does not validate versions,
+options, provenance, or transitive closure. Clean package qualification
+and installation remain outstanding.
 An unmerged Go 1.27 compatibility candidate selects the modern group syscall
 ABI on 5BSD 16 and checks its bootstrap filesystem ABI. Its native full
 port test passed; the privileged credential test was skipped on the host.
