@@ -217,6 +217,10 @@ archive paths were absent. A separately located cached binutils archive
 also passed its origin screen; that older archive is not shown to match
 the synced port version. The GDB archive is being rebuilt. These screens
 do not validate versions, options, provenance, or transitive closure.
+A separate package-name screen of the same 120 recorded candidates found
+66 matches to the synced ports, 52 differences and two missing paths.
+A name difference calls for review; it does not alone prove dependency
+incompatibility, and the screen does not check options or provenance.
 Clean package qualification
 and installation remain outstanding.
 An unmerged Go 1.27 compatibility candidate selects the modern group syscall
