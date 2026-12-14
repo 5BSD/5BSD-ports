@@ -190,3 +190,8 @@ because the guest's own ticks showed a starved host; `FAIL` carries the count to
     kernel; that mismatch is the INFERRED cause of the 24 failures (the first failures name
     /usr/obj/5BSD-src-e1/tests/sys/kern/rdom_test.c).  Nobody reran a matching rdom_test binary, so the inference is
     unconfirmed.  The E52_* lines of that run are the verdicts of the extra script only.
+  E5-1 suite (guest-e51.sh) with the E5-2 ocijail binary:
+    E2N stage: E51_REAL_VERDICT=PASS unjudged=0, E51_MUTATION_PROOF=PASS, conformance 171 lines identical, VM_CLEAN.
+    features-1 stage: E51_REAL_VERDICT=PASS unjudged=0, E51_MUTATION_PROOF=PASS, conformance 173 lines identical,
+    VM_NOT_CLEAN (same stage defects as above; not citable as VM_CLEAN).
+    Serials: evidence/guest/run-e51s-{f1b,e2n}-serial.log in the work dir /usr/obj/5BSD-e52-wrk.
