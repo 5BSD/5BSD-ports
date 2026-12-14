@@ -262,8 +262,8 @@ reported one unexpected GLR C++ failure among 716 run, with 60 skips.
 A debug core showed a restored GLR stack indexing an empty lookahead
 vector. The merged 3.8.2_4 candidate restores the corresponding slot; its staged
 Bison generated the failing parser, which passed at -O0 and -O2. Package
-creation, packing-list and stage QA checks passed; the full native suite
-is running.
+creation, packing-list and stage QA checks passed. The full native suite
+passed 716 tests, with 60 skipped.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
