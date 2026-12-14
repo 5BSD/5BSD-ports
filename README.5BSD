@@ -190,7 +190,7 @@ merged tree selects Go 1.27 and a newer OpenJDK 21.0.13.1; neither was used
 for that Bazel build. The updated OpenJDK separately staged, passed plist and
 stage QA checks, produced a package with NO_DEPENDS, and passed virtual-thread
 and child-process smoke tests. A clean dependency build and guest install are
-still needed. Its staged Bazel executable built
+still needed. The staged Bazel executable built
 C3 firmware using the current SDK Bazel rule in a sandbox without repository
 downloads; esptool verified the target ID, checksum and hash. S31 analysis
 passed and Xtensa analysis was rejected; this was not an S31 firmware build.
