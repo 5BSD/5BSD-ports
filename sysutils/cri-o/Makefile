@@ -61,7 +61,7 @@ do-test-oci-json:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^TestContainer$$' ./internal/factory/container)
+		-run '^(TestFreeBSDResourceSpecRejectsUnenforcedFields|TestFreeBSDOCICPUSection)$$' ./internal/factory/container)
 
 do-test: do-test-resource-cpu do-test-oci-json
 
@@ -80,7 +80,7 @@ do-vet-e51:
 		internal/oci/rdom_caps_freebsd_test.go internal/oci/rdom_sweep_freebsd.go internal/oci/rdom_sweep_freebsd_test.go \
 		server/rdom_caps.go server/rdom_sweep.go server/resource_cpu_freebsd.go server/resource_cpu_freebsd_test.go \
 		server/resource_create_freebsd.go server/resource_update_freebsd.go server/resource_update_other.go \
-		server/platform_guards_linux.go internal/factory/container/container_test.go; echo GOFMT_DONE)
+		server/platform_guards_linux.go internal/factory/container/oci_cpu_json_test.go; echo GOFMT_DONE)
 
 do-test-ocicni:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
