@@ -265,6 +265,18 @@ Bison generated the failing parser, which passed at -O0 and -O2. Package
 creation, packing-list and stage QA checks passed. The full native suite
 passed 716 tests, with 60 skipped.
 
+The synced Bash 5.3.20_1 port staged with normal dependency checks and
+passed packing-list and stage QA, producing an archive. Its build used
+the installed gettext-runtime 1.0_1; the synced tree selects 1.0_2, so
+a clean updated dependency closure remains unverified. Two test-only
+patches select the Big5 locale spelling actually reported by locale -a.
+A fresh patch phase applied both; Unicode passed 1,770 checks. A native
+terminal-backed regression invoked 86 test scripts using a private locale
+fixture that supplies the host's missing zh_TW.Big5 LC_NUMERIC. Its only
+output difference was the host POSIX-TZ weekday error in run-printf;
+the harness returns success even when output differs. Neither that host
+error nor the incomplete installed locale is fixed by this port change.
+
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
 must retain current advisories and any applicable 5BSD backport ranges.
