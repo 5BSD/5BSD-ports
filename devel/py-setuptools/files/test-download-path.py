@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise setuptools PackageIndex with a stubbed network download."""
+"""Exercise setuptools PackageIndex download paths."""
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.parse import quote
 from setuptools.package_index import PackageIndex
 
 class DownloadPaths(unittest.TestCase):
@@ -31,6 +36,42 @@ class DownloadPaths(unittest.TestCase):
     def test_local_file_url(self):
         self.assertEqual(self.index._download_url('file', 'file:///tmp/a%20b.whl', self.root),
                          '/tmp/a b.whl')
+
+
+class DownloadHTTP(unittest.TestCase):
+    def test_local_http_download_and_traversal(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b"package data"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with TemporaryDirectory(prefix="setuptools-download-test-") as tmp:
+                root = Path(tmp)
+                downloads = root / "downloads"
+                downloads.mkdir()
+                outside = root / "escaped.whl"
+                url = f"http://127.0.0.1:{server.server_port}/"
+                index = PackageIndex()
+                with self.assertRaises(ValueError):
+                    index._download_url("http", url + quote(str(outside), safe=""), str(downloads))
+                self.assertFalse(outside.exists())
+                index._download_url("http", url + "normal.whl", str(downloads))
+                self.assertEqual((downloads / "normal.whl").read_bytes(), b"package data")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
 
 if __name__ == '__main__':
     unittest.main()
