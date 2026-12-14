@@ -1,0 +1,495 @@
+--- ocijail/create.cpp.orig
++++ ocijail/create.cpp
+@@ -10,6 +10,7 @@
+ #include <iostream>
+ #include <sstream>
+ #include <unordered_map>
++#include <memory>
+ #include <unordered_set>
+ 
+ #include "ocijail/create.h"
+@@ -20,6 +21,8 @@
+ #include "ocijail/jail.h"
+ #include "ocijail/mount.h"
+ #include "ocijail/process.h"
++#include "ocijail/rdom_apply.h"
++#include "ocijail/rdom_runtime.h"
+ #include "ocijail/resource.h"
+ #include "ocijail/update_resources.h"
+ #include "ocijail/tty.h"
+@@ -410,7 +413,29 @@
+         jconf.set("host", jail::INHERIT);
+     }
+ 
+-    const auto cpu_mask = create_cpu_mask(config);
++    // E5-1: the CPU quota is accepted exactly when the kernel can enforce it
++    // (RDOM_CAP_CPU_BANDWIDTH).  Memory, nested and every other control stay
++    // rejected, so nothing is ever accepted and dropped.
++    const auto rdom_caps = rdom::current_caps();
++    const auto parsed_resources = parse_create_resources(config, rdom_caps);
++    const auto& cpu_mask = parsed_resources.mask;
++    // io.5bsd.resources.rdom=off: no domain for this container.  It cannot
++    // carry a quota then; refuse that loudly rather than start it unlimited.
++    bool rdom_off = false;
++    if (config.contains("annotations") &&
++        config["annotations"].contains("io.5bsd.resources.rdom")) {
++        const auto& v = config["annotations"]["io.5bsd.resources.rdom"];
++        if (!v.is_string() || (v != "off" && v != "on"))
++            throw std::runtime_error(
++                "io.5bsd.resources.rdom must be \"on\" or \"off\"");
++        rdom_off = v == "off";
++    }
++    const bool finite_quota = parsed_resources.cpu.quota_us &&
++                              *parsed_resources.cpu.quota_us > 0;
++    if (rdom_off && finite_quota)
++        throw std::runtime_error(
++            "a CPU quota needs a resource domain, but io.5bsd.resources.rdom is off");
++    const bool want_domain = rdom_caps.cpu_quota && !rdom_off;
+     const auto memory_limit = rss_limit(config);
+     const auto memory_rule = rss_rule(std::get<std::string>(jconf.at("name")), memory_limit);
+ 
+@@ -501,11 +526,27 @@
+             hook::run_hooks(app_, config_hooks, "poststop", state);
+     };
+     std::optional<jail> owned_jail;
++    // E5-1: the resource domain of this container (design 3.4).  Created after
++    // the intent record is written and before the jail, bound to the jail by
++    // rdom_fd, retired by any failure that removes the jail.
++    std::unique_ptr<rdom::device> rdom_device;
++    std::unique_ptr<rdom::client> rdom_client;
++    nlohmann::json rdom_record;  // the state's record, kept for the retire
++    auto retire_domain = [&] {
++        if (!rdom_client || rdom_record.is_null()) return;
++        std::string msg;
++        // A failed retire leaves the domain for the sweep: the state is about
++        // to go, and a domain without a state file is an orphan by rule.
++        if (rdom::retire_record_domain(*rdom_client, rdom_record, &msg) != 0)
++            app_.log() << "retiring resource domain: " << msg;
++        rdom_record = nullptr;
++    };
+     // Called only while the initial state lock is held. Retain state on any
+     // failed cleanup so delete can retry; never hide the original error.
+     auto cleanup_setup = [&] {
+         try {
+             if (owned_jail) owned_jail->remove();
++            retire_domain();
+             if (config_mounts.is_array())
+                 unmount_volumes(app_, state, root_path, config_mounts);
+             if (root_readonly) {
+@@ -529,7 +570,59 @@
+             auto maximum = pj.get<uint32_t>("children.max");
+             if (count >= maximum) pj.set("children.max", count + 1);
+         }
+-        owned_jail = jail::create(jconf);
++        if (want_domain) {
++            int e = 0;
++            rdom_device = rdom::open_real_device(&e);
++            if (!rdom_device)
++                throw std::system_error(e, std::system_category(),
++                                        "resource domains are unavailable (/dev/rdom)");
++            rdom_client = std::make_unique<rdom::client>(*rdom_device);
++            rdom::handle root;
++            if ((e = rdom_client->open_root(&root)) != 0)
++                throw std::runtime_error(
++                    rdom::describe_error(e, "opening the resource domain root"));
++            // The pod domain is the infra container's; this container's must
++            // still be the one the infra jail is bound to (3.4 step 4).
++            uint64_t pod_id = 0;
++            if (parent_jail) {
++                auto id = jail::find(*parent_jail).rdom_id();
++                if (id) pod_id = *id;
++            }
++            auto target = rdom::make_target(id_, parent_jail.value_or(""), pod_id);
++            // Intent first: a crash between RDOM_OPEN and the jail leaves a
++            // record the sweep reads, never a domain nobody can find.
++            state.json_state()["rdom"] = rdom::make_intent_record(
++                rdom_client->boot(), rdom::join_key_path(target.path));
++            state.save();
++            rdom::created_domain made;
++            std::string msg;
++            e = rdom::create_domain(*rdom_client, root, target,
++                                    parsed_resources.cpu, &made, &msg);
++            if (e == ESTALE && parent_jail && !finite_quota) {
++                // The pod predates resource domains (an infra container made
++                // before the upgrade).  A container with no limit starts as
++                // before; one with a quota is refused below.
++                app_.log() << "pod has no resource domain; starting without one: " << msg;
++                state.json_state().erase("rdom");
++                state.save();
++                rdom_client.reset();
++                rdom_device.reset();
++            } else if (e != 0) {
++                throw std::runtime_error(msg);
++            } else {
++                auto& rec = state.json_state()["rdom"];
++                rdom::make_record_ready(rec, made.id);
++                rec.update(rdom::cpu_record_fields(parsed_resources.cpu, made.clamped));
++                rdom_record = rec;
++                if (made.clamped)
++                    app_.log() << "warning: CPU quota above the kernel maximum; clamped";
++                jconf.set("rdom_fd", int32_t(made.domain.fd()));
++                owned_jail = jail::create(jconf);
++                // The jail holds the domain now; the descriptor is not needed.
++                made.domain.reset();
++            }
++        }
++        if (!owned_jail) owned_jail = jail::create(jconf);
+         state["jid"] = owned_jail->jid();
+         if (!memory_rule.empty()) state["rss_rule"] = memory_rule;
+         state.save();
+@@ -598,6 +691,7 @@
+                 throw std::runtime_error("container identity changed during create cleanup");
+             remove_rss_rule(memory_rule);
+             j.remove();
++            retire_domain();
+             if (config_mounts.is_array()) {
+                 unmount_volumes(app_, state, root_path, config_mounts);
+             }
+@@ -653,7 +747,11 @@
+             hook::run_hooks(app_, config_hooks, "createContainer", state);
+ 
+             // Enter the jail and set the requested working directory.
+-            j.attach();
++            try {
++                j.attach();
++            } catch (const std::system_error& e) {
++                rdom::rethrow_attach_error(e, state.json_state());
++            }
+ 
+             // Validate the process executable exists and can be executed
+             proc.validate();
+--- ocijail/update.cpp.orig
++++ ocijail/update.cpp
+@@ -1,6 +1,8 @@
+ #include "ocijail/update.h"
+ #include "ocijail/update_resources.h"
+ #include "ocijail/jail.h"
++#include "ocijail/rdom_apply.h"
++#include "ocijail/rdom_runtime.h"
+ 
+ namespace ocijail {
+ void update::init(main_app& app) { static update instance{app}; }
+@@ -23,7 +25,9 @@
+         if (!input) throw std::runtime_error("cannot open resources file");
+         resources = nlohmann::json::parse(input);
+     }
+-    auto mask = update_cpu_mask(resources);
++    // E5-1: the CPU quota is accepted exactly when the kernel can enforce it.
++    const auto parsed = parse_update_resources(resources, rdom::current_caps());
++    const auto& mask = parsed.mask;
+     auto state = app_.get_runtime_state(id_);
+     if (!state.exists()) throw std::runtime_error("container not found");
+     auto lock = state.lock();
+@@ -38,6 +42,65 @@
+         name = state["parent_jail"].get<std::string>() + "." + name;
+     if (jail::find(name).jid() != jid)
+         throw std::runtime_error("container jail identity changed");
++    // The CPU bandwidth first: it is verified and reversible, and the
++    // placement below is one kernel operation that the kernel rolls back
++    // itself.  If the placement then fails the bandwidth is put back, so a
++    // failed update leaves the container as it was (design 4.2 step 3).
++    std::optional<nlohmann::json> bandwidth_before;
++    if (!parsed.cpu.empty()) {
++        auto& record = state.json_state();
++        if (!rdom::has_record(record) || rdom::record_is_intent(record))
++            throw std::runtime_error(
++                "container has no resource domain (it was created before CPU quotas "
++                "were enforced, or with io.5bsd.resources.rdom=off): recreate it");
++        int e = 0;
++        auto device = rdom::open_real_device(&e);
++        if (!device)
++            throw std::system_error(e, std::system_category(),
++                                    "resource domains are unavailable (/dev/rdom)");
++        rdom::client client(*device);
++        bandwidth_before = record["rdom"];
++        std::string msg;
++        e = rdom::update_cpu(client, record["rdom"], parsed.cpu, &msg);
++        if (e == ENOENT || e == ESTALE)
++            msg = "the container's resource domain is gone (" + msg + ")";
++        if (e != 0) throw std::runtime_error(msg);
++        // The kernel holds the new values; a failed save is reported, not
++        // hidden (the next `ocijail resources` reads the kernel either way).
++        state.save();
++        if (mask) {
++            if (::cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL, jid,
++                                     sizeof(*mask), &*mask) < 0) {
++                const int placement_errno = errno;
++                // Put the previous bandwidth back.  The record already holds
++                // the new values; restore it from the copy.
++                cpu_request back;
++                const auto& was = *bandwidth_before;
++                if (was.contains("quota_us") && was["quota_us"].is_number_integer())
++                    back.quota_us = was["quota_us"].get<int64_t>();
++                if (was.contains("period_us") && was["period_us"].is_number_integer() &&
++                    was["period_us"].get<int64_t>() > 0)
++                    back.period_us = was["period_us"].get<uint64_t>();
++                std::string undo;
++                const int u = rdom::update_cpu(client, record["rdom"], back, &undo);
++                if (u == 0) {
++                    record["rdom"] = *bandwidth_before;
++                    state.save();
++                }
++                throw std::system_error(
++                    placement_errno, std::system_category(),
++                    std::string("updating jail CPU affinity") +
++                        (u == 0 ? " (CPU quota restored)"
++                                : " (restoring the CPU quota failed: " + undo + ")"));
++            }
++        }
++        // The readback of the domain after the update, as the operation's
++        // result (design 4.2 step 5).
++        rdom::chain_t chain;
++        if (rdom::read_chain(client, record["rdom"], &chain) == 0)
++            std::cout << rdom::build_readback(id_, record, chain, std::nullopt, "live") << "\n";
++        return;
++    }
+     if (!mask) return;
+     // A single kernel operation updates the jail and all descendant processes.
+     // The kernel validates the parent mask and rolls back on failure; do not
+--- ocijail/delete.cpp.orig
++++ ocijail/delete.cpp
+@@ -1,6 +1,7 @@
+ #include <signal.h>
+ #include <sys/mount.h>
+ #include <unistd.h>
++#include <ctime>
+ #include <iostream>
+ 
+ #include "nlohmann/json.hpp"
+@@ -12,6 +13,8 @@
+ #include <optional>
+ #include "mount.h"
+ #include "resource.h"
++#include "ocijail/rdom_apply.h"
++#include "ocijail/rdom_runtime.h"
+ 
+ namespace fs = std::filesystem;
+ 
+@@ -73,11 +76,18 @@
+         throw std::runtime_error(ss.str());
+     }
+ 
++    // E5-1 (design 3.4): a state with a resource-domain record and no jail is a
++    // create that died before the jail existed.  There is no jail to remove;
++    // the domain is retired below and the rest of the cleanup runs as usual.
++    const bool jail_less = rdom::has_record(state.json_state()) &&
++                           !rdom::state_has_jail(state.json_state());
+     std::optional<jail> target;
+-    try { target=checked_container_jail(state,id_); }
+-    catch (const std::system_error& e) {
+-        if (e.code().value()!=ENOENT) throw;
+-        // Exact name is absent: ordinary idempotent delete still cleans mounts.
++    if (!jail_less) {
++        try { target=checked_container_jail(state,id_); }
++        catch (const std::system_error& e) {
++            if (e.code().value()!=ENOENT) throw;
++            // Exact name is absent: ordinary idempotent delete still cleans mounts.
++        }
+     }
+     if (target) target->remove();
+     if (state.contains("rss_rule"))
+@@ -104,7 +114,42 @@
+         }
+     }
+ 
+-    hook::run_hooks(app_, state["config"]["hooks"], "poststop", state);
++    // The last readback, then the domain.  A failure here is logged and does
++    // not fail the delete: the hooks have run and must not run again on a
++    // retry, and a domain whose state file is gone is an orphan by rule, which
++    // the sweep (CRI-O start, container GC) retires.
++    if (rdom::has_record(state.json_state())) {
++        try {
++            auto device = rdom::open_real_device(nullptr);
++            if (device) {
++                rdom::client client(*device);
++                const auto record = state.json_state()["rdom"];
++                try {
++                    rdom::chain_source source = [&client](const nlohmann::json& rec,
++                                                          rdom::chain_t* out) {
++                        return rdom::read_chain(client, rec, out);
++                    };
++                    // Not written yet when `state` never saw the container stop.
++                    // finalize_first_stop is idempotent and never retires.
++                    if (!jail_less)
++                        rdom::finalize_first_stop(
++                            state.json_state(), id_,
++                            std::filesystem::path(state["bundle"].get<std::string>()),
++                            source, ::time(nullptr));
++                } catch (const std::exception& e) {
++                    app_.log() << "rdom final readback: " << e.what();
++                }
++                std::string msg;
++                if (rdom::retire_record_domain(client, record, &msg) != 0)
++                    app_.log() << "retiring resource domain (left for the sweep): " << msg;
++            } else {
++                app_.log() << "resource domains are unavailable; the domain is left "
++                              "for the sweep";
++            }
++        } catch (const std::exception& e) {
++            app_.log() << "retiring resource domain (left for the sweep): " << e.what();
++        }
++    }
+ 
+     state.remove_all();
+ }
+--- ocijail/state.cpp.orig
++++ ocijail/state.cpp
+@@ -31,8 +31,22 @@
+     auto lk = state.lock();
+     state.load();
+ 
+-    // update state
+-    state.check_status();
++    // E5-1 (design 3.4): a create that died before its jail existed leaves a
++    // resource-domain record and no jail.  We hold the state lock, which the
++    // creator keeps until the jail exists, so nobody is still creating: report
++    // it stopped ("create failed") rather than failing the call, which CRI-O
++    // reads as "container vanished".  `delete` retires the domain.
++    auto& js = state.json_state();
++    if (rdom::has_record(js) && !rdom::state_has_jail(js) &&
++        js.value("status", "") == "created") {
++        js["status"] = "stopped";
++        js["create_failed"] = true;
++        app_.log() << "container " << id_ << ": create failed (no jail)";
++        state.save();
++    } else {
++        // update state
++        state.check_status();
++    }
+ 
+     // E5-0 (design 3.5, "The exact trigger"): the first report of "stopped"
+     // writes the final readback and, when the memory evidence is positive, the
+@@ -41,7 +55,8 @@
+     // effect never turns a `state` into a failure: CRI-O reads a failure as
+     // "container vanished".  A failed write is logged and the next `state`
+     // retries it.
+-    if (state["status"] == "stopped" && rdom::has_record(state.json_state())) {
++    if (state["status"] == "stopped" && rdom::has_record(state.json_state()) &&
++        !js.contains("create_failed")) {
+         try {
+             rdom::chain_source source = [](const nlohmann::json& rec,
+                                            rdom::chain_t* out) {
+--- ocijail/exec.cpp.orig
++++ ocijail/exec.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "ocijail/create_channel.h"
+ #include "ocijail/exec.h"
++#include "ocijail/rdom_apply.h"
+ #include "ocijail/jail.h"
+ #include "ocijail/process.h"
+ #include "ocijail/process_exec_watch.h"
+@@ -122,7 +123,11 @@
+                 if (current.jid() != j.jid())
+                     throw std::runtime_error(
+                         "container jail changed during exec");
+-                current.attach();
++                try {
++                    current.attach();
++                } catch (const std::system_error& e) {
++                    rdom::rethrow_attach_error(e, state.json_state());
++                }
+                 proc.validate();
+             } catch (const std::exception& e) {
+                 app_.log() << "exec setup failed: " << e.what();
+@@ -147,7 +152,11 @@
+         auto current = checked_container_jail(state, id_);
+         if (current.jid() != j.jid())
+             throw std::runtime_error("container jail changed during exec");
+-        current.attach();
++        try {
++                    current.attach();
++                } catch (const std::system_error& e) {
++                    rdom::rethrow_attach_error(e, state.json_state());
++                }
+         proc.validate();
+         lk.close();
+         proc.exec(stdin_fd, stdout_fd, stderr_fd);
+--- ocijail/jail.cpp.orig
++++ ocijail/jail.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include <sys/jail.h>
+ #include <cassert>
++#include <cerrno>
++#include <cstring>
+ #include <iomanip>
+ #include <string>
+ #include <system_error>
+@@ -17,6 +19,12 @@
+     if (key == "jid") {
+         assert(std::holds_alternative<int32_t>(val) ||
+                std::holds_alternative<uint32_t>(val));
++    } else if (key == "rdom_fd") {
++        // A resource domain descriptor, passed at creation only.
++        assert(std::holds_alternative<int32_t>(val));
++    } else if (key == "rdom_id") {
++        // Read only: an 8 byte buffer for the identity.
++        assert(std::holds_alternative<std::vector<uint8_t>>(val));
+     } else if (key == "devfs_ruleset" || key == "enforce_statfs" ||
+                key == "children.cur" || key == "children.max") {
+         assert(std::holds_alternative<uint32_t>(val));
+@@ -62,6 +70,22 @@
+     return jail{jid};
+ }
+ 
++std::optional<uint64_t> jail::rdom_id() {
++    config jconf;
++    jconf.set("jid", jid_);
++    jconf.set("rdom_id", std::vector<uint8_t>(sizeof(uint64_t)));
++    try {
++        _get(jconf);
++    } catch (const std::system_error& e) {
++        // A kernel without resource domains does not know the parameter.
++        if (e.code().value() == ENOENT) return std::nullopt;
++        throw;
++    }
++    uint64_t id = 0;
++    std::memcpy(&id, std::get<std::vector<uint8_t>>(jconf.at("rdom_id")).data(), sizeof(id));
++    return id;
++}
++
+ void jail::attach() {
+     if (jail_attach(jid_) < 0) {
+         throw std::system_error{
+--- ocijail/jail.h.orig
++++ ocijail/jail.h
+@@ -3,8 +3,9 @@
+ #include <sys/uio.h>
+ #include <array>
+ #include <cstring>
++#include <cstdint>
+ #include <map>
+-#include <map>
++#include <optional>
+ #include <variant>
+ 
+ namespace ocijail {
+@@ -31,6 +32,10 @@
+ 
+     auto jid() const { return jid_; }
+ 
++    // The identity of the jail's resource domain (jail parameter rdom_id,
++    // read only).  Absent on a kernel without resource domains.
++    std::optional<uint64_t> rdom_id();
++
+     void attach();
+ 
+     void remove();
+--- ocijail/features.cpp.orig
++++ ocijail/features.cpp
+@@ -73,9 +73,11 @@
+     };
+ 
+     features["annotations"]["io.5bsd.resources.rss.max"] = "1";
+-    // The resource-domain client (E5-0): what this binary can do and what the
+-    // kernel it runs on has.  It enables nothing: no limit is enforced through
+-    // it yet, so "enforce" is empty.  CRI-O reads this key (the handshake).
++    // The resource-domain client: what this binary can do and what the kernel
++    // it runs on has.  "enforce" lists the controls applied through domains on
++    // THIS kernel (E5-1: cpu.quota when the kernel has RDOM_CAP_CPU_BANDWIDTH;
++    // memory and nested quotas stay rejected).  CRI-O reads this key (the
++    // handshake) and the node-label check reads it too.
+     features["annotations"]["io.5bsd.resources.rdom"] =
+         rdom::features_json(rdom::current_features()).dump();
+     features["ociVersionMin"] = "1.0.0";

@@ -1,0 +1,92 @@
+// Applying a CPU quota through a resource domain (E5-1): create the domain of
+// a container, change its bandwidth on update with verification, retire it on
+// delete.  Everything works on an rdom `client`, so the unit tests run it
+// against the in-process fake and the conformance run against /dev/rdom.
+//
+// Design kubernetes-e5-runtime-enforcement.md: 3.1 (topology), 3.3 (the pod
+// domain is created unlimited), 3.4 (create, delete), 4.1 (order and errnos),
+// 4.2 (update with verified readback).
+#pragma once
+
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "nlohmann/json.hpp"
+
+#include "ocijail/rdom_client.h"
+#include "ocijail/rdom_cpu.h"
+
+namespace ocijail::rdom {
+
+using json = nlohmann::json;
+
+// Where a container's domain lives: the runtime root, then the pod domain
+// (the infra container's key; absent for the infra container itself, whose
+// domain is the pod domain), then the container.
+struct domain_target {
+    std::vector<std::string> path;
+    // The identity the pod component must still name (the rdom_id of the infra
+    // jail), 0 if the container has no pod component.
+    uint64_t pod_id{0};
+};
+
+// parent_jail is the `org.freebsd.parentJail` annotation (the sandbox id), or
+// empty for an infra or stand-alone container.
+domain_target make_target(const std::string& container_id,
+                          const std::string& parent_jail, uint64_t pod_id);
+
+// The result of creating a domain.
+struct created_domain {
+    handle domain;
+    uint64_t id{0};
+    bool clamped{false};
+    // What was set, in the kernel's units (RDOM_CPU_UNLIMITED / 0 if nothing).
+    uint64_t quota_ns{0};
+    uint64_t period_ns{0};
+};
+
+// A message for a failed domain operation that names the limit or the rule
+// behind the errno (design 3.4, 4.1).  `what` says which step.
+std::string describe_error(int err, const std::string& what);
+
+// RDOM_OPEN the chain (creating what does not exist), then set the CPU
+// bandwidth of the new domain.  The caller has written the intent record and
+// holds the state lock.  On any error after the domain was created it is
+// retired again before returning, so a failed create leaves nothing behind
+// (the sweep covers a crash).  Returns 0 or an errno, with *msg filled.
+//
+// The pod domain of a container must exist and keep the identity in
+// target.pod_id (ESTALE otherwise).  The pod domain is never limited here
+// (design 3.3: E5-1 applies no pod quota).
+int create_domain(client& c, const handle& root, const domain_target& target,
+                  const cpu_request& cpu, created_domain* out, std::string* msg);
+
+// Fields the state record keeps after a successful create or update.
+json cpu_record_fields(const cpu_request& applied, bool clamped);
+
+// `base`, when given, is the domain the record's key path is relative to
+// (default: the root domain); the conformance suite works under a private key.
+//
+// Retire the domain a state record names (identity match when the record is
+// ready; by key when it is an intent).  An absent or already retired domain is
+// success (ENOENT, ESTALE).  Other errors are returned.
+int retire_record_domain(client& c, const json& record, std::string* msg,
+                         const handle* base = nullptr);
+
+// Change the CPU bandwidth of the record's domain (design 4.2): resolve "no
+// change" against the live values, apply, read back, compare every field, and
+// put the previous values back if the readback differs.  `record` is updated
+// (quota_us, period_us, clamped) on success.  Returns 0 or an errno, with *msg
+// filled; on failure the record is unchanged.
+int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg,
+               const handle* base = nullptr);
+
+// A jail attach (ocijail start, exec, the create child) into a domain with a
+// quota fails with EPERM when the attaching process has a realtime or idle
+// scheduling class (design 4.1).  The message says why; any other failure is
+// rethrown unchanged.  `state` is the container's state document.
+[[noreturn]] void rethrow_attach_error(const std::system_error& e, const json& state);
+bool record_has_quota(const json& state);
+
+}  // namespace ocijail::rdom

@@ -1,0 +1,360 @@
+#include "ocijail/rdom_apply.h"
+
+#include <errno.h>
+
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+
+namespace ocijail::rdom {
+
+namespace {
+
+// The default CFS period, remembered for a domain that never had a finite
+// quota (CRI-O sends it; the design keeps the last requested period).
+constexpr uint64_t default_period_us = 100000;
+
+uint64_t record_period_us(const json& record) {
+    if (record.contains("period_us") && record["period_us"].is_number_unsigned())
+        return record["period_us"].get<uint64_t>();
+    if (record.contains("period_us") && record["period_us"].is_number_integer() &&
+        record["period_us"].get<int64_t>() > 0)
+        return static_cast<uint64_t>(record["period_us"].get<int64_t>());
+    return default_period_us;
+}
+
+// A cpu_request resolved to kernel units.
+struct target_bandwidth {
+    uint64_t quota_ns{RDOM_CPU_UNLIMITED};
+    uint64_t period_ns{0};
+    bool clamped{false};
+    bool finite() const { return quota_ns != RDOM_CPU_UNLIMITED; }
+};
+
+int resolve_create(const cpu_request& cpu, target_bandwidth* t, std::string* msg) {
+    *t = {};
+    if (!cpu.quota_us || *cpu.quota_us == -1) return 0;  // fresh domains are unlimited
+    int e = quota_us_to_ns(*cpu.quota_us, &t->quota_ns, &t->clamped);
+    if (e != 0) {
+        *msg = describe_error(e, "converting the CPU quota");
+        return e;
+    }
+    if (!cpu.period_us) {
+        *msg = "a finite CPU quota needs a CPU period";
+        return EINVAL;
+    }
+    e = period_us_to_ns(*cpu.period_us, &t->period_ns);
+    if (e != 0) *msg = describe_error(e, "converting the CPU period");
+    return e;
+}
+
+// The one place a finite quota reaches the kernel.  The mutation check
+// (design 6) builds the runtime with OCIJAIL_TEST_SKIP_RDOM_POLICY, which keeps
+// every validation and every other call and skips this one; the guest tests
+// must then FAIL, which proves they measure enforcement.  It is a compile-time
+// define only (never an environment or command-line switch: a runtime knob
+// that disables enforcement would be a security-relevant control), and its name
+// in the binary fails the shipped-binary scan.
+int apply_quota(client& c, const handle& h, uint64_t quota_ns, uint64_t period_ns) {
+#ifdef OCIJAIL_TEST_SKIP_RDOM_POLICY
+    (void)c;
+    (void)h;
+    (void)quota_ns;
+    (void)period_ns;
+    std::fprintf(stderr, "%s: the CPU policy call is skipped\n",
+                 "OCIJAIL_TEST_SKIP_RDOM_POLICY");
+    return 0;
+#else
+    return c.set_cpu(h, quota_ns, period_ns);
+#endif
+}
+
+}  // namespace
+
+domain_target make_target(const std::string& container_id,
+                          const std::string& parent_jail, uint64_t pod_id) {
+    domain_target t;
+    t.path.push_back(runtime_root_key);
+    if (!parent_jail.empty()) {
+        t.path.push_back(parent_jail);
+        t.pod_id = pod_id;
+    }
+    t.path.push_back(container_id);
+    return t;
+}
+
+std::string describe_error(int err, const std::string& what) {
+    std::string why;
+    switch (err) {
+        case ENOSPC:
+            why = "the resource domain table is full (sysctl kern.rdom.max) or the "
+                  "domain tree is too deep";
+            break;
+        case EDQUOT:
+            why = "a resource domain count limit was reached (sysctl "
+                  "kern.rdom.max_per_uid or kern.rdom.max_per_prison)";
+            break;
+        case ESTALE:
+            why = "the domain was retired or its identity changed (the pod domain "
+                  "does not match the infra jail)";
+            break;
+        case EPERM:
+            why = "not permitted (creating domains needs PRIV_RDOM_CREATE: root "
+                  "outside a jail and capability mode)";
+            break;
+        case EBUSY:
+            why = "a member has a realtime or idle scheduling class, or the quota "
+                  "would nest under another quota";
+            break;
+        case EOPNOTSUPP:
+            why = "the kernel cannot apply it (CPU bandwidth needs the ULE scheduler)";
+            break;
+        case EINVAL:
+            why = "the kernel refused the value";
+            break;
+        default:
+            why = std::strerror(err);
+            break;
+    }
+    return what + ": " + why + " (errno " + std::to_string(err) + ")";
+}
+
+json cpu_record_fields(const cpu_request& applied, bool clamped) {
+    json j = json::object();
+    if (applied.quota_us) j["quota_us"] = *applied.quota_us;
+    if (applied.period_us) j["period_us"] = *applied.period_us;
+    j["clamped"] = clamped;
+    return j;
+}
+
+int create_domain(client& c, const handle& root, const domain_target& target,
+                  const cpu_request& cpu, created_domain* out, std::string* msg) {
+    if (target.path.size() < 2 || target.path.size() > 3 ||
+        target.path[0] != runtime_root_key) {
+        *msg = "malformed resource domain path";
+        return EINVAL;
+    }
+    // Resolve and validate the bandwidth before any domain exists.
+    target_bandwidth want;
+    int e = resolve_create(cpu, &want, msg);
+    if (e != 0) return e;
+
+    // The runtime root, created once.
+    handle runtime_root;
+    e = c.open_key(root, target.path[0], true, 0, &runtime_root);
+    if (e != 0) {
+        *msg = describe_error(e, "opening the runtime resource domain");
+        return e;
+    }
+    const handle* parent = &runtime_root;
+    handle pod;
+    if (target.path.size() == 3) {
+        // The pod domain is the infra container's; it must still be the one the
+        // infra jail is bound to.  Open-only: a container never makes a pod.
+        if (target.pod_id == 0) {
+            *msg = "a container's pod domain identity is unknown";
+            return EINVAL;
+        }
+        e = c.open_key(runtime_root, target.path[1], false, target.pod_id, &pod);
+        if (e != 0) {
+            // The kernel answers ESTALE for an identity the key no longer names,
+            // which includes a pod that never had a domain (it predates E5-1).
+            *msg = describe_error(
+                e, e == ESTALE || e == ENOENT
+                       ? "opening the pod resource domain (it is not the infra jail's: "
+                         "the pod predates resource domains or was recreated)"
+                       : "opening the pod resource domain");
+            return e;
+        }
+        parent = &pod;
+    }
+    handle domain;
+    uint64_t id = 0;
+    e = c.open_key(*parent, target.path.back(), true, 0, &domain, &id);
+    if (e != 0) {
+        *msg = describe_error(e, "creating the resource domain");
+        return e;
+    }
+    if (want.finite()) {
+        e = apply_quota(c, domain, want.quota_ns, want.period_ns);
+        if (e != 0) {
+            *msg = describe_error(e, "setting the CPU quota");
+            // Do not leave the domain behind.
+            c.retire(domain, id);
+            return e;
+        }
+    }
+    out->domain = std::move(domain);
+    out->id = id;
+    out->clamped = want.clamped;
+    out->quota_ns = want.quota_ns;
+    out->period_ns = want.period_ns;
+    return 0;
+}
+
+namespace {
+
+int open_record_domain(client& c, const json& record, handle* out, uint64_t* id,
+                       std::string* msg, const handle* base) {
+    handle root;
+    int e = base != nullptr ? 0 : c.open_root(&root);
+    if (e != 0) {
+        *msg = describe_error(e, "opening the resource domain root");
+        return e;
+    }
+    if (!record.contains("key_path") || !record["key_path"].is_string()) {
+        *msg = "the state has no resource domain path";
+        return EINVAL;
+    }
+    std::vector<std::string> parts;
+    if (!split_key_path(record["key_path"].get<std::string>(), &parts) ||
+        parts.empty() || parts[0] != runtime_root_key) {
+        *msg = "malformed resource domain path in the state";
+        return EINVAL;
+    }
+    const bool ready = record.value("phase", "") == "ready" && record.contains("id") &&
+                       record["id"].is_number_unsigned();
+    const uint64_t expected = ready ? record["id"].get<uint64_t>() : 0;
+    e = c.open_path(base != nullptr ? *base : root, parts, false, expected, out, id);
+    if (e != 0) return e;  // ENOENT/ESTALE are the caller's to interpret
+    if (*id == 0) {
+        domain_info info;
+        e = c.info(*out, &info);
+        if (e != 0) return e;
+        *id = info.id;
+    }
+    return 0;
+}
+
+}  // namespace
+
+int retire_record_domain(client& c, const json& record, std::string* msg,
+                         const handle* base) {
+    handle h;
+    uint64_t id = 0;
+    int e = open_record_domain(c, record, &h, &id, msg, base);
+    if (e == ENOENT || e == ESTALE) return 0;
+    if (e != 0) {
+        if (msg->empty()) *msg = describe_error(e, "opening the resource domain to retire it");
+        return e;
+    }
+    e = c.retire(h, id);
+    if (e == ENOENT || e == ESTALE) return 0;
+    if (e != 0) *msg = describe_error(e, "retiring the resource domain");
+    return e;
+}
+
+int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg,
+               const handle* base) {
+    if (req.empty()) return 0;
+    handle h;
+    uint64_t id = 0;
+    int e = open_record_domain(c, record, &h, &id, msg, base);
+    if (e != 0) {
+        if (msg->empty())
+            *msg = describe_error(e, "opening the container's resource domain");
+        return e;
+    }
+    domain_info before;
+    e = c.info(h, &before);
+    if (e != 0) {
+        *msg = describe_error(e, "reading the resource domain");
+        return e;
+    }
+    const bool live_finite = before.cpu_quota != RDOM_CPU_UNLIMITED;
+
+    // Resolve against the live values, not a stale readback (design 4.2).
+    target_bandwidth want;
+    want.quota_ns = before.cpu_quota;
+    want.period_ns = live_finite ? before.cpu_period : 0;
+    bool clamped = record.value("clamped", false);
+    int64_t quota_us = live_finite ? static_cast<int64_t>(before.cpu_quota / 1000) : -1;
+    uint64_t period_us = live_finite ? before.cpu_period / 1000 : record_period_us(record);
+    if (req.quota_us) {
+        quota_us = *req.quota_us;
+        e = quota_us_to_ns(quota_us, &want.quota_ns, &want.clamped);
+        if (e != 0) {
+            *msg = describe_error(e, "converting the CPU quota");
+            return e;
+        }
+        clamped = want.clamped;
+        if (want.finite() && want.period_ns == 0) {
+            // Going from unlimited to finite with no period given: the last
+            // requested period (or the default).
+            period_us = record_period_us(record);
+        }
+    }
+    if (req.period_us) period_us = *req.period_us;
+    if (want.finite()) {
+        e = period_us_to_ns(period_us, &want.period_ns);
+        if (e != 0) {
+            *msg = describe_error(e, "converting the CPU period");
+            return e;
+        }
+        // A live quota is the live value unless the request changed it.
+        if (!req.quota_us) {
+            want.quota_ns = before.cpu_quota;
+            quota_us = static_cast<int64_t>(before.cpu_quota / 1000);
+        }
+    } else {
+        want.period_ns = 0;
+    }
+
+    // Apply only what differs.  A same-pair call is a no-op in the kernel, but
+    // skipping it keeps the unlimited case from touching the domain at all.
+    const bool differs = want.quota_ns != before.cpu_quota ||
+                         want.period_ns != (live_finite ? before.cpu_period : 0);
+    if (differs) {
+        e = want.finite() ? apply_quota(c, h, want.quota_ns, want.period_ns)
+                          : c.clear_cpu(h);
+        if (e != 0) {
+            *msg = describe_error(e, "updating the CPU quota");
+            return e;
+        }
+    }
+    domain_info after;
+    e = c.info(h, &after);
+    if (e == 0 && (after.cpu_quota != want.quota_ns ||
+                   after.cpu_period != want.period_ns)) {
+        // The kernel says something else than what was asked: someone else (root can)
+        // changed the domain, or the kernel clamps.  Put the previous values back
+        // and say both.
+        const std::string both = "readback quota/period " + std::to_string(after.cpu_quota) +
+                                 "/" + std::to_string(after.cpu_period) + " ns, wanted " +
+                                 std::to_string(want.quota_ns) + "/" +
+                                 std::to_string(want.period_ns) + " ns";
+        int back = live_finite ? c.set_cpu(h, before.cpu_quota, before.cpu_period)
+                               : c.clear_cpu(h);
+        *msg = "CPU quota update did not read back: " + both +
+               (back == 0 ? "; previous values restored"
+                          : "; restoring the previous values failed (" +
+                                describe_error(back, "restore") + ")");
+        return EIO;
+    }
+    if (e != 0) {
+        *msg = describe_error(e, "reading the resource domain after the update");
+        return e;
+    }
+    record["quota_us"] = quota_us;
+    record["period_us"] = period_us;
+    record["clamped"] = clamped;
+    return 0;
+}
+
+bool record_has_quota(const json& state) {
+    if (!state.is_object() || !state.contains("rdom") || !state["rdom"].is_object())
+        return false;
+    const auto& r = state["rdom"];
+    return r.contains("quota_us") && r["quota_us"].is_number_integer() &&
+           r["quota_us"].get<int64_t>() > 0;
+}
+
+void rethrow_attach_error(const std::system_error& e, const json& state) {
+    if (e.code().value() == EPERM && record_has_quota(state))
+        throw std::runtime_error(
+            "process has a realtime or idle scheduling class; a CPU quota "
+            "forbids it (" + std::string(e.what()) + ")");
+    throw e;
+}
+
+}  // namespace ocijail::rdom

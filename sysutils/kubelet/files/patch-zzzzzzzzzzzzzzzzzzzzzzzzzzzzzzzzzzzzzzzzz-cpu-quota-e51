@@ -1,0 +1,610 @@
+--- pkg/kubelet/kuberuntime/cpu_intent_freebsd_test.go
++++ pkg/kubelet/kuberuntime/cpu_intent_freebsd_test.go
+@@ -32,10 +32,13 @@
+ 	}{
+ 		{name: "no resources"},
+ 		{name: "explicit zero", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("0")}}},
+-		{name: "minimum 1m", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("1m")}}, reject: true},
+-		{name: "minimum 2m", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("2m")}}, reject: true},
+-		{name: "larger request", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("250m")}}, reject: true},
+-		{name: "limit without request", container: v1.Container{Resources: v1.ResourceRequirements{Limits: cpuList("1m")}}, reject: true},
++		// E5-1: a container request is admission-only and a limit is a quota, so
++		// both are admitted at create; only pod-level CPU and overhead CPU stay out.
++		{name: "minimum 1m", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("1m")}}},
++		{name: "minimum 2m", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("2m")}}},
++		{name: "larger request", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("250m")}}},
++		{name: "limit without request", container: v1.Container{Resources: v1.ResourceRequirements{Limits: cpuList("1m")}}},
++		{name: "request and limit", container: v1.Container{Resources: v1.ResourceRequirements{Requests: cpuList("100m"), Limits: cpuList("200m")}}},
+ 		{name: "pod request", pod: v1.Pod{Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Requests: cpuList("1m")}}}, reject: true},
+ 		{name: "pod limit", pod: v1.Pod{Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Limits: cpuList("1m")}}}, reject: true},
+ 		{name: "overhead", pod: v1.Pod{Spec: v1.PodSpec{Overhead: cpuList("1m")}}, reject: true},
+@@ -80,8 +83,10 @@
+ 	}{
+ 		{name: "zero"},
+ 		{name: "pod", pod: v1.Pod{Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Requests: cpuList("1m")}}}, reject: true},
+-		{name: "container", pod: v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{{Resources: v1.ResourceRequirements{Requests: cpuList("1m")}}}}}, reject: true},
+-		{name: "init", pod: v1.Pod{Spec: v1.PodSpec{InitContainers: []v1.Container{{Resources: v1.ResourceRequirements{Requests: cpuList("1m")}}}}}, reject: true},
++		{name: "overhead", pod: v1.Pod{Spec: v1.PodSpec{Overhead: cpuList("1m")}}, reject: true},
++		// Container and init container requests are admitted (E5-1).
++		{name: "container", pod: v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{{Resources: v1.ResourceRequirements{Requests: cpuList("1m")}}}}}},
++		{name: "init", pod: v1.Pod{Spec: v1.PodSpec{InitContainers: []v1.Container{{Resources: v1.ResourceRequirements{Requests: cpuList("1m")}}}}}},
+ 	} {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			got := m.generateUpdatePodSandboxResourcesRequest("s", &tc.pod, resources)
+@@ -169,7 +174,7 @@
+ 	if result.Error == nil {
+ 		t.Fatalf("resize succeeded: %+v", result)
+ 	}
+-	if !strings.Contains(result.Message, "FreeBSD CPU requests and limits are unsupported") {
++	if !strings.Contains(result.Message, "FreeBSD in-place resource resize is unsupported") {
+ 		t.Fatalf("resize failed for unexpected reason: error=%v message=%q", result.Error, result.Message)
+ 	}
+ 	if len(fake.GetCalls()) != before {
+--- pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
+@@ -32,9 +32,13 @@
+ 
+ // applyPlatformSpecificContainerConfig applies platform specific configurations to runtimeapi.ContainerConfig.
+ func (m *kubeGenericRuntimeManager) applyPlatformSpecificContainerConfig(ctx context.Context, config *runtimeapi.ContainerConfig, container *v1.Container, pod *v1.Pod, uid *int64, username string, nsTarget *kubecontainer.ContainerID) error {
+-	if err := validateFreeBSDCPUIntent(pod, container); err != nil {
++	// E5-1: a container CPU request or limit is admitted (the request is used for
++	// scheduling and admission only, the limit becomes a CPU quota); what stays
++	// rejected is pod overhead CPU and pod-level CPU resources (design 3.3).
++	if err := validateFreeBSDOverheadIntent(pod); err != nil {
+ 		return err
+ 	}
++	m.noteCPURequestAdmissionOnly(pod)
+ 	// CRI does not advertise targeted PID namespace support. Older FreeBSD
+ 	// runtimes may silently ignore TARGET, so do not start an untargeted
+ 	// debugger while claiming it targets a specific container.
+@@ -55,47 +59,49 @@
+ 
+ // generateContainerResources generates platform specific container resources config for runtime
+ func (m *kubeGenericRuntimeManager) generateContainerResources(_ context.Context, pod *v1.Pod, container *v1.Container) *runtimeapi.ContainerResources {
+-	if validateFreeBSDPodCPUIntent(pod) != nil || validateFreeBSDCPUIntent(nil, container) != nil {
++	if validateFreeBSDPodCPUIntent(pod) != nil {
+ 		return nil
+ 	}
+ 	return &runtimeapi.ContainerResources{Linux: m.generateFreeBSDContainerResources(pod, container)}
+ }
+ 
+-// CRI shares collapse zero, 1m and 2m CPU requests to the same value. Check
+-// the original quantities before conversion; shares=2 does not enforce weight.
+-// These rejections must remain until a native CPU controller is qualified.
+-func validateFreeBSDCPUIntent(pod *v1.Pod, container *v1.Container) error {
+-	if container != nil && (!container.Resources.Requests.Cpu().IsZero() || !container.Resources.Limits.Cpu().IsZero()) {
+-		return fmt.Errorf("FreeBSD CPU requests and limits are unsupported")
++// validateFreeBSDOverheadIntent keeps what E5-1 does not enforce rejected: pod
++// overhead CPU (the aggregate cannot be split from the infra process) and
++// pod-level CPU requests and limits (a pod quota needs nested quotas, E5-2).
++// Container requests and limits are not checked here: they are admitted.
++func validateFreeBSDOverheadIntent(pod *v1.Pod) error {
++	if pod == nil {
++		return nil
+ 	}
+-	if pod != nil {
+-		if !pod.Spec.Overhead.Cpu().IsZero() {
+-			return fmt.Errorf("FreeBSD pod CPU overhead is unsupported")
+-		}
+-		if pod.Spec.Resources != nil && (!pod.Spec.Resources.Requests.Cpu().IsZero() || !pod.Spec.Resources.Limits.Cpu().IsZero()) {
+-			return fmt.Errorf("FreeBSD pod CPU requests and limits are unsupported")
+-		}
++	if !pod.Spec.Overhead.Cpu().IsZero() {
++		return fmt.Errorf("FreeBSD pod CPU overhead is unsupported")
+ 	}
++	if pod.Spec.Resources != nil && (!pod.Spec.Resources.Requests.Cpu().IsZero() || !pod.Spec.Resources.Limits.Cpu().IsZero()) {
++		return fmt.Errorf("FreeBSD pod CPU requests and limits are unsupported")
++	}
+ 	return nil
+ }
+ 
++// validateFreeBSDPodCPUIntent is the pod-wide check: the pod must exist and
++// carry no unsupported pod-level CPU intent (init and ephemeral containers are
++// covered by the same admission as ordinary containers).
+ func validateFreeBSDPodCPUIntent(pod *v1.Pod) error {
+ 	if pod == nil {
+ 		return fmt.Errorf("missing pod for FreeBSD CPU validation")
+ 	}
+-	if err := validateFreeBSDCPUIntent(pod, nil); err != nil {
+-		return err
++	return validateFreeBSDOverheadIntent(pod)
++}
++
++// errFreeBSDResize is the one answer to an in-place resize on this platform.
++var errFreeBSDResize = fmt.Errorf("FreeBSD in-place resource resize is unsupported")
++
++// validateFreeBSDResizeIntent rejects ANY resize action that touches CPU or
++// memory, whatever the quantities (E5-1 removed the container CPU admission
++// gate, which used to make this check by accident for non-zero values).
++func validateFreeBSDResizeIntent(updates []containerToUpdateInfo) error {
++	if len(updates) != 0 {
++		return errFreeBSDResize
+ 	}
+-	for i := range pod.Spec.Containers {
+-		if err := validateFreeBSDCPUIntent(nil, &pod.Spec.Containers[i]); err != nil {
+-			return err
+-		}
+-	}
+-	for i := range pod.Spec.InitContainers {
+-		if err := validateFreeBSDCPUIntent(nil, &pod.Spec.InitContainers[i]); err != nil {
+-			return err
+-		}
+-	}
+ 	return nil
+ }
+ 
+@@ -103,24 +109,18 @@
+ 	if err := validateFreeBSDPodCPUIntent(pod); err != nil {
+ 		return err
+ 	}
+-	for _, update := range updates {
+-		if update.currentContainerResources == nil {
+-			return fmt.Errorf("missing current FreeBSD CPU resources for resize")
+-		}
+-		if update.currentContainerResources.cpuRequest != 0 || update.currentContainerResources.cpuLimit != 0 ||
+-			update.desiredContainerResources.cpuRequest != 0 || update.desiredContainerResources.cpuLimit != 0 {
+-			return fmt.Errorf("FreeBSD CPU requests and limits are unsupported")
+-		}
+-	}
+-	return nil
++	return validateFreeBSDResizeIntent(updates)
+ }
+ 
+ func validatePlatformPodResize(pod *v1.Pod, actions podActions) error {
+ 	if err := validateFreeBSDPodCPUIntent(pod); err != nil {
+ 		return err
+ 	}
++	if actions.UpdatePodResources {
++		return errFreeBSDResize
++	}
+ 	for _, updates := range actions.ContainersToUpdate {
+-		if err := validatePlatformContainerResize(pod, updates); err != nil {
++		if err := validateFreeBSDResizeIntent(updates); err != nil {
+ 			return err
+ 		}
+ 	}
+--- pkg/kubelet/kuberuntime/kuberuntime_cpu_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_cpu_freebsd.go
+@@ -34,21 +34,16 @@
+ // values do not advertise CFS or hard-memory semantics on FreeBSD.
+ func (m *kubeGenericRuntimeManager) calculateFreeBSDResources(cpuRequest, cpuLimit, memoryLimit *resource.Quantity, disableCPUQuota bool) *runtimeapi.LinuxContainerResources {
+ 	resources := runtimeapi.LinuxContainerResources{}
+-	var cpuShares int64
+ 
+ 	memLimit := memoryLimit.Value()
+ 
+-	// If request is not specified, but limit is, we want request to default to limit.
+-	// API server does this for new containers, but we repeat this logic in Kubelet
+-	// for containers running on existing Kubernetes clusters.
+-	if cpuRequest == nil && cpuLimit != nil {
+-		cpuShares = int64(cm.MilliCPUToShares(cpuLimit.MilliValue()))
+-	} else {
+-		// if cpuRequest.Amount is nil, then MilliCPUToShares will return the minimal number
+-		// of CPU shares.
+-		cpuShares = int64(cm.MilliCPUToShares(cpuRequest.MilliValue()))
+-	}
+-	resources.CpuShares = cpuShares
++	// cpu.shares is a Linux encoding of a CPU request, and the encoding lives
++	// here (design kubernetes-e5-runtime-enforcement.md 2.3).  This node has no
++	// CPU weight: the request is used for scheduling and admission only, so the
++	// runtime is sent the neutral value (the CRI minimum) whatever the request
++	// is, and the runtime rejects any other value for every other client.  The
++	// request stays visible in the API as spec.containers[].resources.requests.
++	resources.CpuShares = int64(cm.MinShares)
+ 	if memLimit != 0 {
+ 		resources.MemoryLimitInBytes = memLimit
+ 	}
+--- pkg/kubelet/kuberuntime/kuberuntime_cpu_freebsd_test.go
++++ pkg/kubelet/kuberuntime/kuberuntime_cpu_freebsd_test.go
+@@ -24,10 +24,12 @@
+ 		name, request, limit string
+ 		shares, quota        int64
+ 	}{
++		// The shares are the CRI minimum whatever the request: this node has no
++		// CPU weight (E5-1, design 2.3).  The quota is the limit, in microseconds.
+ 		{"best effort", "", "", 2, 0}, {"explicit zero", "0", "", 2, 0},
+-		{"request", "250m", "", 256, 0}, {"limit default request", "", "500m", 512, 50000},
+-		{"burstable", "250m", "1", 256, 100000}, {"guaranteed", "1", "1", 1024, 100000},
+-		{"minimum", "1m", "1m", 2, 1000}, {"maximum", "300", "", 262144, 0},
++		{"request", "250m", "", 2, 0}, {"limit default request", "", "500m", 2, 50000},
++		{"burstable", "250m", "1", 2, 100000}, {"guaranteed", "1", "1", 2, 100000},
++		{"minimum", "1m", "1m", 2, 1000}, {"maximum", "300", "", 2, 0},
+ 	} {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			c := v1.Container{Resources: v1.ResourceRequirements{Requests: v1.ResourceList{}, Limits: v1.ResourceList{}}}
+@@ -60,7 +62,7 @@
+ 	if cfg.Linux.Resources.CpuShares != 2048 || cfg.Linux.Resources.CpuQuota != 200000 {
+ 		t.Fatalf("init max, not ordinary sum: %+v", cfg.Linux.Resources)
+ 	}
+-	if cfg.Linux.Overhead.CpuShares != 102 || cfg.Linux.Overhead.CpuQuota != 10000 {
++	if cfg.Linux.Overhead.CpuShares != 2 || cfg.Linux.Overhead.CpuQuota != 10000 {
+ 		t.Fatalf("separate overhead: %+v", cfg.Linux.Overhead)
+ 	}
+ 	if m.generateUpdatePodSandboxResourcesRequest("sandbox", pod, nil) != nil {
+--- pkg/kubelet/kuberuntime/kuberuntime_manager_test.go
++++ pkg/kubelet/kuberuntime/kuberuntime_manager_test.go
+@@ -3967,7 +3967,7 @@
+ 			fakeRuntime.Called = []string{}
+ 			err := m.updatePodContainerResources(tCtx, pod, tc.resourceName, containersToUpdate)
+ 			if goruntime.GOOS == "freebsd" {
+-				require.ErrorContains(t, err, "FreeBSD CPU requests and limits are unsupported", dsc)
++				require.ErrorContains(t, err, "FreeBSD in-place resource resize is unsupported", dsc)
+ 				assert.NotContains(t, fakeRuntime.Called, "UpdateContainerResources", dsc)
+ 				for idx := range containersToUpdate {
+ 					current := containersToUpdate[idx].currentContainerResources
+--- pkg/kubelet/kuberuntime/kuberuntime_sandbox_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_sandbox_freebsd.go
+@@ -74,6 +74,12 @@
+ 		return nil
+ 	}
+ 	config.Linux.Resources = m.calculateSandboxResources(ctx, pod)
++	// E5-1 applies no pod quota (design 3.3): the pod domain is created
++	// unlimited and the container domains under it carry the quotas.  The
++	// declared-all aggregate that calculateSandboxResources computes is applied
++	// by E5-2, which needs nested quotas; until then the sandbox carries the
++	// neutral CPU triple, whatever the containers declare.
++	neutralizeSandboxCPU(config.Linux.Resources)
+ 	config.Linux.Overhead = m.convertOverheadToLinuxResources(pod)
+ 
+ 	return nil
+--- /dev/null
++++ pkg/kubelet/kuberuntime/kuberuntime_cpu_request_freebsd.go
+@@ -0,0 +1,80 @@
++//go:build freebsd
++
++package kuberuntime
++
++import (
++	"sync"
++
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/types"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/klog/v2"
++	"k8s.io/kubernetes/pkg/kubelet/cm"
++)
++
++const (
++	cpuRequestAdmissionOnlyReason  = "CPURequestAdmissionOnly"
++	cpuRequestAdmissionOnlyMessage = "CPU requests are used for scheduling and admission only on this node; there is no CPU weight"
++	// cpuRequestEventMax bounds the set of pod UIDs already told.  A pod's
++	// creation runs applyPlatformSpecificContainerConfig for every container and
++	// again for every restart, so the Event is emitted once per pod UID.  The
++	// set is cleared when it reaches the bound (a pod may then be told once
++	// more) rather than growing for the life of the process.
++	cpuRequestEventMax = 4096
++)
++
++type cpuRequestEventSet struct {
++	mu   sync.Mutex
++	seen map[types.UID]struct{}
++}
++
++// first reports whether uid has not been told yet, and records it.
++func (s *cpuRequestEventSet) first(uid types.UID) bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if _, ok := s.seen[uid]; ok {
++		return false
++	}
++	if s.seen == nil || len(s.seen) >= cpuRequestEventMax {
++		s.seen = make(map[types.UID]struct{})
++	}
++	s.seen[uid] = struct{}{}
++	return true
++}
++
++var cpuRequestEvents cpuRequestEventSet
++
++func podHasCPURequest(pod *v1.Pod) bool {
++	for _, list := range [][]v1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
++		for i := range list {
++			if !list[i].Resources.Requests.Cpu().IsZero() {
++				return true
++			}
++		}
++	}
++	return false
++}
++
++// noteCPURequestAdmissionOnly tells the user, once per pod, that a CPU request
++// is not a CPU weight on this node (design 2.3 item 3): a Normal Event and one
++// log line.  Only a pod with a CPU request is told.
++func (m *kubeGenericRuntimeManager) noteCPURequestAdmissionOnly(pod *v1.Pod) {
++	if pod == nil || !podHasCPURequest(pod) || !cpuRequestEvents.first(pod.UID) {
++		return
++	}
++	klog.V(2).InfoS("CPU requests are admission-only on this node", "pod", klog.KObj(pod))
++	if m.recorder != nil {
++		m.recorder.Eventf(pod, v1.EventTypeNormal, cpuRequestAdmissionOnlyReason, cpuRequestAdmissionOnlyMessage)
++	}
++}
++
++// neutralizeSandboxCPU gives the sandbox the neutral CPU triple: the CRI
++// minimum shares, no quota, no period (design 3.3, the E5-1 interim rule).
++func neutralizeSandboxCPU(r *runtimeapi.LinuxContainerResources) {
++	if r == nil {
++		return
++	}
++	r.CpuShares = int64(cm.MinShares)
++	r.CpuQuota = 0
++	r.CpuPeriod = 0
++}
+--- /dev/null
++++ pkg/kubelet/kuberuntime/cpu_quota_e51_freebsd_test.go
+@@ -0,0 +1,275 @@
++//go:build freebsd
++
++package kuberuntime
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/api/resource"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/types"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	"k8s.io/client-go/tools/record"
++	featuregatetesting "k8s.io/component-base/featuregate/testing"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/kubernetes/pkg/features"
++	"k8s.io/kubernetes/pkg/kubelet/allocation"
++	kubecontainer "k8s.io/kubernetes/pkg/kubelet/container"
++)
++
++func e51Container(name, request, limit string) v1.Container {
++	c := v1.Container{Name: name, Resources: v1.ResourceRequirements{Requests: v1.ResourceList{}, Limits: v1.ResourceList{}}}
++	if request != "" {
++		c.Resources.Requests[v1.ResourceCPU] = resource.MustParse(request)
++	}
++	if limit != "" {
++		c.Resources.Limits[v1.ResourceCPU] = resource.MustParse(limit)
++	}
++	return c
++}
++
++// The CPU request is admission-only: whatever it is, the runtime is sent the
++// CRI minimum shares, and a limit becomes a quota in microseconds (design 2.3,
++// section 5.1).  Init containers get the same treatment as ordinary ones.
++func TestFreeBSDE51SharesAlwaysNeutralAndLimitIsQuota(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PodLevelResources, false)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	for _, tc := range []struct {
++		name                  string
++		container             v1.Container
++		wantQuota, wantPeriod int64
++	}{
++		{"best effort", e51Container("c", "", ""), 0, 100000},
++		{"burstable, request only", e51Container("c", "100m", ""), 0, 100000},
++		{"burstable, request and limit", e51Container("c", "100m", "200m"), 20000, 100000},
++		{"limit only", e51Container("c", "", "500m"), 50000, 100000},
++		{"guaranteed", e51Container("c", "1", "1"), 100000, 100000},
++		{"two CPUs", e51Container("c", "2", "2"), 200000, 100000},
++		{"minimum limit", e51Container("c", "", "1m"), 1000, 100000},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{tc.container}}}
++			got := m.generateFreeBSDContainerResources(pod, &pod.Spec.Containers[0])
++			if got.CpuShares != 2 || got.CpuQuota != tc.wantQuota || got.CpuPeriod != tc.wantPeriod {
++				t.Fatalf("%+v; want shares=2 quota=%d period=%d", got, tc.wantQuota, tc.wantPeriod)
++			}
++			// An init container is admitted and translated the same way.
++			init := &v1.Pod{Spec: v1.PodSpec{InitContainers: []v1.Container{tc.container}}}
++			if validateFreeBSDPodCPUIntent(init) != nil || m.generateContainerResources(context.Background(), init, &init.Spec.InitContainers[0]) == nil {
++				t.Fatal("init container with a CPU request or limit was refused")
++			}
++			if m.generateContainerResources(context.Background(), pod, &pod.Spec.Containers[0]) == nil {
++				t.Fatal("container with a CPU request or limit was refused")
++			}
++		})
++	}
++}
++
++// The E5-1 interim sandbox rule (design 3.3): whatever the containers declare,
++// the sandbox carries no CPU quota and no weight; the container domains carry
++// the quotas.  Memory is not touched by this slice.
++func TestFreeBSDE51SandboxCarriesNeutralCPU(t *testing.T) {
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DisableCPUQuotaWithExclusiveCPUs, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.CPUCFSQuotaPeriod, false)
++	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.PodLevelResources, false)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	withMemory := e51Container("m", "100m", "200m")
++	withMemory.Resources.Limits[v1.ResourceMemory] = resource.MustParse("64Mi")
++	for _, tc := range []struct {
++		name string
++		pod  v1.Pod
++	}{
++		{"no CPU at all", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "", "")}}}},
++		{"every container limited", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", "200m"), e51Container("b", "50m", "100m")}}}},
++		{"mixed: one limited, one not", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", "200m"), e51Container("b", "50m", "")}}}},
++		{"requests only", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", ""), e51Container("b", "50m", "")}}}},
++		{"init container limited", v1.Pod{Spec: v1.PodSpec{InitContainers: []v1.Container{e51Container("i", "1", "2")}, Containers: []v1.Container{e51Container("a", "100m", "200m")}}}},
++		{"memory limit, CPU limited", v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{withMemory}}}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			cfg := &runtimeapi.PodSandboxConfig{Linux: &runtimeapi.LinuxPodSandboxConfig{}}
++			if err := m.applySandboxResources(context.Background(), &tc.pod, cfg); err != nil {
++				t.Fatal(err)
++			}
++			r := cfg.Linux.Resources
++			if r == nil || r.CpuQuota != 0 || r.CpuPeriod != 0 || r.CpuShares != 2 {
++				t.Fatalf("sandbox CPU is not neutral: %+v", r)
++			}
++			// Only CPU is neutralised: the aggregate memory is what it was.
++			if want := m.calculateSandboxResources(context.Background(), &tc.pod).MemoryLimitInBytes; r.MemoryLimitInBytes != want {
++				t.Fatalf("sandbox memory %d, want the aggregate %d", r.MemoryLimitInBytes, want)
++			}
++		})
++	}
++	// Pod-level CPU and overhead CPU stay refused, with no sandbox config.
++	for name, pod := range map[string]v1.Pod{
++		"pod-level request": {Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Requests: cpuList("1")}}},
++		"pod-level limit":   {Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Limits: cpuList("1")}}},
++		"overhead":          {Spec: v1.PodSpec{Overhead: cpuList("100m")}},
++	} {
++		cfg := &runtimeapi.PodSandboxConfig{Linux: &runtimeapi.LinuxPodSandboxConfig{}}
++		if err := m.applySandboxResources(context.Background(), &pod, cfg); err == nil || cfg.Linux.Resources != nil {
++			t.Fatalf("%s accepted: err=%v cfg=%+v", name, err, cfg.Linux)
++		}
++	}
++}
++
++// The three behaviours the old single function checked are pinned separately
++// (design 1.1, K1/K8 coupling): the container gate is gone, the overhead and
++// pod-level checks stay, and EVERY resize action is refused whatever its
++// quantities.
++func TestFreeBSDE51SplitIntentChecks(t *testing.T) {
++	// Container part: removed.
++	pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{e51Container("a", "100m", "200m")}}}
++	if err := validateFreeBSDPodCPUIntent(pod); err != nil {
++		t.Fatalf("container CPU refused: %v", err)
++	}
++	// Overhead and pod-level part: kept.
++	if err := validateFreeBSDOverheadIntent(&v1.Pod{Spec: v1.PodSpec{Overhead: cpuList("1m")}}); err == nil {
++		t.Fatal("overhead CPU accepted")
++	}
++	if err := validateFreeBSDOverheadIntent(&v1.Pod{Spec: v1.PodSpec{Resources: &v1.ResourceRequirements{Limits: cpuList("1")}}}); err == nil {
++		t.Fatal("pod-level CPU limit accepted")
++	}
++	if err := validateFreeBSDOverheadIntent(&v1.Pod{Spec: v1.PodSpec{Overhead: v1.ResourceList{v1.ResourceMemory: resource.MustParse("1Mi")}}}); err != nil {
++		t.Fatalf("memory overhead refused: %v", err)
++	}
++	if validateFreeBSDPodCPUIntent(nil) == nil {
++		t.Fatal("a missing pod passed")
++	}
++	// Resize: any action, zero quantities included (the old gate let a
++	// zero-quantity memory resize through to the runtime).
++	zero := containerToUpdateInfo{currentContainerResources: &resourceRequirements{}, desiredContainerResources: resourceRequirements{memoryLimit: 4096}}
++	for name, err := range map[string]error{
++		"container, memory only": validatePlatformContainerResize(pod, []containerToUpdateInfo{zero}),
++		"pod, memory only":       validatePlatformPodResize(pod, podActions{ContainersToUpdate: map[v1.ResourceName][]containerToUpdateInfo{v1.ResourceMemory: {zero}}}),
++		"pod, cpu":               validatePlatformPodResize(pod, podActions{ContainersToUpdate: map[v1.ResourceName][]containerToUpdateInfo{v1.ResourceCPU: {zero}}}),
++		"pod resources update":   validatePlatformPodResize(pod, podActions{UpdatePodResources: true}),
++	} {
++		if err == nil || !strings.Contains(err.Error(), "in-place resource resize is unsupported") {
++			t.Fatalf("%s: %v", name, err)
++		}
++	}
++	// No resize action: nothing to refuse.
++	if err := validatePlatformPodResize(pod, podActions{}); err != nil {
++		t.Fatal(err)
++	}
++	if err := validatePlatformContainerResize(pod, nil); err != nil {
++		t.Fatal(err)
++	}
++}
++
++// G-K8 (design 2.3 item 6), a pre-merge test.  With the runtime reporting shares
++// 2 for every container, the kubelet must plan no resize and loop on nothing,
++// for BestEffort, Burstable (request only; request and limit), Guaranteed, and
++// pods with init containers.  On this platform the allocation manager refuses
++// in-place resize (features_unsupported.go), so computePodResizeAction returns
++// before it compares anything; the test pins that, and FAILS if the platform
++// gate is ever turned on, so the actuated-state comparison (the checkpoint
++// stores what the kubelet SENT, shares 2, not a value read back) gets its own
++// case then instead of passing unseen.
++func TestFreeBSDE51NoResizeLoopForAnyQoSClass(t *testing.T) {
++	ctx := context.Background()
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	pods := map[string]*v1.Pod{
++		"best effort":               {Spec: v1.PodSpec{Containers: []v1.Container{e51Container("c", "", "")}}},
++		"burstable, request only":   {Spec: v1.PodSpec{Containers: []v1.Container{e51Container("c", "100m", "")}}},
++		"burstable, request, limit": {Spec: v1.PodSpec{Containers: []v1.Container{e51Container("c", "100m", "200m")}}},
++		"guaranteed":                {Spec: v1.PodSpec{Containers: []v1.Container{e51Container("c", "1", "1")}}},
++		"init container, limited":   {Spec: v1.PodSpec{InitContainers: []v1.Container{e51Container("i", "1", "2")}, Containers: []v1.Container{e51Container("c", "100m", "200m")}}},
++		"init container, no limit":  {Spec: v1.PodSpec{InitContainers: []v1.Container{e51Container("i", "1", "")}, Containers: []v1.Container{e51Container("c", "100m", "")}}},
++	}
++	for name, pod := range pods {
++		t.Run(name, func(t *testing.T) {
++			pod.UID = types.UID("g-k8-" + strings.ReplaceAll(name, " ", "-"))
++			if allowed, _, _ := allocation.IsInPlacePodVerticalScalingAllowed(pod); allowed {
++				t.Fatal("in-place resize is allowed on this platform: extend this test with the actuated-state case")
++			}
++			// What the runtime reports for what the kubelet sent: shares 2.
++			sent := m.generateFreeBSDContainerResources(pod, &pod.Spec.Containers[0])
++			status := &runtimeapi.ContainerResources{Linux: &runtimeapi.LinuxContainerResources{
++				CpuShares: sent.CpuShares, CpuQuota: sent.CpuQuota, CpuPeriod: sent.CpuPeriod}}
++			if sent.CpuShares != 2 {
++				t.Fatalf("shares sent: %d", sent.CpuShares)
++			}
++			// (a) the decoded request is absent (nothing was enforced), so it
++			// cannot be misread as a resize of the spec's request.
++			if got := toKubeContainerResources(status); got != nil && got.CPURequest != nil {
++				t.Fatalf("status decodes a CPU request: %v", got.CPURequest)
++			}
++			// (b) the limit decodes back to what the spec says.
++			spec := pod.Spec.Containers[0].Resources.Limits.Cpu().MilliValue()
++			if got := toKubeContainerResources(status); spec != 0 && (got == nil || got.CPULimit == nil || got.CPULimit.MilliValue() != spec) {
++				t.Fatalf("limit does not round-trip: %v want %dm", got, spec)
++			}
++			// (c) no resize action is planned, whatever the runtime status.
++			changes := &podActions{ContainersToUpdate: map[v1.ResourceName][]containerToUpdateInfo{}}
++			st := &kubecontainer.Status{Name: "c", State: kubecontainer.ContainerStateRunning, ID: kubecontainer.ContainerID{Type: "cri-o", ID: "id"}}
++			if !m.computePodResizeAction(ctx, pod, 0, false, st, changes) {
++				t.Fatal("the container was marked for restart")
++			}
++			if len(changes.ContainersToUpdate) != 0 || len(changes.ContainersToStart) != 0 || len(changes.ContainersToKill) != 0 || changes.UpdatePodResources {
++				t.Fatalf("a resize was planned: %+v", changes)
++			}
++		})
++	}
++}
++
++// One Normal Event per pod UID, only for a pod with a CPU request, and bounded.
++func TestFreeBSDE51CPURequestEventOncePerPod(t *testing.T) {
++	cpuRequestEvents = cpuRequestEventSet{}
++	rec := &record.FakeRecorder{Events: make(chan string, 16)}
++	m := &kubeGenericRuntimeManager{recorder: rec}
++	pod := func(uid string, request string) *v1.Pod {
++		return &v1.Pod{ObjectMeta: metav1.ObjectMeta{UID: types.UID(uid), Name: uid}, Spec: v1.PodSpec{Containers: []v1.Container{e51Container("c", request, "")}}}
++	}
++	drain := func() []string {
++		var out []string
++		for {
++			select {
++			case e := <-rec.Events:
++				out = append(out, e)
++			default:
++				return out
++			}
++		}
++	}
++	a := pod("a", "100m")
++	m.noteCPURequestAdmissionOnly(a)
++	got := drain()
++	if len(got) != 1 || !strings.Contains(got[0], cpuRequestAdmissionOnlyReason) || !strings.Contains(got[0], "no CPU weight") || !strings.HasPrefix(got[0], v1.EventTypeNormal) {
++		t.Fatalf("first creation: %v", got)
++	}
++	// Every container and every restart of the pod runs the same code path.
++	m.noteCPURequestAdmissionOnly(a)
++	m.noteCPURequestAdmissionOnly(a)
++	if got := drain(); len(got) != 0 {
++		t.Fatalf("repeated: %v", got)
++	}
++	// A pod without a request is not told, and does not use up its UID.
++	m.noteCPURequestAdmissionOnly(pod("b", ""))
++	m.noteCPURequestAdmissionOnly(pod("b", "")) // limit-only pods carry no request either
++	if got := drain(); len(got) != 0 {
++		t.Fatalf("no request: %v", got)
++	}
++	m.noteCPURequestAdmissionOnly(pod("c", "50m"))
++	if got := drain(); len(got) != 1 {
++		t.Fatalf("second pod: %v", got)
++	}
++	// No recorder, no panic; a nil pod is ignored.
++	(&kubeGenericRuntimeManager{}).noteCPURequestAdmissionOnly(pod("d", "1"))
++	m.noteCPURequestAdmissionOnly(nil)
++	// Bounded: the set is cleared at the bound, never grows without it.
++	cpuRequestEvents = cpuRequestEventSet{}
++	for i := 0; i < 3*cpuRequestEventMax; i++ {
++		cpuRequestEvents.first(types.UID(strings.Repeat("x", 1) + string(rune('A'+i%26)) + strings.Repeat("y", i/26)))
++		if len(cpuRequestEvents.seen) > cpuRequestEventMax {
++			t.Fatalf("set grew to %d", len(cpuRequestEvents.seen))
++		}
++	}
++}

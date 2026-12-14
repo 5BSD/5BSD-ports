@@ -42,3 +42,43 @@ or touches host /dev/rdom; the conformance binary refuses to run without /dev/rd
 Ports-only code, no new kernel ABI, no world/kernel/staging/signing/publication change:
 no build-bsd change is needed (the worker image is built by build-worker.py from a
 build-bsd stage; see design 15.3).
+
+E5-1: CPU quota (design kubernetes-e5-runtime-enforcement.md rev 5, slice E5-1)
+------------------------------------------------------------------------------
+ocijail now applies linux.resources.cpu.quota/period (microseconds, converted to the kernel's
+nanoseconds) through a per-container resource domain, when the running kernel has
+RDOM_CAP_CPU_BANDWIDTH (rdom::current_caps(), read from kern.rdom.features).  On any other
+kernel the E5-0 behaviour is unchanged: the quota is rejected, never accepted and dropped.
+Memory (RDOM_CAP_MEMORY), nested quotas (RDOM_CAP_CPU_NESTED), CPU weight, realtime, idle and
+burst stay rejected whatever the kernel has.
+
+  rdom/rdom_cpu.h        cpu_request, resource_caps (header only)
+  patch-ocijail_update_resources.h
+                         parse_create_resources/parse_update_resources(json, caps): the gate
+                         O1-O3; update_cpu_mask/create_cpu_mask keep the strict (no-capability)
+                         behaviour, pinned by Tools/5bsd-cloud/ocijail-update-resources-test.cpp
+  rdom/rdom_apply.{h,cpp} create_domain (pod/container chain, quota, retire on failure),
+                         update_cpu (resolve against the live values, verify, restore),
+                         retire_record_domain, describe_error, rethrow_attach_error
+  patch-z..z-rdom-e5-1   create (intent record first, domain, rdom_fd, retire on failure), update
+                         (readback JSON on stdout, undo if the affinity then fails), delete (final
+                         readback, retire), state (a create that died before its jail reports
+                         stopped), exec (EPERM at attach names the scheduling class), jail
+                         (rdom_id, rdom_fd), features (enforce lists cpu.quota on a capable kernel)
+  tests/rdom-apply.cpp   unit tests against the fake (host-safe; no kernel call)
+  tests/rdom-conformance.cpp
+                         scenario S10: the same sequences against the fake and /dev/rdom
+
+Annotations: org.freebsd.parentJail names the pod (the infra container's id); the infra
+container's domain is 5bsd-cri/<id>, a container's 5bsd-cri/<pod>/<id>.
+io.5bsd.resources.rdom=off creates no domain (and refuses a quota).  A container of a pod made
+before the upgrade (no pod domain) starts without a domain and without a quota, and is refused
+with a quota.
+
+Mutation check: `make OCIJAIL_TEST_CXXFLAGS=-DOCIJAIL_TEST_SKIP_RDOM_POLICY` builds an ocijail
+that validates everything and skips the one policy call; the guest suite (guest-extra.sh) must
+FAIL its rate checks on it.  The define is build-time only; its name fails the shipped-binary
+scan.
+
+Guest run: /usr/obj/5BSD-e51-wrk/drive-e51.sh builds (heavy-build queue) then runs
+guest/guest-extra.sh through the fair slot; verdict lines are E51_<REAL|MUT>_<NAME>=PASS|FAIL.

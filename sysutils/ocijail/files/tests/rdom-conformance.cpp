@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "ocijail/rdom_apply.h"
 #include "ocijail/rdom_client.h"
 #include "fake_rdom.h"
 
@@ -225,6 +226,8 @@ struct runner {
         scenario_depth(b);
         t.tag = "S8";
         scenario_badfd();
+        t.tag = "S10";
+        scenario_e51(b);
         // Clean up the private key.
         domain_info d;
         c.info(b, &d);
@@ -446,6 +449,130 @@ struct runner {
             chain.push_back(std::move(h));
         }
         t.add("levels made=%d", made);
+    }
+
+    // E5-1: the sequences the runtime makes for a container's CPU quota (create
+    // under a pod domain, update with readback, retire), through the same
+    // functions ocijail calls, so a difference between the emulation and the
+    // kernel in any call they make shows up here.  Everything is under `b`.
+    void scenario_e51(const handle& b) {
+        using ocijail::cpu_request;
+        const std::string pod_key(64, 'p');
+        const std::string ctr_key(64, 'c');
+        const std::string ctr2_key(64, 'd');
+        auto req = [](int64_t q, uint64_t p) {
+            cpu_request r;
+            r.quota_us = q;
+            if (p != 0) r.period_us = p;
+            return r;
+        };
+        auto show_cpu = [&](const char* what, const handle& h) {
+            domain_info d;
+            if (c.info(h, &d) != 0) return;
+            t.add("%s cpu_quota=%s cpu_period=%ju", what,
+                  d.cpu_quota == RDOM_CPU_UNLIMITED ? "none"
+                                                    : std::to_string(d.cpu_quota).c_str(),
+                  (uintmax_t)d.cpu_period);
+        };
+        created_domain pod, ctr, ctr2, bad;
+        std::string msg;
+        // The infra container's pod domain: unlimited, no quota ever applied (3.3).
+        int e = create_domain(c, b, make_target(pod_key, "", 0), cpu_request{}, &pod, &msg);
+        t.add("create pod -> %s", errname(e));
+        if (e != 0) return;
+        show_cpu("pod", pod.domain);
+        // A container under it: its own quota.
+        e = create_domain(c, b, make_target(ctr_key, pod_key, pod.id), req(50000, 100000), &ctr, &msg);
+        t.add("create container 50ms/100ms -> %s", errname(e));
+        show_cpu("container", ctr.domain);
+        e = create_domain(c, b, make_target(ctr2_key, pod_key, pod.id), req(20000, 50000), &ctr2, &msg);
+        t.add("create sibling 20ms/50ms -> %s", errname(e));
+        show_cpu("sibling", ctr2.domain);
+        // One quota per chain on dev E2: a quota on the pod over limited
+        // children, or a quota under a limited pod, is EBUSY (E5-2 needs E2N).
+        t.add("pod quota over limited children -> %s",
+              errname(c.set_cpu(pod.domain, 100000000, 100000000)));
+        // Refusals leave nothing behind.
+        const unsigned kids = [&] {
+            std::vector<domain_info> v;
+            c.children(pod.domain, &v);
+            return static_cast<unsigned>(v.size());
+        }();
+        e = create_domain(c, b, make_target(std::string(64, 'e'), pod_key, pod.id), req(999, 100000), &bad, &msg);
+        t.add("create quota 999us -> %s", errname(e));
+        e = create_domain(c, b, make_target(std::string(64, 'e'), pod_key, pod.id), req(5000, 999), &bad, &msg);
+        t.add("create period 999us -> %s", errname(e));
+        e = create_domain(c, b, make_target(std::string(64, 'e'), pod_key, pod.id), req(5000, 0), &bad, &msg);
+        t.add("create quota without period -> %s", errname(e));
+        e = create_domain(c, b, make_target(std::string(64, 'e'), pod_key, pod.id + 1000), req(5000, 10000), &bad, &msg);
+        t.add("create under a pod id never issued -> %s", errname(e));
+        e = create_domain(c, b, make_target(std::string(64, 'e'), pod_key, ctr.id), req(5000, 10000), &bad, &msg);
+        t.add("create under another domain's identity -> %s", errname(e));
+        std::vector<domain_info> v;
+        c.children(pod.domain, &v);
+        t.add("children unchanged by the refusals: %d", v.size() == kids);
+        // A quota above the kernel maximum is clamped, and says so.
+        created_domain big;
+        e = create_domain(c, b, make_target(std::string(64, 'f'), pod_key, pod.id), req(INT64_MAX, 100000), &big, &msg);
+        t.add("create huge quota -> %s clamped=%d", errname(e), big.clamped);
+        show_cpu("huge", big.domain);
+        // Update: resolve against the live values, verify, restore on mismatch.
+        nlohmann::json rec = {{"version", 1}, {"phase", "ready"},
+                              {"boot", {c.boot()[0], c.boot()[1]}},
+                              {"key_path", "5bsd-cri/" + pod_key + "/" + ctr_key},
+                              {"id", ctr.id}, {"quota_us", 50000}, {"period_us", 100000}};
+        e = update_cpu(c, rec, req(20000, 0), &msg, &b);
+        t.add("update quota alone -> %s", errname(e));
+        show_cpu("container", ctr.domain);
+        cpu_request p;
+        p.period_us = 50000;
+        e = update_cpu(c, rec, p, &msg, &b);
+        t.add("update period alone -> %s", errname(e));
+        show_cpu("container", ctr.domain);
+        e = update_cpu(c, rec, req(-1, 0), &msg, &b);
+        t.add("update clear -> %s", errname(e));
+        show_cpu("container", ctr.domain);
+        t.add("period remembered: %ju", (uintmax_t)rec["period_us"].get<uint64_t>());
+        e = update_cpu(c, rec, req(10000, 0), &msg, &b);
+        t.add("update back to finite, remembered period -> %s", errname(e));
+        show_cpu("container", ctr.domain);
+        e = update_cpu(c, rec, req(10000, 0), &msg, &b);
+        t.add("update same pair -> %s", errname(e));
+        e = update_cpu(c, rec, req(900, 0), &msg, &b);
+        t.add("update quota 900us -> %s", errname(e));
+        show_cpu("container", ctr.domain);
+        // Retire by identity; again is success; a later update is refused.
+        e = retire_record_domain(c, rec, &msg, &b);
+        t.add("retire -> %s", errname(e));
+        e = retire_record_domain(c, rec, &msg, &b);
+        t.add("retire again -> %s", errname(e));
+        e = update_cpu(c, rec, req(20000, 0), &msg, &b);
+        t.add("update after retire -> %s", errname(e));
+        // A new domain under the same key is not retired by the old identity.
+        ctr.domain.reset();
+        created_domain again;
+        e = create_domain(c, b, make_target(ctr_key, pod_key, pod.id), req(30000, 100000), &again, &msg);
+        t.add("recreate the key -> %s new identity=%d", errname(e), again.id != rec["id"].get<uint64_t>());
+        e = retire_record_domain(c, rec, &msg, &b);
+        t.add("retire by the old identity -> %s", errname(e));
+        show_cpu("recreated", again.domain);
+        // The pod goes last and takes the rest with it.
+        nlohmann::json pod_rec = {{"version", 1}, {"phase", "ready"},
+                                  {"boot", {c.boot()[0], c.boot()[1]}},
+                                  {"key_path", "5bsd-cri/" + pod_key}, {"id", pod.id}};
+        pod.domain.reset();
+        ctr2.domain.reset();
+        big.domain.reset();
+        again.domain.reset();
+        e = retire_record_domain(c, pod_rec, &msg, &b);
+        t.add("retire pod -> %s", errname(e));
+        handle rt, gone;
+        e = c.open_key(b, "5bsd-cri", false, 0, &rt);
+        t.add("runtime root still there -> %s", errname(e));
+        if (e == 0) {
+            e = c.open_key(rt, pod_key, false, 0, &gone);
+            t.add("pod key after retire -> %s", errname(e));
+        }
     }
 
     void scenario_badfd() {

@@ -1,6 +1,6 @@
 PORTNAME=	kubelet
 DISTVERSION=	1.36.1.g20260724
-PORTREVISION=	37
+PORTREVISION=	38
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -49,7 +49,7 @@ post-patch:
 do-test:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
-		-run '^(TestCreatePodSandboxRequestedOSBinding|TestRequestedPodOS|TestRequestedPodOSCapability|TestCreatePodSandbox_RuntimeClass|TestFreeBSDCPUIntentBeforeCreateAndResize|TestFreeBSDPodResizeRejectsQuantizedCPUIntent|TestFreeBSDMultiContainerResizePreflight|TestFreeBSDMinimumSharesStatusIsNotPositiveRequest|TestFreeBSDLegacyCPUResizePreflightBeforeCRI|TestFreeBSDDoPodResizePreflightBeforeAnyMutation)$$' \
+		-run '^(TestCreatePodSandboxRequestedOSBinding|TestRequestedPodOS|TestRequestedPodOSCapability|TestCreatePodSandbox_RuntimeClass|TestFreeBSDCPUIntentBeforeCreateAndResize|TestFreeBSDPodResizeRejectsQuantizedCPUIntent|TestFreeBSDMultiContainerResizePreflight|TestFreeBSDMinimumSharesStatusIsNotPositiveRequest|TestFreeBSDLegacyCPUResizePreflightBeforeCRI|TestFreeBSDDoPodResizePreflightBeforeAnyMutation|TestFreeBSDCPUResourceEnvelope|TestFreeBSDSandboxCPUInitialAndUpdate|TestFreeBSDSandboxDoesNotCapUnlimitedSibling|TestFreeBSDSandboxSidecarAndPodLevelResources|TestFreeBSDE51SharesAlwaysNeutralAndLimitIsQuota|TestFreeBSDE51SandboxCarriesNeutralCPU|TestFreeBSDE51SplitIntentChecks|TestFreeBSDE51NoResizeLoopForAnyQoSClass|TestFreeBSDE51CPURequestEventOncePerPod)$$' \
 		./pkg/kubelet/kuberuntime)
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \

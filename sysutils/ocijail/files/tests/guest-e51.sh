@@ -1,0 +1,221 @@
+#!/bin/sh
+# E5-1 guest checks: CPU quota through the real ocijail and the real /dev/rdom
+# (run by vm-provider.sh as EXTRA_SCRIPT, as root, before the suites).  Every
+# verdict is one greppable line "E51_<LABEL>_<NAME>=PASS|FAIL ..."; the final
+# line of each suite is "E51_<LABEL>_VERDICT=PASS|FAIL".
+#
+# The suite runs twice: with the shipped ocijail (label REAL), which must
+# pass, and with the mutation build (label MUT, OCIJAIL_TEST_SKIP_RDOM_POLICY,
+# compile-time only), which must FAIL the enforcement checks (design 6).
+D=/root/vm-extra.d
+R=/tmp/kyua-results/e51
+mkdir -p "$R"
+echo "E51_BEGIN"
+uname -a
+sysctl kern.rdom 2>&1 | sed 's/^/E51_SYSCTL: /'
+sysctl -n hw.ncpu | sed 's/^/E51_NCPU: /'
+
+SPIN=8          # spinning processes per container
+WINDOW=20       # seconds per measurement
+
+# ---- helpers ---------------------------------------------------------------
+# $O and $DB are set by run_suite.
+res()    { "$O" --root "$DB" resources "$1" 2>&1; }
+field()  { res "$1" | grep -o "\"$2\":[-0-9a-z.]*" | head -1 | cut -d: -f2; }
+usage()  { field "$1" usage_ns; }
+rate() { # id seconds -> CPUs used over the window (3 decimals)
+	u1=$(usage "$1"); t1=$(date +%s); sleep "$2"; u2=$(usage "$1"); t2=$(date +%s)
+	awk -v a="$u1" -v b="$u2" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }'
+}
+ge() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
+le() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a <= b) }'; }
+verdict() { # name PASS|FAIL detail
+	echo "E51_${LABEL}_$1=$2 $3"
+	[ "$2" = PASS ] || FAILED=$((FAILED + 1))
+}
+check() { # name detail cmd...
+	n=$1; d=$2; shift 2
+	if "$@"; then verdict "$n" PASS "$d"; else verdict "$n" FAIL "$d"; fi
+}
+domains() { "$D/rdom-conformance" list 2>&1; }
+count()   { sysctl -n kern.rdom.count; }
+
+mkbundle() { # dir cpu-json [parent-id]
+	b=$1; mkdir -p "$b/root"
+	if [ ! -d "$SHARED/rescue" ]; then cp -a /rescue "$SHARED/rescue"; fi
+	[ -d "$b/root/rescue" ] || cp -al "$SHARED/rescue" "$b/root/rescue"
+	ann=""
+	[ -z "$3" ] || ann="\"org.freebsd.parentJail\":\"$3\""
+	[ -z "$4" ] || ann="${ann:+$ann,}\"io.5bsd.resources.rdom\":\"$4\""
+	cmd='i=0; while [ $i -lt '$SPIN' ]; do (while :; do :; done) & i=$((i+1)); done; wait'
+	[ -n "$SPINCMD" ] && cmd=$SPINCMD
+	cat > "$b/config.json" <<JSON
+{"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","$cmd"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"linux":{"resources":{"cpu":$2}},"annotations":{$ann}}
+JSON
+}
+mkidle() { # dir id parent-less idle infra container
+	b=$1; mkdir -p "$b/root"
+	[ -d "$b/root/rescue" ] || cp -al "$SHARED/rescue" "$b/root/rescue"
+	cat > "$b/config.json" <<JSON
+{"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","sleep 100000"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"linux":{"resources":{"cpu":{"shares":2,"quota":-1,"period":100000}}}}
+JSON
+}
+newid() { printf '%s' "$1" | awk '{ s = $0; while (length(s) < 64) s = s "x"; print substr(s, 1, 64) }'; }
+up() { # id bundle: create and start, 0 on success
+	"$O" --root "$DB" create --bundle "$2" "$1" > "$R/$LABEL.create.$1.log" 2>&1 || return 1
+	"$O" --root "$DB" start "$1" >> "$R/$LABEL.create.$1.log" 2>&1
+}
+down() { "$O" --root "$DB" kill "$1" KILL >/dev/null 2>&1; "$O" --root "$DB" delete --force "$1" >/dev/null 2>&1; }
+
+run_suite() { # label binary
+	LABEL=$1; O=$2; FAILED=0
+	DB=/tmp/e51-state-$LABEL; SHARED=/tmp/e51-shared; mkdir -p "$DB" "$SHARED"
+	: > "$DB/.ocijail-state.lock"
+	base=$(count)
+	echo "E51_${LABEL}_BEGIN binary=$O"
+	"$O" features | grep -o '"enforce[^]]*]' | sed "s/^/E51_${LABEL}_FEATURES: /"
+	check FEATURES_ENFORCE_QUOTA "ocijail lists cpu.quota" sh -c '"$0" features | grep -q "cpu.quota"' "$O"
+
+	# 1. a container with half a CPU, 8 spinners
+	Q=$(newid q); B1=/tmp/e51-b-$LABEL-q; SPINCMD=
+	mkbundle "$B1" '{"shares":2,"quota":50000,"period":100000}'
+	if up "$Q" "$B1"; then
+		sleep 5
+		[ "$(field "$Q" quota_us)" = 50000 ] && [ "$(field "$Q" period_us)" = 100000 ] \
+			&& verdict Q_READBACK PASS "quota 50000us period 100000us" \
+			|| verdict Q_READBACK FAIL "$(res "$Q" | cut -c1-300)"
+		r1=$(rate "$Q" $WINDOW)
+		echo "E51_${LABEL}_RATE_HALF: $r1 CPUs over ${WINDOW}s (quota 0.5)"
+		# The charged CPU is quota * time plus the measured overdraw band; under
+		# TCG the window is coarse, so the band is wide but still far below the
+		# unlimited rate of the same container (checked next).
+		le "$r1" 0.75 && ge "$r1" 0.2 && verdict Q_RATE_ENFORCED PASS "rate $r1 within [0.2, 0.75] for quota 0.5" \
+			|| verdict Q_RATE_ENFORCED FAIL "rate $r1 outside [0.2, 0.75] for quota 0.5"
+		thr=$(field "$Q" nr_throttled)
+		[ "${thr:-0}" -gt 0 ] 2>/dev/null && verdict Q_THROTTLED PASS "nr_throttled=$thr" || verdict Q_THROTTLED FAIL "nr_throttled=$thr"
+		domains | sed "s/^/E51_${LABEL}_TREE: /" | cut -c1-60
+
+		# 2. update through ocijail: 2 CPUs, then period alone, then unlimited
+		echo '{"cpu":{"quota":200000,"period":100000}}' | "$O" --root "$DB" update "$Q" --resources - > "$R/$LABEL.update1.json" 2>&1
+		s=$?
+		[ "$s" = 0 ] && verdict U_EXIT PASS "update to 200000/100000" || verdict U_EXIT FAIL "exit $s: $(cut -c1-200 "$R/$LABEL.update1.json")"
+		grep -q '"source":"live"' "$R/$LABEL.update1.json" && verdict U_READBACK_JSON PASS "update printed the live readback" || verdict U_READBACK_JSON FAIL "$(cut -c1-200 "$R/$LABEL.update1.json")"
+		[ "$(field "$Q" quota_us)" = 200000 ] && verdict U_READBACK PASS "quota_us=200000" || verdict U_READBACK FAIL "$(res "$Q" | cut -c1-300)"
+		sleep 2
+		r2=$(rate "$Q" $WINDOW)
+		echo "E51_${LABEL}_RATE_TWO: $r2 CPUs (quota 2.0)"
+		ge "$r2" 1.2 && verdict U_RATE_RAISED PASS "rate $r2 >= 1.2 after raising the quota to 2 CPUs" || verdict U_RATE_RAISED FAIL "rate $r2"
+		# failures leave state and kernel untouched
+		for bad in '{"cpu":{"quota":999}}' '{"cpu":{"period":999}}' '{"cpu":{"quota":50000,"period":1000001}}' '{"memory":{"limit":67108864}}' '{"cpu":{"shares":1024}}'; do
+			echo "$bad" | "$O" --root "$DB" update "$Q" --resources - > /dev/null 2>"$R/$LABEL.update-bad.err"
+			s=$?
+			[ "$s" != 0 ] && [ "$(field "$Q" quota_us)" = 200000 ] \
+				&& verdict U_BAD_REFUSED PASS "$bad refused (exit $s), quota still 200000" \
+				|| verdict U_BAD_REFUSED FAIL "$bad exit $s quota $(field "$Q" quota_us)"
+		done
+		echo '{"cpu":{"quota":-1}}' | "$O" --root "$DB" update "$Q" --resources - > /dev/null 2>&1
+		[ "$(field "$Q" quota_us)" = -1 ] && verdict U_CLEAR PASS "quota cleared" || verdict U_CLEAR FAIL "$(res "$Q" | cut -c1-300)"
+		sleep 2
+		r3=$(rate "$Q" $WINDOW)
+		echo "E51_${LABEL}_RATE_UNLIMITED: $r3 CPUs"
+		ge "$r3" 2.0 && verdict U_RATE_UNLIMITED PASS "rate $r3 >= 2.0 unlimited" || verdict U_RATE_UNLIMITED FAIL "rate $r3"
+		echo '{"cpu":{"quota":50000}}' | "$O" --root "$DB" update "$Q" --resources - > /dev/null 2>&1
+		[ "$(field "$Q" quota_us)" = 50000 ] && [ "$(field "$Q" period_us)" = 100000 ] \
+			&& verdict U_REMEMBERED_PERIOD PASS "quota back on with the remembered period" \
+			|| verdict U_REMEMBERED_PERIOD FAIL "$(res "$Q" | cut -c1-300)"
+	else
+		verdict Q_CREATE FAIL "create/start failed: $(cat "$R/$LABEL.create.$Q.log" | tr '\n' ' ' | cut -c1-300)"
+	fi
+	down "$Q"
+	sleep 1
+	[ "$(count)" = "$base" ] && verdict DELETE_RETIRES PASS "kern.rdom.count back to $base" || verdict DELETE_RETIRES FAIL "count $(count) base $base"
+	[ -f "$B1/rdom-final.json" ] && verdict DELETE_FINAL_READBACK PASS "rdom-final.json written" || verdict DELETE_FINAL_READBACK FAIL "no rdom-final.json in $B1"
+
+	# 3. pod and container: the pod domain stays unlimited, the container limited,
+	#    an unlimited neighbour is not throttled by its limited sibling
+	POD=$(newid pod); C1=$(newid c1); C2=$(newid c2)
+	BP=/tmp/e51-b-$LABEL-pod; mkidle "$BP"
+	SPINCMD=; B2=/tmp/e51-b-$LABEL-c1; B3=/tmp/e51-b-$LABEL-c2
+	mkbundle "$B2" '{"shares":2,"quota":50000,"period":100000}' "$POD"
+	SPINCMD='i=0; while [ $i -lt 4 ]; do (while :; do :; done) & i=$((i+1)); done; wait'
+	mkbundle "$B3" '{"shares":2,"quota":-1,"period":100000}' "$POD"
+	SPINCMD=
+	if up "$POD" "$BP" && up "$C1" "$B2" && up "$C2" "$B3"; then
+		sleep 5
+		domains | sed "s/^/E51_${LABEL}_PODTREE: /" | cut -c1-60
+		[ "$(res "$POD" >/dev/null; "$O" --root "$DB" resources --pod "$POD" | grep -o '"quota_us":[-0-9]*' | head -1)" = '"quota_us":-1' ] \
+			&& verdict POD_UNLIMITED PASS "pod domain carries no quota" || verdict POD_UNLIMITED FAIL "$("$O" --root "$DB" resources --pod "$POD" | cut -c1-300)"
+		[ "$(field "$C1" quota_us)" = 50000 ] && verdict CTR_LIMITED PASS "container quota 50000us under the pod" || verdict CTR_LIMITED FAIL "$(res "$C1" | cut -c1-300)"
+		a=$(rate "$C1" $WINDOW)
+		echo "E51_${LABEL}_RATE_POD_LIMITED: $a"
+		le "$a" 0.75 && verdict CTR_RATE PASS "limited container $a <= 0.75" || verdict CTR_RATE FAIL "limited container $a"
+		b=$(rate "$C2" $WINDOW)
+		echo "E51_${LABEL}_RATE_POD_NEIGHBOUR: $b"
+		ge "$b" 1.2 && verdict NEIGHBOUR_NOT_THROTTLED PASS "unlimited sibling $b >= 1.2" || verdict NEIGHBOUR_NOT_THROTTLED FAIL "unlimited sibling $b"
+	else
+		verdict POD_CREATE FAIL "pod/container create failed: $(cat "$R/$LABEL.create.$POD.log" "$R/$LABEL.create.$C1.log" "$R/$LABEL.create.$C2.log" 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
+	fi
+	down "$C2"; down "$C1"; down "$POD"
+	sleep 1
+	[ "$(count)" = "$base" ] && verdict POD_DELETE_RETIRES PASS "count back to $base" || verdict POD_DELETE_RETIRES FAIL "count $(count) base $base: $(domains | tr '\n' ' ')"
+
+	# 4. create refusals leave nothing behind
+	for bad in '{"quota":999,"period":100000}' '{"quota":50000,"period":999}' '{"quota":50000}' '{"shares":1024}' '{"quota":50000,"period":100000,"burst":1}'; do
+		X=$(newid x); BX=/tmp/e51-b-$LABEL-x; rm -rf "$BX"; SPINCMD=; mkbundle "$BX" "{\"shares\":2,${bad#\{}" 
+		"$O" --root "$DB" create --bundle "$BX" "$X" > "$R/$LABEL.badcreate.log" 2>&1
+		s=$?
+		[ "$s" != 0 ] && [ "$(count)" = "$base" ] && [ ! -d "$DB/$X" ] \
+			&& verdict CREATE_REFUSED PASS "$bad refused (exit $s); no domain, no state" \
+			|| verdict CREATE_REFUSED FAIL "$bad exit $s count $(count) base $base state $(ls "$DB" | cut -c1-8 | tr '\n' ' ')"
+	done
+	X=$(newid y); BX=/tmp/e51-b-$LABEL-y; rm -rf "$BX"; mkbundle "$BX" '{"shares":2,"quota":50000,"period":100000}' "" off
+	"$O" --root "$DB" create --bundle "$BX" "$X" > "$R/$LABEL.off.log" 2>&1
+	[ "$?" != 0 ] && [ "$(count)" = "$base" ] && verdict RDOM_OFF_WITH_QUOTA_REFUSED PASS "quota with io.5bsd.resources.rdom=off refused" \
+		|| verdict RDOM_OFF_WITH_QUOTA_REFUSED FAIL "$(cat "$R/$LABEL.off.log" | cut -c1-200)"
+
+	# 5. leak: create and delete cycles return to the baseline
+	i=0; leak=0
+	while [ $i -lt 10 ]; do
+		L=$(newid l$i); BL=/tmp/e51-b-$LABEL-l; rm -rf "$BL"; SPINCMD='sleep 100000'
+		mkbundle "$BL" '{"shares":2,"quota":50000,"period":100000}'
+		up "$L" "$BL" || leak=$((leak + 1))
+		down "$L"
+		i=$((i + 1))
+	done
+	SPINCMD=
+	sleep 1
+	[ "$leak" = 0 ] && [ "$(count)" = "$base" ] && verdict LEAK_CYCLES PASS "10 create/delete cycles, count back to $base" \
+		|| verdict LEAK_CYCLES FAIL "failures=$leak count $(count) base $base"
+
+	if [ "$FAILED" = 0 ]; then echo "E51_${LABEL}_VERDICT=PASS"; else echo "E51_${LABEL}_VERDICT=FAIL failed=$FAILED"; fi
+	echo "E51_${LABEL}_END"
+}
+
+# ---- 0. the fake against the kernel, with the E5-1 scenarios ---------------------
+"$D/rdom-conformance" real > "$R/conformance-real.txt" 2>&1; echo "E51_REAL_STATUS=$?"
+"$D/rdom-conformance" fake > "$R/conformance-fake.txt" 2>&1; echo "E51_FAKE_STATUS=$?"
+"$D/rdom-conformance" diff > "$R/conformance-diff.txt" 2>&1; st=$?
+sed 's/^/E51_CONF: /' "$R/conformance-diff.txt" | head -60
+echo "E51_CONFORMANCE_STATUS=$st"
+grep '^S10' "$R/conformance-real.txt" | sed 's/^/E51_S10_REAL: /'
+
+# ---- 1. the real binary, then the mutation build ----------------------------------
+if [ -x "$D/ocijail" ]; then
+	run_suite REAL "$D/ocijail" > "$R/suite-REAL.txt" 2>&1; cat "$R/suite-REAL.txt"
+else
+	echo "E51_OCIJAIL_NOT_STAGED"
+fi
+if [ -x "$D/ocijail-mut" ]; then
+	run_suite MUT "$D/ocijail-mut" > "$R/suite-MUT.txt" 2>&1; cat "$R/suite-MUT.txt"
+	# The mutation build keeps every validation and skips the policy call: the
+	# enforcement checks MUST fail on it.  A pass would mean the tests do not
+	# measure enforcement.
+	if grep -q 'E51_MUT_Q_RATE_ENFORCED=FAIL' "$R/suite-MUT.txt" \
+	    && grep -q 'E51_REAL_Q_RATE_ENFORCED=PASS' "$R/suite-REAL.txt"; then
+		echo "E51_MUTATION_PROOF=PASS the shipped build enforces and the mutation build does not"
+	else
+		echo "E51_MUTATION_PROOF=FAIL"
+	fi
+fi
+echo "E51_END"
+exit 0

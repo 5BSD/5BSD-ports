@@ -88,9 +88,24 @@ std::optional<uint64_t> read_kernel_features() {
     return bits;
 }
 
+resource_caps caps_for_features(std::optional<uint64_t> kernel_features) {
+    resource_caps caps;
+    // E5-1 enables the CPU quota only: memory (RDOM_CAP_MEMORY) and nested
+    // quotas (RDOM_CAP_CPU_NESTED) stay rejected whatever the kernel has.
+    caps.cpu_quota =
+        kernel_features && (*kernel_features & RDOM_CAP_CPU_BANDWIDTH) != 0;
+    return caps;
+}
+
+resource_caps current_caps() { return caps_for_features(read_kernel_features()); }
+
 runtime_features current_features() {
     runtime_features f;
     f.kernel_features = read_kernel_features();
+    // The runtime lists what it applies on THIS kernel: a kernel without the
+    // bit gets the E5-0 behaviour (nothing enforced, the limits rejected).
+    if (caps_for_features(f.kernel_features).cpu_quota)
+        f.enforce.push_back("cpu.quota");
     return f;
 }
 

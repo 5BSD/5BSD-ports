@@ -2,10 +2,10 @@
 // record, the readback JSON, the final readback at the first stopped `state`,
 // and the sweep (design kubernetes-e5-runtime-enforcement.md, 3.4, 3.5, 4.3).
 //
-// E5-0: nothing here creates a domain or sets a limit.  The functions work on
-// state.json objects and an rdom `client`, and are exercised by the unit tests
-// with the in-process fake device; the production commands (`resources`,
-// `rdom sweep`, `state`, `kill`) only read, probe and record.
+// The functions work on state.json objects and an rdom `client`, and are
+// exercised by the unit tests with the in-process fake device.  E5-0 only
+// read, probed and recorded; E5-1 adds the CPU quota in rdom_apply.h, and
+// `enforce` below lists it when the kernel has the bit.
 #pragma once
 
 #include <filesystem>
@@ -18,6 +18,7 @@
 #include "nlohmann/json.hpp"
 
 #include "ocijail/rdom_client.h"
+#include "ocijail/rdom_cpu.h"
 
 namespace ocijail::rdom {
 
@@ -40,6 +41,11 @@ struct runtime_features {
     std::optional<uint64_t> kernel_features;  // nullopt: no rdom in the kernel
 };
 std::optional<uint64_t> read_kernel_features();  // sysctl kern.rdom.features
+// What this kernel lets the runtime enforce (E5-1: the CPU quota).  A kernel
+// without /dev/rdom or without the bit gets no capability, so the parser keeps
+// rejecting the limits it cannot apply.
+resource_caps caps_for_features(std::optional<uint64_t> kernel_features);
+resource_caps current_caps();
 runtime_features current_features();
 // The value of the "io.5bsd.resources.rdom" features annotation (compact JSON).
 json features_json(const runtime_features& f);

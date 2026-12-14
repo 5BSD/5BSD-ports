@@ -1,0 +1,475 @@
+// Unit tests of the E5-1 CPU quota path: the resource parser (create and
+// update, with and without the kernel capability) and the domain operations
+// (create, update with readback and restore, retire) against the in-process
+// fake device.  No kernel call, no jail, no /dev/rdom: safe on any host.
+#include <errno.h>
+
+#include <functional>
+#include <string>
+
+#include "ocijail/rdom_apply.h"
+#include "ocijail/rdom_runtime.h"
+#include "ocijail/update_resources.h"
+#include "rdom_check.h"
+#include "fake_rdom.h"
+
+using namespace ocijail;
+using namespace ocijail::rdom;
+using nlohmann::json;
+
+static const std::string POD(64, 'a');
+static const std::string CTR(64, 'b');
+
+static json cfg(const json& cpu) {
+    return json{{"linux", {{"resources", {{"cpu", cpu}}}}}};
+}
+
+// The message of the exception a parse throws, "" if it does not throw.
+static std::string error_of(const std::function<void()>& f) {
+    try {
+        f();
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+    return "";
+}
+
+// RDOM_CAP_CPU_NESTED (E2N, not in dev's rdom.h yet): bit 0x8.
+static constexpr uint64_t kCapCpuNested = 0x8;
+static const resource_caps ON{true};
+static const resource_caps OFF{};
+
+static void test_create_parser_without_the_capability() {
+    // The pre-E5-1 behaviour is unchanged: neutral values pass, a real quota
+    // is rejected, never accepted and dropped.
+    auto neutral = parse_create_resources(
+        cfg({{"shares", 2}, {"quota", -1}, {"period", 100000}}), OFF);
+    CHECK(neutral.cpu.empty());
+    CHECK_EQ(error_of([] { parse_create_resources(cfg({{"quota", 50000}}), OFF); }),
+             std::string("unsupported OCI create resource: cpu.quota"));
+    CHECK_EQ(error_of([] { parse_create_resources(cfg({{"period", 50000}}), OFF); }),
+             std::string("unsupported OCI create resource: cpu.period"));
+    CHECK_EQ(error_of([] { parse_create_resources(cfg({{"shares", 102}}), OFF); }),
+             std::string("unsupported OCI create resource: cpu.shares"));
+    // shares 0 stays a rejection without the capability (as before).
+    CHECK(!error_of([] { parse_create_resources(cfg({{"shares", 0}}), OFF); }).empty());
+    // The compatibility wrapper cannot carry a quota at all.
+    CHECK(!error_of([] { create_cpu_mask(cfg({{"quota", 50000}, {"period", 100000}})); }).empty());
+    CHECK(!error_of([] { update_cpu_mask(json{{"cpu", {{"quota", 50000}}}}); }).empty());
+}
+
+static void test_create_parser_with_the_capability() {
+    auto r = parse_create_resources(cfg({{"quota", 50000}, {"period", 100000}, {"shares", 2}}), ON);
+    CHECK(r.cpu.quota_us && *r.cpu.quota_us == 50000);
+    CHECK(r.cpu.period_us && *r.cpu.period_us == 100000);
+    CHECK(!r.mask);
+    // Unlimited, with and without a period.
+    r = parse_create_resources(cfg({{"quota", -1}, {"period", 100000}}), ON);
+    CHECK(r.cpu.quota_us && *r.cpu.quota_us == -1);
+    r = parse_create_resources(cfg({{"quota", -1}}), ON);
+    CHECK(r.cpu.quota_us && *r.cpu.quota_us == -1 && !r.cpu.period_us);
+    // A period alone is remembered, not an error.
+    r = parse_create_resources(cfg({{"period", 20000}}), ON);
+    CHECK(!r.cpu.quota_us && r.cpu.period_us && *r.cpu.period_us == 20000);
+    // Boundaries (microseconds).
+    CHECK(error_of([] { parse_create_resources(cfg({{"quota", 999}, {"period", 100000}}), ON); })
+              .find("cpu.quota 999") != std::string::npos);
+    CHECK(error_of([] { parse_create_resources(cfg({{"quota", 0}, {"period", 100000}}), ON); })
+              .find("cpu.quota 0") != std::string::npos);
+    CHECK(error_of([] { parse_create_resources(cfg({{"quota", -2}, {"period", 100000}}), ON); })
+              .find("cpu.quota -2") != std::string::npos);
+    CHECK(!error_of([] { parse_create_resources(cfg({{"quota", 1000}, {"period", 1000}}), ON); }).empty() == false);
+    CHECK(error_of([] { parse_create_resources(cfg({{"quota", 5000}, {"period", 999}}), ON); })
+              .find("cpu.period 999") != std::string::npos);
+    CHECK(error_of([] { parse_create_resources(cfg({{"quota", 5000}, {"period", 1000001}}), ON); })
+              .find("cpu.period 1000001") != std::string::npos);
+    CHECK(!error_of([] { parse_create_resources(cfg({{"quota", 5000}, {"period", 1000000}}), ON); }).empty() == false);
+    // A finite quota needs its period at create: explicit, not a guess.
+    CHECK_EQ(error_of([] { parse_create_resources(cfg({{"quota", 50000}}), ON); }),
+             std::string("invalid OCI create resource: cpu.quota needs cpu.period"));
+    // Types.
+    CHECK(!error_of([] { parse_create_resources(cfg({{"quota", "50000"}, {"period", 100000}}), ON); }).empty());
+    CHECK(!error_of([] { parse_create_resources(cfg({{"quota", 5000.5}, {"period", 100000}}), ON); }).empty());
+    // A quota beyond int64 saturates (the domain layer clamps it): not wrapped negative.
+    json big = cfg({{"period", 100000}});
+    big["linux"]["resources"]["cpu"]["quota"] = uint64_t{18446744073709551615ULL};
+    r = parse_create_resources(big, ON);
+    CHECK(r.cpu.quota_us && *r.cpu.quota_us == INT64_MAX);
+    // Placement still works next to the quota.
+    r = parse_create_resources(cfg({{"cpus", "0-1"}, {"quota", 5000}, {"period", 10000}}), ON);
+    CHECK(r.mask && CPU_ISSET(0, &*r.mask) && CPU_ISSET(1, &*r.mask) && !CPU_ISSET(2, &*r.mask));
+}
+
+static void test_the_other_gates_stay() {
+    // Weight, realtime, idle, burst, memory and the other sections stay
+    // rejected, with the capability on.
+    for (const char* key : {"realtimeRuntime", "realtimePeriod", "idle", "burst"})
+        CHECK(!error_of([&] { parse_create_resources(cfg({{key, 1}}), ON); }).empty());
+    CHECK_EQ(error_of([] { parse_create_resources(cfg({{"shares", 102}}), ON); }),
+             std::string("unsupported OCI create resource: cpu.shares"));
+    CHECK_EQ(error_of([] { parse_create_resources(cfg({{"mems", "0"}}), ON); }),
+             std::string("unsupported OCI create resource: cpu.mems"));
+    // Memory: an empty object (CRI-O emits it) is fine, a limit is not.
+    json mem = json{{"linux", {{"resources", {{"memory", {{"limit", 67108864}}}}}}}};
+    CHECK_EQ(error_of([&] { parse_create_resources(mem, ON); }),
+             std::string("unsupported OCI create resource: memory"));
+    mem = json{{"linux", {{"resources", {{"memory", json::object()}}}}}};
+    CHECK(!error_of([&] { parse_create_resources(mem, ON); }).size());
+    for (const char* sect : {"pids", "blockIO", "hugepageLimits", "unified", "network", "devices"})
+        CHECK(!error_of([&] {
+                   parse_create_resources(json{{"linux", {{"resources", {{sect, json::object()}}}}}}, ON);
+               }).empty());
+}
+
+static void test_update_parser() {
+    auto r = parse_update_resources(json{{"cpu", {{"quota", 20000}, {"period", 50000}, {"cpus", "0"}}},
+                                         {"memory", json::object()}},
+                                    ON);
+    CHECK(r.cpu.quota_us && *r.cpu.quota_us == 20000);
+    CHECK(r.cpu.period_us && *r.cpu.period_us == 50000);
+    CHECK(r.mask && CPU_ISSET(0, &*r.mask));
+    // Zero is "no change" on update (CRI zero is unset), for both fields.
+    r = parse_update_resources(json{{"cpu", {{"quota", 0}, {"period", 0}, {"shares", 0}}}}, ON);
+    CHECK(r.cpu.empty() && !r.mask);
+    r = parse_update_resources(json{{"cpu", {{"quota", -1}}}}, ON);
+    CHECK(r.cpu.quota_us && *r.cpu.quota_us == -1);
+    // A period alone applies to the live quota (resolved by the caller).
+    r = parse_update_resources(json{{"cpu", {{"period", 20000}}}}, ON);
+    CHECK(!r.cpu.quota_us && r.cpu.period_us && *r.cpu.period_us == 20000);
+    CHECK(!error_of([] { parse_update_resources(json{{"cpu", {{"quota", 500}}}}, ON); }).empty());
+    CHECK(!error_of([] { parse_update_resources(json{{"cpu", {{"period", 500}}}}, ON); }).empty());
+    CHECK(!error_of([] { parse_update_resources(json{{"cpu", {{"shares", 102}}}}, ON); }).empty());
+    CHECK(!error_of([] { parse_update_resources(json{{"memory", {{"limit", 1 << 26}}}}, ON); }).empty());
+    // Without the capability: as before.
+    CHECK_EQ(error_of([] { parse_update_resources(json{{"cpu", {{"quota", 20000}}}}, OFF); }),
+             std::string("unsupported resource update: cpu.quota"));
+    CHECK_EQ(error_of([] { parse_update_resources(json{{"cpu", {{"shares", 2}}}}, OFF); }),
+             std::string("unsupported resource update: cpu.shares"));
+}
+
+static void test_capability_from_the_kernel_bits() {
+    CHECK(!caps_for_features(std::nullopt).cpu_quota);           // no rdom at all
+    CHECK(!caps_for_features(uint64_t{0}).cpu_quota);
+    CHECK(caps_for_features(uint64_t{RDOM_CAP_CPU_BANDWIDTH}).cpu_quota);
+    CHECK(caps_for_features(uint64_t{RDOM_CAP_CPU_BANDWIDTH | RDOM_CAP_MEMORY | kCapCpuNested}).cpu_quota);
+    // The memory and nested bits alone enable nothing in E5-1.
+    CHECK(!caps_for_features(uint64_t{RDOM_CAP_MEMORY}).cpu_quota);
+    CHECK(!caps_for_features(uint64_t{kCapCpuNested}).cpu_quota);
+}
+
+// ---- domain operations ---------------------------------------------------
+
+struct world {
+    fake_device dev;
+    client c{dev};
+    handle root;
+    world() { CHECK_EQ(c.open_root(&root), 0); }
+    // The infra container's pod domain.
+    uint64_t make_pod() {
+        created_domain pod;
+        std::string msg;
+        CHECK_EQ(create_domain(c, root, make_target(POD, "", 0), {}, &pod, &msg), 0);
+        return pod.id;
+    }
+};
+
+static cpu_request req(int64_t q, uint64_t p) {
+    cpu_request r;
+    r.quota_us = q;
+    if (p != 0) r.period_us = p;
+    return r;
+}
+
+static void test_target() {
+    auto t = make_target(CTR, POD, 7);
+    CHECK_EQ(join_key_path(t.path), std::string("5bsd-cri/") + POD + "/" + CTR);
+    CHECK_EQ(t.pod_id, uint64_t{7});
+    t = make_target(POD, "", 0);
+    CHECK_EQ(join_key_path(t.path), std::string("5bsd-cri/") + POD);
+    CHECK_EQ(t.pod_id, uint64_t{0});
+}
+
+static void test_create_infra_and_container() {
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    // The pod domain exists, unlimited: E5-1 applies no pod quota.
+    auto* pod = w.dev.find("5bsd-cri/" + POD);
+    CHECK(pod != nullptr && !pod->cpu_has);
+
+    created_domain d;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(50000, 100000), &d, &msg), 0);
+    auto* dd = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
+    CHECK(dd != nullptr && dd->cpu_has);
+    CHECK_EQ(dd->cpu_quota, uint64_t{50000} * 1000);
+    CHECK_EQ(dd->cpu_period, uint64_t{100000} * 1000);
+    CHECK(!d.clamped);
+    CHECK_EQ(d.id, dd->id);
+    // The pod stays unlimited (only one quota per chain on dev E2).
+    CHECK(!pod->cpu_has);
+
+    // An unlimited container makes a domain and no quota.
+    const std::string c2(64, 'c');
+    created_domain u;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(c2, POD, pod_id), req(-1, 100000), &u, &msg), 0);
+    CHECK(!w.dev.find("5bsd-cri/" + POD + "/" + c2)->cpu_has);
+    created_domain none;
+    const std::string c3(64, 'd');
+    CHECK_EQ(create_domain(w.c, w.root, make_target(c3, POD, pod_id), cpu_request{}, &none, &msg), 0);
+    CHECK(!w.dev.find("5bsd-cri/" + POD + "/" + c3)->cpu_has);
+}
+
+static void test_create_clamps_and_says_so() {
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    created_domain d;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(INT64_MAX, 100000), &d, &msg), 0);
+    CHECK(d.clamped);
+    CHECK_EQ(w.dev.find("5bsd-cri/" + POD + "/" + CTR)->cpu_quota, uint64_t{RDOM_CPU_QUOTA_MAX});
+    auto fields = cpu_record_fields(req(INT64_MAX, 100000), d.clamped);
+    CHECK(fields["clamped"].get<bool>());
+}
+
+static void test_create_failures_leave_nothing() {
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    const unsigned base = w.dev.count();
+    std::string msg;
+    created_domain d;
+    // Invalid values are refused before any domain exists.
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(500, 100000), &d, &msg), EINVAL);
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(5000, 999), &d, &msg), EINVAL);
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(5000, 0), &d, &msg), EINVAL);
+    CHECK_EQ(w.dev.count(), base);
+    // A pod that does not match the infra jail's domain.
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id + 100), req(5000, 10000), &d, &msg), EINVAL);
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id - 1), req(5000, 10000), &d, &msg), ESTALE);
+    CHECK(msg.find("pod domain") != std::string::npos);
+    CHECK_EQ(w.dev.count(), base);
+    // The pod is missing (a pod that predates resource domains).
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, std::string(64, 'e'), pod_id), req(5000, 10000), &d, &msg), ESTALE);
+    CHECK(msg.find("predates resource domains") != std::string::npos);
+    CHECK_EQ(w.dev.count(), base);
+    // A kernel that cannot apply bandwidth retires the domain it just made.
+    w.dev.ule = false;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(5000, 10000), &d, &msg), EOPNOTSUPP);
+    CHECK(msg.find("ULE") != std::string::npos);
+    CHECK_EQ(w.dev.count(), base);
+    w.dev.ule = true;
+    // Table full and per-uid limits name their sysctl.
+    w.dev.max_per_uid = w.dev.uid_made();
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(5000, 10000), &d, &msg), EDQUOT);
+    CHECK(msg.find("kern.rdom.max_per_uid") != std::string::npos);
+    w.dev.max_per_uid = 1024;
+    w.dev.max_entries = w.dev.count();
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(5000, 10000), &d, &msg), ENOSPC);
+    CHECK(msg.find("kern.rdom.max") != std::string::npos);
+    w.dev.max_entries = 16384;
+    // Not root: the root descriptor is refused, nothing is attempted.
+    fake_device unprivileged;
+    unprivileged.privileged = false;
+    client uc(unprivileged);
+    handle uroot;
+    CHECK_EQ(uc.open_root(&uroot), EPERM);
+    CHECK_EQ(unprivileged.count(), 0u);
+}
+
+static json ready_record(const std::string& path, uint64_t id) {
+    json r = make_intent_record({0x1122334455667788ULL, 0x99aabbccddeeff00ULL}, path);
+    make_record_ready(r, id);
+    return r;
+}
+
+static void test_update() {
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    created_domain d;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(50000, 100000), &d, &msg), 0);
+    json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+    rec["quota_us"] = 50000;
+    rec["period_us"] = 100000;
+    auto* dom = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
+
+    // Quota alone keeps the live period.
+    CHECK_EQ(update_cpu(w.c, rec, req(20000, 0), &msg), 0);
+    CHECK_EQ(dom->cpu_quota, uint64_t{20000000});
+    CHECK_EQ(dom->cpu_period, uint64_t{100000000});
+    CHECK_EQ(rec["quota_us"].get<int64_t>(), 20000);
+    // Period alone keeps the live quota.
+    cpu_request p;
+    p.period_us = 50000;
+    CHECK_EQ(update_cpu(w.c, rec, p, &msg), 0);
+    CHECK_EQ(dom->cpu_quota, uint64_t{20000000});
+    CHECK_EQ(dom->cpu_period, uint64_t{50000000});
+    CHECK_EQ(rec["period_us"].get<uint64_t>(), uint64_t{50000});
+    // Empty is no change and no kernel call.
+    CHECK_EQ(update_cpu(w.c, rec, cpu_request{}, &msg), 0);
+    CHECK_EQ(dom->cpu_quota, uint64_t{20000000});
+    // Clear: the kernel forgets the period, the record remembers it.
+    CHECK_EQ(update_cpu(w.c, rec, req(-1, 0), &msg), 0);
+    CHECK(!dom->cpu_has);
+    CHECK_EQ(dom->cpu_period, uint64_t{0});
+    CHECK_EQ(rec["quota_us"].get<int64_t>(), -1);
+    CHECK_EQ(rec["period_us"].get<uint64_t>(), uint64_t{50000});
+    // Back to finite without a period: the remembered one.
+    CHECK_EQ(update_cpu(w.c, rec, req(10000, 0), &msg), 0);
+    CHECK_EQ(dom->cpu_quota, uint64_t{10000000});
+    CHECK_EQ(dom->cpu_period, uint64_t{50000000});
+    // A period given with the unlimited clear is remembered, nothing applied.
+    CHECK_EQ(update_cpu(w.c, rec, req(-1, 20000), &msg), 0);
+    CHECK(!dom->cpu_has);
+    CHECK_EQ(rec["period_us"].get<uint64_t>(), uint64_t{20000});
+    // The same pair again is a no-op.
+    CHECK_EQ(update_cpu(w.c, rec, req(-1, 20000), &msg), 0);
+    // An invalid value fails with the record and the kernel unchanged.
+    CHECK_EQ(update_cpu(w.c, rec, req(10000, 0), &msg), 0);
+    json before = rec;
+    CHECK_EQ(update_cpu(w.c, rec, req(900, 0), &msg), EINVAL);
+    CHECK_EQ(update_cpu(w.c, rec, req(5000, 999), &msg), EINVAL);
+    CHECK(rec == before);
+    CHECK_EQ(dom->cpu_quota, uint64_t{10000000});
+    CHECK_EQ(dom->cpu_period, uint64_t{20000000});
+}
+
+namespace {
+// A device that misreports the quota after a policy call: someone else
+// changing the domain, or a kernel that clamps.  update_cpu must notice, put
+// the previous values back, and report both.
+class tamper_device final : public device {
+   public:
+    explicit tamper_device(device& inner) : inner_(inner) {}
+    bool tamper{false};
+    bool restore_fails{false};
+    int policy_calls{0};
+    int ioctl(unsigned long cmd, void* request) override {
+        if (cmd == RDOM_POLICY) {
+            policy_calls++;
+            if (restore_fails && policy_calls > 1) return EBUSY;
+        }
+        int e = inner_.ioctl(cmd, request);
+        if (e == 0 && tamper && cmd == RDOM_INFO && policy_calls > 0 &&
+            static_cast<rdom_info*>(request)->state.cpu_quota != RDOM_CPU_UNLIMITED &&
+            policy_calls == 1)
+            static_cast<rdom_info*>(request)->state.cpu_quota += 1000000;
+        return e;
+    }
+    int close(int fd) override { return inner_.close(fd); }
+
+   private:
+    device& inner_;
+};
+}  // namespace
+
+static void test_update_verifies_the_readback() {
+    fake_device kernel;
+    tamper_device dev(kernel);
+    client c(dev);
+    handle root;
+    CHECK_EQ(c.open_root(&root), 0);
+    created_domain pod, d;
+    std::string msg;
+    CHECK_EQ(create_domain(c, root, make_target(POD, "", 0), {}, &pod, &msg), 0);
+    CHECK_EQ(create_domain(c, root, make_target(CTR, POD, pod.id), req(50000, 100000), &d, &msg), 0);
+    json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+    rec["quota_us"] = 50000;
+    rec["period_us"] = 100000;
+    dev.policy_calls = 0;
+    dev.tamper = true;
+    CHECK_EQ(update_cpu(c, rec, req(20000, 0), &msg), EIO);
+    CHECK(msg.find("did not read back") != std::string::npos);
+    CHECK(msg.find("previous values restored") != std::string::npos);
+    CHECK_EQ(rec["quota_us"].get<int64_t>(), 50000);  // record unchanged
+    auto* dom = kernel.find("5bsd-cri/" + POD + "/" + CTR);
+    CHECK_EQ(dom->cpu_quota, uint64_t{50000000});     // the restore
+    // The restore fails too: said, not hidden.
+    dev.policy_calls = 0;
+    dev.restore_fails = true;
+    CHECK_EQ(update_cpu(c, rec, req(30000, 0), &msg), EIO);
+    CHECK(msg.find("restoring the previous values failed") != std::string::npos);
+}
+
+static void test_update_on_a_gone_domain() {
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    created_domain d;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(50000, 100000), &d, &msg), 0);
+    json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+    CHECK_EQ(retire_record_domain(w.c, rec, &msg), 0);
+    // Retired: the key no longer names that identity.
+    CHECK_EQ(update_cpu(w.c, rec, req(20000, 0), &msg), ESTALE);
+    // A key reused by a different domain is refused by identity.
+    created_domain again;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(40000, 100000), &again, &msg), 0);
+    CHECK(again.id != d.id);
+    CHECK_EQ(update_cpu(w.c, rec, req(20000, 0), &msg), ESTALE);
+    CHECK_EQ(w.dev.find("5bsd-cri/" + POD + "/" + CTR)->cpu_quota, uint64_t{40000000});
+    // A record with no domain path.
+    json bad = json::object();
+    CHECK_EQ(update_cpu(w.c, bad, req(20000, 0), &msg), EINVAL);
+}
+
+static void test_retire() {
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    const unsigned base = w.dev.count();
+    created_domain d;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(50000, 100000), &d, &msg), 0);
+    json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+    d.domain.reset();
+    CHECK_EQ(w.dev.count(), base + 1);
+    CHECK_EQ(retire_record_domain(w.c, rec, &msg), 0);
+    CHECK_EQ(w.dev.count(), base);
+    // Retiring it again, or one that never existed, is success.
+    CHECK_EQ(retire_record_domain(w.c, rec, &msg), 0);
+    // A retire by an old identity does not retire the new domain of the key.
+    created_domain again;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(40000, 100000), &again, &msg), 0);
+    again.domain.reset();
+    CHECK_EQ(retire_record_domain(w.c, rec, &msg), 0);
+    CHECK(w.dev.find("5bsd-cri/" + POD + "/" + CTR) != nullptr);
+    // An intent record (the crash orphan) retires by key.
+    json intent = make_intent_record({0x1122334455667788ULL, 0x99aabbccddeeff00ULL},
+                                     "5bsd-cri/" + POD + "/" + CTR);
+    CHECK_EQ(retire_record_domain(w.c, intent, &msg), 0);
+    CHECK(w.dev.find("5bsd-cri/" + POD + "/" + CTR) == nullptr);
+    // The pod domain goes with its infra container.
+    json pod_rec = ready_record("5bsd-cri/" + POD, pod_id);
+    CHECK_EQ(retire_record_domain(w.c, pod_rec, &msg), 0);
+    CHECK_EQ(w.dev.count(), base - 1);
+}
+
+static void test_features_list_the_quota_only_with_the_bit() {
+    // enforce is derived from the kernel: read from the sysctl on a real
+    // host, so only the pure function is checked here.
+    runtime_features f;
+    f.kernel_features = RDOM_CAP_CPU_BANDWIDTH;
+    bool ok = false;
+    f.enforce = {"cpu.quota"};
+    check_lines(f, &ok);
+    CHECK(ok);
+    f.kernel_features = RDOM_CAP_MEMORY;
+    check_lines(f, &ok);
+    CHECK(!ok);
+}
+
+int main() {
+    test_create_parser_without_the_capability();
+    test_create_parser_with_the_capability();
+    test_the_other_gates_stay();
+    test_update_parser();
+    test_capability_from_the_kernel_bits();
+    test_target();
+    test_create_infra_and_container();
+    test_create_clamps_and_says_so();
+    test_create_failures_leave_nothing();
+    test_update();
+    test_update_verifies_the_readback();
+    test_update_on_a_gone_domain();
+    test_retire();
+    test_features_list_the_quota_only_with_the_bit();
+    return finish("rdom apply");
+}
