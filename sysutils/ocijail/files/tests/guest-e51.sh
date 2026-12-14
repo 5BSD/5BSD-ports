@@ -65,8 +65,10 @@ mkbundle() { # dir cpu-json [parent-id]
 	# which the bare jail does not have, so the other spinners are `ocijail exec`.
 	cmd='while :; do :; done'
 	[ -n "$SPINCMD" ] && cmd=$SPINCMD
+	hk=""
+	[ -z "$HOOKS" ] || hk="\"hooks\":$HOOKS,"
 	cat > "$b/config.json" <<JSON
-{"ociVersion":"1.0.2","process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","$cmd"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"linux":{"resources":{"cpu":$2}},"annotations":{$ann}}
+{"ociVersion":"1.0.2",$hk"process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","$cmd"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"linux":{"resources":{"cpu":$2}},"annotations":{$ann}}
 JSON
 }
 mkidle() { # dir id parent-less idle infra container
@@ -90,6 +92,104 @@ JSON
 	done
 }
 down() { "$O" --root "$DB" kill "$1" KILL >/dev/null 2>&1; "$O" --root "$DB" delete --force "$1" >/dev/null 2>&1; }
+
+# ---- review 1 cases (real binary only): H1 hooks, M2 rollback, M1 crash window ----
+wait_fifo() { # path: until it exists, bounded (the test harness waits, ocijail does not poll)
+	n=0; while [ ! -p "$1" ] && [ $n -lt 200 ]; do sleep 0.2; n=$((n + 1)); done; [ -p "$1" ]
+}
+extra_cases() {
+	OF=$D/ocijail-fault
+	# H1: the OCI poststop hook runs on delete (the pre-E5-1 behaviour).
+	H=$(newid hook); BH=/tmp/e51-b-$LABEL-hook; rm -rf "$BH" /tmp/e51-poststop-ran
+	SPINCMD='sleep 100000'; HOOKS='{"poststop":[{"path":"/rescue/sh","args":["sh","-c","echo ran > /tmp/e51-poststop-ran"]}]}'
+	mkbundle "$BH" '{"shares":2,"quota":-1,"period":100000}'; HOOKS=; SPINCMD=
+	if up "$H" "$BH"; then
+		down "$H"
+		[ -f /tmp/e51-poststop-ran ] && verdict H1_POSTSTOP_HOOK_RUNS PASS "the poststop hook ran on delete" || verdict H1_POSTSTOP_HOOK_RUNS FAIL "no hook output after delete"
+	else
+		verdict H1_POSTSTOP_HOOK_RUNS FAIL "create failed: $(cut -c1-200 "$R/$LABEL.create.$H.log")"
+	fi
+
+	# M2: a failed placement restores the CPU quota from the kernel's own values,
+	# for a container created WITHOUT a quota (its record has no quota_us) and with one.
+	for shape in noquota quota; do
+		M=$(newid m$shape); BM=/tmp/e51-b-$LABEL-m; rm -rf "$BM"; SPINCMD='sleep 100000'
+		if [ $shape = noquota ]; then mkbundle "$BM" '{"shares":2}'; want=-1; else mkbundle "$BM" '{"shares":2,"quota":50000,"period":100000}'; want=50000; fi
+		SPINCMD=
+		if up "$M" "$BM"; then
+			echo '{"cpu":{"quota":200000,"period":100000,"cpus":"100"}}' | "$O" --root "$DB" update "$M" --resources - > "$R/$LABEL.m2-$shape.log" 2>&1
+			s=$?
+			got=$(field "$M" quota_us)
+			[ "$s" != 0 ] && [ "$got" = "$want" ] && grep -q "CPU quota restored" "$R/$LABEL.m2-$shape.log" \
+				&& verdict M2_PLACEMENT_FAILURE_RESTORES_$shape PASS "update refused (exit $s), quota back to $want" \
+				|| verdict M2_PLACEMENT_FAILURE_RESTORES_$shape FAIL "exit $s quota_us=$got want $want: $(cut -c1-200 "$R/$LABEL.m2-$shape.log")"
+		else
+			verdict M2_PLACEMENT_FAILURE_RESTORES_$shape FAIL "create failed: $(cut -c1-200 "$R/$LABEL.create.$M.log")"
+		fi
+		down "$M"
+	done
+
+	# M1: the crash window.  Needs the fault-point build (test define only).
+	if [ ! -x "$OF" ]; then verdict M1_FAULT_BUILD_STAGED FAIL "no $OF"; return; fi
+	base2=$(count)
+	# a. a sweep while a create is paused (domain made, lock held) leaves the domain.
+	F1=$(newid fa); BF=/tmp/e51-b-$LABEL-fa; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
+	"$OF" --root "$DB" create --bundle "$BF" "$F1" > "$R/$LABEL.fa.log" 2>&1 &
+	fpid=$!
+	if wait_fifo "$DB/fault.$F1.reached" && read x < "$DB/fault.$F1.reached"; then
+		[ "$(count)" = $((base2 + 1)) ] && verdict M1_PAUSED_CREATE_HAS_DOMAIN PASS "domain exists while the create is paused" || verdict M1_PAUSED_CREATE_HAS_DOMAIN FAIL "count $(count) base $base2"
+		"$O" --root "$DB" rdom sweep > "$R/$LABEL.sweep-paused.json" 2>&1
+		[ "$(count)" = $((base2 + 1)) ] && [ -d "$DB/$F1" ] && verdict M1_SWEEP_LEAVES_CREATE_IN_PROGRESS PASS "sweep skipped the create in progress" \
+			|| verdict M1_SWEEP_LEAVES_CREATE_IN_PROGRESS FAIL "count $(count); $(cut -c1-300 "$R/$LABEL.sweep-paused.json")"
+		echo go > "$DB/fault.$F1.go"
+		wait $fpid; s=$?
+		"$O" --root "$DB" start "$F1" > /dev/null 2>&1
+		[ "$s" = 0 ] && [ "$(field "$F1" quota_us)" = 50000 ] && verdict M1_PAUSED_CREATE_COMPLETES PASS "released create finished with its quota" || verdict M1_PAUSED_CREATE_COMPLETES FAIL "exit $s"
+	else
+		kill -9 $fpid 2>/dev/null; verdict M1_PAUSED_CREATE_HAS_DOMAIN FAIL "fault point never reached: $(cut -c1-200 "$R/$LABEL.fa.log")"
+	fi
+	down "$F1"
+	# b. killed at the pause: intent record and domain remain; state says "create failed"; delete cleans.
+	F2=$(newid fb); BF=/tmp/e51-b-$LABEL-fb; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
+	"$OF" --root "$DB" create --bundle "$BF" "$F2" > "$R/$LABEL.fb.log" 2>&1 &
+	fpid=$!
+	if wait_fifo "$DB/fault.$F2.reached" && read x < "$DB/fault.$F2.reached"; then
+		kill -9 $fpid; wait $fpid 2>/dev/null
+		grep -q '"phase":"intent"\|"phase": *"intent"' "$DB/$F2/state.json" && ! grep -q '"jid"' "$DB/$F2/state.json" \
+			&& [ "$(count)" = $((base2 + 1)) ] && verdict M1_CRASH_LEAVES_INTENT_AND_DOMAIN PASS "intent record, no jail, domain exists" \
+			|| verdict M1_CRASH_LEAVES_INTENT_AND_DOMAIN FAIL "count $(count) $(cut -c1-200 "$DB/$F2/state.json")"
+		"$O" --root "$DB" state "$F2" > "$R/$LABEL.fb.state.json" 2>&1
+		s=$?
+		[ "$s" = 0 ] && grep -q '"status":"stopped"' "$R/$LABEL.fb.state.json" && verdict M1_STATE_OF_JAILLESS_STATE PASS "state reports stopped (create failed)" \
+			|| verdict M1_STATE_OF_JAILLESS_STATE FAIL "exit $s $(cut -c1-200 "$R/$LABEL.fb.state.json")"
+		"$O" --root "$DB" delete "$F2" > "$R/$LABEL.fb.delete.log" 2>&1
+		s=$?
+		[ "$s" = 0 ] && [ "$(count)" = "$base2" ] && [ ! -d "$DB/$F2" ] && verdict M1_DELETE_OF_JAILLESS_STATE PASS "delete retired the domain and removed the state" \
+			|| verdict M1_DELETE_OF_JAILLESS_STATE FAIL "exit $s count $(count) $(cut -c1-200 "$R/$LABEL.fb.delete.log")"
+	else
+		kill -9 $fpid 2>/dev/null; verdict M1_CRASH_LEAVES_INTENT_AND_DOMAIN FAIL "fault point never reached"
+	fi
+	# c. killed at the pause, then the sweep reclaims it (no keep list: nobody knows it).
+	F3=$(newid fc); BF=/tmp/e51-b-$LABEL-fc; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
+	"$OF" --root "$DB" create --bundle "$BF" "$F3" > "$R/$LABEL.fc.log" 2>&1 &
+	fpid=$!
+	if wait_fifo "$DB/fault.$F3.reached" && read x < "$DB/fault.$F3.reached"; then
+		kill -9 $fpid; wait $fpid 2>/dev/null
+		"$O" --root "$DB" rdom sweep > "$R/$LABEL.sweep-crashed.json" 2>&1
+		[ "$(count)" = "$base2" ] && [ ! -d "$DB/$F3" ] && verdict M1_SWEEP_RECLAIMS_CRASHED_CREATE PASS "sweep retired the domain and removed the state" \
+			|| verdict M1_SWEEP_RECLAIMS_CRASHED_CREATE FAIL "count $(count) base $base2 state $([ -d "$DB/$F3" ] && echo present || echo gone): $(cut -c1-300 "$R/$LABEL.sweep-crashed.json")"
+	else
+		kill -9 $fpid 2>/dev/null; verdict M1_SWEEP_RECLAIMS_CRASHED_CREATE FAIL "fault point never reached"
+	fi
+	# d. jail::create fails after the domain was made (a stray jail of the same name): retired, no state.
+	F4=$(newid fd); BF=/tmp/e51-b-$LABEL-fd; rm -rf "$BF"; SPINCMD='sleep 100000'; mkbundle "$BF" '{"shares":2,"quota":50000,"period":100000}'; SPINCMD=
+	jail -c name="$F4" path=/tmp persist > /dev/null 2>&1
+	"$O" --root "$DB" create --bundle "$BF" "$F4" > "$R/$LABEL.fd.log" 2>&1
+	s=$?
+	jail -r "$F4" > /dev/null 2>&1
+	[ "$s" != 0 ] && [ "$(count)" = "$base2" ] && [ ! -d "$DB/$F4" ] && verdict M1_RETIRE_AFTER_FAILED_JAIL_CREATE PASS "jail_set failed (exit $s); domain retired, no state" \
+		|| verdict M1_RETIRE_AFTER_FAILED_JAIL_CREATE FAIL "exit $s count $(count) base $base2: $(cut -c1-250 "$R/$LABEL.fd.log")"
+}
 
 run_suite() { # label binary
 	LABEL=$1; O=$2; FAILED=0
@@ -178,9 +278,20 @@ run_suite() { # label binary
 		# C1 (limited, 4 spinners) and C2 (unlimited, 4 spinners) run together.
 		mrate "$C1" $WINDOW; a=$RU
 		echo "E51_${LABEL}_RATE_POD: limited container charged $RU, guest busy $RB of $NCPU"
-		le "$a" 0.75 && verdict CTR_RATE PASS "limited container charged $a <= 0.75" || verdict CTR_RATE FAIL "limited container charged $a"
+		# A band, not just an upper bound: a build that never throttles charges 0.
+		le "$a" 0.75 && ge "$a" 0.2 && verdict CTR_RATE PASS "limited container charged $a within [0.2, 0.75]" || verdict CTR_RATE FAIL "limited container charged $a outside [0.2, 0.75]"
 		# The unlimited sibling is not throttled by its limited sibling: the guest
 		# is busy well beyond the 0.5 the limited one may use.
+		# M1: a sweep over a live pod (real jails, real members) retires nothing.
+		domains > "$R/$LABEL.tree-before-sweep.txt"
+		"$O" --root "$DB" rdom sweep > "$R/$LABEL.sweep-live.json" 2>&1
+		domains > "$R/$LABEL.tree-after-sweep.txt"
+		cmp -s "$R/$LABEL.tree-before-sweep.txt" "$R/$LABEL.tree-after-sweep.txt" && ! grep -q '"retired"' "$R/$LABEL.sweep-live.json" \
+			&& verdict SWEEP_LIVE_POD_KEPT PASS "sweep over a live pod and two running containers retired nothing" \
+			|| verdict SWEEP_LIVE_POD_KEPT FAIL "$(cut -c1-300 "$R/$LABEL.sweep-live.json")"
+		"$O" --root "$DB" exec --detach --process "$SHARED/spin.json" "$C1" > "$R/$LABEL.exec-after-sweep.log" 2>&1 \
+			&& verdict EXEC_AFTER_SWEEP PASS "exec into the limited container after the sweep (not ESTALE)" \
+			|| verdict EXEC_AFTER_SWEEP FAIL "$(cut -c1-200 "$R/$LABEL.exec-after-sweep.log")"
 		ge "$RB" 2.5 && verdict NEIGHBOUR_NOT_THROTTLED PASS "guest busy $RB >= 2.5 with the limited sibling at ~0.5" || verdict NEIGHBOUR_NOT_THROTTLED FAIL "guest busy $RB"
 	else
 		verdict POD_CREATE FAIL "pod/container create failed: $(cat "$R/$LABEL.create.$POD.log" "$R/$LABEL.create.$C1.log" "$R/$LABEL.create.$C2.log" 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
@@ -205,7 +316,7 @@ run_suite() { # label binary
 
 	# 5. leak: create and delete cycles return to the baseline
 	i=0; leak=0
-	while [ $i -lt 10 ]; do
+	while [ $i -lt 100 ]; do
 		L=$(newid l$i); BL=/tmp/e51-b-$LABEL-l; rm -rf "$BL"; SPINCMD='sleep 100000'
 		mkbundle "$BL" '{"shares":2,"quota":50000,"period":100000}'
 		up "$L" "$BL" || leak=$((leak + 1))
@@ -214,8 +325,10 @@ run_suite() { # label binary
 	done
 	SPINCMD=
 	sleep 1
-	[ "$leak" = 0 ] && [ "$(count)" = "$base" ] && verdict LEAK_CYCLES PASS "10 create/delete cycles, count back to $base" \
+	[ "$leak" = 0 ] && [ "$(count)" = "$base" ] && verdict LEAK_CYCLES PASS "100 create/delete cycles, count back to $base" \
 		|| verdict LEAK_CYCLES FAIL "failures=$leak count $(count) base $base"
+
+	[ "$LABEL" != REAL ] || extra_cases
 
 	if [ "$FAILED" = 0 ]; then echo "E51_${LABEL}_VERDICT=PASS"; else echo "E51_${LABEL}_VERDICT=FAIL failed=$FAILED"; fi
 	echo "E51_${LABEL}_END"

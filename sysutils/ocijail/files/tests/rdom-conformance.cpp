@@ -62,11 +62,16 @@ struct env {
     virtual void limit_entries(unsigned k) = 0;
     virtual void restore() = 0;
     virtual bool memory_supported() = 0;
+    // RDOM_CAP_CPU_NESTED (E2N): a quota on a domain and on its ancestors or
+    // descendants.  Without it one quota per chain (dev E2) and the nesting
+    // probes answer EBUSY; the transcript has those lines only without it.
+    virtual bool nested() = 0;
 };
 
 struct fake_env final : env {
     fake_device& dev;
-    explicit fake_env(fake_device& d) : dev(d) {}
+    bool nested_{false};
+    explicit fake_env(fake_device& d, bool nested = false) : dev(d), nested_(nested) {}
     void limit_uid(unsigned k) override { dev.max_per_uid = dev.uid_made() + k; }
     void limit_entries(unsigned k) override { dev.max_entries = dev.count() + k; }
     void restore() override {
@@ -74,6 +79,7 @@ struct fake_env final : env {
         dev.max_entries = 16384;
     }
     bool memory_supported() override { return dev.memory_supported; }
+    bool nested() override { return nested_; }
 };
 
 struct real_env final : env {
@@ -116,6 +122,12 @@ struct real_env final : env {
         size_t len = sizeof(bits);
         sysctlbyname("kern.rdom.features", &bits, &len, nullptr, 0);
         return (bits & RDOM_CAP_MEMORY) != 0;
+    }
+    bool nested() override {
+        uint64_t bits = 0;
+        size_t len = sizeof(bits);
+        sysctlbyname("kern.rdom.features", &bits, &len, nullptr, 0);
+        return (bits & 0x8) != 0;  // RDOM_CAP_CPU_NESTED
     }
 };
 
@@ -490,8 +502,9 @@ struct runner {
         show_cpu("sibling", ctr2.domain);
         // One quota per chain on dev E2: a quota on the pod over limited
         // children, or a quota under a limited pod, is EBUSY (E5-2 needs E2N).
-        t.add("pod quota over limited children -> %s",
-              errname(c.set_cpu(pod.domain, 100000000, 100000000)));
+        if (!ev.nested())
+            t.add("pod quota over limited children -> %s",
+                  errname(c.set_cpu(pod.domain, 100000000, 100000000)));
         // Refusals leave nothing behind.
         const unsigned kids = [&] {
             std::vector<domain_info> v;
@@ -585,11 +598,11 @@ struct runner {
     }
 };
 
-std::vector<std::string> run_fake(bool memory_supported = false) {
+std::vector<std::string> run_fake(bool memory_supported = false, bool nested = false) {
     fake_device dev;
     dev.features = RDOM_CAP_CPU_BANDWIDTH;
     dev.memory_supported = memory_supported;
-    fake_env ev(dev);
+    fake_env ev(dev, nested);
     transcript t;
     runner r(dev, ev, t);
     r.run();
@@ -678,7 +691,7 @@ int main(int argc, char** argv) {
     uint64_t bits = 0;
     size_t blen = sizeof(bits);
     sysctlbyname("kern.rdom.features", &bits, &blen, nullptr, 0);
-    auto fake = run_fake((bits & RDOM_CAP_MEMORY) != 0);
+    auto fake = run_fake((bits & RDOM_CAP_MEMORY) != 0, (bits & 0x8) != 0);
     int diffs = 0;
     for (size_t i = 0; i < std::max(real.size(), fake.size()); i++) {
         const std::string r = i < real.size() ? real[i] : "<missing>";
