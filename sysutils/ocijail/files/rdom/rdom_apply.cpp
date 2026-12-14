@@ -1,4 +1,5 @@
 #include "ocijail/rdom_apply.h"
+#include "ocijail/rdom_runtime.h"
 
 #include <errno.h>
 
@@ -389,11 +390,33 @@ bool record_has_quota(const json& state) {
            r["quota_us"].get<int64_t>() > 0;
 }
 
+bool chain_has_quota(client& c, const json& record) {
+    if (!record.is_object() || !record.contains("key_path")) return false;
+    chain_t chain;
+    if (read_chain(c, record, &chain) != 0) return false;
+    for (const auto& entry : chain)
+        if (entry.info.cpu_quota != RDOM_CPU_UNLIMITED) return true;
+    return false;
+}
+
 void rethrow_attach_error(const std::system_error& e, const json& state) {
-    if (e.code().value() == EPERM && record_has_quota(state))
-        throw std::runtime_error(
-            "process has a realtime or idle scheduling class; a CPU quota "
-            "forbids it (" + std::string(e.what()) + ")");
+    if (e.code().value() == EPERM) {
+        bool limited = record_has_quota(state);
+        if (!limited && state.is_object() && state.contains("rdom") &&
+            state["rdom"].is_object()) {
+            // The container has no quota of its own: a pod quota above it limits
+            // the chain just the same.  Asked only on this error path.
+            int err = 0;
+            if (auto device = open_real_device(&err)) {
+                client c(*device);
+                limited = chain_has_quota(c, state["rdom"]);
+            }
+        }
+        if (limited)
+            throw std::runtime_error(
+                "process has a realtime or idle scheduling class; a CPU quota on "
+                "this container or its pod forbids it (" + std::string(e.what()) + ")");
+    }
     throw e;
 }
 

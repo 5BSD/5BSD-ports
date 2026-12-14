@@ -82,3 +82,38 @@ scan.
 
 Guest run: /usr/obj/5BSD-e51-wrk/drive-e51.sh builds (heavy-build queue) then runs
 guest/guest-extra.sh through the fair slot; verdict lines are E51_<REAL|MUT>_<NAME>=PASS|FAIL.
+
+E5-2: pod-level CPU quota, nested (design kubernetes-e5-runtime-enforcement.md rev 5, slice E5-2)
+------------------------------------------------------------------------------------------------
+The pod quota is the quota of the infra container's domain, which is the pod domain; the containers'
+domains are below it.  It is applied only where the kernel nests quotas: BOTH RDOM_CAP_CPU_BANDWIDTH (0x1)
+and RDOM_CAP_CPU_NESTED (0x8) in kern.rdom.features, i.e. 0x9.  A kernel with one bit of the two keeps the
+E5-1 behaviour (one quota per chain) and never enables nesting.
+
+  ocijail features          enforce lists "cpu.nested" only on such a kernel; `ocijail rdom check` needs 0x9
+                            for it (rdom_runtime.cpp: caps_for_features, needed_bits)
+  create_domain/update_cpu  take the resource_caps; a container quota below a limited pod is refused BEFORE any
+                            kernel call, and before any domain is made, when the runtime does not nest (EBUSY,
+                            message names RDOM_CAP_CPU_NESTED); a refused policy call says which cause it is
+                            from the domain's own capability bits (no nesting, or more than
+                            RDOM_CPU_NEST_MAX = 4 quotas on one chain)
+  ocijail resources         cpu.chain: every level's quota/period/usage/throttling (container first, pod last);
+                            cpu.effective: the level that binds (least quota/period rate, the innermost on a
+                            tie), or null.  cpu.quota_us stays the container's OWN quota: a pod quota below it
+                            limits the container although it is larger
+  attach (start, exec)      EPERM at jail attach names the realtime/idle class when the container's own quota OR
+                            any quota on its chain (a pod quota above a container with none) is the cause
+                            (chain_has_quota, read only on that error path)
+  Semantics (kernel, E2N): the effective quota is the least on the chain; an inner quota above the outer is
+  accepted and does not raise the limit; clearing the outer leaves the inner; a fifth limited level is EBUSY.
+
+Consumers: CRI-O RDOMCaps.CPUNested (runtime lists cpu.nested AND kernel 0x9); the kubelet gate
+KUBELET_FREEBSD_POD_CPU_QUOTA=1, set by the rc script from `kubelet-rdom-labels --pod-quota`, with the label
+5bsd.io/cpu-quota-nested=enforced.  Without nesting a pod quota is a loud error at RunPodSandbox, never dropped.
+
+Tests: tests/rdom-apply.cpp and rdom-runtime.cpp (fake models the nesting rule; host-safe), rdom-conformance.cpp
+scenario S11 (fake against /dev/rdom), tests/guest-e52.sh (real ocijail on an E2N kernel: pod rate, update,
+clear, mutation build must FAIL POD_RATE_ENFORCED).  The ocijail build header must be the E2N rdom.h (the
+guest kernel tree's): --rdom-include-root.
+
+Mutation checks (compile-time define only, as E5-1): make OCIJAIL_TEST_CXXFLAGS=-DOCIJAIL_TEST_SKIP_RDOM_POLICY.

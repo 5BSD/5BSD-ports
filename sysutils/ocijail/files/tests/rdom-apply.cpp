@@ -648,6 +648,33 @@ static void test_nesting_depth_limit() {
     CHECK_EQ(update_cpu(w.c, rec, req(50000, 100000), &msg, nullptr, NESTED), 0);
 }
 
+// E5-2: a jail attach (start, exec) fails with EPERM when the attaching
+// process has a realtime or idle class and the chain it joins has a quota at ANY
+// level: a container with no quota of its own under a limited pod included.
+static void test_chain_has_quota_sees_the_pod_level() {
+    world w;
+    w.dev.features = kBoth;
+    std::string msg;
+    created_domain pod, c1;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(POD, "", 0), cpu_request{}, &pod, &msg, NESTED), 0);
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod.id), cpu_request{}, &c1, &msg, NESTED), 0);
+    json crec = ready_record("5bsd-cri/" + POD + "/" + CTR, c1.id);
+    CHECK(!chain_has_quota(w.c, crec));  // nothing limited
+    handle h;
+    CHECK_EQ(w.c.open_key(w.root, runtime_root_key, false, 0, &h), 0);
+    handle ph;
+    CHECK_EQ(w.c.open_key(h, POD, false, 0, &ph), 0);
+    CHECK_EQ(w.c.set_cpu(ph, 100000000, 100000000), 0);
+    CHECK(!record_has_quota(json{{"rdom", crec}}));   // the container's own record says nothing
+    CHECK(chain_has_quota(w.c, crec));                // the chain does: the pod's
+    CHECK_EQ(w.c.clear_cpu(ph), 0);
+    CHECK(!chain_has_quota(w.c, crec));
+    // A record whose domain is gone is not limited (and not an error).
+    json gone = ready_record("5bsd-cri/" + POD + "/" + std::string(64, 'z'), 99999);
+    CHECK(!chain_has_quota(w.c, gone));
+    CHECK(!chain_has_quota(w.c, json::object()));
+}
+
 static void test_features_list_the_quota_only_with_the_bit() {
     // enforce is derived from the kernel: read from the sysctl on a real
     // host, so only the pure function is checked here.
@@ -685,5 +712,6 @@ int main() {
     test_update_the_pod_quota_under_limited_containers();
     test_update_the_pod_quota_refused_without_nesting();
     test_nesting_depth_limit();
+    test_chain_has_quota_sees_the_pod_level();
     return finish("rdom apply");
 }

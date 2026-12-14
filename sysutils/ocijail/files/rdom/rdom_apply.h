@@ -90,6 +90,12 @@ int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg
 // quota fails with EPERM when the attaching process has a realtime or idle
 // scheduling class (design 4.1).  The message says why; any other failure is
 // rethrown unchanged.  `state` is the container's state document.
+// The domain the state's record names, or any ancestor up to the pod, has a CPU
+// quota (a container with no quota of its own under a limited pod is limited
+// too, E5-2).  A record whose domain is gone, or no record, is not limited.
+bool chain_has_quota(client& c, const json& record);
+// EPERM at attach names the scheduling class when the record's own quota or the
+// chain it joins (read through /dev/rdom) has one.
 [[noreturn]] void rethrow_attach_error(const std::system_error& e, const json& state);
 bool record_has_quota(const json& state);
 
