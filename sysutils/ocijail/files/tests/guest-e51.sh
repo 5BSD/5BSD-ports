@@ -2,7 +2,7 @@
 # E5-1 guest checks: CPU quota through the real ocijail and the real /dev/rdom
 # (run by vm-provider.sh as EXTRA_SCRIPT, as root, before the suites).  Every
 # verdict is one greppable line "E51_<LABEL>_<NAME>=PASS|FAIL ..."; the final
-# line of each suite is "E51_<LABEL>_VERDICT=PASS|FAIL".
+# line of each suite is "E51_<LABEL>_VERDICT=PASS|FAIL|UNJUDGED".
 #
 # The suite runs twice: with the shipped ocijail (label REAL), which must
 # pass, and with the mutation build (label MUT, OCIJAIL_TEST_SKIP_RDOM_POLICY,
@@ -308,7 +308,7 @@ extra_cases() {
 }
 
 run_suite() { # label binary
-	LABEL=$1; O=$2; FAILED=0
+	LABEL=$1; O=$2; FAILED=0; UNJUDGED=0
 	DB=/tmp/e51-state-$LABEL; SHARED=/tmp/e51-shared; mkdir -p "$DB" "$SHARED"
 	: > "$DB/.ocijail-state.lock"
 	# The runtime root domain 5bsd-cri persists (one per runtime manager): make it first.
@@ -392,6 +392,7 @@ run_suite() { # label binary
 				verdict CHARGE_NOT_BELOW_BUSY_$4 PASS "busy $1 charged $2 gap $gap <= 0.2 (ticks $3)"
 			elif awk -v t="$3" 'BEGIN { exit !(t < 0.9) }'; then
 				verdict CHARGE_NOT_BELOW_BUSY_$4 PASS "WARN: gap $gap > 0.2 but the guest got only $3 of its ticks (starved host): not judged"
+				UNJUDGED=$((UNJUDGED + 1))
 				echo "E51_${LABEL}_UNDERCHARGE_WARN_$4: gap $gap ticks $3"
 			else
 				verdict CHARGE_NOT_BELOW_BUSY_$4 FAIL "busy $1 charged $2 gap $gap > 0.2 with the guest's ticks at $3 (undisturbed): under-charging"
@@ -500,7 +501,11 @@ run_suite() { # label binary
 
 	[ "$LABEL" != REAL ] || extra_cases
 
-	if [ "$FAILED" = 0 ]; then echo "E51_${LABEL}_VERDICT=PASS"; else echo "E51_${LABEL}_VERDICT=FAIL failed=$FAILED"; fi
+	# A gate the guest's starved ticks made unjudgeable is counted here, so a starved guest never reads
+	# as a plain PASS: VERDICT=PASS means every gate was judged and held.
+	if [ "$FAILED" != 0 ]; then echo "E51_${LABEL}_VERDICT=FAIL failed=$FAILED unjudged=$UNJUDGED"
+	elif [ "$UNJUDGED" != 0 ]; then echo "E51_${LABEL}_VERDICT=UNJUDGED unjudged=$UNJUDGED (every judged gate passed; the rest ran on a starved guest)"
+	else echo "E51_${LABEL}_VERDICT=PASS unjudged=0"; fi
 	echo "E51_${LABEL}_END"
 }
 
