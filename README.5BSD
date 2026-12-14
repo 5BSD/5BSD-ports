@@ -277,6 +277,13 @@ output difference was the host POSIX-TZ weekday error in run-printf;
 the harness returns success even when output differs. Neither that host
 error nor the incomplete installed locale is fixed by this port change.
 
+The synced gettext-runtime 1.0_2 staged with normal dependency checks,
+passed packing-list and stage QA, and produced a package. The port's
+native check target reported zero tests. Direct tests of the staged
+library and commands passed translation, plural and envsubst checks.
+A 5BSD guest installed the package and indexinfo, passed pkg dependency
+checks and the same functional checks, and returned VM_CLEAN.
+
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
 must retain current advisories and any applicable 5BSD backport ranges.
