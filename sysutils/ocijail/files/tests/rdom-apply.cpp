@@ -452,6 +452,93 @@ static void test_retire() {
     CHECK_EQ(w.dev.count(), base - 1);
 }
 
+// The exact resources CRI-O writes into the OCI spec (design 2.3, review M4).  The
+// strings are what internal/factory/container's SpecSetLinuxContainerResources
+// produces for the kubelet's requests, pinned by the CRI-O test
+// "writes the OCI CPU section the runtime accepts" (the same strings): shares are
+// always 2, a CRI quota of 0 becomes -1 on FreeBSD, the period is the CFS period.
+static const char* const kUnlimited = R"({"shares":2,"quota":-1,"period":100000})";
+static const char* const kLimited = R"({"shares":2,"quota":20000,"period":100000})";
+static const char* const kInfra = R"({"shares":2,"quota":-1,"period":100000})";
+
+static void test_the_oci_cpu_sections_crio_generates() {
+    for (const char* text : {kUnlimited, kInfra}) {
+        auto r = parse_create_resources(cfg(json::parse(text)), ON);
+        CHECK(r.cpu.quota_us && *r.cpu.quota_us == -1);
+        CHECK(r.cpu.period_us && *r.cpu.period_us == 100000);
+        // The same section parses without the capability (pre-E5-1 kernels).
+        CHECK_EQ(error_of([&] { parse_create_resources(cfg(json::parse(text)), OFF); }), std::string());
+    }
+    auto l = parse_create_resources(cfg(json::parse(kLimited)), ON);
+    CHECK(l.cpu.quota_us && *l.cpu.quota_us == 20000);
+    CHECK(l.cpu.period_us && *l.cpu.period_us == 100000);
+    // Not emitted by CRI-O (it maps a CRI quota of 0 to -1): refused, not guessed.
+    CHECK(!error_of([] {
+               parse_create_resources(cfg(json::parse(R"({"shares":2,"quota":0,"period":100000})")), ON);
+           }).empty());
+    // The generator writes "shares":0 when the CRI request carried none; neutral.
+    CHECK_EQ(error_of([] {
+                 parse_create_resources(cfg(json::parse(R"({"shares":0,"quota":-1,"period":100000})")), ON);
+             }),
+             std::string());
+}
+
+// M2 (review 1): the placement-failure rollback restores from the kernel's values
+// read before the change, not from a record that may have no quota.
+static void test_restore_uses_the_live_values() {
+    for (int shape = 0; shape < 3; shape++) {
+        world w;
+        const uint64_t pod_id = w.make_pod();
+        created_domain d;
+        std::string msg;
+        // shape 0: created without a quota (record has no quota_us or period_us);
+        // shape 1: created with a quota and a record; shape 2: record with a period only.
+        cpu_request created;
+        if (shape == 1) created = req(50000, 100000);
+        CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), created, &d, &msg), 0);
+        json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+        if (shape == 1) {
+            rec["quota_us"] = 50000;
+            rec["period_us"] = 100000;
+        } else if (shape == 2) {
+            rec["period_us"] = 100000;
+        }
+        const json before = rec;
+        auto* dom = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
+        const uint64_t q0 = dom->cpu_has ? dom->cpu_quota : RDOM_CPU_UNLIMITED;
+        const uint64_t p0 = dom->cpu_has ? dom->cpu_period : 0;
+        cpu_snapshot snap;
+        CHECK_EQ(update_cpu(w.c, rec, req(200000, 100000), &msg, nullptr, &snap), 0);
+        CHECK(snap.valid);
+        CHECK_EQ(dom->cpu_quota, uint64_t{200000000});
+        // Placement failed: restore.
+        CHECK_EQ(restore_cpu(w.c, rec, before, snap, &msg), 0);
+        CHECK_EQ(dom->cpu_has ? dom->cpu_quota : RDOM_CPU_UNLIMITED, q0);
+        CHECK_EQ(dom->cpu_has ? dom->cpu_period : 0, p0);
+        CHECK(rec == before);
+    }
+    // A snapshot that was never taken restores nothing and says so.
+    world w;
+    json rec = json::object();
+    std::string msg;
+    CHECK_EQ(restore_cpu(w.c, rec, rec, cpu_snapshot{}, &msg), EINVAL);
+}
+
+// L4 (review 1): a record from another boot is "already gone".
+static void test_a_record_from_another_boot_is_gone() {
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    created_domain d;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(50000, 100000), &d, &msg), 0);
+    json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+    rec["boot"] = {uint64_t{1}, uint64_t{2}};
+    CHECK_EQ(retire_record_domain(w.c, rec, &msg), 0);
+    CHECK(w.dev.find("5bsd-cri/" + POD + "/" + CTR) != nullptr);  // the live domain is untouched
+    CHECK_EQ(update_cpu(w.c, rec, req(20000, 0), &msg), ESTALE);
+    CHECK_EQ(w.dev.find("5bsd-cri/" + POD + "/" + CTR)->cpu_quota, uint64_t{50000000});
+}
+
 static void test_features_list_the_quota_only_with_the_bit() {
     // enforce is derived from the kernel: read from the sysctl on a real
     // host, so only the pure function is checked here.
@@ -473,6 +560,9 @@ int main() {
     test_update_parser();
     test_capability_from_the_kernel_bits();
     test_key_fits();
+    test_the_oci_cpu_sections_crio_generates();
+    test_restore_uses_the_live_values();
+    test_a_record_from_another_boot_is_gone();
     test_target();
     test_create_infra_and_container();
     test_create_clamps_and_says_so();

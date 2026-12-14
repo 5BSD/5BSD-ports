@@ -8,6 +8,7 @@
 // 4.2 (update with verified readback).
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -60,8 +61,11 @@ std::string describe_error(int err, const std::string& what);
 // (the sweep covers a crash).  Returns 0 or an errno, with *msg filled.
 //
 // The pod domain of a container must exist and keep the identity in
-// target.pod_id (ESTALE otherwise).  The pod domain is never limited here
-// (design 3.3: E5-1 applies no pod quota).
+// target.pod_id (ESTALE otherwise).  This applies whatever quota `cpu` carries
+// to the domain it creates, an infra container's pod domain included: ocijail
+// cannot tell an infra container from a stand-alone one.  That E5-1 applies no
+// pod quota (design 3.3) rests on CRI-O, which sends the neutral triple for
+// every sandbox, and on the kernel refusing a nested quota (EBUSY).
 int create_domain(client& c, const handle& root, const domain_target& target,
                   const cpu_request& cpu, created_domain* out, std::string* msg);
 
@@ -82,13 +86,39 @@ int retire_record_domain(client& c, const json& record, std::string* msg,
 // put the previous values back if the readback differs.  `record` is updated
 // (quota_us, period_us, clamped) on success.  Returns 0 or an errno, with *msg
 // filled; on failure the record is unchanged.
+//
+// `before`, if given, receives the domain's live bandwidth as read before the
+// change (set even when the change then fails), for restore_cpu.
+struct cpu_snapshot {
+    uint64_t quota_ns{RDOM_CPU_UNLIMITED};
+    uint64_t period_ns{0};
+    bool valid{false};
+};
 int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg,
-               const handle* base = nullptr);
+               const handle* base = nullptr, cpu_snapshot* before = nullptr);
+
+// Put the domain back to a snapshot taken by update_cpu, and the record to what
+// it was (`record_before`).  The values come from the kernel's own state before
+// the change, never from the record: a record has no quota_us when the container
+// was created without one.  Verified by readback.  Returns 0 or an errno.
+int restore_cpu(client& c, json& record, const json& record_before,
+                const cpu_snapshot& snap, std::string* msg, const handle* base = nullptr);
 
 // A jail attach (ocijail start, exec, the create child) into a domain with a
 // quota fails with EPERM when the attaching process has a realtime or idle
 // scheduling class (design 4.1).  The message says why; any other failure is
 // rethrown unchanged.  `state` is the container's state document.
+#ifdef OCIJAIL_TEST_RDOM_FAULT_POINT
+// Test builds only (design 3.4 and 6): pause create between the domain and the
+// jail, holding the state lock.  `root` is the state database directory; the
+// fifos <root>/fault.<id>.reached and <root>/fault.<id>.go are made there (not in
+// the container's own state directory, which the sweep treats as content).  The
+// pause announces itself by writing a byte to .reached (blocking until a reader
+// has it open) and then waits for a byte on .go; a test that kills the process
+// here leaves the intent record and the domain exactly as a crash does.
+void fault_point(const std::filesystem::path& root, const std::string& id);
+#endif
+
 [[noreturn]] void rethrow_attach_error(const std::system_error& e, const json& state);
 bool record_has_quota(const json& state);
 

@@ -1,6 +1,9 @@
 #include "ocijail/rdom_apply.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cstdio>
 #include <cstring>
@@ -184,8 +187,11 @@ int create_domain(client& c, const handle& root, const domain_target& target,
         e = apply_quota(c, domain, want.quota_ns, want.period_ns);
         if (e != 0) {
             *msg = describe_error(e, "setting the CPU quota");
-            // Do not leave the domain behind.
-            c.retire(domain, id);
+            // Do not leave the domain behind; if even that fails the sweep has it.
+            const int r = c.retire(domain, id);
+            if (r != 0 && r != ENOENT && r != ESTALE)
+                *msg += "; retiring the new domain failed too: " + describe_error(r, "retire") +
+                        " (left for the sweep)";
             return e;
         }
     }
@@ -216,6 +222,15 @@ int open_record_domain(client& c, const json& record, handle* out, uint64_t* id,
         parts.empty() || parts[0] != runtime_root_key) {
         *msg = "malformed resource domain path in the state";
         return EINVAL;
+    }
+    // A record from another boot names domains that went away with that kernel
+    // (design 3.4): "already gone", not a lookup that could match a new domain.
+    if (record.contains("boot") && record["boot"].is_array() && record["boot"].size() == 2 &&
+        record["boot"][0].is_number_unsigned() && record["boot"][1].is_number_unsigned() &&
+        (record["boot"][0].get<uint64_t>() != c.boot()[0] ||
+         record["boot"][1].get<uint64_t>() != c.boot()[1])) {
+        *msg = "the record is from another boot";
+        return ESTALE;
     }
     const bool ready = record.value("phase", "") == "ready" && record.contains("id") &&
                        record["id"].is_number_unsigned();
@@ -250,7 +265,7 @@ int retire_record_domain(client& c, const json& record, std::string* msg,
 }
 
 int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg,
-               const handle* base) {
+               const handle* base, cpu_snapshot* snapshot) {
     if (req.empty()) return 0;
     handle h;
     uint64_t id = 0;
@@ -267,6 +282,11 @@ int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg
         return e;
     }
     const bool live_finite = before.cpu_quota != RDOM_CPU_UNLIMITED;
+    if (snapshot != nullptr) {
+        snapshot->quota_ns = before.cpu_quota;
+        snapshot->period_ns = live_finite ? before.cpu_period : 0;
+        snapshot->valid = true;
+    }
 
     // Resolve against the live values, not a stale readback (design 4.2).
     target_bandwidth want;
@@ -345,6 +365,69 @@ int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg
     record["clamped"] = clamped;
     return 0;
 }
+
+int restore_cpu(client& c, json& record, const json& record_before,
+                const cpu_snapshot& snap, std::string* msg, const handle* base) {
+    if (!snap.valid) {
+        *msg = "no snapshot of the CPU bandwidth to restore";
+        return EINVAL;
+    }
+    handle h;
+    uint64_t id = 0;
+    int e = open_record_domain(c, record, &h, &id, msg, base);
+    if (e != 0) {
+        if (msg->empty()) *msg = describe_error(e, "opening the resource domain to restore it");
+        return e;
+    }
+    domain_info now;
+    e = c.info(h, &now);
+    if (e != 0) {
+        *msg = describe_error(e, "reading the resource domain");
+        return e;
+    }
+    const bool finite = snap.quota_ns != RDOM_CPU_UNLIMITED;
+    if (now.cpu_quota != snap.quota_ns || (finite && now.cpu_period != snap.period_ns)) {
+        // Raw calls, not apply_quota: a restore is not the enforcement under test.
+        e = finite ? c.set_cpu(h, snap.quota_ns, snap.period_ns) : c.clear_cpu(h);
+        if (e != 0) {
+            *msg = describe_error(e, "restoring the CPU quota");
+            return e;
+        }
+        e = c.info(h, &now);
+        if (e != 0) {
+            *msg = describe_error(e, "reading the resource domain after the restore");
+            return e;
+        }
+    }
+    if (now.cpu_quota != snap.quota_ns || (finite && now.cpu_period != snap.period_ns)) {
+        *msg = "the CPU bandwidth did not read back after the restore";
+        return EIO;
+    }
+    record = record_before;
+    return 0;
+}
+
+#ifdef OCIJAIL_TEST_RDOM_FAULT_POINT
+void fault_point(const std::filesystem::path& root, const std::string& id) {
+    std::fprintf(stderr, "%s: paused after the domain was made\n",
+                 "OCIJAIL_TEST_RDOM_FAULT_POINT");
+    const auto reached = (root / ("fault." + id + ".reached")).string();
+    const auto go = (root / ("fault." + id + ".go")).string();
+    ::mkfifo(reached.c_str(), 0600);
+    ::mkfifo(go.c_str(), 0600);
+    int fd = ::open(reached.c_str(), O_WRONLY);  // until a test reads it
+    if (fd >= 0) {
+        (void)!::write(fd, "x", 1);
+        ::close(fd);
+    }
+    fd = ::open(go.c_str(), O_RDONLY);  // until a test writes it
+    if (fd >= 0) {
+        char b;
+        (void)!::read(fd, &b, 1);
+        ::close(fd);
+    }
+}
+#endif
 
 bool record_has_quota(const json& state) {
     if (!state.is_object() || !state.contains("rdom") || !state["rdom"].is_object())

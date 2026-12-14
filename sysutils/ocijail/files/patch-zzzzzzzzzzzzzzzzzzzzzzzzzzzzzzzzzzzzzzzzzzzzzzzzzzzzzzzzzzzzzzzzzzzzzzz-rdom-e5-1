@@ -76,7 +76,7 @@
              if (config_mounts.is_array())
                  unmount_volumes(app_, state, root_path, config_mounts);
              if (root_readonly) {
-@@ -529,7 +570,78 @@
+@@ -529,7 +570,81 @@
              auto maximum = pj.get<uint32_t>("children.max");
              if (count >= maximum) pj.set("children.max", count + 1);
          }
@@ -144,6 +144,9 @@
 +                rdom::make_record_ready(rec, made.id);
 +                rec.update(rdom::cpu_record_fields(parsed_resources.cpu, made.clamped));
 +                rdom_record = rec;
++#ifdef OCIJAIL_TEST_RDOM_FAULT_POINT
++                rdom::fault_point(state.get_state_dir().parent_path(), id_);
++#endif
 +                if (made.clamped)
 +                    app_.log() << "warning: CPU quota above the kernel maximum; clamped";
 +                jconf.set("rdom_fd", int32_t(made.domain.fd()));
@@ -156,7 +159,7 @@
          state["jid"] = owned_jail->jid();
          if (!memory_rule.empty()) state["rss_rule"] = memory_rule;
          state.save();
-@@ -598,6 +710,7 @@
+@@ -598,6 +713,7 @@
                  throw std::runtime_error("container identity changed during create cleanup");
              remove_rss_rule(memory_rule);
              j.remove();
@@ -164,7 +167,7 @@
              if (config_mounts.is_array()) {
                  unmount_volumes(app_, state, root_path, config_mounts);
              }
-@@ -653,7 +766,11 @@
+@@ -653,7 +769,11 @@
              hook::run_hooks(app_, config_hooks, "createContainer", state);
  
              // Enter the jail and set the requested working directory.
@@ -199,7 +202,7 @@
      auto state = app_.get_runtime_state(id_);
      if (!state.exists()) throw std::runtime_error("container not found");
      auto lock = state.lock();
-@@ -38,6 +42,65 @@
+@@ -38,6 +42,58 @@
          name = state["parent_jail"].get<std::string>() + "." + name;
      if (jail::find(name).jid() != jid)
          throw std::runtime_error("container jail identity changed");
@@ -222,7 +225,8 @@
 +        rdom::client client(*device);
 +        bandwidth_before = record["rdom"];
 +        std::string msg;
-+        e = rdom::update_cpu(client, record["rdom"], parsed.cpu, &msg);
++        rdom::cpu_snapshot snapshot;
++        e = rdom::update_cpu(client, record["rdom"], parsed.cpu, &msg, nullptr, &snapshot);
 +        if (e == ENOENT || e == ESTALE)
 +            msg = "the container's resource domain is gone (" + msg + ")";
 +        if (e != 0) throw std::runtime_error(msg);
@@ -233,21 +237,13 @@
 +            if (::cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL, jid,
 +                                     sizeof(*mask), &*mask) < 0) {
 +                const int placement_errno = errno;
-+                // Put the previous bandwidth back.  The record already holds
-+                // the new values; restore it from the copy.
-+                cpu_request back;
-+                const auto& was = *bandwidth_before;
-+                if (was.contains("quota_us") && was["quota_us"].is_number_integer())
-+                    back.quota_us = was["quota_us"].get<int64_t>();
-+                if (was.contains("period_us") && was["period_us"].is_number_integer() &&
-+                    was["period_us"].get<int64_t>() > 0)
-+                    back.period_us = was["period_us"].get<uint64_t>();
++                // Put the previous bandwidth back, from the kernel's own values read
++                // before the change (the record has no quota when the container was
++                // created without one).
 +                std::string undo;
-+                const int u = rdom::update_cpu(client, record["rdom"], back, &undo);
-+                if (u == 0) {
-+                    record["rdom"] = *bandwidth_before;
-+                    state.save();
-+                }
++                const int u = rdom::restore_cpu(client, record["rdom"], *bandwidth_before,
++                                                snapshot, &undo);
++                if (u == 0) state.save();
 +                throw std::system_error(
 +                    placement_errno, std::system_category(),
 +                    std::string("updating jail CPU affinity") +
@@ -307,11 +303,14 @@
      }
      if (target) target->remove();
      if (state.contains("rss_rule"))
-@@ -104,7 +114,42 @@
+@@ -104,8 +114,47 @@
          }
      }
  
--    hook::run_hooks(app_, state["config"]["hooks"], "poststop", state);
++    // The OCI poststop hooks, as before E5-1 (the same place, the same failure
++    // semantics): after the unmounts, before the domain goes.
+     hook::run_hooks(app_, state["config"]["hooks"], "poststop", state);
+ 
 +    // The last readback, then the domain.  A failure here is logged and does
 +    // not fail the delete: the hooks have run and must not run again on a
 +    // retry, and a domain whose state file is gone is an orphan by rule, which
@@ -348,9 +347,10 @@
 +            app_.log() << "retiring resource domain (left for the sweep): " << e.what();
 +        }
 +    }
- 
++
      state.remove_all();
  }
+ 
 --- ocijail/state.cpp.orig
 +++ ocijail/state.cpp
 @@ -31,8 +31,22 @@
