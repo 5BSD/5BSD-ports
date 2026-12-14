@@ -20,6 +20,8 @@ SPIN=8          # spinning processes per container
 WINDOW=20       # seconds per measurement
 
 # ---- helpers ---------------------------------------------------------------
+NCPU=$(sysctl -n hw.ncpu)
+mul() { awk -v a="$1" -v k="$2" 'BEGIN { printf "%.3f", a * k }'; }
 # $O and $DB are set by run_suite.
 res()    { "$O" --root "$DB" resources "$1" 2>&1; }
 field()  { res "$1" | grep -o "\"$2\":[-0-9a-z.]*" | head -1 | cut -d: -f2; }
@@ -109,14 +111,23 @@ run_suite() { # label binary
 		[ "$(field "$C1" quota_us)" = 400000 ] && verdict CTR_ABOVE_POD_READBACK PASS "container quota 400000us above the pod's" || verdict CTR_ABOVE_POD_READBACK FAIL "$(res "$C1" | cut -c1-300)"
 		res "$C1" | grep -q "\"effective\":{\"key\":\"$POD\"" && verdict EFFECTIVE_IS_THE_POD PASS "effective quota is the pod's level" \
 			|| verdict EFFECTIVE_IS_THE_POD FAIL "$(res "$C1" | cut -c1-400)"
-		pu() { u1=$(pf usage_ns); t1=$(date +%s); sleep "$1"; u2=$(pf usage_ns); t2=$(date +%s); awk -v a="$u1" -v b="$u2" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }'; }
-		r1=$(pu $WINDOW)
-		echo "E52_${LABEL}_RATE_POD_ONE_CPU: $r1 CPUs over ${WINDOW}s (pod quota 1.0, 12 spinners)"
-		le "$r1" 1.5 && ge "$r1" 0.4 && verdict POD_RATE_ENFORCED PASS "pod rate $r1 within [0.4, 1.5] for quota 1.0" \
-			|| verdict POD_RATE_ENFORCED FAIL "pod rate $r1 outside [0.4, 1.5] for quota 1.0"
-		a=$(rate "$C1" 10); b=$(rate "$C2" 10)
-		echo "E52_${LABEL}_RATE_CTRS: container-above-pod=$a unlimited-sibling=$b"
-		le "$a" 1.5 && verdict CTR_ABOVE_POD_BOUND PASS "a container with 4 CPUs of quota under a 1 CPU pod uses $a" || verdict CTR_ABOVE_POD_BOUND FAIL "uses $a"
+		# Two independent readings per window (RU and RB, as in guest-e51.sh): RU is what rdom
+		# charged the domain, RB is how busy the whole guest was (kern.cp_time), which does not
+		# depend on rdom.  The gates are RELATIVE, within this guest and run, and two-sided: no
+		# absolute CPU number is asserted, and a domain that is not charged cannot pass a bound.
+		pusage()  { pf usage_ns; }
+		c1usage() { usage "$C1"; }
+		mw() { # usage-function seconds -> RU, RB
+			u1=$($1 2>/dev/null); c1=$(sysctl -n kern.cp_time); t1=$(date +%s)
+			sleep "$2"
+			u2=$($1 2>/dev/null); c2=$(sysctl -n kern.cp_time); t2=$(date +%s)
+			RU=$(awk -v a="${u1:-0}" -v b="${u2:-0}" -v t=$((t2 - t1)) 'BEGIN { printf "%.3f", (b - a) / (t * 1e9) }')
+			RB=$(awk -v a="$c1" -v b="$c2" -v n="$NCPU" 'BEGIN { split(a, x, " "); split(b, y, " "); tot = 0; for (i = 1; i <= 5; i++) tot += y[i] - x[i]; busy = tot - (y[5] - x[5]); printf "%.3f", n * busy / tot }')
+		}
+		# Phase A: pod 1.0, 12 spinners (the pod's charge, then the 4-CPU container's charge).
+		mw pusage $WINDOW; RU_A=$RU; RB_A=$RB
+		mw c1usage 10; RUC_A=$RU; RBC_A=$RB
+		echo "E52_${LABEL}_RATE_POD_ONE_CPU: pod charged $RU_A, guest busy $RB_A of $NCPU (pod quota 1.0, 12 spinners); container-above-pod charged $RUC_A, busy $RBC_A"
 		thr=$(pf nr_throttled)
 		[ "${thr:-0}" -gt 0 ] 2>/dev/null && verdict POD_THROTTLED PASS "pod nr_throttled=$thr" || verdict POD_THROTTLED FAIL "pod nr_throttled=$thr"
 
@@ -124,42 +135,59 @@ run_suite() { # label binary
 		echo '{"cpu":{"quota":300000,"period":100000}}' | "$O" --root "$DB" update "$POD" --resources - > "$R/$LABEL.podupdate1.json" 2>&1
 		s=$?
 		[ "$s" = 0 ] && [ "$(pf quota_us)" = 300000 ] && verdict POD_UPDATE_RAISE PASS "pod quota 300000us" || verdict POD_UPDATE_RAISE FAIL "exit $s: $(cut -c1-200 "$R/$LABEL.podupdate1.json")"
-		sleep 2; r2=$(pu $WINDOW)
-		echo "E52_${LABEL}_RATE_POD_THREE_CPU: $r2"
-		ge "$r2" 1.8 && verdict POD_RATE_RAISED PASS "pod rate $r2 >= 1.8 after raising to 3 CPUs" || verdict POD_RATE_RAISED FAIL "pod rate $r2"
+		sleep 2; mw pusage $WINDOW; RU_B=$RU; RB_B=$RB
+		echo "E52_${LABEL}_RATE_POD_THREE_CPU: pod charged $RU_B, guest busy $RB_B (quota 3.0)"
 		echo '{"cpu":{"quota":20000,"period":100000}}' | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
 		[ "$(pf quota_us)" = 20000 ] && [ "$(field "$C1" quota_us)" = 400000 ] && verdict POD_UPDATE_BELOW_CHILD PASS "pod 20000us below the container's 400000us, container untouched" \
 			|| verdict POD_UPDATE_BELOW_CHILD FAIL "pod $(pf quota_us) container $(field "$C1" quota_us)"
-		sleep 2; r3=$(pu $WINDOW)
-		echo "E52_${LABEL}_RATE_POD_FIFTH: $r3"
-		le "$r3" 0.45 && verdict POD_RATE_LOWERED PASS "pod rate $r3 <= 0.45 at quota 0.2" || verdict POD_RATE_LOWERED FAIL "pod rate $r3"
+		sleep 2; mw pusage $WINDOW; RU_C=$RU; RB_C=$RB
+		echo "E52_${LABEL}_RATE_POD_FIFTH: pod charged $RU_C, guest busy $RB_C (quota 0.2)"
 		echo '{"cpu":{"quota":-1}}' | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
 		[ "$(pf quota_us)" = -1 ] && [ "$(field "$C1" quota_us)" = 400000 ] && verdict POD_UPDATE_CLEAR PASS "pod quota cleared, the container keeps 400000us" || verdict POD_UPDATE_CLEAR FAIL "pod $(pf quota_us) container $(field "$C1" quota_us)"
-		# A cleared quota's group is no longer charged (its usage stops), so the rate is that of
-		# the container whose own 4 CPU quota binds now.
-		for w in 1 2 3; do
-			rw=$(rate "$C1" 10)
-			echo "E52_${LABEL}_RATE_OUTER_CLEARED_WINDOW$w: $rw"
-			ps -axo pid,jid,state,wchan,time,command | awk '$2 > 0' | cut -c1-90 | head -30 | sed "s/^/E52_${LABEL}_DIAG_PS$w: /"
-			echo "E52_${LABEL}_DIAG_C1_AFTER_CLEAR$w: $(res "$C1" | cut -c1-420)"
-			echo "E52_${LABEL}_DIAG_POD_AFTER_CLEAR$w: $(pr | cut -c1-420)"
-		done
-		r4=$(rate "$C1" $WINDOW)
-		echo "E52_${LABEL}_RATE_OUTER_CLEARED: $r4 (the container's 4 CPU quota binds now)"
-		ge "$r4" 1.5 && verdict RATE_AFTER_OUTER_CLEARED PASS "container rate $r4 >= 1.5 once only its own quota binds" || verdict RATE_AFTER_OUTER_CLEARED FAIL "container rate $r4"
+		# Phase D: the pod's quota is cleared (its group is no longer charged), the container's own
+		# 4 CPU quota binds.
+		sleep 2; mw c1usage $WINDOW; RUC_D=$RU; RB_D=$RB
+		echo "E52_${LABEL}_RATE_OUTER_CLEARED: container charged $RUC_D, guest busy $RB_D (the container's 4 CPU quota binds now)"
 		# refusals leave the kernel as it was
 		for bad in '{"cpu":{"quota":999}}' '{"cpu":{"period":999}}' '{"cpu":{"quota":50000,"period":1000001}}'; do
 			echo "$bad" | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
 			s=$?
 			[ "$s" != 0 ] && [ "$(pf quota_us)" = -1 ] && verdict POD_BAD_REFUSED PASS "$bad refused (exit $s), pod quota still unlimited" || verdict POD_BAD_REFUSED FAIL "$bad exit $s pod quota $(pf quota_us)"
 		done
-		# the container below the pod: the container binds
+		# Phase E: no quota anywhere: the unthrottled reference of this guest and run.
+		echo '{"cpu":{"quota":-1}}' | "$O" --root "$DB" update "$C1" --resources - > /dev/null 2>&1
+		sleep 2; mw pusage 10; RB_UNL=$RB
+		echo "E52_${LABEL}_RATE_UNLIMITED: guest busy $RB_UNL CPUs of $NCPU (no quota anywhere, 12 spinners)"
+		ge "$RB_UNL" 3.0 && verdict UNLIMITED_BUSY PASS "guest busy $RB_UNL >= 3.0 of $NCPU unlimited" || verdict UNLIMITED_BUSY FAIL "guest busy $RB_UNL"
+		# Phase F: pod 2.0, container 0.5: the container binds.
 		echo '{"cpu":{"quota":200000,"period":100000}}' | "$O" --root "$DB" update "$POD" --resources - > /dev/null 2>&1
 		echo '{"cpu":{"quota":50000,"period":100000}}' | "$O" --root "$DB" update "$C1" --resources - > /dev/null 2>&1
 		res "$C1" | grep -q "\"effective\":{\"key\":\"$C1\"" && verdict EFFECTIVE_IS_THE_CONTAINER PASS "container 0.5 under pod 2.0: the container binds" || verdict EFFECTIVE_IS_THE_CONTAINER FAIL "$(res "$C1" | cut -c1-400)"
-		sleep 2; r5=$(rate "$C1" $WINDOW)
-		echo "E52_${LABEL}_RATE_CTR_BELOW_POD: $r5"
-		le "$r5" 0.75 && ge "$r5" 0.2 && verdict CTR_BELOW_POD_RATE PASS "container rate $r5 within [0.2, 0.75]" || verdict CTR_BELOW_POD_RATE FAIL "container rate $r5"
+		sleep 2; mw c1usage $WINDOW; RUC_F=$RU; RB_F=$RB
+		echo "E52_${LABEL}_RATE_CTR_BELOW_POD: container charged $RUC_F, guest busy $RB_F (container 0.5 under pod 2.0)"
+
+		# The verdicts.  RELATIVE and two-sided (review M2).
+		le "$RB_A" "$(mul "$RB_UNL" 0.5)" && verdict POD_BUSY_THROTTLED PASS "pod 1.0: guest busy $RB_A <= half of the unthrottled $RB_UNL" \
+			|| verdict POD_BUSY_THROTTLED FAIL "pod 1.0: guest busy $RB_A vs unthrottled $RB_UNL"
+		ge "$RU_A" 0.4 && verdict POD_RATE_ENFORCED PASS "pod charged $RU_A >= 0.4 for quota 1.0 (and busy below)" || verdict POD_RATE_ENFORCED FAIL "pod charged $RU_A"
+		{ awk -v a="$RB_C" -v b="$RB_A" -v c="$RB_B" 'BEGIN { exit !(a < b && b < c && c >= 1.5 * b) }'; } \
+			&& verdict POD_RATE_RAISED PASS "busy $RB_C (0.2) < $RB_A (1.0) < $RB_B (3.0), 3x quota gave >= 1.5x" \
+			|| verdict POD_RATE_RAISED FAIL "busy $RB_C / $RB_A / $RB_B"
+		{ awk -v c="$RB_C" -v a="$RB_A" -v u="$RU_C" 'BEGIN { exit !(c <= 0.5 * a && u >= 0.05) }'; } \
+			&& verdict POD_RATE_LOWERED PASS "pod 0.2: busy $RB_C <= half of the 1.0 run's $RB_A, charged $RU_C > 0" \
+			|| verdict POD_RATE_LOWERED FAIL "pod 0.2: busy $RB_C vs $RB_A, charged $RU_C"
+		{ awk -v u="$RUC_A" -v b="$RBC_A" -v un="$RB_UNL" 'BEGIN { exit !(u >= 0.1 && u <= b + 0.2 && b <= 0.5 * un) }'; } \
+			&& verdict CTR_ABOVE_POD_BOUND PASS "4-CPU container under a 1 CPU pod: charged $RUC_A (> 0, <= busy $RBC_A + 0.2), busy <= half of $RB_UNL" \
+			|| verdict CTR_ABOVE_POD_BOUND FAIL "charged $RUC_A busy $RBC_A unthrottled $RB_UNL"
+		{ awk -v d="$RB_D" -v a="$RB_A" -v ud="$RUC_D" -v ua="$RUC_A" 'BEGIN { exit !(d >= 1.5 * a && ud >= 1.5 * ua) }'; } \
+			&& verdict RATE_AFTER_OUTER_CLEARED PASS "pod cleared: busy $RB_D >= 1.5x $RB_A, the container's charge $RUC_D >= 1.5x $RUC_A" \
+			|| verdict RATE_AFTER_OUTER_CLEARED FAIL "busy $RB_D vs $RB_A, charged $RUC_D vs $RUC_A"
+		{ awk -v f="$RUC_F" -v d="$RUC_D" -v b="$RB_F" 'BEGIN { exit !(f >= 0.05 && f <= 0.5 * d && f <= b + 0.2) }'; } \
+			&& verdict CTR_BELOW_POD_RATE PASS "container 0.5 under pod 2.0: charged $RUC_F > 0 and <= half of its 4 CPU run's $RUC_D" \
+			|| verdict CTR_BELOW_POD_RATE FAIL "charged $RUC_F vs $RUC_D, busy $RB_F"
+		{ awk -v a="$RU_A" -v ba="$RB_A" -v b="$RU_B" -v bb="$RB_B" -v c="$RU_C" -v bc="$RB_C" 'BEGIN { exit !(a <= ba + 0.2 && b <= bb + 0.2 && c <= bc + 0.2) }'; } \
+			&& verdict CHARGE_NOT_ABOVE_BUSY PASS "the pod's charge never exceeded the guest's busy time by more than 0.2" \
+			|| verdict CHARGE_NOT_ABOVE_BUSY FAIL "charged $RU_A/$RU_B/$RU_C vs busy $RB_A/$RB_B/$RB_C"
 	else
 		verdict POD_CREATE FAIL "pod/container create failed: $(cat "$R/$LABEL.create.$POD.log" "$R/$LABEL.create.$C1.log" "$R/$LABEL.create.$C2.log" 2>/dev/null | tr '\n' ' ' | cut -c1-500)"
 	fi
@@ -194,8 +222,9 @@ if [ -x "$D/ocijail-mut" ]; then
 	# The mutation build keeps every validation and skips the policy call: the
 	# enforcement checks MUST fail on it.  A pass would mean the tests do not
 	# measure enforcement.
-	if grep -q 'E52_MUT_POD_RATE_ENFORCED=FAIL' "$R/suite-MUT.txt" \
-	    && grep -q 'E52_REAL_POD_RATE_ENFORCED=PASS' "$R/suite-REAL.txt"; then
+	if grep -q 'E52_MUT_POD_BUSY_THROTTLED=FAIL' "$R/suite-MUT.txt" \
+	    && grep -q 'E52_MUT_POD_QUOTA_READBACK=FAIL' "$R/suite-MUT.txt" \
+	    && grep -q 'E52_REAL_POD_BUSY_THROTTLED=PASS' "$R/suite-REAL.txt"; then
 		echo "E52_MUTATION_PROOF=PASS the shipped build enforces and the mutation build does not"
 	else
 		echo "E52_MUTATION_PROOF=FAIL"
