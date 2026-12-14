@@ -572,7 +572,7 @@ static void test_update_the_pod_quota_under_limited_containers() {
 
     CHECK_EQ(update_cpu(w.c, prec, req(200000, 0), &msg), 0);
     CHECK_EQ(pd->cpu_quota, uint64_t{200000} * 1000);
-    CHECK_EQ(prec["quota_us"].get<int64_t>(), int64_t{200000});
+    CHECK_EQ(jint(prec["quota_us"]), int64_t{200000});
     // Below the container's own quota: the pod binds from now on, no error.
     CHECK_EQ(update_cpu(w.c, prec, req(20000, 0), &msg), 0);
     CHECK_EQ(pd->cpu_quota, uint64_t{20000} * 1000);
@@ -583,7 +583,7 @@ static void test_update_the_pod_quota_under_limited_containers() {
     CHECK_EQ(pd->cpu_period, uint64_t{0});
     CHECK(cd->cpu_has);
     CHECK_EQ(cd->cpu_quota, uint64_t{80000} * 1000);
-    CHECK_EQ(prec["quota_us"].get<int64_t>(), int64_t{-1});
+    CHECK_EQ(jint(prec["quota_us"]), int64_t{-1});
     // And back on with the remembered period.
     CHECK_EQ(update_cpu(w.c, prec, req(50000, 0), &msg), 0);
     CHECK_EQ(pd->cpu_period, uint64_t{100000} * 1000);

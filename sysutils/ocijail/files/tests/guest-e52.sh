@@ -3,7 +3,7 @@
 # and the real /dev/rdom on a kernel with RDOM_CAP_CPU_NESTED
 # (run by vm-provider.sh as EXTRA_SCRIPT, as root, before the suites).  Every
 # verdict is one greppable line "E52_<LABEL>_<NAME>=PASS|FAIL ..."; the final
-# line of each suite is "E52_<LABEL>_VERDICT=PASS|FAIL".
+# line of each suite is "E52_<LABEL>_VERDICT=PASS|FAIL|UNJUDGED".
 #
 # The suite runs twice: with the shipped ocijail (label REAL), which must
 # pass, and with the mutation build (label MUT, OCIJAIL_TEST_SKIP_RDOM_POLICY,
@@ -79,7 +79,7 @@ up() { # id bundle: create and start, 0 on success
 down() { "$O" --root "$DB" kill "$1" KILL >/dev/null 2>&1; "$O" --root "$DB" delete --force "$1" >/dev/null 2>&1; }
 
 run_suite() { # label binary
-	LABEL=$1; O=$2; FAILED=0
+	LABEL=$1; O=$2; FAILED=0; UNJUDGED=0
 	DB=/tmp/e52-state-$LABEL; SHARED=/tmp/e52-shared; mkdir -p "$DB" "$SHARED"
 	: > "$DB/.ocijail-state.lock"
 	base=$(count)
@@ -201,6 +201,7 @@ run_suite() { # label binary
 				verdict POD_CHARGE_NOT_BELOW_BUSY_$4 PASS "busy $1 charged $2 gap $gap <= 0.2 (ticks $3)"
 			elif awk -v t="$3" 'BEGIN { exit !(t < 0.9) }'; then
 				verdict POD_CHARGE_NOT_BELOW_BUSY_$4 PASS "WARN: gap $gap > 0.2 but the guest got only $3 of its ticks (starved host): not judged"
+				UNJUDGED=$((UNJUDGED + 1))
 				echo "E52_${LABEL}_UNDERCHARGE_WARN_$4: gap $gap ticks $3"
 			else
 				verdict POD_CHARGE_NOT_BELOW_BUSY_$4 FAIL "busy $1 charged $2 gap $gap > 0.2 with the guest's ticks at $3 (undisturbed): under-charging"
@@ -217,7 +218,10 @@ run_suite() { # label binary
 	# A container quota below a limited pod, on a kernel that would not nest, is
 	# refused by the runtime: here the kernel nests, so it is accepted.  The
 	# negative case is the unit suite's (fake without the bit) and CRI-O's.
-	if [ "$FAILED" = 0 ]; then echo "E52_${LABEL}_VERDICT=PASS"; else echo "E52_${LABEL}_VERDICT=FAIL failed=$FAILED"; fi
+	# Gates a starved guest could not judge are counted: VERDICT=PASS means every gate was judged and held.
+	if [ "$FAILED" != 0 ]; then echo "E52_${LABEL}_VERDICT=FAIL failed=$FAILED unjudged=$UNJUDGED"
+	elif [ "$UNJUDGED" != 0 ]; then echo "E52_${LABEL}_VERDICT=UNJUDGED unjudged=$UNJUDGED (every judged gate passed; the rest ran on a starved guest)"
+	else echo "E52_${LABEL}_VERDICT=PASS unjudged=0"; fi
 	echo "E52_${LABEL}_END"
 }
 
@@ -284,7 +288,7 @@ run_neg_suite() { # label binary
 	sleep 1
 	want=$((base + rootmade))
 	[ "$(count)" = "$want" ] && verdict DELETE_RETIRES PASS "count back to $want" || verdict DELETE_RETIRES FAIL "count $(count) want $want: $(domains | tr '\n' ' ')"
-	if [ "$FAILED" = 0 ]; then echo "E52_${LABEL}_VERDICT=PASS"; else echo "E52_${LABEL}_VERDICT=FAIL failed=$FAILED"; fi
+	if [ "$FAILED" = 0 ]; then echo "E52_${LABEL}_VERDICT=PASS unjudged=0"; else echo "E52_${LABEL}_VERDICT=FAIL failed=$FAILED unjudged=0"; fi
 	echo "E52_${LABEL}_END"
 }
 
