@@ -454,9 +454,11 @@ static void test_retire() {
 
 // The exact resources CRI-O writes into the OCI spec (design 2.3, review M4).  The
 // strings are what internal/factory/container's SpecSetLinuxContainerResources
-// produces for the kubelet's requests, pinned by the CRI-O test
-// "writes the OCI CPU section the runtime accepts" (the same strings): shares are
-// always 2, a CRI quota of 0 becomes -1 on FreeBSD, the period is the CFS period.
+// produces for the kubelet's requests: shares are always 2, a CRI quota of 0 becomes
+// -1 on FreeBSD, the period is the CFS period.  They are COPIED BY HAND from the CRI-O
+// test TestFreeBSDOCICPUSection (patch-internal_factory_container_oci_cpu_json_test.go),
+// which pins the same three strings against the generator; nothing links the two
+// copies mechanically, so a change to either must change both.
 static const char* const kUnlimited = R"({"shares":2,"quota":-1,"period":100000})";
 static const char* const kLimited = R"({"shares":2,"quota":20000,"period":100000})";
 static const char* const kInfra = R"({"shares":2,"quota":-1,"period":100000})";
@@ -542,6 +544,64 @@ static void test_a_record_from_another_boot_is_gone() {
     }
 }
 
+namespace {
+// A device whose RDOM_RETIRE fails with EINTR the first `fail` times.
+class flaky_retire_device final : public device {
+   public:
+    explicit flaky_retire_device(device& inner) : inner_(inner) {}
+    int fail{0};
+    int ioctl(unsigned long cmd, void* request) override {
+        if (cmd == RDOM_RETIRE && fail > 0) {
+            fail--;
+            return EINTR;
+        }
+        return inner_.ioctl(cmd, request);
+    }
+    int close(int fd) override { return inner_.close(fd); }
+
+   private:
+    device& inner_;
+};
+}  // namespace
+
+// Review 2 M2: a failed retire on delete is counted and answered "retry" so the
+// caller keeps the state; after the bound it is "gave_up"; success is "done".
+static void test_retire_for_delete() {
+    fake_device kernel;
+    flaky_retire_device dev(kernel);
+    client c(dev);
+    handle root;
+    CHECK_EQ(c.open_root(&root), 0);
+    created_domain pod, d;
+    std::string msg;
+    CHECK_EQ(create_domain(c, root, make_target(POD, "", 0), {}, &pod, &msg), 0);
+    CHECK_EQ(create_domain(c, root, make_target(CTR, POD, pod.id), req(50000, 100000), &d, &msg), 0);
+    d.domain.reset();
+    json rec = ready_record("5bsd-cri/" + POD + "/" + CTR, d.id);
+    const unsigned live = kernel.count();
+    // Fails twice, then succeeds: retry, retry, done; the domain survives until then.
+    dev.fail = 2;
+    CHECK(retire_for_delete(c, rec, &msg) == retire_result::retry);
+    CHECK_EQ(rec["retire_attempts"].get<int>(), 1);
+    CHECK_EQ(kernel.count(), live);
+    CHECK(retire_for_delete(c, rec, &msg) == retire_result::retry);
+    CHECK_EQ(rec["retire_attempts"].get<int>(), 2);
+    CHECK(retire_for_delete(c, rec, &msg) == retire_result::done);
+    CHECK_EQ(kernel.count(), live - 1);
+    // Done again for a domain that is gone.
+    CHECK(retire_for_delete(c, rec, &msg) == retire_result::done);
+    // A retire that keeps failing is bounded: the fifth failure gives up.
+    created_domain d2;
+    CHECK_EQ(create_domain(c, root, make_target(std::string(64, 'q'), POD, pod.id), req(50000, 100000), &d2, &msg), 0);
+    d2.domain.reset();
+    json rec2 = ready_record("5bsd-cri/" + POD + "/" + std::string(64, 'q'), d2.id);
+    dev.fail = 100;
+    for (int i = 1; i < 5; i++) CHECK(retire_for_delete(c, rec2, &msg) == retire_result::retry);
+    CHECK(retire_for_delete(c, rec2, &msg) == retire_result::gave_up);
+    CHECK_EQ(rec2["retire_attempts"].get<int>(), 5);
+    CHECK(msg.size() > 0);
+}
+
 static void test_features_list_the_quota_only_with_the_bit() {
     // enforce is derived from the kernel: read from the sysctl on a real
     // host, so only the pure function is checked here.
@@ -563,6 +623,7 @@ int main() {
     test_update_parser();
     test_capability_from_the_kernel_bits();
     test_key_fits();
+    test_retire_for_delete();
     test_the_oci_cpu_sections_crio_generates();
     test_restore_uses_the_live_values();
     test_a_record_from_another_boot_is_gone();

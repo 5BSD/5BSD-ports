@@ -81,6 +81,16 @@ json cpu_record_fields(const cpu_request& applied, bool clamped);
 int retire_record_domain(client& c, const json& record, std::string* msg,
                          const handle* base = nullptr);
 
+// Retire for `ocijail delete` (review 2 M2): like retire_record_domain, but a
+// failure is counted in the record (`retire_attempts`) and answered "retry" until
+// `max_attempts`, so the caller can keep the state and fail the delete (CRI-O's
+// retry retries the retire).  After max_attempts the answer is "gave_up": the
+// domain is left to the sweep, which runs once at CRI-O start.  A retire of
+// something already gone is "done".
+enum class retire_result { done, retry, gave_up };
+retire_result retire_for_delete(client& c, json& record, std::string* msg,
+                                int max_attempts = 5);
+
 // Change the CPU bandwidth of the record's domain (design 4.2): resolve "no
 // change" against the live values, apply, read back, compare every field, and
 // put the previous values back if the readback differs.  `record` is updated
@@ -114,9 +124,13 @@ int restore_cpu(client& c, json& record, const json& record_before,
 // fifos <root>/fault.<id>.reached and <root>/fault.<id>.go are made there (not in
 // the container's own state directory, which the sweep treats as content).  The
 // pause announces itself by writing a byte to .reached (blocking until a reader
-// has it open) and then waits for a byte on .go; a test that kills the process
+// has it open) and then waits for a byte on .go; it pauses only if the
+// environment variable OCIJAIL_TEST_RDOM_FAULT names this stage ("pre": before
+// jail::create, fifos .reached/.go; "post": after it and before the jid is saved,
+// fifos .post.reached/.post.go), so the same binary serves ordinary creates; a test that kills the process
 // here leaves the intent record and the domain exactly as a crash does.
-void fault_point(const std::filesystem::path& root, const std::string& id);
+void fault_point(const std::filesystem::path& root, const std::string& id,
+                 const char* stage);
 #endif
 
 [[noreturn]] void rethrow_attach_error(const std::system_error& e, const json& state);
