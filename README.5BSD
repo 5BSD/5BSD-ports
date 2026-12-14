@@ -254,6 +254,13 @@ list, stage QA, package creation and direct-origin screen also passed.
 The guarded rerun reported the same 1,974 passes and 11 unsupported
 cases. A guest installation and runtime smoke test is in progress.
 
+The synced Bison 3.8.2_3 build staged and packaged, but its native suite
+reported one unexpected GLR C++ failure among 716 run, with 60 skips.
+A debug core showed a restored GLR stack indexing an empty lookahead
+vector. A separate unmerged candidate restores the corresponding slot;
+the failing generated parser then passed at -O0 and -O2. A full rebuild
+and suite are pending, and the candidate is not in the synced tree.
+
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
 must retain current advisories and any applicable 5BSD backport ranges.
