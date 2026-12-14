@@ -183,16 +183,18 @@ FreeBSD ports sync candidate: the merged tree includes upstream through
 reduced-fixture dependency graph resolves the same 203 origins, and all
 30 versioned direct SDK dependency bounds pass. All 193 selected source
 files for the 50 dependency origins with changed distinfo pass checksum
-verification. This is not a clean dependency build or installation test. Bazel 9.3.3_3 staged, passed
-packing-list and stage QA checks, and produced a package using Go 1.26 and
-NO_DEPENDS; the merged default selects Go 1.27. Its staged executable built
+verification. This is not a clean dependency build or installation test.
+Bazel 9.3.3_3 staged, passed packing-list and stage QA checks, and produced
+a package using Go 1.26, installed OpenJDK 21.0.12, and NO_DEPENDS; the
+merged tree selects Go 1.27 and a newer OpenJDK 21.0.13.1. Neither updated
+dependency was built for this test. Its staged executable built
 C3 firmware using the current SDK Bazel rule in a sandbox without repository
 downloads; esptool verified the target ID, checksum and hash. S31 analysis
 passed and Xtensa analysis was rejected; this was not an S31 firmware build.
 Python 3.12.16_3 staged and packaged with NO_DEPENDS and an experimental
 local audit overlay. Its staged interpreter passed 178 IMAP and POP tests
-(six skipped). The ports SONAME QA check now identifies GDB Python helpers correctly;
-its regression also checks that a real ELF without a SONAME still warns.
+(six skipped). The ports SONAME QA check now identifies GDB Python helpers
+correctly; its regression also checks that a real ELF without a SONAME still warns.
 Clean package qualification and installation remain outstanding.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
