@@ -203,7 +203,14 @@ connection refused. A diagnostic rerun passed eight instrumented repetitions,
 the full IMAP/POP and setuptools tests, and ended VM_CLEAN; the first failure
 remains unexplained. The ports SONAME QA check now identifies GDB Python helpers
 correctly; its regression also checks that a real ELF without a SONAME still warns.
-Clean package qualification and installation remain outstanding.
+A 5BSD guest installed a selected 54-archive Bazel dependency set and
+`pkg check -d -a` passed. Its offline build failed because the fresh
+project had no cached registry metadata for rules_cc available to Bazel;
+the guest verdict was VM_NOT_CLEAN. An origin-only audit against the
+synced fixture found a candidate Textual archive missing its declared
+py-linkify-it-py origin; three recorded archive paths were absent. This
+screen does not validate versions, options, provenance, or transitive
+closure. Clean package qualification and installation remain outstanding.
 An unmerged Go 1.27 compatibility candidate selects the modern group syscall
 ABI on 5BSD 16 and checks its bootstrap filesystem ABI. Its native full
 port test passed; the privileged credential test was skipped on the host.
