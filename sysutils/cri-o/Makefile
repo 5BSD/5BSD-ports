@@ -61,8 +61,7 @@ do-test-oci-json:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^TestContainer$$' ./internal/factory/container \
-		-ginkgo.focus='writes the OCI CPU section the runtime accepts|maps CRI zero quota')
+		-run '^TestContainer$$' ./internal/factory/container)
 
 do-test: do-test-resource-cpu do-test-oci-json
 
