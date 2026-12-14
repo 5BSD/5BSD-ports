@@ -228,7 +228,7 @@ A name difference calls for review; it does not alone prove dependency
 incompatibility, and the screen does not check options or provenance.
 Clean package qualification
 and installation remain outstanding.
-An unmerged Go 1.27 compatibility candidate selects the modern group syscall
+The synced Go 1.27 compatibility candidate selects the modern group syscall
 ABI on 5BSD 16 and checks its bootstrap filesystem ABI. Its native full
 port test passed; the privileged credential test was skipped on the host.
 A fresh build passed packing-list and stage QA and produced a package with
@@ -242,7 +242,6 @@ A separate 5BSD 16 guest ran Go as root, queried parent groups, and used
 supplementary group; uid and group checks passed. This used an earlier
 candidate archive and does not explain the skipped death-signal test or
 cover other kernels or policies. The guest verdict was VM_CLEAN.
-This candidate is not included in the synced tree.
 
 A separate unmerged libffi 3.8.3 candidate uses GNU Make: the BSD make
 build warned that it could not interpret the release's `$(shell ...)`
