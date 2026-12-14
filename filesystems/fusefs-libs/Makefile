@@ -1,6 +1,6 @@
 PORTNAME=	fusefs
 DISTVERSION=	2.9.9
-PORTREVISION=	4
+PORTREVISION=	5
 CATEGORIES=	filesystems sysutils
 MASTER_SITES=	https://github.com/libfuse/libfuse/releases/download/fuse-${DISTVERSION}/
 PKGNAMESUFFIX=	-libs

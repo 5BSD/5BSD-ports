@@ -23,7 +23,6 @@
     SUBDIR += acados
     SUBDIR += afni
     SUBDIR += agrum
-    SUBDIR += aircraft-datcom
     SUBDIR += amrex
     SUBDIR += anari
     SUBDIR += antioch
@@ -60,6 +59,7 @@
     SUBDIR += clhep
     SUBDIR += clipper
     SUBDIR += code_saturne
+    SUBDIR += codeaster-frontend
     SUBDIR += conduit
     SUBDIR += coordgenlibs
     SUBDIR += cp2k
@@ -94,6 +94,7 @@
     SUBDIR += fastjet
     SUBDIR += feff10
     SUBDIR += fleur
+    SUBDIR += freehep-io
     SUBDIR += frontistr
     SUBDIR += fsom
     SUBDIR += fvcom
@@ -128,6 +129,7 @@
     SUBDIR += hepmc3
     SUBDIR += highfive
     SUBDIR += hpddm
+    SUBDIR += hpddm_petsc
     SUBDIR += hypre
     SUBDIR += iboview
     SUBDIR += isaac-cfd
@@ -186,10 +188,12 @@
     SUBDIR += mcxtrace
     SUBDIR += mcxtrace-comps
     SUBDIR += mdynamix
+    SUBDIR += medcoupling
     SUBDIR += medit
     SUBDIR += meep
     SUBDIR += metaphysicl
-    SUBDIR += minc-tools
+    SUBDIR += mgis
+    SUBDIR += miss3d
     SUBDIR += mmdb2
     SUBDIR += mmg
     SUBDIR += mmtf-cpp
@@ -483,6 +487,7 @@
     SUBDIR += py-trainstation
     SUBDIR += py-trx-python
     SUBDIR += py-tweedledum
+    SUBDIR += py-typedunits
     SUBDIR += py-vedo
     SUBDIR += py-veusz
     SUBDIR += py-xbout

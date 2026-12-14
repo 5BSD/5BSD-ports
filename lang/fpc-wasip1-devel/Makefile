@@ -1,8 +1,11 @@
 PORTNAME=	fpc
-PORTVERSION=	3.3.1.20260901
+PORTVERSION=	3.3.1.20261127
 CATEGORIES=	lang
 PKGNAMESUFFIX?=	-wasip1-devel
 DIST_SUBDIR=	freepascal
+PATCH_SITES=	https://gitlab.com/freepascal.org/fpc/source/-/commit/
+PATCHFILES=	482e0b602413d281c62685d2ef18c7703dc2379b.patch:-p1 \
+		e20d254dce9756a366f581b81fabd983b16c0b25.patch:-p1
 
 MAINTAINER=	acm@FreeBSD.org
 COMMENT?=	Free Pascal wasm wasip1 compiler (devel)
@@ -22,7 +25,7 @@ USE_GITLAB=	yes
 GL_SITE=	https://gitlab.com/freepascal.org
 GL_ACCOUNT=	fpc
 GL_PROJECT=	source
-GL_TAGNAME=	da47439dd51b003bc45f1ad41bd2ca24614d13f7
+GL_TAGNAME=	6b9f45334fc8dee59286ae778c693e36d7cb8271
 
 FPCOSTARGET=	${PKGNAMESUFFIX:S/-devel//:S/-//}
 FPCSRCDIR=	source-${GL_TAGNAME}
@@ -103,8 +106,7 @@ post-patch:
 	@${REINPLACE_CMD} -i "" -e 's|linux|freebsd,linux|g' \
 		${WRKSRC}/packages/openal/fpmake.pp
 	@${REINPLACE_CMD} -i "" -e 's|linux|freebsd,linux|g' \
-		-e 's|x86_64|x86_64,aarch64|g' \
-			${WRKSRC}/packages/opencl/fpmake.pp
+		${WRKSRC}/packages/opencl/fpmake.pp
 	@${REINPLACE_CMD} -i "" -e 's|linux|freebsd,linux|g' \
 		${WRKSRC}/packages/opengles/fpmake.pp
 	@${REINPLACE_CMD} -i "" -e 's|linux|freebsd,linux|g' \

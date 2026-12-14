@@ -1,6 +1,6 @@
 PORTNAME=	torchvision
 DISTVERSIONPREFIX=	v
-DISTVERSION=	0.29.1
+DISTVERSION=	0.29.2
 CATEGORIES=	misc # machine-learning
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 
@@ -27,8 +27,10 @@ BUILD_DEPENDS+=	ninja:devel/ninja # build uses the C compiler for C++ files w/ou
 RUN_DEPENDS=	${PY_DEPENDS}
 TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}onnxruntime>0:misc/py-onnxruntime@${PY_FLAVOR}
 
-USES=		compiler:c++17-lang jpeg python
+USES=		compiler:c++17-lang cpe jpeg python
 USE_PYTHON=	pep517 autoplist pytest # tests run in a very high memory ; in 0.17.1 tests fail to run, see https://github.com/pytorch/vision/issues/8278
+
+CPE_VENDOR=	linuxfoundation
 
 TEST_ENV=	${MAKE_ENV} PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR}
 TEST_WRKSRC=	${WRKSRC}
@@ -45,7 +47,8 @@ TEST_ARGS=	--disable-plugin-autoload \
 		--ignore=test/test_onnx.py \
 		--ignore=test/test_datasets_utils.py \
 		--ignore=test/test_image.py \
-		--ignore=test/test_datasets.py
+		--ignore=test/test_datasets.py \
+		--ignore=test/test_models.py # killed by OOM: memory accumulates across heavy model tests
 PYTEST_BROKEN_TESTS=	test_download_url_dispatch_download_from_google_drive \
 			test_detection_model_trainable_backbone_layers
 
@@ -71,6 +74,6 @@ post-install: # strip binaries
 		${STAGEDIR}${PYTHON_SITELIBDIR}/torchvision/_C_stable.so \
 		${STAGEDIR}${PYTHON_SITELIBDIR}/torchvision/image_stable.so
 
-# tests as of 0.29.1: 522 passed, 501 skipped, 14 deselected, 255 warnings in 272.47s (0:04:32)
+# tests as of 0.29.2: 388 passed, 370 skipped, 2 deselected, 7 warnings in 122.93s (0:02:02)
 
 .include <bsd.port.post.mk>

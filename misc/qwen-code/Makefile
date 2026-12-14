@@ -1,5 +1,5 @@
 PORTNAME=	qwen-code
-DISTVERSION=	0.26.0
+DISTVERSION=	0.29.10
 CATEGORIES=	misc
 DISTFILES=	${PORTNAME}-${DISTVERSION}${EXTRACT_SUFX}
 
@@ -37,12 +37,10 @@ do-install:
 	@${MKDIR} ${STAGEDIR}${PREFIX}/lib
 	@cd ${WRKSRC} && \
 		${COPYTREE_SHARE} node_modules ${STAGEDIR}${PREFIX}/lib
-	# remove bundled ripgrep (we use textproc/ripgrep via RUN_DEPENDS);
-	# cli.js falls back to system rg when the builtin path is absent
-	@${RM} -r ${STAGEDIR}${PREFIX}/lib/node_modules/${PACKAGE_NAME}/vendor/ripgrep
 	@${RM} ${STAGEDIR}${PREFIX}/lib/node_modules/${PACKAGE_NAME}/sandbox-macos-*.sb
-	# Linux-only Landlock sandbox runner; landlockRunnerPath() throws off linux
-	@${RM} -r ${STAGEDIR}${PREFIX}/lib/node_modules/${PACKAGE_NAME}/vendor/landlock-run
+	# OpenTUI native libs exist for linux/darwin only; freebsd falls back to Ink
+	@${RM} -r ${STAGEDIR}${PREFIX}/lib/node_modules/${PACKAGE_NAME}/opentui-assets/@opentui/core-darwin-* \
+		${STAGEDIR}${PREFIX}/lib/node_modules/${PACKAGE_NAME}/opentui-assets/@opentui/core-linux-*
 	# audio-capture ships linux/darwin/win32 prebuilds only; its platform
 	# check throws on freebsd before loading one, so drop the dead binaries.
 	# It is an optional dep that npm may skip entirely, hence -f

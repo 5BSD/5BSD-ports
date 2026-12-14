@@ -107,7 +107,6 @@
     SUBDIR += innotop
     SUBDIR += iowow
     SUBDIR += ip4r
-    SUBDIR += ipa_sdb
     SUBDIR += iplike
     SUBDIR += jdb
     SUBDIR += jetbrains-datagrip
@@ -207,8 +206,6 @@
     SUBDIR += mysql-shell
     SUBDIR += mysql2610-client
     SUBDIR += mysql2610-server
-    SUBDIR += mysql267-client
-    SUBDIR += mysql267-server
     SUBDIR += mysql2pgsql
     SUBDIR += mysql80-client
     SUBDIR += mysql80-server
@@ -459,6 +456,7 @@
     SUBDIR += p5-Metadata
     SUBDIR += p5-Mojo-Pg
     SUBDIR += p5-Mojo-SQL
+    SUBDIR += p5-Mojo-SQLite
     SUBDIR += p5-MongoDB
     SUBDIR += p5-Mongoose
     SUBDIR += p5-MySQL-Diff
@@ -557,7 +555,6 @@
     SUBDIR += pear-XML_Query2XML
     SUBDIR += pecl-couchbase
     SUBDIR += pecl-leveldb
-    SUBDIR += pecl-memcache
     SUBDIR += pecl-memcached
     SUBDIR += pecl-mongodb
     SUBDIR += pecl-rrd
@@ -621,6 +618,7 @@
     SUBDIR += pgtui
     SUBDIR += pguri
     SUBDIR += pgvector
+    SUBDIR += php-memcache
     SUBDIR += php-memvector
     SUBDIR += php-redis
     SUBDIR += php-tarantool
@@ -804,6 +802,7 @@
     SUBDIR += py-asyncmy
     SUBDIR += py-asyncpg
     SUBDIR += py-berkeleydb
+    SUBDIR += py-burner-redis
     SUBDIR += py-chroma-hnswlib
     SUBDIR += py-chromadb
     SUBDIR += py-couchdb
@@ -846,6 +845,7 @@
     SUBDIR += py-marshmallow-sqlalchemy
     SUBDIR += py-minidb
     SUBDIR += py-mongoengine
+    SUBDIR += py-mongomock
     SUBDIR += py-motor
     SUBDIR += py-mycli
     SUBDIR += py-mysql-connector-python
@@ -879,6 +879,7 @@
     SUBDIR += py-pum
     SUBDIR += py-pyarrow
     SUBDIR += py-pyarrow-stubs
+    SUBDIR += py-pydocket
     SUBDIR += py-pyiceberg
     SUBDIR += py-pylance
     SUBDIR += py-pylibmc
@@ -913,6 +914,7 @@
     SUBDIR += py-sqlalchemy-utils
     SUBDIR += py-sqlalchemy14
     SUBDIR += py-sqlalchemy20
+    SUBDIR += py-sqlalchemy21
     SUBDIR += py-sqlcipher3
     SUBDIR += py-sqlframe
     SUBDIR += py-sqlglot
@@ -930,6 +932,7 @@
     SUBDIR += py-sqlparse
     SUBDIR += py-sqlrelay
     SUBDIR += py-squall-sql
+    SUBDIR += py-surrealdb
     SUBDIR += py-tableschema
     SUBDIR += py-tarantool
     SUBDIR += py-tiledb
@@ -962,7 +965,7 @@
     SUBDIR += redis62
     SUBDIR += redis72
     SUBDIR += redis74
-    SUBDIR += redis80
+    SUBDIR += redis810
     SUBDIR += redis82
     SUBDIR += redis84
     SUBDIR += redis86
@@ -1125,6 +1128,7 @@
     SUBDIR += rubygem-redis-actionpack-rails61
     SUBDIR += rubygem-redis-actionpack-rails70
     SUBDIR += rubygem-redis-client
+    SUBDIR += rubygem-redis-cloud-auth
     SUBDIR += rubygem-redis-cluster-client
     SUBDIR += rubygem-redis-clustering
     SUBDIR += rubygem-redis-clustering-gitlab

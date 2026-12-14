@@ -1,6 +1,6 @@
 PORTNAME=	llama-cpp
 DISTVERSIONPREFIX=	b
-DISTVERSION=	11669 # gh release view --repo ggml-org/llama.cpp --json tagName -q .tagName (0.6.0 now but there is a compilation issue with it, so keep using the old scheme instead)
+DISTVERSION=	12181 # gh release view --repo ggml-org/llama.cpp --json tagName -q .tagName (0.6.0 now but there is a compilation issue with it, so keep using the old scheme instead)
 CATEGORIES=	misc # machine-learning
 MASTER_SITES=	https://huggingface.co/buckets/ggml-org/llama-ui/resolve/${UI_ASSETS_TAG}/:ui_assets
 DISTFILES=	dist.tar.gz:ui_assets \
@@ -21,7 +21,10 @@ LICENSE_FILE=	${WRKSRC}/LICENSE
 LIB_DEPENDS=	libggml-base.so:misc/ggml
 TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}Jinja2>0:devel/py-Jinja2@${PY_FLAVOR}
 
-USES=		cmake:testing compiler:c++11-lang python:run shebangfix ssl
+USES=		cmake:testing compiler:c++11-lang cpe python:run shebangfix ssl
+
+CPE_VENDOR=	ggml
+CPE_PRODUCT=	llama.cpp
 
 BROKEN_armv7=	clang crashes, see https://bugs.freebsd.org/bugzilla/show_bug.cgi?id=278810
 BROKEN_i386=	compilation fails, see https://github.com/ggml-org/llama.cpp/issues/9545
@@ -34,7 +37,7 @@ GH_PROJECT=	llama.cpp
 
 SHEBANG_GLOB=	*.py
 
-UI_ASSETS_TAG=	b${DISTVERSION}
+UI_ASSETS_TAG=	b11669
 
 CMAKE_ON=	BUILD_SHARED_LIBS \
 		BUILD_STATIC_LIBS \

@@ -176,6 +176,7 @@
     SUBDIR += dust3d
     SUBDIR += dynamechs
     SUBDIR += ebsynth
+    SUBDIR += ect
     SUBDIR += edje_viewer
     SUBDIR += egl-wayland
     SUBDIR += egl-wayland2
@@ -228,6 +229,10 @@
     SUBDIR += fractgen
     SUBDIR += fraqtive
     SUBDIR += freeglut
+    SUBDIR += freehep-graphics2d
+    SUBDIR += freehep-graphicsbase
+    SUBDIR += freehep-graphicsio
+    SUBDIR += freehep-graphicsio-emf
     SUBDIR += freeimage
     SUBDIR += freetype-gl
     SUBDIR += freeze
@@ -288,7 +293,6 @@
     SUBDIR += glfw
     SUBDIR += glfw2
     SUBDIR += gliv
-    SUBDIR += glosm
     SUBDIR += glpng
     SUBDIR += glslang
     SUBDIR += glvis
@@ -682,7 +686,6 @@
     SUBDIR += openicc-config
     SUBDIR += openimageio
     SUBDIR += openjpeg
-    SUBDIR += openjpeg15
     SUBDIR += openjph
     SUBDIR += openjump
     SUBDIR += openmvs
@@ -845,6 +848,7 @@
     SUBDIR += photopc
     SUBDIR += photoqt
     SUBDIR += phototonic
+    SUBDIR += php-bacon-qr-code
     SUBDIR += php-facedetect
     SUBDIR += php-geos
     SUBDIR += php-qrencode
@@ -939,6 +943,7 @@
     SUBDIR += py-descartes
     SUBDIR += py-diplib
     SUBDIR += py-dj60-sorl-thumbnail
+    SUBDIR += py-dj61-sorl-thumbnail
     SUBDIR += py-django-easy-thumbnails
     SUBDIR += py-easyocr
     SUBDIR += py-exifread
@@ -1015,7 +1020,9 @@
     SUBDIR += py-piexif
     SUBDIR += py-pillow
     SUBDIR += py-pillow-heif
+    SUBDIR += py-pillow-jxl-plugin
     SUBDIR += py-pivy
+    SUBDIR += py-pixelmatch
     SUBDIR += py-plotly
     SUBDIR += py-png
     SUBDIR += py-pointpats
@@ -1033,6 +1040,7 @@
     SUBDIR += py-pyganim
     SUBDIR += py-pygeoapi
     SUBDIR += py-pygeos
+    SUBDIR += py-pygfx
     SUBDIR += py-pyglet
     SUBDIR += py-pyglet1
     SUBDIR += py-pyglm
@@ -1201,6 +1209,7 @@
     SUBDIR += rubygem-svg_optimizer
     SUBDIR += rubygem-svg_sprite
     SUBDIR += rubygem-tanuki_emoji
+    SUBDIR += rustgis
     SUBDIR += rx
     SUBDIR += s10sh
     SUBDIR += s2
@@ -1288,9 +1297,7 @@
     SUBDIR += ufraw
     SUBDIR += unpaper
     SUBDIR += upscaler
-    SUBDIR += urho3d
     SUBDIR += vapoursynth-fmtconv
-    SUBDIR += vapoursynth-waifu2x-ncnn-vulkan
     SUBDIR += vapoursynth-waifu2x-w2xc
     SUBDIR += variety
     SUBDIR += vcg

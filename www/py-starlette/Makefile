@@ -1,5 +1,6 @@
 PORTNAME=	starlette
-PORTVERSION=	1.7.0
+PORTVERSION=	1.10.0
+PORTREVISION=	1
 CATEGORIES=	www python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -15,8 +16,10 @@ LICENSE_FILE=	${WRKSRC}/LICENSE.md
 BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}hatchling>=0:devel/py-hatchling@${PY_FLAVOR}
 RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}anyio>=4.0.0<5:devel/py-anyio@${PY_FLAVOR}
 
-USES=		python
+USES=		cpe python
 USE_PYTHON=	autoplist concurrent pep517
+
+CPE_VENDOR=	encode
 
 NO_ARCH=	yes
 
@@ -24,7 +27,7 @@ OPTIONS_DEFINE=	FULL
 OPTIONS_DEFAULT=FULL
 FULL_DESC=	Full dependencies
 
-FULL_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}httpx>=0.27.0<0.29.0:www/py-httpx@${PY_FLAVOR} \
+FULL_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}httpx>=0.27.0<0.30.0:www/py-httpx@${PY_FLAVOR} \
 			${PYTHON_PKGNAMEPREFIX}httpx2>=2.0.0:www/py-httpx2@${PY_FLAVOR} \
 			${PYTHON_PKGNAMEPREFIX}itsdangerous>=0:security/py-itsdangerous@${PY_FLAVOR} \
 			${PYTHON_PKGNAMEPREFIX}Jinja2>=0:devel/py-Jinja2@${PY_FLAVOR} \

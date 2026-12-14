@@ -1,7 +1,7 @@
 PORTNAME=	frr
 DISTVERSIONPREFIX=	frr-
 DISTVERSION=	10.7.1
-PORTREVISION=	1
+PORTREVISION=	3
 CATEGORIES=	net
 .if defined(PYTHONTOOLS)
 PKGNAMESUFFIX=	10-pythontools
@@ -144,6 +144,11 @@ post-patch:
 post-install:
 	${MKDIR} ${STAGEDIR}/var/run/frr
 	${INSTALL_SCRIPT} ${WRKSRC}/tools/frr-reload ${STAGEDIR}${PREFIX}/sbin
+.endif
+
+.if ${.CURDIR:H:T}/${.CURDIR:T} == net/frr10-pythontools
+USES+=		cpe
+CPE_PRODUCT=	frrouting
 .endif
 
 .include <bsd.port.mk>

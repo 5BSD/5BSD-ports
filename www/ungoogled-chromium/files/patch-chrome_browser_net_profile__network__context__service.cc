@@ -1,6 +1,6 @@
---- chrome/browser/net/profile_network_context_service.cc.orig	2026-10-31 12:09:36 UTC
+--- chrome/browser/net/profile_network_context_service.cc.orig	2026-12-12 11:01:30 UTC
 +++ chrome/browser/net/profile_network_context_service.cc
-@@ -141,7 +141,7 @@
+@@ -142,7 +142,7 @@
  #endif
  
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
@@ -18,7 +18,7 @@
  std::unique_ptr<net::ClientCertStore> GetWrappedCertStore(
      Profile* profile,
      std::unique_ptr<net::ClientCertStore> platform_store) {
-@@ -1282,7 +1282,7 @@ ProfileNetworkContextService::CreateClientCertStore() 
+@@ -1287,7 +1287,7 @@ ProfileNetworkContextService::CreateClientCertStore() 
        std::make_unique<net::ClientCertStoreNSS>(
            base::BindRepeating(&CreateCryptoModuleBlockingPasswordDelegate,
                                kCryptoModulePasswordClientAuth));

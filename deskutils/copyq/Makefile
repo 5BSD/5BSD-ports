@@ -1,5 +1,6 @@
 PORTNAME=	copyq
 DISTVERSION=	17.0.0
+PORTREVISION=	1
 CATEGORIES=	deskutils
 MASTER_SITES=	https://github.com/hluk/CopyQ/releases/download/v${DISTVERSION}/
 DISTNAME=	CopyQ-${DISTVERSION}
@@ -14,7 +15,8 @@ LICENSE_FILE=	${WRKSRC}/LICENSE
 USES=		cmake gl kde:6 pkgconfig qt:6 xorg
 USE_GL=		opengl
 USE_KDE=	guiaddons notifications statusnotifieritem ecm:build
-USE_QT=		base declarative svg
+USE_QT=		base declarative svg \
+		tools:build
 USE_XORG=	ice sm x11 xext xfixes xtst
 
 PORTSCOUT=	limit:^d\.d\.

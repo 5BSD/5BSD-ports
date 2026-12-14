@@ -1,6 +1,6 @@
---- chrome/browser/ui/passwords/manage_passwords_ui_controller.cc.orig	2026-10-31 12:09:36 UTC
+--- chrome/browser/ui/passwords/manage_passwords_ui_controller.cc.orig	2026-12-02 00:03:02 UTC
 +++ chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
-@@ -122,7 +122,7 @@ namespace {
+@@ -130,7 +130,7 @@ using enum password_manager::PasswordForm::Store;
  using Logger = autofill::SavePasswordProgressLogger;
  using enum password_manager::PasswordForm::Store;
  
@@ -9,7 +9,7 @@
  // Should be kept in sync with constant declared in
  // bubble_controllers/relaunch_chrome_bubble_controller.cc.
  constexpr int kMaxNumberOfTimesKeychainErrorBubbleIsShown = 3;
-@@ -632,7 +632,7 @@ void ManagePasswordsUIController::OnBiometricAuthBefor
+@@ -672,7 +672,7 @@ void ManagePasswordsUIController::OnKeychainError() {
  }
  
  void ManagePasswordsUIController::OnKeychainError() {
