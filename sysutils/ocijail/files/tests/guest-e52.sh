@@ -203,6 +203,73 @@ run_suite() { # label binary
 	echo "E52_${LABEL}_END"
 }
 
+# A kernel WITHOUT RDOM_CAP_CPU_NESTED (kern.rdom.features exactly 1, dev E2): the negative paths
+# (review M4).  Nothing here may nest; every refusal is loud and leaves nothing behind.
+run_neg_suite() { # label binary
+	LABEL=$1; O=$2; FAILED=0
+	DB=/tmp/e52-state-$LABEL; SHARED=/tmp/e52-shared; mkdir -p "$DB" "$SHARED"
+	: > "$DB/.ocijail-state.lock"
+	base=$(count)
+	rootmade=0; domains | grep -q "no 5bsd-cri" && rootmade=1
+	echo "E52_${LABEL}_BEGIN binary=$O (negative suite: no nested quotas)"
+	bits=$(sysctl -n kern.rdom.features)
+	[ "$bits" = 1 ] && verdict KERNEL_BITS_ONE PASS "kern.rdom.features=$bits (bandwidth only)" || verdict KERNEL_BITS_ONE FAIL "kern.rdom.features=$bits"
+	"$O" features | grep -o '"enforce[^]]*]' | sed "s/^/E52_${LABEL}_FEATURES: /"
+	"$O" features | grep -q "cpu.quota" && ! "$O" features | grep -q "cpu.nested" \
+		&& verdict FEATURES_NO_NESTED PASS "ocijail lists cpu.quota and not cpu.nested" || verdict FEATURES_NO_NESTED FAIL "$("$O" features | grep -o '"enforce[^]]*]')"
+	"$O" rdom check > "$R/$LABEL.check.txt" 2>&1; sed "s/^/E52_${LABEL}_CHECK: /" "$R/$LABEL.check.txt"
+	grep -q "^ok=1" "$R/$LABEL.check.txt" && verdict RDOM_CHECK_OK PASS "rdom check ok on a one-level kernel" || verdict RDOM_CHECK_OK FAIL "$(cat "$R/$LABEL.check.txt" | tr '\n' ' ')"
+
+	POD=$(newid pod); C1=$(newid c1); C2=$(newid c2); C3=$(newid c3)
+	BP=/tmp/e52-b-$LABEL-pod; rm -rf "$BP"; mkidle "$BP" '{"shares":2,"quota":100000,"period":100000}'
+	SPINCMD='sleep 100000'
+	B1=/tmp/e52-b-$LABEL-c1; B2=/tmp/e52-b-$LABEL-c2; rm -rf "$B1" "$B2"
+	mkbundle "$B1" '{"shares":2,"quota":50000,"period":100000}' "$POD"
+	mkbundle "$B2" '{"shares":2,"quota":-1,"period":100000}' "$POD"
+	# 1. a pod quota alone is one quota on a chain: fine on dev E2
+	if up "$POD" "$BP"; then
+		verdict POD_QUOTA_ALONE PASS "the infra container with quota 100000us starts"
+		pr() { "$O" --root "$DB" resources --pod "$POD"; }
+		[ "$(pr | grep -o '"quota_us":[-0-9]*' | head -1 | cut -d: -f2)" = 100000 ] && verdict POD_QUOTA_ALONE_READBACK PASS "pod quota 100000us" || verdict POD_QUOTA_ALONE_READBACK FAIL "$(pr | cut -c1-300)"
+		# 2. a container quota under the limited pod is refused before the kernel is asked, and leaves nothing
+		cnt=$(count)
+		"$O" --root "$DB" create --bundle "$B1" "$C1" > "$R/$LABEL.neg-c1.log" 2>&1; s=$?
+		[ "$s" != 0 ] && grep -q "RDOM_CAP_CPU_NESTED" "$R/$LABEL.neg-c1.log" && [ "$(count)" = "$cnt" ] && [ ! -d "$DB/$C1" ] \
+			&& verdict CTR_UNDER_POD_REFUSED PASS "container quota under a limited pod refused (exit $s), names RDOM_CAP_CPU_NESTED, no domain, no state" \
+			|| verdict CTR_UNDER_POD_REFUSED FAIL "exit $s count $(count)/$cnt: $(head -c 300 "$R/$LABEL.neg-c1.log")"
+		# 3. a container with no quota under the limited pod needs no nesting
+		up "$C2" "$B2" && verdict CTR_NO_QUOTA_UNDER_POD PASS "container without a quota starts under the limited pod" \
+			|| verdict CTR_NO_QUOTA_UNDER_POD FAIL "$(cat "$R/$LABEL.create.$C2.log" | head -c 300)"
+		# 4. updating that container to a quota is refused the same way, nothing changes
+		echo '{"cpu":{"quota":50000,"period":100000}}' | "$O" --root "$DB" update "$C2" --resources - > "$R/$LABEL.neg-upd.log" 2>&1; s=$?
+		[ "$s" != 0 ] && grep -q "NESTED\|nest" "$R/$LABEL.neg-upd.log" && [ "$(field "$C2" quota_us)" = -1 ] \
+			&& verdict CTR_UPDATE_UNDER_POD_REFUSED PASS "container quota update under a limited pod refused (exit $s), still unlimited" \
+			|| verdict CTR_UPDATE_UNDER_POD_REFUSED FAIL "exit $s quota $(field "$C2" quota_us): $(head -c 300 "$R/$LABEL.neg-upd.log")"
+		sleep 1; echo "E52_${LABEL}_DIAG_JLS: $(jls 2>&1 | tr '\n' ';' | cut -c1-200)"
+	else
+		verdict POD_QUOTA_ALONE FAIL "$(head -c 300 "$R/$LABEL.create.$POD.log")"
+	fi
+	down "$C2"; down "$POD"
+	# 5. the other order: a limited container, then a pod quota over it is EBUSY and loud
+	P2=$(newid pod2); BP2=/tmp/e52-b-$LABEL-pod2; rm -rf "$BP2"; mkidle "$BP2"
+	B3=/tmp/e52-b-$LABEL-c3; rm -rf "$B3"; mkbundle "$B3" '{"shares":2,"quota":50000,"period":100000}' "$P2"
+	if up "$P2" "$BP2" && up "$C3" "$B3"; then
+		echo '{"cpu":{"quota":100000,"period":100000}}' | "$O" --root "$DB" update "$P2" --resources - > "$R/$LABEL.neg-pod.log" 2>&1; s=$?
+		pq=$("$O" --root "$DB" resources --pod "$P2" | grep -o '"quota_us":[-0-9]*' | head -1 | cut -d: -f2)
+		[ "$s" != 0 ] && grep -q "RDOM_CAP_CPU_NESTED" "$R/$LABEL.neg-pod.log" && [ "$pq" = -1 ] \
+			&& verdict POD_QUOTA_OVER_LIMITED_CTR_REFUSED PASS "pod quota over a limited container refused (exit $s), names RDOM_CAP_CPU_NESTED, pod still unlimited" \
+			|| verdict POD_QUOTA_OVER_LIMITED_CTR_REFUSED FAIL "exit $s pod quota $pq: $(head -c 300 "$R/$LABEL.neg-pod.log")"
+	else
+		verdict POD2_CREATE FAIL "$(head -c 300 "$R/$LABEL.create.$P2.log" "$R/$LABEL.create.$C3.log" 2>/dev/null | tr '\n' ' ')"
+	fi
+	down "$C3"; down "$P2"
+	sleep 1
+	want=$((base + rootmade))
+	[ "$(count)" = "$want" ] && verdict DELETE_RETIRES PASS "count back to $want" || verdict DELETE_RETIRES FAIL "count $(count) want $want: $(domains | tr '\n' ' ')"
+	if [ "$FAILED" = 0 ]; then echo "E52_${LABEL}_VERDICT=PASS"; else echo "E52_${LABEL}_VERDICT=FAIL failed=$FAILED"; fi
+	echo "E52_${LABEL}_END"
+}
+
 # ---- 0. the fake against the kernel, with the E5-1 and E5-2 scenarios ---------------------
 "$D/rdom-conformance" real > "$R/conformance-real.txt" 2>&1; echo "E52_REAL_STATUS=$?"
 "$D/rdom-conformance" fake > "$R/conformance-fake.txt" 2>&1; echo "E52_FAKE_STATUS=$?"
@@ -212,6 +279,14 @@ echo "E52_CONFORMANCE_STATUS=$st"
 grep -E '^S1[01]' "$R/conformance-real.txt" | sed 's/^/E52_S1X_REAL: /'
 
 # ---- 1. the real binary, then the mutation build ----------------------------------
+KBITS=$(sysctl -n kern.rdom.features)
+if [ $((KBITS & 8)) -eq 0 ]; then
+	# One-level kernel: the negative suite only (the mutation proof needs nesting).
+	if [ -x "$D/ocijail" ]; then run_neg_suite REAL "$D/ocijail" > "$R/suite-REAL.txt" 2>&1; cat "$R/suite-REAL.txt"
+	else echo "E52_OCIJAIL_NOT_STAGED"; fi
+	echo "E52_END"
+	exit 0
+fi
 if [ -x "$D/ocijail" ]; then
 	run_suite REAL "$D/ocijail" > "$R/suite-REAL.txt" 2>&1; cat "$R/suite-REAL.txt"
 else
