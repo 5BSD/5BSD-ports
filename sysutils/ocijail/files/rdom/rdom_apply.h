@@ -63,7 +63,8 @@ std::string describe_error(int err, const std::string& what);
 // target.pod_id (ESTALE otherwise).  The pod domain is never limited here
 // (design 3.3: E5-1 applies no pod quota).
 int create_domain(client& c, const handle& root, const domain_target& target,
-                  const cpu_request& cpu, created_domain* out, std::string* msg);
+                  const cpu_request& cpu, created_domain* out, std::string* msg,
+                  const resource_caps& caps = {});
 
 // Fields the state record keeps after a successful create or update.
 json cpu_record_fields(const cpu_request& applied, bool clamped);
@@ -83,7 +84,7 @@ int retire_record_domain(client& c, const json& record, std::string* msg,
 // (quota_us, period_us, clamped) on success.  Returns 0 or an errno, with *msg
 // filled; on failure the record is unchanged.
 int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg,
-               const handle* base = nullptr);
+               const handle* base = nullptr, const resource_caps& caps = {});
 
 // A jail attach (ocijail start, exec, the create child) into a domain with a
 // quota fails with EPERM when the attaching process has a realtime or idle

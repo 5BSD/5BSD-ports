@@ -69,6 +69,29 @@ int apply_quota(client& c, const handle& h, uint64_t quota_ns, uint64_t period_n
 #endif
 }
 
+// A refused CPU policy call.  EBUSY has three causes the user can act on, and
+// the domain says which kernel this is: without RDOM_CAP_CPU_NESTED a quota
+// may not nest with another on one chain at all; with it at most
+// RDOM_CPU_NEST_MAX (4) limited domains may be on one chain; either way a member
+// with a realtime or idle scheduling class cannot be limited.
+std::string describe_policy_error(client& c, const handle& h, int err,
+                                  const std::string& what) {
+    if (err != EBUSY) return describe_error(err, what);
+    domain_info info;
+    const bool known = c.info(h, &info) == 0;
+    std::string why;
+    if (known && (info.capabilities & RDOM_CAP_CPU_NESTED) == 0)
+        why = "this kernel does not nest CPU quotas (RDOM_CAP_CPU_NESTED is "
+              "missing): a domain cannot have a quota while another domain on its "
+              "chain has one";
+    else
+        why = "more than " + std::to_string(RDOM_CPU_NEST_MAX) +
+              " CPU quotas on one domain chain (RDOM_CPU_NEST_MAX is " +
+              std::to_string(RDOM_CPU_NEST_MAX) + ")";
+    return what + ": " + why + ", or a member has a realtime or idle scheduling "
+           "class (errno " + std::to_string(err) + ")";
+}
+
 }  // namespace
 
 bool key_fits(const std::string& name) {
@@ -108,8 +131,8 @@ std::string describe_error(int err, const std::string& what) {
                   "outside a jail and capability mode)";
             break;
         case EBUSY:
-            why = "a member has a realtime or idle scheduling class, or the quota "
-                  "would nest under another quota";
+            why = "a member has a realtime or idle scheduling class, or the CPU quota "
+                  "cannot nest with another quota on the domain chain";
             break;
         case EOPNOTSUPP:
             why = "the kernel cannot apply it (CPU bandwidth needs the ULE scheduler)";
@@ -133,7 +156,8 @@ json cpu_record_fields(const cpu_request& applied, bool clamped) {
 }
 
 int create_domain(client& c, const handle& root, const domain_target& target,
-                  const cpu_request& cpu, created_domain* out, std::string* msg) {
+                  const cpu_request& cpu, created_domain* out, std::string* msg,
+                  const resource_caps& caps) {
     if (target.path.size() < 2 || target.path.size() > 3 ||
         target.path[0] != runtime_root_key) {
         *msg = "malformed resource domain path";
@@ -172,6 +196,17 @@ int create_domain(client& c, const handle& root, const domain_target& target,
             return e;
         }
         parent = &pod;
+        // A quota below a limited pod needs nested quotas (E5-2).  Say so
+        // before the kernel is asked, and before any domain is made.
+        if (want.finite() && !caps.cpu_nested) {
+            domain_info pod_info;
+            if (c.info(pod, &pod_info) == 0 && pod_info.cpu_quota != RDOM_CPU_UNLIMITED) {
+                *msg = "the pod has a CPU quota, and a container quota below it needs "
+                       "nested CPU quotas (RDOM_CAP_CPU_NESTED), which this runtime or "
+                       "kernel does not have";
+                return EBUSY;
+            }
+        }
     }
     handle domain;
     uint64_t id = 0;
@@ -183,7 +218,7 @@ int create_domain(client& c, const handle& root, const domain_target& target,
     if (want.finite()) {
         e = apply_quota(c, domain, want.quota_ns, want.period_ns);
         if (e != 0) {
-            *msg = describe_error(e, "setting the CPU quota");
+            *msg = describe_policy_error(c, domain, e, "setting the CPU quota");
             // Do not leave the domain behind.
             c.retire(domain, id);
             return e;
@@ -250,7 +285,7 @@ int retire_record_domain(client& c, const json& record, std::string* msg,
 }
 
 int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg,
-               const handle* base) {
+               const handle* base, const resource_caps&) {
     if (req.empty()) return 0;
     handle h;
     uint64_t id = 0;
@@ -313,7 +348,7 @@ int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg
         e = want.finite() ? apply_quota(c, h, want.quota_ns, want.period_ns)
                           : c.clear_cpu(h);
         if (e != 0) {
-            *msg = describe_error(e, "updating the CPU quota");
+            *msg = describe_policy_error(c, h, e, "updating the CPU quota");
             return e;
         }
     }
