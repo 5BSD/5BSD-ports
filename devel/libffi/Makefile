@@ -26,6 +26,16 @@ LDFLAGS+=	-Wl,--undefined-version
 
 INFO=		libffi
 
+# Automake can report success when the DejaGnu driver cannot start.
+pre-test:
+	${RM} ${WRKSRC}/${CONFIGURE_TARGET}/testsuite/libffi.sum
+	@${SETENV} ${TEST_ENV} runtest --version > /dev/null
+
+post-test:
+	@${GREP} -Eq '^# of expected passes[[:space:]]+[1-9][0-9]*' \
+		${WRKSRC}/${CONFIGURE_TARGET}/testsuite/libffi.sum || \
+		(${ECHO_MSG} "libffi DejaGnu suite did not report passing tests"; exit 1)
+
 post-patch:
 	@${REINPLACE_CMD} -e 's| -Wno-psabi||g' \
 		${WRKSRC}/testsuite/lib/libffi.exp
