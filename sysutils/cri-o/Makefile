@@ -47,7 +47,7 @@ do-test-rdom-features:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^(Test5BSDRDOMFeaturesParse|Test5BSDRDOMFeaturesAccessors|Test5BSDRDOMRuntimeProbe|TestContainerStoppingAccessor|Test5BSDRDOMCapsMatrix|TestRDOMCapsForPathProbesOnceAndDoesNotCacheFailure|TestRuntimeRDOMCapsUnknownOrEmptyHandler)$$' ./internal/oci)
+		-run '^(Test5BSDRDOMFeaturesParse|Test5BSDRDOMFeaturesAccessors|Test5BSDRDOMRuntimeProbe|TestContainerStoppingAccessor|Test5BSDRDOMCapsMatrix|TestRDOMCapsForPathProbesOnceAndDoesNotCacheFailure|TestRuntimeRDOMCapsUnknownOrEmptyHandler|TestRDOMSweepArgs)$$' ./internal/oci)
 
 # E5-1: the CPU quota gate flip (per-bit gating) and the pins that stay strict.
 do-test-resource-cpu:
