@@ -284,6 +284,16 @@ library and commands passed translation, plural and envsubst checks.
 A 5BSD guest installed the package and indexinfo, passed pkg dependency
 checks and the same functional checks, and returned VM_CLEAN.
 
+The synced findutils 4.11.0_1 and getopt 2.42.4 ports staged and
+packaged with normal dependency checks; packing-list and stage QA checks
+passed. Getopt passed enhanced-mode and quoted-argument smoke checks;
+the port does not define a native test target. Findutils native tests
+using a private DejaGnu harness encountered a test setup error because
+BSD touch requires seconds in an ISO timestamp. The test-only patch
+adds seconds without changing the instant; a fresh patch phase applied
+it and the affected printf case passed at all four optimization levels.
+The original full suite is still running and is not a clean pass.
+
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
 must retain current advisories and any applicable 5BSD backport ranges.
