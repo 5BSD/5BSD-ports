@@ -95,3 +95,31 @@ E5-1 review 1 follow-up
                          M2_*, M1_*, SWEEP_LIVE_POD_KEPT), 100 leak cycles, a banded CTR_RATE.
 The guest kernel is the E2N stage (/usr/obj/5BSD-e2n-stage), a superset of dev E2; the S10 line that
 pins dev's one-quota-per-chain EBUSY is printed only on a kernel without RDOM_CAP_CPU_NESTED.
+
+E5-1 review 2 follow-up
+-----------------------
+  delete (jail-less state)  looks the jail up by name and removes it: a creator killed after jail::create and
+                         before the jid was saved leaves a live jail whose name would block the id (M1).
+                         A second fault stage, OCIJAIL_TEST_RDOM_FAULT=post, pauses exactly there.
+  delete (retire)        a failed retire keeps the state (with poststop_done) and fails the delete, so CRI-O's
+                         retry retries it; bounded at 5 attempts, then the domain is left to the sweep.  The sweep
+                         runs ONCE, at CRI-O start; there is no container-GC sweep (M2).
+  delete (poststop)      not run for a state with no jail: its create never reached the hooks (M3).
+  ocijail-fault          pauses only when OCIJAIL_TEST_RDOM_FAULT names the stage (pre|post); with
+                         OCIJAIL_TEST_RETIRE_FAIL_ONCE=<file> its next retire fails once (and removes the file).
+                         The cases that create under test use this build; state, delete and the sweep run on the same
+                         binary, which differs from the shipped one by the define only.
+  The red twin           guest-extra-red/: the fault build with the three delete fixes reverted; the new cases FAIL on it.
+
+Rate gates (M5).  The suite does not measure rate accuracy and must not be cited for it.  Its gates are relative
+inside one guest run: the half-CPU container ran at most half of what the same spinners ran unthrottled; quota
+0.5 < 2.0 < unlimited, with 4x the quota giving >= 1.5x the CPU; the domain was charged, 4x the quota was charged
+1.5x..8x as much, and charged never exceeded the guest's busy time by more than 0.2.  No absolute number is
+asserted, and no band was widened.  Guest busy (kern.cp_time, tick sampled) minus charged (the domain's usage_ns)
+is printed as E51_*_GAP and is not a gate.  Readings: charged <= busy in every run (runs 6, 8, 9, 11); the gap was
+0.07/0.05 (run 11), 0.13/0.34 (run 8), 0.34/1.57 (run 9, host load 20-47).  Candidate causes, not separated by any
+measurement: (a) the sampling commands (`ocijail resources`, sysctl, awk) run inside the guest and are counted in busy
+but not charged to the domain, and under a starved guest take seconds, which also skews the two sample times by a
+different amount each; (b) cp_time is sampled on statclock ticks while usage_ns is charged by exact runtime, and
+under host steal a descheduled vCPU resumes with ticks that were never run; (c) the kernel charging less than it lets
+run (under-charging).  Over-charging was never seen.  A quiet bhyve run is the way to tell (a)/(b) from (c).
