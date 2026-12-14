@@ -261,7 +261,12 @@ must retain current advisories and any applicable 5BSD backport ranges.
 The synced zstd 1.6.0 port keeps legacy v0.5-v0.7 decoding enabled by
 default and passes staged-library legacy tests. Upstream removed two
 experimental shared-library symbols without changing the soname; consumer
-compatibility and clean package qualification remain under review.
+compatibility and clean package qualification remain under review. The
+earlier 1.6.0 evaluation and 1.5.7 backport branches are superseded in
+integration history: the synced port retains default legacy decoding,
+and its checksummed 1.6.0 source contains all nonempty added lines from
+the backport. This source comparison is not a complete security or ABI
+qualification.
 
 The setuptools download-path security candidate is revision 5 in the
 synced tree. Its four port tests, including a local HTTP traversal regression,
