@@ -294,7 +294,11 @@ using a private DejaGnu harness encountered a test setup error because
 BSD touch requires seconds in an ISO timestamp. The test-only patch
 adds seconds without changing the instant; a fresh patch phase applied
 it and the affected printf case passed at all four optimization levels.
-The original full suite is still running and is not a clean pass.
+The next full run passed 487 find and 96 xargs cases but failed ten
+locate cases: the test used the installed gfrcode name in the build tree.
+A second test-only patch supplies the found build-tree helper to updatedb;
+its 32-case locate rerun passed. A complete rerun with both patches is
+in progress.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
