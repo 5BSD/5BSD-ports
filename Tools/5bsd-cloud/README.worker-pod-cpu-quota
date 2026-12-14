@@ -37,3 +37,21 @@ Checking a node by hand
 
 Limits.  At most 4 limited levels on one chain (runtime root, pod, container fit); the cost of nesting under
 load is not measured (needs a quiet bhyve host).
+
+Restart the kubelet after any runtime or kernel change (review M5)
+------------------------------------------------------------------
+The gate (KUBELET_FREEBSD_POD_CPU_QUOTA) is decided once, when the kubelet starts, by `kubelet-rdom-labels
+--pod-quota`; the node label is fixed at the same moment.  Neither follows a later change.  After ANY of
+  - upgrading or downgrading ocijail or CRI-O,
+  - booting a different kernel (kern.rdom.features changes),
+  - reloading a kernel that lost or gained RDOM_CAP_CPU_NESTED,
+restart the kubelet (`service kubelet restart`) so the gate and the label are recomputed.
+What happens if you do not:
+  - gate 1 (set while the runtime nested) and the runtime or kernel then loses nesting: every pod that
+    carries a pod quota (every Guaranteed pod, every pod whose containers all declare a CPU limit) fails
+    RunPodSandbox with "FreeBSD CPU quota enforcement is unsupported for a pod without nested CPU quotas",
+    shown as FailedCreatePodSandBox and retried.  It is loud and nothing runs unlimited; pods without a
+    pod quota (mixed, BestEffort, request-only) are unaffected.
+  - gate 0 (kubelet started before nesting existed) on a node that now nests: pods keep the E5-1 rule
+    (container quotas only, no pod quota) and pod-level spec.resources CPU is refused; the label stays absent.
+The node label can therefore be stale in either direction; the CRI-O refusal above is the authority.
