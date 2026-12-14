@@ -345,7 +345,7 @@
      }
      if (target) target->remove();
      if (state.contains("rss_rule"))
-@@ -104,8 +151,75 @@
+@@ -104,8 +151,78 @@
          }
      }
  
@@ -406,7 +406,10 @@
 +        if (outcome == rdom::retire_result::retry) {
 +            // The jail is gone: without its jid the sweep judges this state jail-less and
 +            // reclaims the domain even if CRI-O never retries (review 2 R-M2).
++            // Its status is "stopped" too (the jail and its processes are gone), so no
++            // later command probes a jail that is not there (check_status needs the jid).
 +            state.json_state().erase("jid");
++            state.json_state()["status"] = "stopped";
 +            try { state.save(); } catch (const std::exception& e) {
 +                app_.log() << "keeping the state for a retry: " << e.what();
 +            }
