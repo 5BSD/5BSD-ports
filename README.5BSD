@@ -1614,5 +1614,8 @@ LOCALBASE using staged gnulib and host libraries, with NO_DEPENDS and a
 vulnerability-check override. Its packing-list check passed, and staged
 eu-readelf identified a Pico RISC-V ELF32 firmware image. Stage QA reported
 unregistered library dependencies, including its own staged libraries under
-the nonstandard build prefix; the result is not a qualified package. A build
-with registered dependencies, upstream tests and installation remain open.
+the nonstandard build prefix. A repeat QA check with the standard /usr/local
+prefix passed, and a scan found no private build-prefix strings in the stage.
+The diagnostic package records host curl 8.23.0, older than the current
+port, so it is not qualified. A fresh build with registered current
+dependencies, upstream tests and installation remain open.
