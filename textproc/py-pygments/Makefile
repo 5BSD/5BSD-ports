@@ -23,8 +23,12 @@ USE_PYTHON=	autoplist concurrent pep517 pytest
 USE_TEX=	latex:test
 
 # We don't want to use Pytest plugins, for example devel/py-ruff, if available in the system
-TEST_ENV=	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+TEST_ENV=	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1 \
+		PYTHONPATH=${STAGEDIR}${PYTHON_SITELIBDIR}
 
 NO_ARCH=	yes
+
+do-test:
+	cd ${WRKDIR} && ${SETENV} ${TEST_ENV} ${PYTHON_CMD} -m pytest -q -c /dev/null --import-mode=importlib ${TEST_ARGS:NDESTDIR=*} ${WRKSRC}/tests
 
 .include <bsd.port.mk>

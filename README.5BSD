@@ -916,6 +916,12 @@ extracted-package command-line probe passed. The archive records older host
 Python 3.12.15_1; a clean current-dependency build and installed-package
 verification remain open. The SDK uses its separately constrained Click
 version, so this result does not qualify that private package.
+The upstream-derived textproc/py-pygments 2.21.0_1 port now tests staged
+files. Its native suite passed 5,330 tests with 16 skips using private test
+tools; the test environment lacked the port-declared TeX dependency. Stage QA,
+packing-list and an extracted lexer/formatter probe passed with NO_DEPENDS.
+The archive records older host Python 3.12.15_1; a clean current-dependency
+build and installed-package verification remain open.
 Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
 and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
