@@ -1222,10 +1222,13 @@ and the full upstream Python suite (27,270 passed, one expected failure).
 The per-draft helper covered all 1,867 validator IDs required by the suite;
 private Rust and test tools were used. The port now sets the release panic
 profile to unwind and tests the callback error paths against the staged module.
-The normal port rebuild with that setting is running; the diagnostic suite is
-not a test of that rebuild or an installed package. A ports-built Rust, clean
-dependency build and installed-package verification remain open; the earlier
-package is not qualified.
+The port's PEP 517 rebuild with that setting completed using private Rust and
+Python build tools; its separately staged module passed the five callback
+checks and a manually regenerated packing-list check. A QA invocation printed
+a recursive make error for the host's absent /usr/ports and is inconclusive.
+The full upstream suite is running against the port-built stage. A ports-built
+Rust, clean dependency build, conclusive QA and installed-package verification
+remain open; the earlier package is not qualified.
 The devel/py-flit-core 3.12.0 bootstrap port now tests the staged module
 instead of the source copy. Its self-build test fixture uses the source
 project as input while exercising the staged module. A native stage and port
