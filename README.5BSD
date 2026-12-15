@@ -1226,11 +1226,14 @@ The port's PEP 517 rebuild with that setting completed using private Rust and
 Python build tools; its separately staged module passed the five callback
 checks and a manually regenerated packing-list check. A ports framework fix
 preserves the selected PORTSDIR during flavor QA and reports failed recursive
-makes; with it, stage QA completed against this stage. The full upstream suite
-is running against the port-built stage and has reported a canonicalization
-test failure that is under investigation. A ports-built Rust, clean dependency
-build and installed-package verification remain open; the earlier package is
-not qualified.
+makes; with it, stage QA completed against this stage. A development package
+created with NO_DEPENDS passed all five callback checks after extraction to a
+separate prefix and records python312-3.12.15_1. The full upstream suite on
+the port-built stage had 27,269 passes, one expected failure and one Hypothesis
+slow-input health-check failure under load. The failed test passed both an
+isolated rerun and a rerun with its reported seed; another full run is in
+progress. A ports-built Rust, clean dependency build and pkg installation test
+remain open; the earlier package is not qualified.
 The devel/py-flit-core 3.12.0 bootstrap port now tests the staged module
 instead of the source copy. Its self-build test fixture uses the source
 project as input while exercising the staged module. A native stage and port
