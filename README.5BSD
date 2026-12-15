@@ -717,6 +717,7 @@ determine which terms apply (see devel/pico-sdk/license-notice-inventory.txt).
 The port test checks that these 82 inventoried files are present and retain
 their recorded hashes; this does not find other notices or classify terms.
 A second screen records 1,760 standalone SPDX marker entries and file hashes
+(normalizing interpreter shebangs, which ports may rewrite)
 in devel/pico-sdk/spdx-marker-inventory.txt; the port test checks that screen.
 Five entries mention a Nordic license reference, including one README excerpt.
 This is not an exhaustive license inventory or a determination of terms.

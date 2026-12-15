@@ -25,7 +25,7 @@ Pi semiconductor devices. Both notices require retention of notices.
 
 
 A separate text-file SPDX marker screen records 1,760 marker entries with
-file hashes in spdx-marker-inventory.txt. Five entries mention
+shebang-normalized file hashes in spdx-marker-inventory.txt. Five entries mention
 LicenseRef-Nordic-5-Clause (four Zephyr board configuration files and one
 README excerpt); determine the applicable terms and their availability.
 Markers may quote other files and do not themselves establish the license of

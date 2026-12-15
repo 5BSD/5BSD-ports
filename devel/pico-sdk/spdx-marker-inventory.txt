@@ -1,4 +1,4 @@
-# Pico SDK 2.3.1 text-file SPDX marker screen; SHA256, expression, path
+# Pico SDK 2.3.1 text-file SPDX marker screen; shebang-normalized SHA256, expression, path
 4925d6419b97fbd94ab95ad34a28366fbadad19fe6357dd3a3c30f4b8676a3bb	BSD-3-Clause	docs/index.h
 2e336a64f60a9c0eaf5a08e2c4845d94da86c3fd84d219d0d0c9f530e63bc9c3	Apache-2.0	lib/btstack/3rd-party/STM32CubeF4/Drivers/CMSIS/Include/cachel1_armv7.h
 d074534d7106cec83474b3b0a897bd2553e1a8895ecbd54f4f4fb25928066eee	Apache-2.0	lib/btstack/3rd-party/STM32CubeF4/Drivers/CMSIS/Include/cmsis_armcc.h
@@ -266,7 +266,7 @@ e1f2385bcc70d96b36e69510b23ea3987cb02402b261723a22d85f761b638e91	Apache-2.0 OR G
 b9110019982400496d0ba66cf8d94e45a0dd07258c7f81965bd1b8af017bc5aa	BSD-3-Clause	lib/mbedtls/configs/ext/crypto_config_profile_medium.h
 e1f2385bcc70d96b36e69510b23ea3987cb02402b261723a22d85f761b638e91	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/configs/ext/mbedtls_entropy_nv_seed_config.h
 ee95d321c5dcf5c4749a8ea9ab184e814bc5c5c9eab8b144b1b69425d22e87d4	Apache-2.0	lib/mbedtls/configs/ext/tfm_mbedcrypto_config_profile_medium.h
-619b7fc0bd70363b9934e595afcdb38ab6e6626f0b653e72055e32e94714f8ee	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/docs/architecture/psa-migration/syms.sh
+143e8dccc9a5fc87f2ad8e24bd73a3d819220d8bafdbc27181be3a6702c7ae22	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/docs/architecture/psa-migration/syms.sh
 503a97b689135747451c1cfd9ba5990cb606107401107c0183d73b29ddd02657	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/doxygen/input/doc_encdec.h
 c1e600e5dc99d75d0affc9fcd8c09eccbfccb5200374d366cf89634f6e105692	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/doxygen/input/doc_hashing.h
 46ec381a1419ae971826ffb918de6d072e8314bf80fabe1d4bde2ca9633f5c55	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/doxygen/input/doc_mainpage.h
@@ -274,8 +274,8 @@ d67b7383b89f71f62bec824f965df30114595799dad8a34936b53bb6dd0de875	Apache-2.0 OR G
 3023fe21b3b398afd527ff00a38d142e883b1256bd510e140a364eff5c51f4fa	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/doxygen/input/doc_ssltls.h
 21355833cbc6d797b675fbe968f4a86066dcd9dbbeaa3684822be876e76231e5	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/doxygen/input/doc_tcpip.h
 ade5c11ce2be981f62d75d737a5327da1ad7a7742ecbf702c490299c5798952f	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/doxygen/input/doc_x509.h
-04a6ccf6f483fca3973f554e993f1393d572772274769214fd95ba63fcd01ee1	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/data_files/dir-maxpath/long.sh
-d3f36d50b413c763cc70a08b9619a915364acba6faeb5437666560d983f43cb8	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/data_files/print_c.pl
+5f03837795b940b130ffa0dc9a9f70cc13a35d8ded3494c1476eb5e5b51ef5e3	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/data_files/dir-maxpath/long.sh
+fd8b2361d485bc5a2fe11767a199556b0b218bc8b235eb68bb8b3c1f369e9008	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/data_files/print_c.pl
 92a10a94e67b4ae0cc91fb8ff9ebd8f6d7ef9ff2f38e6f2bff7b22b054a3f7c9	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/data_files/test_certs.h.jinja2
 ef293b1936d46b5d665f5a7cef11ecefb62e8d23fd854eacd38ba1b5fedd052c	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/include/client.h
 93009e093d30b284504aa0db8afcedbc01da08d2ae2437bdd8af632ae0b4433c	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/include/common.h
@@ -299,47 +299,47 @@ f839a3f41824fafc6cca29c4e97676fd69c55ef4b8e6b06ad020b5c586db38c5	Apache-2.0 OR G
 87563584e6369424775115d7c0d070b976ccf5addfb641931da712f7f9312ceb	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/src/client.c
 0ea1c6946a0fe3d96a7dade096b19de03ab2270486719d4fd5849427af37551d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/src/psa_ff_client.c
 edc30b233b4cb41ef23b8a8b3247a364cf8630082cfb1f5d524bda29f83a7752	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/src/psa_ff_server.c
-63b6b2719587cabd5c06f4b8072f5fd93855b167412ceb72f569ecf994d0468a	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/src/psa_sim_generate.pl
-42fe571b6b2e740a4a999fd2b92a88e7d750ea6e56b2c9848a0f090cb24a80d0	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/src/psa_sim_serialise.pl
+f1e1b88659e52cf03afb2a4690194db65e8b17373eb9e8d004462903d81392a3	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/src/psa_sim_generate.pl
+33e7aaf3b6ba824a22df233dbc1fe95fca4de4435e24e231ea73d5a03d68b7e7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/src/psa_sim_serialise.pl
 ef7d257e39277a4670d2af19bb07a2e58217e8f107b6883eeeef88d111a85211	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/src/server.c
-532e5b9cf794d9c610acc76e04060ac2c0ee7bfa6cb95d81c319bef905f064c6	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/test/kill_servers.sh
-0712e5956a73355a8b28e4fc54cc6d366d54426874ff5514e7a117a07d1b99f1	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/test/run_test.sh
-bed738c230496fe2007cb55e9bdffd74cac7107d4db04fa944916c6c4f456ff9	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/test/start_server.sh
-bcfd39941b6994a2ea7b0067831e6cbd974f270a802232d196c10675e1b6e8e3	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/tools/psa_autogen.py
+1b0a3358af2384f7bf5185c3ca322c873c3ca798499eb9f14be7bb3d19beb2d7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/test/kill_servers.sh
+def27f2c9a2fa37ab93e7164ea5157d4f4bf6bddcd6117f1af167fb3339b772e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/test/run_test.sh
+058e4e301ea4efd90a9a2c7c3b75abd3a616fe941f45d1439314e8a8fae35911	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/test/start_server.sh
+36387bf0830994c31395320780c4a551780df01e7c07cb2573497618af3d4008	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/psasim/tools/psa_autogen.py
 133e6571f6b17ad4a6fa03cf3c38f4a5bd4b7b7da92c70677af8e9e53713e025	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/all-core.sh
 42ad89c7abfeec941e734eaf40a17d463190d8c861dd71b92a0ebe184cff4b1a	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/all-helpers.sh
-c307e0dff677e7f5f44ca4bdbb5b2c75ea9c8597c8b83537083d4f353d4b1efb	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/apidoc_full.sh
-2e438c6bd20c3bdf4c868795a8822a32339aa2826c2df64f164dbe9722dfc5dd	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/assemble_changelog.py
-479c8fa7d541cc3d771d0312d533f04371df058f7d0d2214ff3b23625098d0a7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/audit-validity-dates.py
-e93c344bcbf34d0943f36039634c8883f283ec0ac30560ab4409be6b4d5723dd	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check-doxy-blocks.pl
-7ee7046c0d6d67a9beae8fb5a82b9486e82cc1e96329e7416b2faf29f81f6aa5	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check-python-files.sh
-8a61ae373317854c1bce3b395f57972e9131fb0ae8538e9715464a8cdc1d9e18	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check_files.py
-1db024422ba0b734485aebff58e71d0734684f6a8b441a180e915ce1c983762f	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check_names.py
-6be06c7d2ba155e72442323670568d6d5b1794ef7dc3016cfd83e43411e1a209	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check_test_cases.py
-0c2613207a0d18510f0de5f66525698a7bf77a0d459fa65b408e9ce2fa8f0bb0	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/code_style.py
-cd29983d81eb74a53799915b9959f9fbe72f9c68cfa837e303cc9c895731cb0d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/doxygen.sh
-eaa4bf0b0d7788061f9b50b168996714c9548bb65bb6711a9f211d0f3163e0c0	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/ecp_comb_table.py
-81de813ffe7e1dd2e1be7a6285bc8618caed33b1a7517c68ad10dcf6d1dc81eb	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/gen_ctr_drbg.pl
-ad679043cd09b89c840e3ae537740c10c5531467fa58d698a61411faf79e08c7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/gen_gcm_decrypt.pl
-e4aa54f8e25d6953983153bdaf3dfac1b2128f3b2eaffd6eeb0f8e2e3b38159b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/gen_gcm_encrypt.pl
-eb3ce1d8795949ea50518a5979f6fbf73d8665f59a07fe3c1d13f81e5d8667c4	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/gen_pkcs1_v21_sign_verify.pl
-b4aa8a6651d48d0392e45c3a7a4773f2cbda50ebb8b5ed521b94aed380f8c172	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate-afl-tests.sh
-10fad52c9a92030f1980506858abe417039cebcfc266a7e7e3ceca1c87ccddbb	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_bignum_tests.py
-beece3acd679a35ee8a4a5ba44c6806d10e67b31e6f6be15bd21392583e82d89	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_config_tests.py
-d2bf9137dce72581cee25daf727369d92e85541e40a2e1bd1c3186123149b149	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_ecp_tests.py
-9044487a94dfaa0b902a047bf9aa41f5e3d7400c2a879c94ea1e252f36e31f75	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_pkcs7_tests.py
-74c19c66ba966fc62ae15a75dcb5ab8e9fd1e7f1e9c1aab022166d3e33530c61	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_psa_tests.py
-d60bca43cbdb58724030e3d1434d521aff1acfe371a3cb5565651d1285faf1b8	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_psa_wrappers.py
-2782c4de9a1f35a34a22ed63abdbab3fb7d96be5787f0b331f14cc7987986da6	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_server9_bad_saltlen.py
-7057e917cc5c8bd0703e965a6b292c3f00b4708f67b4dc05f5206955406964f5	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_ssl_debug_helpers.py
-e4e174beae366a62e49135436fc4375059075ee4806fca5c057ad427887f245f	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_test_cert_macros.py
-5a23c2494dd03b405c243303195723b0b250342371147fa56226b5edd7045cad	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_test_code.py
-916c4468d794b1ed13152c2b520b351675168938e8933d4382ae77e87f312ef1	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_test_keys.py
-7d4d186c1df41075dc1858149b01d932062c1d827862e3a9322b25938ecd6782	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_tls13_compat_tests.py
-3d9ef3a51d6bf7ac13234b66d8d082b5dfc07a55887a736cadea848315020bb5	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_tls_handshake_tests.py
-18fc091f3888a269f4d538b51a642d5ba016ad53033415cf50b85f3ef2c444f3	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/lcov.sh
-2ec72a179e14194810e6e3962e21cee4f9e7f6e54585c39a88e6cbd5c97b42b9	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/make_generated_files.py
-c9ce31ff230dbab4ef3e4a1440e834fc3e87c24b5892b332dc27c105e8404957	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/massif_max.pl
+a3a043be8de09f83dfff3ee9cb83237792069ab614aa473acd725f1f6047cb1f	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/apidoc_full.sh
+3f796a8bb665753958fa834e7bfea9ac1ff4d9c48a1b1d6686ad9a2833018549	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/assemble_changelog.py
+e64f9e648f66367bd77ed360158342180063a698afba4e20a1a1763b58b4eaaf	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/audit-validity-dates.py
+104bef9b2410c9205e3ded45ac19c019e4cbf7c18b4389b0d4704e8c67c0c4cf	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check-doxy-blocks.pl
+a2ae2ce965e8649a4d6cafc7b54d5fe374b2c1d5a3d0895a9ef85dab152a8a1c	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check-python-files.sh
+3751772e33f219ffbf5a1fa485ce10a765274e81536faeeaf85d40a8ad7ce954	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check_files.py
+4632f431648e6cd3981bcba398c770103cd565baefb80b2bce5e22c1be0bc4be	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check_names.py
+9c5d3b47d8999c25a1016bca7f971de19933a2b70268e57dbe617bc95ebc368b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/check_test_cases.py
+dc133bb9f16b9820d0cb3fd723c568e860705a0097ed803da776d7d0f3ca8def	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/code_style.py
+f3e1ecea23193980966dd06f248ced76af3a239b0c5edf16ae371783a388f4fc	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/doxygen.sh
+b110a0a98a6424f59d2940f88dc49c27e03f9a9337d3f3f1e56bd669f8106593	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/ecp_comb_table.py
+18888e7751d7e648acf15bcff8a04785fed87af6f25f5508759e2030acfc5909	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/gen_ctr_drbg.pl
+0b5cb4e0b21f6353efc325c69151e9e87976133d171e29e7e01108dc5c277e25	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/gen_gcm_decrypt.pl
+3a2c09bf8e5730be4f3e8e44bce998d2c67c0cc8647a2a59511df9228eae583d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/gen_gcm_encrypt.pl
+549eb0382d57443dff698279783a1735a35a04474d28d7c9f7eab56793ed0460	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/gen_pkcs1_v21_sign_verify.pl
+fcd71facc514fd45ea52d829894fc283889147630258821988fc48ce54540f61	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate-afl-tests.sh
+4d87f209c080adda4e0eaa69c8876c2b8bbcaff1b5e80e1eeff5e17235370aed	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_bignum_tests.py
+c999c14cbb5ced761ae3bd6d75b30e2c00a389a77ee0e3b182bf2c6ad0db0bb3	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_config_tests.py
+bc912ba2a2064271316bf65ce6c5ca0b40bb69ff9d7b2698841de6f389c35953	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_ecp_tests.py
+c1f995511ef151d0167a3dc38367b1af95925ce6e47270fe368e8a3a7529c1e2	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_pkcs7_tests.py
+c1509e206d76c524c7446e15d109c43bec032093f76ec90b0601c4fbff825564	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_psa_tests.py
+a82d9d7120c5ca11afe859cd02d829d68fa97597262da96c3cea6c1eb8779680	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_psa_wrappers.py
+6849bd9acfe86869f0189368a73f2fae33c1db1321e373c81d0c2c4b0e7d765e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_server9_bad_saltlen.py
+bdfbcd906b4da85dc4ccf3ea4944c3896ff681468b0a897838e10a813af110af	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_ssl_debug_helpers.py
+c3874691e6ea98898aa8aabbb5dc15463ce8200dc2fe35810b23d0f98e1f5a96	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_test_cert_macros.py
+47cff7c1cbdf5dff7a7dac1194f35ed75e91ab058dc10ed7deee2f8fc8668f7a	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_test_code.py
+b261219b0d514642a9dc3ca874c7dc3cc66ac63242f5dfe955b2c98cf5f8fc7b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_test_keys.py
+89bd95786178acc341c5db2cf9e2355bad8ee90275e1404b1882c7eb34461daf	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_tls13_compat_tests.py
+e7bec6d65ecad45e49569fd55ac91abed054d6338145a2e7e25ca62f61b598c6	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/generate_tls_handshake_tests.py
+aa599a90bc8305a5272303e777961d2baa38bba2504905dde9470ce96af549a1	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/lcov.sh
+d9b7f89c758cc35301b360240e5392ace7bc31a426585838d556e9e279eb605b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/make_generated_files.py
+983cad69c12ca4e06e18143b69350b791aa630172f6f163ddbb5629df4ba3e67	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/massif_max.pl
 416472416629ddc498bc859f573348c31ab4ea9c103d94dc711515e7c35668fa	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/mbedtls_framework/asymmetric_key_data.py
 87d3b78d6a18a0d39557a64e92b4aab8a63f9720e00f4417fa7ffe4b307e06b2	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/mbedtls_framework/bignum_common.py
 07547519d7278aca8fed71741714886f525358e2be8df2884ae8792f0bf992ba	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/mbedtls_framework/bignum_core.py
@@ -374,20 +374,20 @@ fb059e64d5e5edbccb68b9910b63eadab2722b12e5bbadb0421cf6bdb299bd92	Apache-2.0 OR G
 53763612ce948a1b1842263e65f9147db37ae5e10dc97218924064650ff22191	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/mbedtls_framework/tls_handshake_tests.py
 c0cdc5e7e66e1d9195a69306901e7e671ec30c68ce080493008b1ee5b1af07ae	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/mbedtls_framework/tls_test_case.py
 6ccfce02b16b7586b58d84426f37297937c169f5a632fd7eedbf7135389443a8	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/mbedtls_framework/typing_util.py
-a01c4e40d8619d51ada49c9b72ef7c1ec152a87cd26eac95a31b6b2c2ee9f13d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/output_env.sh
-03753fa1f65060d4557c4b672703d94d577cff4ac7c07661a2cb6addbe46c65c	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/pkgconfig.sh
+f1ff280ce506bcacea58548616c2e08beb18a9913e3261391e5fe275154fc501	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/output_env.sh
+edde1cc4a8734a3643de04e6d2475f2437349e251c6072e3b2966d6ad5dc6ad7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/pkgconfig.sh
 bdd8d89833288b9a723679589a3caa4e8be68d860f1732530978d562c481bf75	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/project_detection.sh
 58482e210bf491e92d6a7eddec220b2afcbd2e5bc881770286d9d47ee74bfcef	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/project_scripts.py
-bacf285095708201e26e57f237a4571bbc6dffac78100a914aea3ef76d15f106	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/quiet/cmake
-8a6f1ac61fe1f6fdd1abe551cd561c2cb9efa27be7776fe5bc072dc33ada7811	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/quiet/make
+537aedac4861de8f4f5aba66f197909f2119dbbc8ea3601969f8e1ac57fd4a62	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/quiet/cmake
+7c16eb26095d6980f5f68911384aa2c2937496ff474e0dfce1751b88d905881d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/quiet/make
 bc2dd77554f5d04ce37fd8d564890b44e22b14cdcea7bd1c674080af3cf5230b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/quiet/quiet.sh
-1b608dfdc30dd513fbc011650c11119867af083441f3fa19e36e8c3fcbe8e4bd	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/recursion.pl
-42b6563401f0f714c1eb39d9d6884ac9f6d44f9ca229c9d16112418255713270	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/run-metatests.sh
-e8e2f83fe0bf1b816f1dc8348cc91b1273a9ce396363793d9af3c8b52c978de7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/save_config_history.sh
-ffdae9182bbeaeabbf65fd39a1153787f963a0153982846303b43a9f9d10d067	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/test_generate_test_code.py
-019dfd5d5ac5d5393ba59faf0be174e156fb321ffb52ea21aea12fd2d93fa670	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/test_psa_compliance.py
-6298fd3570a0178567b48a880a594c07fd0bfdc460987314ba98fdc5c688718e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/test_psa_constant_names.py
-9cdbb8d5350bcf16751665faeedcdf750846eecea28c30399bca84503582ee43	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/translate_ciphers.py
+7dbed97d563b6ffc2b2194a3b143f63b1ff7a190c5dec9e29300edbedd1b1208	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/recursion.pl
+2bda056771e7f0685beefa9b6fdb12be1f709c28397246b3c3ea29439a3059d7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/run-metatests.sh
+ee8dd04c72b4a6dd6104cd0f74848d66875bac2d24b24b8f07797591c11f4b7a	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/save_config_history.sh
+ecf73e1831a98765a7350c35e03db003147c0a1fa4b3678dadfdd4d5b0b647de	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/test_generate_test_code.py
+991f844eba4c23505d19c2f0c5f8b4ea666b61a978fc927af0a067a6c6e603b4	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/test_psa_compliance.py
+6cb5e20cdb5333c3d92e034d7fdaca7abde6446bb5a0d6fb6d1ab5dbb07d457e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/test_psa_constant_names.py
+87b68da1e6abb745849ea2d1db2e4bddaec7ebd5fa5843366fe6692c9a6f6aa7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/scripts/translate_ciphers.py
 106743250934a11850338c60f2d62028c944d5552da838cae043a6988aced06e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/include/baremetal-override/time.h
 6374887117a073d01786cc801be31311b4f347c1062d043082e4c652c297771c	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/include/spe/crypto_spe.h
 2263a2793a43aea47dd6dc119e526ee2e7da6e48db30c2f609267f768eb55e49	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/include/test/arguments.h
@@ -420,7 +420,7 @@ c2bd4e81e5726d2d31860342da85f1d83db18281c6e0e68875bfa71492563e12	Apache-2.0 OR G
 6b4a5fcf4db353396d9f50f2383cdde31017496fc1d416c5bc8dfe7ddbde767c	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/include/test/psa_memory_poisoning_wrappers.h
 ee9d4d343b854018b7af59316d2621f3004dac554626e83db3fd22d63c0557fc	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/include/test/random.h
 d2d1c80770b7c524d05421e5f05f18067755232fe9a840408391aa75ef44b125	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/include/test/threading_helpers.h
-f9313a945b480c0341d30826718b0988799a8ff4d7e505da776a685e6600105f	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/programs/dlopen_demo.sh
+88404bf4fec1d3487d4f5f79bbd7587e6ded33adb9df3be1ec995b7c1708f6c7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/programs/dlopen_demo.sh
 3290ae4881e9128ec9bfed85ed1c5ed5a845fc237cb2c767c5d37baaa991b3cf	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/programs/metatest.c
 bcfe71756cc99de66c1637e65fe7970f9784fa9e4b94be700e3865eb059262eb	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/programs/query_compile_time_config.c
 774fd338527e48dd8820992c172ee7058ad126a7ee0c965e5b9649126cf68816	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/programs/query_config.h
@@ -453,7 +453,7 @@ d31e6ad8b5002d8a134de1a5c48372d44b81db2debd85ef06bf436c669281217	Apache-2.0 OR G
 66b7ddc20102b030522c540f2d4c5dd295ce5cc85124a2cb70f9192b83fc3bc6	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/src/test_common.h
 b46200a472cc7d9a616594e3ae043f701f3d4bee5db171b24e49ca45b36536eb	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/src/test_memory.c
 6d5111c2575d9b5018809c405962f00d147e99ad417dbe86dc0ff8a26675ddd4	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/tests/src/threading_helpers.c
-c987be7dd7ee3f172087840ffc482541e84a4ee148972d314e422cd85fa659be	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/util/generate_mldsa_tests.py
+7fa38af84f1c3856a6b0082c4697e0e311b56d6ca289d01ee40a1ab2ead098bc	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/util/generate_mldsa_tests.py
 a4f6bf46c218aab1c87107b58fd8e3055eb095f763d39abe785ca6bb1bd5bc44	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/framework/util/scripts_path.py
 ce71f35d91cf1609bddff21d613863c1177bccc97327f7994c39965ebf044b56	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/include/mbedtls/aes.h
 71fadc4b862611c8a75de841ccf4a346f756cec7345d34d2ed58398ebf79c72a	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/include/mbedtls/aria.h
@@ -755,10 +755,10 @@ dd3c6a0dd79da937233199d26a7f1e8f68e56c0e39d62c1009af65da3334e007	Apache-2.0 OR G
 0d6fb86f599dcb107149b0596b1e6089d466830f6962d7150127975358c1b3c5	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/psa/crypto_examples.c
 b972362fa41df645e04fd7632b3ddc83c140259cc7789cffa34bb849bee4d014	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/psa/hmac_demo.c
 ba42fa9d158ec89928a68fa4ed84864d597925d1068304c0ace521f41f3d42bf	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/psa/key_ladder_demo.c
-b823a2eded2e781fcb8994b6bca888d9e9f2e6eb9dfd20a01aedb51f24a2ad35	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/psa/key_ladder_demo.sh
+00adc51e08181f3a9508b61f3dd50f674c222bc9288612de50ed97c7d6d9ed30	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/psa/key_ladder_demo.sh
 5b5893e7a6e7e2b0389524a6ca6ea5349a328bf71b5c2643f0e80853ae37f5ff	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/psa/psa_constant_names.c
 7cde6616573161649180a3c0c7aa5033b1d7a758244df1803583b6c5d203ef1e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/psa/psa_hash.c
-19b427633568837e420d0ec752e020f08aa497c69ec7acedeabcfa47d2aa1e32	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/psa/psa_hash_demo.sh
+715bde856962e0421434d3705e006414be41906a1f14834b5c8ef69e8a2c0e7e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/psa/psa_hash_demo.sh
 b1f2318751b31bc2d1abe947c468f9f465da297b6cd75930494fbfe6d6b4b91a	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/random/gen_entropy.c
 15a263b8543c659d38bbc87978ad8b6213580fdebc5d5dbf8907488c3b177761	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/random/gen_random_ctr_drbg.c
 6ef49764c0d2c5d72709bbf312f6c9802559e4ad3356414c343bf0f070177164	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/ssl/dtls_client.c
@@ -780,11 +780,11 @@ ae01394c811ceb80fcc5f25a4fc770b5f030b9324f4014e6ac7e1b2633fa6962	Apache-2.0 OR G
 9448e70fd64d877473b06df9af20db93b67b2fd898ffa42884c0e3fddae77adb	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/cmake_package_install/cmake_package_install.c
 d3242cb8671587fc56b66806ddaa8ddc7fa49f32f95c3d17a7faf2a4c991a7b6	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/cmake_subproject/cmake_subproject.c
 d677de03361ee1c65fcd7fd8e41ae9baa564295cee8ee149f789aceccfd7069f	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/dlopen.c
-4b69e7ef3beb07bbdf5a8e0fdb399566106599dd15561e6a09bf1601af59b935	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/generate_cpp_dummy_build.sh
+5aa5a4d1d20f1ae213bb9c06af5dd578c92847e7d7a05a626039eae36eacc044	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/generate_cpp_dummy_build.sh
 e6492390476fa78b6dd94e873387492ee7d3ef9651cfec00cd900c88288c6d2c	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/query_config.c
 ab9a72d766bbf8013b1892009bec12c18e958f56c12d990359270158c011519e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/selftest.c
 2e4fe6b511c0750ef14e5def3b3a7b34fd7529b6e5151a20cce8d6a9c96b255f	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/udp_proxy.c
-e67b393e50891595ead8ff578ff78af06eed58d76e46554ed04acb3847d36fd2	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/udp_proxy_wrapper.sh
+5ff242bf5fe9a71f2bfa41f5d98c82a4b89832b6a4c736385173ffd1f1734cb6	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/test/udp_proxy_wrapper.sh
 973f5dd4153ac752a5f93ea40461a7a789f61ec822447c2bbf3d205e6db9beee	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/util/pem2der.c
 92804977a41c384f6e704083f7bdd3bd7da233589ca3e376082be575ea292331	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/util/strerror.c
 31571695c3d1103b417df7c3d10f79415993503f847709abd4cccaead8d3a65d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/wince_main.c
@@ -794,39 +794,39 @@ da8ebf3dd580c7e7254d23eb25626bfadd190fab1df96ed1ea90cc6881bba15c	Apache-2.0 OR G
 7913f9247c2572387b9138758fe40bb359cfc7c33fe8fd53afff22ff6bfbea39	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/x509/crl_app.c
 6c9d297bff96eab1aa5e5995e7f9f02042f861534fcd592e585aecd9d1ab123e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/x509/load_roots.c
 7dda05eabc89e448ad96456ff812ff1c48568fc51e74c7078f6075b52e9d6d14	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/programs/x509/req_app.c
-700beea994bfd7b9fe54d4b29d1fb06de110e1454adf3898739477ac8c8b0bf6	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/abi_check.py
-78176f3440d8205d51a70295c4e072106c8440c72a4f974115123de2b7fb2509	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/bump_version.sh
-b82432aafabcc68db9172fea81649685ec9364f082741756ac8bdf0d3622bea5	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/code_size_compare.py
+c4ecba5beadcb85f8141d98ed5adedf52d9d957b41d45b2322ba30594a10c423	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/abi_check.py
+0bb109ca4662e92272682f1e824b25605f590f47cd82f4624938c2f31834bca4	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/bump_version.sh
+f686a30ae995849057696cb0953033bde23d447e6ee6ce5e36a96855533b1397	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/code_size_compare.py
 07ade939cd6f77499431ae5fba0f5f6294c76add71837e4c4e772307c2709518	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/data_files/driver_templates/psa_crypto_driver_wrappers.h.jinja
 fbd870df76533d87d4f6156e8d1b794d81b4b40c8915a40993bc4e5e0f8091d9	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/data_files/driver_templates/psa_crypto_driver_wrappers_no_static.c.jinja
 a578cb503fe8ba35b49610ed6b24ba41aa8d04875b4847ce40eae90dc6bbdb9b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/data_files/error.fmt
 1f16de2488914b4453bdbfe7175f17ee2c10eb1112d4d450a56dd653ce3d7b72	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/data_files/query_config.fmt
 5eeae3dcca24931f1d44a4a0973a6314d6309808e8bae029d33551acd43aec7d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/data_files/version_features.fmt
-5338c003531606a1944406e59ffe575f24b1a209635745fa4c0db7bd28960485	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/ecc-heap.sh
-eaa4bf0b0d7788061f9b50b168996714c9548bb65bb6711a9f211d0f3163e0c0	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/ecp_comb_table.py
-1990e9cdc4774fdd1d055de85b1be1e50e4bbaa9ac18230d9035720f80d7393e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/footprint.sh
+8b280ca954cfe3862657aa0d32e9aacf9257d5b8d0d937815ee76c25067d2894	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/ecc-heap.sh
+b110a0a98a6424f59d2940f88dc49c27e03f9a9337d3f3f1e56bd669f8106593	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/ecp_comb_table.py
+e5f2eacb202dda5157903d39f76c34fe5bff674cde1dde6750463e88dee24d92	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/footprint.sh
 74237c2005a087a8c50118d04e54cd544ee976635711d78a9d4455de4c677f10	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/framework_scripts_path.py
-dd041e1c6e7e1dd8efb813373e63fded6fef3c898e2e5f23cb00666734562757	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_driver_wrappers.py
-b5f148f733e3ba1ff6b88cf83a76fca7efa3f24d571b80cfeb30d8bd7e7c23e3	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_errors.pl
-e31354a5074c0484007e98e0b28b37fa1ea0943ea710d396570a19e91e383c79	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_features.pl
-1e2e4545e7754e3baacfc52cbc39c874fb41ef1145d534f56f6cfd357058cde0	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_psa_constants.py
-352b54511eb2c770b67a3caf9eb2fefb5a8c226b91517f6a9c793d1ea2ae0112	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_query_config.pl
-bd2cfd73901b6b3e41b25fc3a5a2a8369b45d454bc56ec106ef262b436f3e26e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_tls_handshake_tests.py
-2e3589998947815e1bb0d1ea2a364cd247a23c16663abe66a06996d578df6abf	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_visualc_files.pl
-c9ce31ff230dbab4ef3e4a1440e834fc3e87c24b5892b332dc27c105e8404957	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/massif_max.pl
-563fde11e516cb24a0cbe8756fce80688dfa101b910c6962499582c2268ba612	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/memory.sh
-6b152d599e5b3f683696b81115b601685f8d9b28978919ed6186c4abae798766	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/min_requirements.py
-aaf05698b00f454eeef454fbb5682743fd2d80c799cd78d50852f067db4f16c9	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/prepare_release.sh
-01a467e23c430fd63a3c89360311d6cb07cd6a8334dc05d6ef55d15a4dac949b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/tmp_ignore_makefiles.sh
-d4b20a6a74e9b0c9b52ad283027d1b0c141100b47cb6ca6ce60352e55b62309b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/compat-in-docker.sh
-4aab2ac069a36bce34cf9362e8f3a8425c1c81bb71265f7cd11b302b06c4923d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/compat.sh
+344f629db80805d6a5a799ab7bf7d0b8f4dbacbcea626a9a5f315f38e73b4c94	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_driver_wrappers.py
+6e3b59eec5cf9fe5968bf30b579a7666ff14b71d3550126fa3fd1cba314cad02	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_errors.pl
+61f1cb5bb63e5c6d59172cdd275987c76dce0aaffe89faa40aaf1ae35a90ce04	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_features.pl
+fe76c4eb91b2ea74bd257c3bd2b5df35b2184eb5199a1cb83e3b196cd4125c87	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_psa_constants.py
+c507d2f97bbad126e1f2be97425bb7075fbf3d63cd1b87e16ec990ab46b5c817	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_query_config.pl
+e9c77f0eca6200dfd8bc041cf1719f378e02249cb72d2d4b1b95e23135f622a4	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_tls_handshake_tests.py
+c88f0626fcdec9f7d3a982188ec602690f3695710d02ee934a2ebd8c2cea61f1	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/generate_visualc_files.pl
+983cad69c12ca4e06e18143b69350b791aa630172f6f163ddbb5629df4ba3e67	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/massif_max.pl
+c7bbd324ae18f0d2ca340a69542a74e362051d823b0739a8bc4304cb23edda31	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/memory.sh
+f662faf855a0254f4ead0896a3fc644b5241ac1eb0f939fd2f081f4ede0d1972	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/min_requirements.py
+056b7e515b9ee0c0612cc28a5a9f2bf322e736e91db214efc09356e533488fa8	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/prepare_release.sh
+0d0b89cd14acb8913a51b7be6ef8173769d3d7bd2cbfb14dae0c82d5b6c920c7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/scripts/tmp_ignore_makefiles.sh
+71a0ebbafbd9cfdca0e64c97fc5f7a3f2405955a1fb13db164537abb1241eec9	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/compat-in-docker.sh
+0560091e7d2adfaeda5b904dd3c82f0fb41b0642c74853f040753b990dc31f21	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/compat.sh
 75ba0e8e3a993a8602d4004897e14f319d4ab9f313fa1343d233ea9f94706cba	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/configs/config_test_driver.h
 97556a10fec996d0fbd131a818e03a1b43cd2cc960723e77fb1afb5c609bcd7f	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/configs/tls13-only.h
 df35f5e4d925157c940ca104c3cc3f46716af789c7c8ea3a54ae5d79071a4b59	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/configs/user-config-for-test.h
 c58a0ad80a156a91982f93dd6c7edfb02c60203aea2dceee9957b0bfc30e9a3c	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/configs/user-config-malloc-0-null.h
 3c81218bdd88065dcb7600b40c499a984ce72124a3c6e3d80baa320105037e25	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/configs/user-config-zeroize-memset.h
-468d4c6015edeed25c4523c52fe000ce4bc9c30f130d00cd4f0174a13798d8e2	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/context-info.sh
-813c1dca7c9f1f171de011498fdb619d282dd995ec35e22b909fdad1c8f13a99	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/git-scripts/pre-push.sh
+60059a5c003e4ca3e08ec5db3e11c05752586e8d0e769b60e1b281b04e101c7d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/context-info.sh
+bf5ee13012fe6db1e7e9471e78d89d2d88cb4bffcccaca6d4b373b215fd00209	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/git-scripts/pre-push.sh
 a3eb88fee1c97b29790020eb329104e2c6a496414103650fd4edb9c8c42168a7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/include/alt-dummy/aes_alt.h
 d7852ce196606b907e1ea4360942721a3c40baa4da307d754558cb153c798697	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/include/alt-dummy/aria_alt.h
 4292bdeaf223e5c0e030e3c3da298d57c114f4c0f79827749d738ef8461cbf8f	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/include/alt-dummy/camellia_alt.h
@@ -854,16 +854,16 @@ a769a9fe9aca497258ccaedfe2061cc4bd5c3ab3e546c6de49d9000e9658433c	Apache-2.0 OR G
 39d1d56ea8d241ffe72a380519e9924822900cf5bff2ae8fc06111c66ce6cf3c	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/include/test/psa_test_wrappers.h
 6986e347bc5aa8fb5189605fa0fea9197dbc171418f164a57b496d7ba58c3c20	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/include/test/ssl_helpers.h
 6d65d1ff48e767a986697addc2f64e41b5ffb046978cd7be9e956109d6785add	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/include/test/test_certs.h
-8f3a0194a0fd5aa4c7de835ecc668d1a929aacf4fa165976b9c7daf2b98a99c0	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/make-in-docker.sh
+275f2babcacbb00ca89246fa3dc3166f89f96015fdb434f72e20feeb26246f33	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/make-in-docker.sh
 9a5a7f62e68522b71cf93a5a031468d07d0d3ffc7a7574c0ceaa4c20dbd87f99	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/opt-testcases/handshake-generated.sh
 c32301e19e8626e10501fbc8c80b48d2469eb6a4b984e8b7c6969ab60dee0239	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/opt-testcases/sample.sh
 539d170d1da671cd06a69a8cbcaff3bd8bc3c53c432c4685502d36032a8c5395	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/opt-testcases/tls13-compat.sh
 64dd80449139a477e09eab675b099b0a57f8fdae0338e0b45ecf5084748480b4	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/opt-testcases/tls13-kex-modes.sh
 8fdff30f024857ee28a8786cf76b05d9d248fd86ed9fb29b73324c2875501059	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/opt-testcases/tls13-misc.sh
-41753f012863c6ebe57bb128c9866876dc8eda45ab2ba473ad9d57b3f168ad45	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/all.sh
-b98899ad6e900466abcd279eeb978369243ba79ec236cfaf36727054ddfb36d8	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/audit-validity-dates.py
-40064ef5a6e0807c53c7f850d4cbb7083021db3e1bd739da11e88717e2c6c111	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/basic-build-test.sh
-d2bfba75943b759804aedc6b6bfeea422d9bbcd424f6d0d2a82369bbe1012767	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/check-generated-files.sh
+d6cc7d8f0b296bac669604bdc1e39b52f9929a76251f661a8f320e7e9e35d602	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/all.sh
+dc5ee821b46eab94fa9c1e6ae2c317544c75a3fec31523da5adec5415669e1a1	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/audit-validity-dates.py
+3ab1140c7e8b699c369b9beddacf59ddae6899fc7d85ab4223936030c109b764	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/basic-build-test.sh
+4d7bb4c220358236296db48360c7e24e3b00ec4b17125a79cd6c97db0fad940a	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/check-generated-files.sh
 08f710d1058fad884659414a89069adab86ae33def228f645a3542330ff304ee	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/components-basic-checks.sh
 5c456d4d5c2b296cf4a7ac84ad06570b7d25a14f98211f800490fbe54ab2f5d0	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/components-build-system.sh
 dfb6699bedd77291e19483249ff5abda1d4d576459a90c18c94fe86ac03ee2f5	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/components-compiler.sh
@@ -875,24 +875,24 @@ ca17be232f5718fbf83b7baff7f6b53239ece44e17f5589855afe4d31c614f6a	Apache-2.0 OR G
 24f773ad0195cc01674c9b5437e9696259efc1fd4a16d05827c491f962973654	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/components-configuration.sh
 fec7d1658997953779ef8bf5bcaf8141724a44346f48c17df85673204466b92a	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/components-platform.sh
 a6ef3dcd4353f3e1542b96bfb7dedfca6321b809b08dba78a3f613dbaba46d45	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/components-sanitizers.sh
-0a7b41ad0c484bdc5358a18f9b78011368d22241a850137bd1f446261d5e5249	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/depends.py
-81de813ffe7e1dd2e1be7a6285bc8618caed33b1a7517c68ad10dcf6d1dc81eb	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/gen_ctr_drbg.pl
-ad679043cd09b89c840e3ae537740c10c5531467fa58d698a61411faf79e08c7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/gen_gcm_decrypt.pl
-e4aa54f8e25d6953983153bdaf3dfac1b2128f3b2eaffd6eeb0f8e2e3b38159b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/gen_gcm_encrypt.pl
-eb3ce1d8795949ea50518a5979f6fbf73d8665f59a07fe3c1d13f81e5d8667c4	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/gen_pkcs1_v21_sign_verify.pl
-b4aa8a6651d48d0392e45c3a7a4773f2cbda50ebb8b5ed521b94aed380f8c172	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/generate-afl-tests.sh
-2782c4de9a1f35a34a22ed63abdbab3fb7d96be5787f0b331f14cc7987986da6	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/generate_server9_bad_saltlen.py
-6d1c230d85aacc88b1d04aa5444b505b14755b5d43c4ec191db0a52193d22474	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/list-identifiers.sh
-f27602589e42b3fcfd8ca261c4b9b83b4002986aed2d9a94a76a5daf15a0ce59	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/list_internal_identifiers.py
-71ddb53c39d2380c8a84973e02b3af83a44b9d33fea68150beb4b7af41af512d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/psa_collect_statuses.py
-42b6563401f0f714c1eb39d9d6884ac9f6d44f9ca229c9d16112418255713270	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/run-metatests.sh
-5f74934f80042ed042cb83141aa32ef7b29892ee55ea2061877c0986347fb2d7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/run-test-suites.pl
+41a7b9eaa65c056c8fbd8c67f2e556f12f9b4d289dd29c3ba1e412374be0659d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/depends.py
+18888e7751d7e648acf15bcff8a04785fed87af6f25f5508759e2030acfc5909	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/gen_ctr_drbg.pl
+0b5cb4e0b21f6353efc325c69151e9e87976133d171e29e7e01108dc5c277e25	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/gen_gcm_decrypt.pl
+3a2c09bf8e5730be4f3e8e44bce998d2c67c0cc8647a2a59511df9228eae583d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/gen_gcm_encrypt.pl
+549eb0382d57443dff698279783a1735a35a04474d28d7c9f7eab56793ed0460	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/gen_pkcs1_v21_sign_verify.pl
+fcd71facc514fd45ea52d829894fc283889147630258821988fc48ce54540f61	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/generate-afl-tests.sh
+6849bd9acfe86869f0189368a73f2fae33c1db1321e373c81d0c2c4b0e7d765e	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/generate_server9_bad_saltlen.py
+71431220b1a5e97d20440cc624309c473956bdf53410e258be67efc5e63fb645	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/list-identifiers.sh
+921ceecf77c0311235b47ed4edb9a79e1b1304171714adfe99727d4e061c3cfd	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/list_internal_identifiers.py
+b4f46323367c03d0c77acd1ba5e0d1625fc8c6653095cf25774e7f059cf46bd1	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/psa_collect_statuses.py
+2bda056771e7f0685beefa9b6fdb12be1f709c28397246b3c3ea29439a3059d7	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/run-metatests.sh
+60b9d011f54a04e04b2d4786116258333528c977fcc0159cea1f7b85af951603	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/run-test-suites.pl
 beaf071dd29b538767fae33eec435b65c4a273e3512bdc377512d17defef88fd	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/scripts_path.py
-ba916e175b332196274169d40bfb512f69aab5e18b4d4a63b3f77632808f006b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/set_psa_test_dependencies.py
+a80066940d9b1d9941b8917dc7448b76ff10f35d19209fe2e11121897d704b2b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/scripts/set_psa_test_dependencies.py
 d79e5b1b8f06a1936ac484fe3e05285a41305aa5dad5487ef9b7d102e738462d	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/src/certs.c
 febc59febe81cf0d9e1dbe52ede06378f76083c044ce423f854a6660b22ec1f0	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/src/psa_test_wrappers.c
 8c361cf84a8ee99a627a8cbe93a8b7588d4ece9d6b21a311d14b91570e8aaf10	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/src/test_helpers/ssl_helpers.c
-2ce7fa3553c552c5d771c0d54fd0fac7d7e701eb9984f626be74228a99106e98	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/ssl-opt.sh
+85331ee934e3f3eaa8ccfe3fc6ff181f3163ab90af800138e7edf1bfdb2f868b	Apache-2.0 OR GPL-2.0-or-later	lib/mbedtls/tests/ssl-opt.sh
 97c097e743a664b814aef5e8e8df4ea3095d01d74793236fe4362f165cc8eec6	Unlicense	lib/tinyusb/.pre-commit-config.yaml
 ae008c917c4cfbd06a8b8782d677207feedd6b6a21d9fefc3f1b1bdcdb24ecd2	Apache-2.0	lib/tinyusb/hw/bsp/ch32v307/ch32v30x_conf.h
 99b8c8f3c029121922e65e38f640e1bb7ac77aa2c6d116e462808eb3475399e8	Apache-2.0	lib/tinyusb/hw/bsp/ch32v307/ch32v30x_it.c
@@ -1589,7 +1589,7 @@ c65edbb4152de9f78ceebebf1e0e306638c769387e1d6c2ef7836d35bbcea37d	BSD-3-Clause	sr
 e7b73256c397fc5c912dcd9e1d5a35d374af0d1b91f61a053842473b42eeab66	BSD-3-Clause	src/rp2_common/pico_cyw43_driver/cyw43_bus_pio_spi.c
 30fa9e8ef4b9fb4d917b873d263943ceb0d66ec00f3c35141914834d7903f630	BSD-3-Clause	src/rp2_common/pico_cyw43_driver/cyw43_bus_pio_spi.pio
 40b47da02b6b7b9568b90b4cd45a55f9caf260320e99fb6e778627746dc0c1f9	BSD-3-Clause	src/rp2_common/pico_cyw43_driver/cyw43_driver.c
-514c5b3d74b24a140baa6dcd190505ee8ae09624c24c7d1239e41f451caf63eb	BSD-3-Clause	src/rp2_common/pico_cyw43_driver/cyw43_firmware.py
+0e8593328e4596522c15e70ac2dd133dac722f48412465452149be75af8adef6	BSD-3-Clause	src/rp2_common/pico_cyw43_driver/cyw43_firmware.py
 303c876c42e08dd27a50991758d782f064189f24fb5736e76cee0a3e1eb056a4	BSD-3-Clause	src/rp2_common/pico_cyw43_driver/include/cyw43_configport.h
 69a2c6b39ad17757178ec100dafc584a65ae024100850f398b2b7ce0804c4a40	BSD-3-Clause	src/rp2_common/pico_cyw43_driver/include/cyw43_partition_firmware.h
 a2520651e610e1e70e8c498edd620652f62f74b4f3bdc9216e5e445db6d36054	BSD-3-Clause	src/rp2_common/pico_cyw43_driver/include/pico/btstack_chipset_cyw43.h
@@ -1727,19 +1727,19 @@ db328c66291e2f2d2ac08da15afb512c72a1ddf1772a2881c99cd24b039eeced	BSD-3-Clause	te
 43414e8ae8138f4ac29f4566ebdee1cc595d4d01e2a7d3c278a13a8f4122009f	BSD-3-Clause	test/sync_interop_test/interop_platform.h
 eaf46dcffe6e9c35551b07c59de5a79ebdb3845b00b4279ef1685982fccca6a5	BSD-3-Clause	test/sync_interop_test/interop_test_hook.h
 ae9b6e41e70c7a0980abfc58888b8d9ceb0ae7e28772182e3f3994528ca797ad	BSD-3-Clause	test/sync_interop_test/sync_interop_test.c
-4f9df479b26391747dceeead4d746d138f63f6c91f4a96e55ac9a5c17c03b55b	BSD-3-Clause	tools/bazel_build.py
-06ff4cdb6e3a01206efc5e365816196dd303f3771065e270dff8a14e88750e9d	BSD-3-Clause	tools/bazel_buildifier_lint_check.py
-a4a27c30745be397403446d80f0c41f22311a2d79d49385ac8e2c29784cdd47e	BSD-3-Clause	tools/bazel_common.py
-962c8e6c13e1d5b8f34a74d4538b88c74b183491ef82d765c53dfa0e83cc5359	BSD-3-Clause	tools/build_all_headers.py
-17cf387c5db1f8ecaffdffc61d1108f943ff6b210cc75913b111e36660ab0a96	BSD-3-Clause	tools/check_all_groups.py
-acc7524c6962dbfa3271c1f5e3ec51e3fa68e3b9ca2cc4639fce93d48dc194e9	BSD-3-Clause	tools/check_board_header.py
-974fda2a1610d9610dfc3cbdf5950c24f40150bffd3f94df08f4732cdfd5bb27	BSD-3-Clause	tools/check_doxygen_groups.py
-2d149909b041132923615851233362283d66d0055cf8f46c00431bcbcbf953d3	BSD-3-Clause	tools/check_source_files_in_bazel_build.py
-b6d2f2eeb120fbd71e2e905edfa7bfee542b3708a1680170d623f80e9c15ebf9	BSD-3-Clause	tools/compare_build_systems.py
-533734958eef39893ca65d28070786ff5f089ad09f901e73244853b13fa76000	BSD-3-Clause	tools/extract_build_defines.py
-85e7983620cea752a70b4775de5d52166db3350011bc4e217bfdf6ce68e7e29c	BSD-3-Clause	tools/extract_cmake_configs.py
-aae7953cfaa0f0415302199279f6eda11735cfb135cd7c06c970a36a6fff970a	BSD-3-Clause	tools/extract_cmake_functions.py
-0b674ac605e6e294695b6fa15d429d82fb8ae5022e9dc6914c8bb5fb571ae959	BSD-3-Clause	tools/extract_configs.py
+1b8367f65b122722ee57dce5a1ee79f333fb1d596f18854015301a6386e5051c	BSD-3-Clause	tools/bazel_build.py
+289c51fb98c2c019d54ebdd426ec1d5692ef5fe64065cbebc95f67cbe098748d	BSD-3-Clause	tools/bazel_buildifier_lint_check.py
+c6d34375d9a65999dab53b8bad965a82fb3760843bef2a4cfd85fd2241507e7c	BSD-3-Clause	tools/bazel_common.py
+0bc2e94e1b837eb6cf7faf990f8f427f73cbd4d8a94956939479dc8ead3ba30b	BSD-3-Clause	tools/build_all_headers.py
+854c65e6a50244b08715a66ee17b10152e5ff5389ff0b07860a5896bb7751967	BSD-3-Clause	tools/check_all_groups.py
+90813bca66eb7cf01a1d921172397df8c0e1d1166e87818744f2b665e6fc50d8	BSD-3-Clause	tools/check_board_header.py
+567d17d783608b03e2f0fd180c796bf5c48bd333b003a92fee66bd27680db232	BSD-3-Clause	tools/check_doxygen_groups.py
+976e7182af0f68950006544428f58fab258a52a1c4444570003f8b6d2e7057db	BSD-3-Clause	tools/check_source_files_in_bazel_build.py
+9d53cb52b32a3f50b13f5469296ad2bb5b91c1b2b2f508e4d063663b236a17a7	BSD-3-Clause	tools/compare_build_systems.py
+f13bbfacc9cd14282839070a0e744e614baab9294f09f6d439efd18c8a1ea57b	BSD-3-Clause	tools/extract_build_defines.py
+4bae46321ea123241184ea6888f4a24fdadf5468d3648aaaad62bab7899cd355	BSD-3-Clause	tools/extract_cmake_configs.py
+45e06dace665ff4ed38d54fe30f247d8b100e410d0432dcb73014b22eb869c0e	BSD-3-Clause	tools/extract_cmake_functions.py
+be2adbe1daba161e0e6cf36ffabaadf39d2d326465cc467b8b22cc572c4fa33a	BSD-3-Clause	tools/extract_configs.py
 e3415bfab0f8c7b8c09d7913c9da0d762070396cbba6a89f39afd5df75e73558	BSD-3-Clause	tools/pioasm/ada_output.cpp
 d62f20c38b3cc1f1c55e9c146057de356b5eb5557aa529ca24aac0acf36bc0ba	BSD-3-Clause	tools/pioasm/c_sdk_output.cpp
 063ef0aff28bd454f8b5d7b05b1bd5b8ca97e46c04fd38261457ccb2ae4ef467	BSD-3-Clause	tools/pioasm/gen/lexer.cpp
@@ -1758,4 +1758,4 @@ b59d331a87c2632071ab636e2903e4e42d09b6ff5637f24086960634fe9269c4	BSD-3-Clause	to
 4c5d3a50cbb336a250e231d15648139755a67c8d5e1329a78ba61137ac300632	BSD-3-Clause	tools/pioasm/pio_types.h
 00ab26afaeba5cc564b7512326c86e07cfa3590f4d6914b47589b66e535c6618	BSD-3-Clause	tools/pioasm/python_output.cpp
 138e2929ef9f7d3c9e3c6b95d7a35ef0b9e654d444b9b3873230efbd551e5a6c	BSD-3-Clause	tools/pioasm/version.h.in
-da1e0c18b14b0b5d5e2948e68ca4e5617e29cea3747536302215cd670aa60473	BSD-3-Clause	tools/run_all_bazel_checks.py
+c66153699576c74c9f6ddbb49c3caf17e29c2bb982ce177b3fdfa35df2ff112b	BSD-3-Clause	tools/run_all_bazel_checks.py

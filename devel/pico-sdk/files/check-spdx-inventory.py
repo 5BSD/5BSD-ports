@@ -10,7 +10,7 @@ import re
 import sys
 
 MARKER = re.compile(r'^\s*(?:(?://|/\*|\*|#|;|--)\s*)?SPDX-License-Identifier:\s*(.*?)\s*(?:\*/)?\s*$')
-HEADER = '# Pico SDK 2.3.1 text-file SPDX marker screen; SHA256, expression, path\n'
+HEADER = '# Pico SDK 2.3.1 text-file SPDX marker screen; shebang-normalized SHA256, expression, path\n'
 
 
 def inventory(root):
@@ -30,7 +30,11 @@ def inventory(root):
             relative = path.relative_to(root).as_posix()
             if any(c in relative or c in expression for c in '\t\r\n'):
                 raise ValueError('tab or newline in path or SPDX marker')
-            rows.append(f'{hashlib.sha256(data).hexdigest()}\t{expression}\t{relative}\n')
+            normalized = data
+            if data.startswith(b"#!"):
+                first_newline = data.find(b"\n")
+                normalized = b"#!<interpreter>\n" + (data[first_newline + 1:] if first_newline >= 0 else b"")
+            rows.append(f'{hashlib.sha256(normalized).hexdigest()}\t{expression}\t{relative}\n')
     return HEADER + ''.join(rows)
 
 
