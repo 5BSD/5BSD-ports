@@ -799,7 +799,10 @@ A later standard-ar-magic screen found nine static archives in the staged SDK;
 their full-file hashes and one associated header are checked by the port.
 Their provenance and redistribution conditions remain open. The review records
 nearby TI and Arm three-clause notices, including one that explicitly covers
-the inventoried Arm math library; the notices are hash-checked. This screen
+the inventoried Arm math library; the notices are hash-checked. Four TI
+DriverLib archives each list 29 members with same-named C sources; the
+sources share an embedded notice and are hash-checked. This comparison does
+not prove that the sources produced the archive objects. This screen
 now also covers 14 .bin files and one .hex file, including a Renesas-board
 firmware pair. Its BTstack port README describes a DA145xx SDK HCI project and
 programming the bundled HEX; the README is now hash-checked. Converting that

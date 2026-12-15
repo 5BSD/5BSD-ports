@@ -201,3 +201,90 @@ SHA256 fb2f6e53df317f25617e2f6c24b30d02e2b70c434aec88989f468b12870ac013 COUNT 1
 
 SHA256 6a158170bd5b18f3e802e2f43c39b0200d19972c47e7bbcf43b9590e0798f030 COUNT 1
   lib/lwip/src/apps/snmp/snmp_core.c
+
+SHA256 d22ef49b1ba8ad2a52577dbeb6c78669b007cfb43f8914ec01933cfc45f98d70 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/adc14.c
+
+SHA256 7b8a8bd3af83d127ebc479e3d6c3cd52fbd55d912133be2496a62a30ca50d974 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/aes256.c
+
+SHA256 2aa072e4c0a2ee313f561b359c6a7da9edbd5abb9afb65e848891fc7f71c6ecb COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/comp_e.c
+
+SHA256 6a3c7c922261cf864c5af7f92765e79f586c95d4e63631a5885d267a928985d0 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/cpu.c
+
+SHA256 ab495ddb4feed41a82b7de098a310c58fa283d09f655bb0cd43bdaf6a63e4907 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/crc32.c
+
+SHA256 e69ade775ea17f3e170359363a1753c7be0333de7c2a3ae704c951f84a5dae2b COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/cs.c
+
+SHA256 7d1459f368a1aac8a58408586917add80d2bd4029231a142ad33dcdc9916d02f COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/dma.c
+
+SHA256 b52166a05562c15d43cf519ead03aa6c4862f82f31970f5c3471631cd1140be8 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/flash.c
+
+SHA256 23ab7e53edb5e7e29cc17de322c0bcfaffae53e039775dcc29066f3e95d54efd COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/flash_a.c
+
+SHA256 ca6bb403a38c2f4e868ca99402408aca4371590d05d37226a5a121693b2a4055 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/fpu.c
+
+SHA256 183b9f527d6f3df9f9f337725fc4333ec8d3287cf6f7d8081fa8b8542e6d62b1 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/gpio.c
+
+SHA256 c32cac20c253775f9040e4363c3553b6808be407495a99c53db8907ff868b5bd COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/i2c.c
+
+SHA256 c6c4017e193377229b6e9e4794fb2e198af6af12528ccb75550ad6830e638cce COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/interrupt.c
+
+SHA256 f653f3d284574197407984a3f868c3f88fbf4d0e3f34837531359a165c7bf49e COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/lcd_f.c
+
+SHA256 930821db876d845a77399e3723044143024de221893ef59f178b6075f1976b35 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/mpu.c
+
+SHA256 b2a47c2267b40d8e550fb288a737e4b8c0374b80253fa490c255315399d8c8d1 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/pcm.c
+
+SHA256 0dfcbb88e5113e7fb58aa3a5f985f13f83eeac5db640fa2c50e27c2bae70cc69 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/pmap.c
+
+SHA256 3ae80820b43591ac758e7ee50880b951b0d2567fe985e799da19b4322612afb3 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/pss.c
+
+SHA256 7ab0503519b9a257e0eca5e5b89c8c8c34ce2381a738253d0970f814764efe65 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/ref_a.c
+
+SHA256 e6bde0b088408fb7255cabf26dc23f0356585b254f24557a7fb1f4f292d69321 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/reset.c
+
+SHA256 3d07d6cdbd06b505009933dbad5faa5263e1ad2803002d972ff3e52e6e348676 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/rtc_c.c
+
+SHA256 7da0774773641b17c803607c95a92bddc90b60bfff8989df84b75e2db95e6d19 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/spi.c
+
+SHA256 f3320cc91af8ae2d5d8d96a288636e84bf6194b1f8afe8cd526101b103cd8db0 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/sysctl.c
+
+SHA256 1fe17b769c78584697970e35edfa94b7ee90821329ae3bd645f0a60e3c946aa3 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/sysctl_a.c
+
+SHA256 b094c14060375dfb1fd9bb281d258da72592334fc059f8d55c23beb4c78efda7 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/systick.c
+
+SHA256 f35772b9906f7446bab9b1bd4b9602f9eb815b2f8fffa2b90b3e1cef5481b54a COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/timer32.c
+
+SHA256 c8d100470aba42eb48c78696cce05c83b704e3156caaa25b1bad53a1a13d7ed2 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/timer_a.c
+
+SHA256 63758a6dbd5b3c8eb2fe786b3514d2ec578933433615ef75e42d687c3ab96eeb COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/uart.c
+
+SHA256 5aef5e064628797c7b12d38c43b6bb707d706123678481a64a2e053a78b3e1dd COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/wdt_a.c

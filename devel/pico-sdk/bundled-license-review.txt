@@ -75,6 +75,12 @@ Additional bundled content identified in the installed package:
   directory. Both notices are also hash-checked in license-notice-inventory.txt.
   Establish source availability, applicable terms for the remaining archives,
   and all redistribution conditions before release.
+- Each of the four TI MSP432 DriverLib archives lists 29 object members;
+  every member has a same-named C source file in the adjacent driverlib
+  directory. The 29 source files contain identical embedded TI three-clause
+  notices, and their full-file hashes are checked in the notice inventory.
+  This name and notice comparison does not establish that those files produced
+  the distributed archive objects or settle the archives' provenance or terms.
 - A later screen also found 14 .bin files and one .hex file. They include
   test data and a firmware pair under port/renesas-ek-ra6m4a-da14531/firmware.
   The port README describes DA14531 HCI firmware, points to the HCI project in
