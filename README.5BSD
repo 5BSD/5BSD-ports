@@ -1028,6 +1028,13 @@ verified flash write, overwriting the selected device's existing contents. The e
 upstream-derived devel/gcc-arm-embedded and devel/riscv32-unknown-elf-gcc
 ports are candidates, not established compatible toolchains; the RISC-V port
 is GCC 11.3 and the required RP2350 instruction support must be verified.
+A private, modified gcc-arm-embedded 14.2r1_4 build completed after manual
+recovery steps and its staged compiler linked a freestanding Cortex-M33 ELF;
+its packing list matched. Stage QA reported unregistered private-prefix host
+libraries, and the resulting debugger embeds that prefix in its RUNPATH. This
+diagnostic build used bypassed dependencies and is not a usable package or a
+clean build of the port in this tree. A registered-dependency build, complete
+Pico SDK firmware build, package installation and hardware test remain open.
 The staged ESP compiler accepts the Pico SDK preferred ISA flags but
 selects its default rv32gc multilib, whose object attributes include floating
 point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
