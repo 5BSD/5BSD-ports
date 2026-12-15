@@ -1599,3 +1599,11 @@ dependencies and built a Python wheel with uv-build; it completed VM_CLEAN.
 The binaries were built against the older host zstd, and the guest inputs used
 dependency and vulnerability bypasses. Native upstream tests and a fresh build
 against the current dependency closure remain open.
+
+The upstream devel/gnulib port omitted ChangeLog from its installed data,
+causing the staged gnulib-tool --version to fail. The 5BSD port now installs
+that file and checks the staged tool's version, module list and obstack
+module description. A fresh native stage passed packing-list and QA checks,
+and the staged tool probes passed. This build used NO_DEPENDS and a
+vulnerability-check override; upstream tests and a clean registered package
+remain to be verified.
