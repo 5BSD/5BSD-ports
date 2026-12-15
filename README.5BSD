@@ -706,7 +706,11 @@ Raspberry Pi SDK tools commit 4ddc34c32f58 selects riscv-gnu-toolchain
 riscv32-pico-elf tuple, strict alignment and integer-only RP2350 multilibs;
 the fork branches are not pinned by that recipe. The guarded draft
 devel/riscv32-pico-elf pins observed source revisions and declares its host
-build dependencies. Its checksums, extraction, patch, configure, native
+build dependencies. The current devel/gperf 3.3_1 port passed native upstream
+tests, stage QA and packing-list checks and produced a package with its
+indexinfo dependency registered. An extracted executable generated C that
+compiled; the build used NO_DEPENDS and does not prove a clean dependency
+chain. The Pico toolchain checksums, extraction, patch, configure, native
 build and staging passed with private build tools and dependency checks
 bypassed. Its native assembler produced a 32-bit soft-float RISC-V
 object using the Pico instruction set, and its native GDB selected RV32.
