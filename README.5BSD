@@ -933,7 +933,15 @@ stage QA and packing-list checks with private tools and NO_DEPENDS; their
 archives record older host Python 3.12.15_1. Clean builds and installed
 package verification remain open. Python-sbom 0.3.1 also staged and passed
 QA and packing-list checks using these staged dependencies and private build
-tools; its tests and registered package remain open.
+tools; 157 selected model and format tests passed. Two test files requiring
+jsonschema-rs were excluded; the full suite and registered package remain open.
+The upstream-derived devel/py-installer 1.1.0 and devel/py-platformdirs
+4.14.10 ports staged with private build tools and NO_DEPENDS, and passed
+packing-list, stage QA and extracted-package import checks. Installer passed
+150 upstream tests. Platformdirs passed 2,817 tests with 46 skips; its
+coverage-related test file was excluded because the host lacks Python SQLite.
+Their archives record Python 3.12.15_1; clean dependency builds and installed
+package verification remain open.
 The upstream-derived devel/py-websockets 17.4_2 port tests staged files
 using a checksummed upstream test archive. A diagnostic build with private
 tools and NO_DEPENDS passed stage QA and packing-list checks. Its staged
