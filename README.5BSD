@@ -592,10 +592,13 @@ under the same LicenseRef-Included tag, is in
 devel/esp-idf/bundled-license-review.txt; it is not a complete review.
 A staged ESP-IDF 6.1.1 screen found 183 ar archives, five ELF files, 92 .bin
 files and three .hex files, including non-RISC-V chip content and test
-fixtures. The port test checks their hashes and rejects new unlisted files
-matching those signatures or extensions. The screen does not cover other
-binary formats or determine provenance, licensing, redistribution rights, or
-which components should be shipped.
+fixtures. A further signature screen found 306 PNG, 64 JPEG, three PDF and
+one ZIP-format presentation file; their outer hashes are checked too. Two
+identical PDFs are Unity documentation copies next to distinct MIT notices.
+The port test rejects new unlisted files matching those signatures or
+extensions. The screen does not cover other binary formats or nested archive
+contents, or determine provenance, licensing, redistribution rights, or which
+components should be shipped.
 
 The draft reedsolo 1.7 package stages, its port test verifies a published codeword, correction limits and the
 ESP eFuse format, and

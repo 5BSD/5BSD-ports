@@ -50,8 +50,10 @@ def check(root: Path, inventory: Path, reject_unlisted_binaries: bool = False) -
                 continue
             with file.open("rb") as stream:
                 magic = stream.read(8)
+            is_zip = magic[:4] in {b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"}
+            is_media = magic.startswith((b"%PDF-", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
             selected = (magic == b"!<arch>\n" or magic.startswith(b"\x7fELF")
-                        or file.suffix.lower() in {".bin", ".hex"})
+                        or is_zip or is_media or file.suffix.lower() in {".bin", ".hex"})
             if selected and PurePosixPath(file.relative_to(root).as_posix()) not in expected:
                 failures.append(f"{file.relative_to(root)}: unlisted binary-screen file")
     if failures:

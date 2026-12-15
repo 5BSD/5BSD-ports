@@ -31,8 +31,14 @@ bundled-binary-inventory.txt; the port test detects changed files and new
 unlisted files matching those signatures or extensions. The archive inventory includes
 non-RISC-V chip content still present in the upstream SDK tree. Establish
 provenance, applicable terms, source availability, and whether to include each
-component before release. The screen does not identify opaque files with other names or other binary
-formats and does not establish redistribution rights.
+component before release. A further signature screen found 306 PNG, 64 JPEG,
+three PDF and one ZIP-format presentation file; their outer hashes are also
+checked. Two identical PDFs are Unity documentation copies, each alongside a
+separate MIT license notice with different copyright years. The presentation
+contains 37 ZIP entries and no entry named LICENSE, NOTICE or copyright; its
+nested content and rights remain unreviewed. The screen does not identify
+opaque files with other names or other binary formats, inspect nested archive
+contents, or establish redistribution rights.
 
 A standalone-marker screen records 13,969 SPDX entries with file paths and
 shebang-normalized hashes in spdx-marker-inventory.txt. It includes generic
