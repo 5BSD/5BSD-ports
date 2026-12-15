@@ -754,8 +754,8 @@ suite reported 43,755 passed, 3,402 skipped and two failed. The HTTP failure
 uses a supposedly invalid hostname which resolved here, while the readonly
 file test failed because this filesystem rejected setting its immutable flag.
 The test command returned success despite both failures; installed-package
-and clean dependency builds remain unverified. With the test corrections on
-work/tcl-sdk-native-tests, the HTTP case passed and the readonly cases skipped.
+and clean dependency builds remain unverified. With the test corrections in
+this tree, the HTTP case passed and the readonly cases skipped.
 A full rerun reported 43,751 passed, 3,406 skipped and two different failures
 in HTTP and socket cases; each passed a separate rerun. A second full rerun
 reported 43,743 passed, 3,406 skipped and ten socket failures; a separate
