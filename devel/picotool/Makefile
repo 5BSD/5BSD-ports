@@ -55,6 +55,18 @@ do-test:
 	${GREP} -Eq '5a +ff +8b +e4' ${WRKDIR}/smoke-header.txt
 	${STAGEDIR}${PREFIX}/bin/picotool info ${WRKDIR}/smoke.uf2 > ${WRKDIR}/smoke-info.txt
 	${GREP} -q 'rp2350-riscv' ${WRKDIR}/smoke-info.txt
+	${STAGEDIR}${PREFIX}/bin/picotool uf2 convert ${WRKDIR}/smoke.bin ${WRKDIR}/smoke-arm-s.uf2 --family 0xe48bff59 --platform rp2350
+	/usr/bin/od -An -tx1 -N32 ${WRKDIR}/smoke-arm-s.uf2 > ${WRKDIR}/smoke-arm-s-header.txt
+	${GREP} -Eq '55 +46 +32 +0a +57 +51 +5d +9e +00 +20 +00 +00 +00 +00 +00 +10' ${WRKDIR}/smoke-arm-s-header.txt
+	${GREP} -Eq '59 +ff +8b +e4' ${WRKDIR}/smoke-arm-s-header.txt
+	${STAGEDIR}${PREFIX}/bin/picotool info ${WRKDIR}/smoke-arm-s.uf2 > ${WRKDIR}/smoke-arm-s-info.txt
+	${GREP} -q 'rp2350-arm-s' ${WRKDIR}/smoke-arm-s-info.txt
+	${STAGEDIR}${PREFIX}/bin/picotool uf2 convert ${WRKDIR}/smoke.bin ${WRKDIR}/smoke-arm-ns.uf2 --family 0xe48bff5b --platform rp2350
+	/usr/bin/od -An -tx1 -N32 ${WRKDIR}/smoke-arm-ns.uf2 > ${WRKDIR}/smoke-arm-ns-header.txt
+	${GREP} -Eq '55 +46 +32 +0a +57 +51 +5d +9e +00 +20 +00 +00 +00 +00 +00 +10' ${WRKDIR}/smoke-arm-ns-header.txt
+	${GREP} -Eq '5b +ff +8b +e4' ${WRKDIR}/smoke-arm-ns-header.txt
+	${STAGEDIR}${PREFIX}/bin/picotool info ${WRKDIR}/smoke-arm-ns.uf2 > ${WRKDIR}/smoke-arm-ns-info.txt
+	${GREP} -q 'rp2350-arm-ns' ${WRKDIR}/smoke-arm-ns-info.txt
 	${CC} ${CFLAGS} -fPIC -shared ${FILESDIR}/test-usb-denied.c -o ${WRKDIR}/test-usb-denied.so
 	@if ${SETENV} LD_PRELOAD=${WRKDIR}/test-usb-denied.so ${STAGEDIR}${PREFIX}/bin/picotool info > ${WRKDIR}/usb-denied.txt 2>&1; then \
 	    ${ECHO_MSG} "Mock USB access denial unexpectedly succeeded"; exit 1; \

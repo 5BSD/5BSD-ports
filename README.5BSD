@@ -1261,7 +1261,9 @@ packing-list check passed with privately built CMake and Ninja and dependency
 checks bypassed. Draft devel/picotool 2.3.1 built and packaged with native
 USB support; its staged-binary version and USB command smoke tests, stage QA and packing-list
 check passed using the same private tools and dependency bypass; an RP2350
-RISC-V UF2 conversion test also passed. A later draft builds against pinned
+RISC-V UF2 conversion test also passed. The current native port test also
+checks RP2350 Arm secure and non-secure UF2 family headers and identification;
+it passed with the staged 2.3.1_2 guest-built package on the host. A later draft builds against pinned
 SDK and Mbed TLS sources and includes bundled notice files. Simulated USB tests
 check permission-denied diagnostics and reject an unrelated USB vendor; they
 do not test physical detection or flashing. A 5BSD guest built picotool
