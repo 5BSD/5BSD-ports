@@ -286,6 +286,12 @@ library and commands passed translation, plural and envsubst checks.
 A 5BSD guest installed the package and indexinfo, passed pkg dependency
 checks and the same functional checks, and returned VM_CLEAN.
 
+The synced libnghttp2 1.71.0_1 port staged and packaged with normal
+dependency checks; packing-list and stage QA passed. The port now runs the
+bundled native tests: 197 protocol and 5 allocation-failure cases passed
+against its built library. A staged shared-library client-preface smoke test
+passed. Guest package installation remains unverified.
+
 The synced rhash 1.4.6_1 port staged and packaged with normal dependency
 checks, passed packing-list and stage QA, and passed 26 native test groups.
 A staged shared-library SHA-256 smoke check passed. Its archive records the
@@ -507,7 +513,7 @@ These SDK drafts are not verified release packages.
                                 A 6.0.1 graph audit also covered 211 constraints.
                                 A refreshed identity-only archive screen for
                                 120 previously inventoried origins found current
-                                versions for 75 and found none for 45 in the
+                                versions for 76 and found none for 44 in the
                                 screened locations. This is not dependency
                                 resolution, provenance or vulnerability proof.
   Bazel integration             Draft local action invoking SDK CMake/Ninja;
