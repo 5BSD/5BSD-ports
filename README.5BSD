@@ -744,6 +744,10 @@ devel/riscv32-pico-elf/source-license-inventory.txt; it does not establish
 the licenses of the resulting package. The guarded port stages principal GCC,
 binutils, GDB, Newlib and libgloss license and notice texts; the scope and
 remaining review are recorded in devel/riscv32-pico-elf/license-review.txt.
+A revision 1 development archive was built with dependency checks bypassed
+and the runtime registration guard enabled. Its six staged license files
+match their source-tree copies byte for byte; the staged native toolchain
+test passed again. This does not complete the license or package review.
 Both Arm and RISC-V targets need qualified native 5BSD-hosted toolchains,
 picotool, pioasm and pinned dependencies. Draft devel/pioasm
 2.3.1 built and packaged natively; its staged-binary PIO version 1 test, stage QA and
