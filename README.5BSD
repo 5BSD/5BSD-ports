@@ -834,6 +834,14 @@ now runs the upstream suite against staged files: 701 tests and 16 subtests
 passed. An extracted Cython module decoded UTF-8. The archive records older
 host Python 3.12.15_1; a clean current-dependency build and installation test
 remain open.
+Pydantic core 2.50.5 built its native extension with checksum-verified vendored
+crates and private Rust 1.98.1, with dependency checks bypassed. Stage QA and
+packing-list checks passed; 526 selected upstream configuration, validation,
+serialization and error tests passed with one skip using private test tools.
+An extracted-package validation probe passed. This diagnostic build used an
+older Rust than the ports framework requires and records older host Python
+3.12.15_1; the full native suite, current-toolchain dependency build and
+installed-package verification remain open.
 Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
 and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
