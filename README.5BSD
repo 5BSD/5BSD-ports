@@ -1275,7 +1275,10 @@ Secure. A separate Pico 2 C++ example using std::vector also built an Arm UF2.
 The port now declares the required host libraries, uses GNU make and getopt
 in the upstream build, and supplies the iconv prefix. A fresh 14.2r1_4 build
 using the standard /usr/local prefix passed packing-list and stage QA checks;
-its GDB runs with /usr/local/lib in RUNPATH. With this staged compiler and
+its GDB runs with /usr/local/lib in RUNPATH. Its default-flavor native port
+test now compiles Cortex-M33 C and C++, checks the ARM ELF headers and asks
+the staged GDB to read the linked ELF; it passed against that staged toolchain
+and rejected a missing compiler. With this staged compiler and
 staged SDK and host tools, the Pico suite passed C and C++ compiler probes
 and built and inspected ELF and UF2 firmware for both Arm and RISC-V. This
 build used NO_DEPENDS, private GNU getopt and findutils tools, and a

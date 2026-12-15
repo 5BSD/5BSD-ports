@@ -136,4 +136,22 @@ do-install:
 post-install-SYMLINK-on:
 	@${LN} -s ${PORTNAME}-${FULL_VERSION} ${STAGEDIR}${PREFIX}/${PORTNAME}${PKGNAMESUFFIX}
 
+# Exercise the Cortex-M33 C/C++ multilib and debugger used by Pico 2.
+.if ${FLAVOR} == default
+do-test:
+	${STAGEDIR}${PREFIX}/${DIR_NAME}/bin/${TARGET}-gcc -mcpu=cortex-m33 -mthumb -c \
+	    ${FILESDIR}/pico2-probe.c -o ${WRKDIR}/pico2-probe.o
+	${STAGEDIR}${PREFIX}/${DIR_NAME}/bin/${TARGET}-g++ -mcpu=cortex-m33 -mthumb -specs=nosys.specs \
+	    ${FILESDIR}/pico2-probe.cc -o ${WRKDIR}/pico2-probe.elf
+	/usr/bin/readelf -h ${WRKDIR}/pico2-probe.o > ${WRKDIR}/pico2-probe-object-header.txt
+	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/pico2-probe-object-header.txt
+	${GREP} -Eq 'Machine:[[:space:]]+ARM' ${WRKDIR}/pico2-probe-object-header.txt
+	/usr/bin/readelf -h ${WRKDIR}/pico2-probe.elf > ${WRKDIR}/pico2-probe-elf-header.txt
+	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/pico2-probe-elf-header.txt
+	${GREP} -Eq 'Machine:[[:space:]]+ARM' ${WRKDIR}/pico2-probe-elf-header.txt
+	${STAGEDIR}${PREFIX}/${DIR_NAME}/bin/${TARGET}-gdb -batch -nx \
+	    -ex 'file ${WRKDIR}/pico2-probe.elf' -ex 'info files' > ${WRKDIR}/pico2-probe-gdb.txt
+	${GREP} -q 'file type elf32-littlearm' ${WRKDIR}/pico2-probe-gdb.txt
+.endif
+
 .include <bsd.port.post.mk>
