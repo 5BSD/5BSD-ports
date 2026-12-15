@@ -857,10 +857,14 @@ GNU make 4.4.1_1 built with NO_DEPENDS and a vulnerability-check override;
 stage QA and packing-list checks passed. Its upstream regression suite passed
 1,442 tests in 134 categories. The diagnostic archive records the older host
 gettext-runtime 1.0_1; a clean current-dependency build and installed-package
-test remain open. A guest built GNU make with gettext-runtime 1.0_2
-registered, but its test failed three cases as root. An unprivileged retry
-failed only functions/shell; neither guest was VM_CLEAN. The cause of that
-remaining failure is not yet established.
+test remain open for that archive. A guest built GNU make with
+gettext-runtime 1.0_2 registered, but its test failed three cases as root.
+An unprivileged retry failed only functions/shell because its test process
+inherited an ignored SIGINT. A further unprivileged retry reset the signal
+dispositions and passed all 1,442 tests; the package installed, recorded
+gettext-runtime 1.0_2, and the guest was VM_CLEAN. The guest used a
+dependency-bypassed gettext input, older Perl for testing, and a
+vulnerability-check override.
 Perl 5.42.3_1 built with NO_DEPENDS and a vulnerability-check override;
 stage QA and packing-list checks passed. Its native upstream test initially
 failed four assertions: one porting test treated a patch backup as a program,
