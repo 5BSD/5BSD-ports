@@ -1,5 +1,6 @@
 PORTNAME=	uritools
 PORTVERSION=	7.0.3
+PORTREVISION=	1
 CATEGORIES=	net python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -20,5 +21,10 @@ USES=		python
 USE_PYTHON=	autoplist concurrent pep517
 
 NO_ARCH=	yes
+
+do-test:
+	cd ${WRKSRC} && ${SETENV} PYTHONDONTWRITEBYTECODE=1 \
+	    PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} \
+	    ${PYTHON_CMD} -m unittest discover -s tests -v
 
 .include <bsd.port.mk>

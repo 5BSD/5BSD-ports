@@ -939,8 +939,13 @@ package verification remain open. Python-sbom 0.3.1 also staged and passed
 QA and packing-list checks using these staged dependencies and private build
 tools; 157 selected model and format tests passed. The previously excluded IRI
 tests later passed all 25 cases using staged jsonschema-rs. The SPDX-format
-tests additionally need spdx-tools; the full suite and registered package remain
-open. The upstream-derived devel/py-jsonschema-rs 0.65.0 built using private
+tests passed all 26 cases using the checked spdx-tools source and staged
+dependencies. The full suite and registered package remain open; full-suite
+collection also needs pdm-backend. The upstream-derived net/py-uritools
+7.0.3_1 port now runs its staged unittest suite: 59 tests passed. Its stage QA,
+packing-list and extracted-package URI probe passed with private build tools
+and NO_DEPENDS. The archive records older host Python 3.12.15_1; a clean
+dependency build and installed-package test remain open. The upstream-derived devel/py-jsonschema-rs 0.65.0 built using private
 Rust and Python build tools with NO_DEPENDS. Packing-list and stage QA checks
 passed, and an extracted-package probe accepted and rejected integer instances
 as expected. Its archive records older host Python 3.12.15_1; native upstream
