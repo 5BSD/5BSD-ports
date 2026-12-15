@@ -928,7 +928,7 @@ pytest-timeout. No registered-dependency package or clean build is established.
 The upstream-derived textproc/py-packageurl-python 0.17.6_1 port now
 tests staged files with the checksummed upstream specification gitlink. Its
 984 upstream tests passed. The upstream-derived devel/py-zipremove 0.10.0
-staged suite passed 210 tests, with 55 skips and 340 subtests. Both passed
+staged port test passed 210 tests, with 55 skips and 340 subtests. Both passed
 stage QA and packing-list checks with private tools and NO_DEPENDS; their
 archives record older host Python 3.12.15_1. Clean builds and installed
 package verification remain open. Python-sbom 0.3.1 also staged and passed
@@ -963,7 +963,10 @@ files. Its native suite passed 5,330 tests with 16 skips using private test
 tools; the test environment lacked the port-declared TeX dependency. Stage QA,
 packing-list and an extracted lexer/formatter probe passed with NO_DEPENDS.
 The archive records older host Python 3.12.15_1; a clean current-dependency
-build and installed-package verification remain open.
+build and installed-package verification remain open. A later guest with
+Python 3.12.16_3 registered passed 5,330 Pygments tests (16 skipped) and
+1,189 Markdown tests (one skipped), but its extra step expired before the
+Markdown package was created and exported; the run was VM_NOT_CLEAN.
 The upstream-derived security/py-cryptography 51.0.1,1 port built with
 the checksum-verified FreeBSD Rust 1.99.1 bootstrap, host OpenSSL and
 NO_DEPENDS. Stage QA and packing-list checks passed; 64 selected upstream
