@@ -627,6 +627,8 @@ remains unverified. The draft declares Python and Bash for bundled scripts.
 The pico-sdk port currently declares only its BSD-3-Clause root license.
 The staged source also includes 82 notice-like filenames, including BTstack
 and CYW43 notices with noncommercial terms and separate Raspberry Pi terms.
+The 82 notice files have 30 distinct byte contents; this grouping does not
+determine which terms apply (see devel/pico-sdk/license-notice-inventory.txt).
 This filename screen is not exhaustive, and the component terms, package
 license metadata and redistribution conditions require a complete review. A disabled devel/pico-sdk-suite draft declares the
 SDK, pioasm, picotool, CMake and Ninja together without introducing a build

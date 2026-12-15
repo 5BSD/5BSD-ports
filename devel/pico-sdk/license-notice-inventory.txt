@@ -1,0 +1,146 @@
+Pico SDK 2.3.1 staged-package notice filenames grouped by SHA-256.
+
+This filename-based inventory is not exhaustive and does not determine applicable license terms.
+
+SHA256 65541519480733dbac92b99c66743b855f811d8fd93268ccd337bc14c3397d8a COUNT 32
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Adafruit_Shield/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ampire480272/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ampire640480/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/cs43l22/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/dp83848/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/exc7200/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ft3x67/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ft6x06/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/i3g4250d/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ili9325/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ili9341/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/l3gd20/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lis302dl/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lis3dsh/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ls016b8uy/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lsm303agr/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lsm303dlhc/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/mfxstm32l152/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q128a/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q256a/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q512a/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/otm8009a/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ov2640/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ov5640/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/s25fl512s/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/s5k5cag/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/st7735/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/st7789h2/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/stmpe1600/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/stmpe811/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ts3510/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/wm8994/LICENSE.txt
+
+SHA256 d5a162f3eaf2b7b6762f00700017cae5695ebbdce7932fead8316448baafd9c1 COUNT 16
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lan8742/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/nt35510/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32412G-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32446E_EVAL/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32469I-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32469I_EVAL/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM324x9I_EVAL/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM324xG_EVAL/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F401-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F411E-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F413H-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F429I-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4xx-Nucleo/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4xx_Nucleo_144/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/STM32F4xx_HAL_Driver/LICENSE.txt
+
+SHA256 b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1 COUNT 5
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/CMSIS/LICENSE.txt
+  lib/btstack/port/renesas-ek-ra6m4a-da14531/e2-project/ra/arm/CMSIS_5/LICENSE.txt
+  lib/btstack/port/stm32-f4discovery-usb/Drivers/CMSIS/LICENSE.txt
+  lib/btstack/port/stm32-f4discovery-usb/Drivers/CMSIS/docs/General/html/LICENSE.txt
+  src/rp2_common/cmsis/stub/CMSIS/LICENSE.txt
+
+SHA256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 COUNT 3
+  lib/btstack/3rd-party/lc3-google/LICENSE
+  lib/btstack/3rd-party/lc3-google/python/LICENSE
+  lib/tinyusb/hw/bsp/espressif/components/led_strip/LICENSE
+
+SHA256 483f865953435b66c443dee7558debe3cc3cf8fcbb6a112fd9fc6a795d53f1f6 COUNT 1
+  LICENSE.TXT
+
+SHA256 135fb2d86e9ecdf6824cc3bba21c72b8e380c07b055fbebb6b995463eb609baf COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/CMSIS/Device/ST/STM32F4xx/LICENSE.txt
+
+SHA256 cb230b76b9e34417a3765b647b8a873913ab7e783bcf32b8634576524cdd42dd COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/LICENSE.md
+
+SHA256 43e8df32964c3e157a1980fc9e53cf91314d8bf7b923c03f48e50c666233619a COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/LICENSE.txt
+
+SHA256 8fb15ebdb19eb669e1d37fcd8e57a44c477fcc0e93a9ab0d181760965f94d5ed COUNT 1
+  lib/btstack/3rd-party/lwip/core/COPYING
+
+SHA256 ca683f8ead190a7a1b7ea126494453b883e7a01f177ebf4bd3cd4780b3b6d231 COUNT 1
+  lib/btstack/3rd-party/lwip/dhcp-server/LICENSE
+
+SHA256 ffd8b033d2df7568c25a98866bd92b1656f7da82d7f813c0b2eb85ec36611193 COUNT 1
+  lib/btstack/3rd-party/micro-ecc/LICENSE.txt
+
+SHA256 426229dca7dcf9ea91e7cc0d9cb59caaa3752577197d38ba4ced4d51b807aa6f COUNT 1
+  lib/btstack/3rd-party/qr-code-generator/license.txt
+
+SHA256 9a160ebc4406ed363f5fb397cc8cd201613ab29e67a2439474f7bafd77e3ce07 COUNT 1
+  lib/btstack/3rd-party/segger-rtt/License.txt
+
+SHA256 b9b5ca63904b3cf589d5719be2968436550914dc3fdf5d81b37ddbdd67986d06 COUNT 1
+  lib/btstack/3rd-party/yxml/COPYING
+
+SHA256 10aa5f952979a9fa2f58bf63c1390c9795b41f8eca405ab975ab926e4d14fc5a COUNT 1
+  lib/btstack/LICENSE
+
+SHA256 ae16594cbc17c215512ee20383eff931cd0ce3e6634b17eed2110bd454f8ddef COUNT 1
+  lib/btstack/chipset/sx128x/SMTC_Drivers/sx1280-driver-c/LICENSE.txt
+
+SHA256 149a22ae08e06f464c7059e0c13d6071d54a0f273e432d626d92546c4670de41 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/license_simplelink_msp432p4_sdk_3_40_01_02.txt
+
+SHA256 20b2e96d88bd6de4d5e3ec99ea3895b534e77752dfd09f09556f7a98f99d9978 COUNT 1
+  lib/btstack/port/samv71-xplained-atwilc3000/ASF/thirdparty/CMSIS/Lib/license.txt
+
+SHA256 0ce42360898b7c3f168317b559d4783b55c892751580c2a12c76b548aa5858fb COUNT 1
+  lib/cyw43-driver/LICENSE
+
+SHA256 67aca4f10d9edf489871f64cd8f0dcd6c5df3e4ce75bd39e1914fc54f99e40b3 COUNT 1
+  lib/cyw43-driver/LICENSE.RP
+
+SHA256 ef4aac92e05e87cd1cdc140870ed52206ba03d4a7fe46c1e11d7ffa6c87d252b COUNT 1
+  lib/lwip/COPYING
+
+SHA256 ef1f7505cfdff240e72602bc50ef1cdba37c681c84611cdf30e4371320c70942 COUNT 1
+  lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/license.txt
+
+SHA256 9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b COUNT 1
+  lib/mbedtls/LICENSE
+
+SHA256 11402351e38392230bb8934ba1095c0c0049a296c0f8821f76e4672dff54b490 COUNT 1
+  lib/mbedtls/framework/LICENSE
+
+SHA256 b171720e8a442e7a3957d83c62cd3299dbb29da3db534cc626f9dded0de2ca44 COUNT 1
+  lib/tinyusb/LICENSE
+
+SHA256 4fe88073436555f5b8403316c2c78e06a20ac591bc4a612926544ace0f26aff8 COUNT 1
+  lib/tinyusb/lib/SEGGER_RTT/LICENSE.md
+
+SHA256 b896e32fb2cdb3fc8b3b6fd854706fca4ac55619fbb6d5eb2429cb05ee338966 COUNT 1
+  lib/tinyusb/lib/fatfs/LICENSE.txt
+
+SHA256 3b9280bbfedf57d9f7793d2f9af7beb5d5c45f16b587fa3c3568aaedd16fedf4 COUNT 1
+  src/rp2_common/pico_btstack/LICENSE.RP
+
+SHA256 3fd3a80a06465d0b4affa1d1a16e18a8d2ef42a52eb52060109ae12f1f878f72 COUNT 1
+  src/rp2_common/pico_printf/LICENSE
+
+SHA256 abd4d8794808bacb1eb6924d49efafd9ab6eef88faaaeb5d3cfa13ee3670d672 COUNT 1
+  test/pico_float_test/llvm/LICENSE.TXT
+
