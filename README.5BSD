@@ -855,6 +855,13 @@ one additional case was an expected failure. An extracted model probe passed. It
 core and typing-inspection dependencies and records older host Python; it is
 not qualified for installation. The full suite and clean registered-dependency
 build remain open.
+A guest then built and installed Pydantic 2.14.4 and Pydantic Settings
+2.16.3_1 with declared direct dependencies registered. Stage QA, packing-list
+and pkg dependency checks passed, as did installed settings validation and
+rejection of invalid input; the guest was VM_CLEAN. These builds used
+NO_DEPENDS and private helpers. Their inputs included the earlier Pydantic
+core built with Rust 1.98.1 and other dependency-bypassed candidates, so a
+clean current-toolchain dependency build and full native tests remain open.
 A later guest built and installed python-dotenv 1.2.4, urllib3 2.8.0_1,1
 and Requests 2.34.2_1 after registering their direct dependencies. Stage QA
 and packing-list checks, recorded-dependency checks, pkg dependency checking,
