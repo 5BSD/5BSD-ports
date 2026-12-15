@@ -810,6 +810,12 @@ packing-list checks passed. Its native suite ran 451 tests with seven skips,
 and an extracted-package probe parsed a C function. The archive records the
 older host Python 3.12.15_1; a clean current-dependency build and installed
 package test remain open.
+Packaging 26.4 built with private Python tools and NO_DEPENDS; stage QA,
+packing-list checks and an extracted-package version and marker probe passed.
+The port's upstream-default test selection ran 64,203 tests successfully,
+with four skips and 446 property tests deselected, using private test tools.
+The package records the older host Python 3.12.15_1; clean current-dependency
+build and installed-package verification remain open.
 A repeat of the historical 120-origin SDK archive identity screen
 found exact candidates for 90 origins and missed 30, including candidates
 that still need package QA. This is not a dependency closure, clean build or
