@@ -66,9 +66,16 @@ Additional bundled content identified in the installed package:
   archives in total. Besides the two PDM archives above, these include four
   TI MSP432 driver libraries, a separate STM32 PDM library, a Renesas-tree
   DSP library and an ASF-tree Arm math library. All nine archive files are
-  now checked by full-file hash in bundled-binary-inventory.txt. Identify
-  their source, provenance, applicable licenses and redistribution conditions.
-  The package test also rejects new, uninventoried standard ar archives. The
+  now checked by full-file hash in bundled-binary-inventory.txt. The TI
+  subtree includes license_simplelink_msp432p4_sdk_3_40_01_02.txt, with
+  three-clause redistribution terms; confirm its scope and provenance for
+  each of the four MSP432 libraries. The ASF thirdparty/CMSIS/Lib/license.txt
+  explicitly describes prebuilt libraries in its ARM and GCC directories
+  under three-clause terms; the inventoried Arm math archive is in that GCC
+  directory. Both notices are also hash-checked in license-notice-inventory.txt.
+  Establish source availability, applicable terms for the remaining archives,
+  and all redistribution conditions before release. The package test also
+  rejects new, uninventoried standard ar archives. The
   screen does not cover opaque firmware or other binary formats.
 - lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains C# sources and
   an LGPL 2.1 license file. Determine which files and version terms apply.

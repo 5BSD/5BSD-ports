@@ -754,7 +754,9 @@ notice and distinct SEGGER notices. The known restrictions are summarized in
 devel/pico-sdk/bundled-license-review.txt; file-specific terms remain open.
 A later standard-ar-magic screen found nine static archives in the staged SDK;
 their full-file hashes and one associated header are checked by the port.
-Their provenance and redistribution conditions remain open, and this screen
+Their provenance and redistribution conditions remain open. The review records
+nearby TI and Arm three-clause notices, including one that explicitly covers
+the inventoried Arm math library; the notices are hash-checked. This screen
 does not cover other binary formats; the package test rejects new unlisted
 standard ar archives.
 This filename screen is not exhaustive, and the component terms, package
