@@ -778,7 +778,10 @@ omits that dependency. That archive is not qualified for distribution.
 A later guest built and installed a package with LZ4 registered and recorded,
 and a compression round trip passed. Its stage QA still reported LZ4 as
 unowned; that guest provided pkg-static while the QA script invokes pkg.
-The QA discrepancy and clean dependency build remain open.
+A repeat guest supplied the pkg command and LZ4 ownership check: stage QA,
+packing-list, registered-dependency installation and a compression round trip
+passed, and the guest was VM_CLEAN. The guest build used NO_DEPENDS and a
+bootstrapped GNU Make; a clean dependency build remains open.
 Capstone 5.0.9_1 built with NO_DEPENDS, passed stage QA and packing-list
 checks, and reported 38 successful upstream native checks; the port excludes
 fuzzallcorp. An extracted-package program disassembled a RISC-V instruction.
@@ -817,7 +820,8 @@ Packaging 26.4 built with private Python tools and NO_DEPENDS; stage QA,
 packing-list checks and an extracted-package version and marker probe passed.
 The port's upstream-default test selection ran 64,203 tests successfully,
 with four skips and 446 property tests deselected, using private test tools.
-The package records the older host Python 3.12.15_1; clean current-dependency
+A separate run including the property tests passed 64,649 tests with four
+skips. The package records the older host Python 3.12.15_1; clean current-dependency
 build and installed-package verification remain open.
 A repeat of the historical 120-origin SDK archive identity screen
 found exact candidates for 90 origins and missed 30, including candidates
