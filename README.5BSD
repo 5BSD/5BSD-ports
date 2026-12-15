@@ -991,8 +991,13 @@ by upstream on FreeBSD and other unavailable optional or version-specific
 features. This diagnostic run does not qualify the full dependency chain.
 An extracted model probe passed. Its archive omits unregistered annotated-types, Pydantic
 core and typing-inspection dependencies and records older host Python; it is
-not qualified for installation. The full suite and clean registered-dependency
-build remain open.
+not qualified for installation. A clean registered-dependency build and full
+test with that dependency chain remain open.
+The Pydantic Settings port test now checks the staged package rather than the
+source tree. Its full suite passed 1,191 and skipped 186 with private test
+helpers and the guest-built package. The skipped cases include upstream
+platform-specific and optional cloud-provider tests; this does not qualify the
+full dependency chain.
 A guest then built and installed Pydantic 2.14.4 and Pydantic Settings
 2.16.3_1 with declared direct dependencies registered. Stage QA, packing-list
 and pkg dependency checks passed, as did installed settings validation and
