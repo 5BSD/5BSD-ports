@@ -22,7 +22,7 @@ LIB_DEPENDS=	libgmp.so:math/gmp \
 		libmpc.so:math/mpc \
 		libexpat.so:textproc/expat2
 
-USES=		bison gmake iconv:wchar_t localbase:ldflags makeinfo pkgconfig python:build
+USES=		bison gmake iconv:wchar_t localbase:ldflags makeinfo pkgconfig python
 BINARY_ALIAS=	make=${GMAKE} python3=${PYTHON_CMD}
 USE_GITHUB=	yes
 GH_ACCOUNT=	riscv-collab
@@ -53,7 +53,7 @@ do-build:
 		NEWLIB_TUPLE=riscv32-pico-elf \
 		CFLAGS_FOR_TARGET_EXTRA="-mstrict-align -mtune=hazard3" \
 		GCC_EXTRA_CONFIGURE_FLAGS="--with-gmp=${LOCALBASE} --with-mpfr=${LOCALBASE} --with-mpc=${LOCALBASE}" \
-		GDB_TARGET_FLAGS_EXTRA="--with-libiconv-prefix=${LOCALBASE}" \
+		GDB_TARGET_FLAGS_EXTRA="--with-libiconv-prefix=${LOCALBASE} --with-python=${PYTHON_CMD}" \
 		${GMAKE} -j${MAKE_JOBS_NUMBER} newlib
 
 do-install:

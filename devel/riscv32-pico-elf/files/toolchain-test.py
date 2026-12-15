@@ -11,6 +11,7 @@ bin_dir = root / 'bin'
 gcc = bin_dir / 'riscv32-pico-elf-gcc'
 gxx = bin_dir / 'riscv32-pico-elf-g++'
 readelf = bin_dir / 'riscv32-pico-elf-readelf'
+gdb = bin_dir / 'riscv32-pico-elf-gdb'
 architectures = (
     'rv32ima_zicsr_zifencei_zba_zbb_zbs_zbkb_zca_zcb_zcmp',
     'rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb',
@@ -22,6 +23,13 @@ def run(args):
 
 if run([gcc, '-dumpmachine']).strip() != 'riscv32-pico-elf':
     raise RuntimeError('compiler target is not riscv32-pico-elf')
+try:
+    gdb_output = run([gdb, '-nx', '-batch', '-ex',
+                      'python print("PICO_GDB_PYTHON_PASS")'])
+except subprocess.CalledProcessError as exc:
+    raise RuntimeError('GDB Python support did not run') from exc
+if 'PICO_GDB_PYTHON_PASS' not in gdb_output:
+    raise RuntimeError('GDB Python support did not run')
 with tempfile.TemporaryDirectory(prefix='pico-riscv-port-test-') as temp:
     directory = Path(temp)
     c = directory / 'smoke.c'
