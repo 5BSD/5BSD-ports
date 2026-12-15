@@ -807,6 +807,12 @@ package parser probe passed. The diagnostic archive omitted the unregistered
 Click dependency and records older host Python 3.12.15_1; it is not qualified
 for installation. A current registered-dependency build and installation
 test remain open.
+Typing-inspection 0.4.5 built with private Python tools and NO_DEPENDS;
+stage QA and packing-list checks passed. Its port test now runs the upstream
+suite against staged files and passed 105 tests using private pytest tools.
+An extracted-package type inspection probe passed. Its archive records the
+older host Python 3.12.15_1; clean current-dependency build and installed-
+package verification remain open.
 Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
 and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
