@@ -896,8 +896,12 @@ python@FreeBSD.org) now tests staged files. Its native libyaml-enabled build
 passed 2,617 upstream tests with ten skips; a staged pure-Python test passed
 1,287 tests with the libyaml-only test excluded. Stage QA, packing-list and
 an extracted LibYAML parser probe passed with NO_DEPENDS and private tools.
-The archive records older host Python 3.12.15_1 and libyaml 0.2.5; a clean
-current-dependency build and installed-package test remain open.
+The host archive records older Python 3.12.15_1 and libyaml 0.2.5. A later
+guest built and installed it with Python 3.12.16_3 and libyaml 0.2.7
+registered, passed all 2,627 upstream tests, stage QA, packing-list and pkg
+dependency checks, and an installed LibYAML parser probe; it was VM_CLEAN.
+The guest used NO_DEPENDS, private test tools and dependency-bypassed input
+packages; a clean transitive dependency build remains open.
 The upstream-derived textproc/py-markdown-it-py 4.3.0 port (FreeBSD maintainer
 sunpoet@FreeBSD.org) now tests staged files and declares regression and
 linkification test dependencies. It passed 1,189 upstream tests with one skip
