@@ -10,5 +10,6 @@ share/picotool/licenses/littlefs.txt
 share/picotool/licenses/mbedtls.txt
 share/picotool/licenses/nlohmann-json.txt
 share/picotool/licenses/oofatfs.txt
+share/picotool/licenses/whereami.txt
 share/picotool/rp2350_otp_contents.json
 share/picotool/xip_ram_perms.elf

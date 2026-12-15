@@ -28,6 +28,7 @@ post-install:
 	${INSTALL_DATA} ${WRKSRC}/lib/littlefs/LICENSE.md ${STAGEDIR}${PREFIX}/share/picotool/licenses/littlefs.txt
 	${INSTALL_DATA} ${WRKSRC}/lib/nlohmann_json/LICENSE.MIT ${STAGEDIR}${PREFIX}/share/picotool/licenses/nlohmann-json.txt
 	${INSTALL_DATA} ${WRKSRC_mbedtls}/LICENSE ${STAGEDIR}${PREFIX}/share/picotool/licenses/mbedtls.txt
+	${INSTALL_DATA} ${FILESDIR}/whereami-LICENSE.MIT ${STAGEDIR}${PREFIX}/share/picotool/licenses/whereami.txt
 
 post-build:
 	${BUILD_WRKSRC}/picotool help > ${WRKDIR}/picotool-help.txt
