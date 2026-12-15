@@ -1,5 +1,6 @@
 PORTNAME=	picotool
 DISTVERSION=	2.3.1
+PORTREVISION=	1
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
@@ -9,12 +10,15 @@ WWW=		https://github.com/raspberrypi/picotool
 LICENSE=	BSD3CLAUSE
 LICENSE_FILE=	${WRKSRC}/LICENSE.TXT
 
-BUILD_DEPENDS=	${LOCALBASE}/share/pico-sdk/pico_sdk_init.cmake:devel/pico-sdk
 USES=		cmake pkgconfig
 USE_GITHUB=	yes
 GH_ACCOUNT=	raspberrypi
-PICO_SDK_PATH?=	${LOCALBASE}/share/pico-sdk
-CMAKE_ARGS=	-DPICO_SDK_PATH=${PICO_SDK_PATH}
+# Build from pinned SDK sources so the SDK can depend on picotool.
+GH_TUPLE=	raspberrypi:pico-sdk:${DISTVERSION}:sdk \
+		Mbed-TLS:mbedtls:0bebf8b8c7f07abe3571ded48a11aa907a1ffb20:mbedtls
+PICO_SDK_PATH?=	${WRKSRC_sdk}
+CMAKE_ARGS=	-DPICO_SDK_PATH=${PICO_SDK_PATH} \
+		-DPICO_MBEDTLS_PATH=${WRKSRC_mbedtls}
 
 post-build:
 	${BUILD_WRKSRC}/picotool help > ${WRKDIR}/picotool-help.txt
