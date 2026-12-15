@@ -17,7 +17,7 @@ BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}setuptools>=43:devel/py-setuptools@${PY_FL
 		${PYTHON_PKGNAMEPREFIX}wheel>=0:devel/py-wheel@${PY_FLAVOR}
 
 USES=		cpe python
-USE_PYTHON=	autoplist concurrent pep517
+USE_PYTHON=	autoplist concurrent pep517 pytest
 
 LDFLAGS+=	-lutil
 
@@ -26,6 +26,7 @@ CPE_VENDOR=	psutil_project
 do-test:
 	${CC} ${CFLAGS} -fPIC -shared ${FILESDIR}/test-freebsd-sysctl.c -o ${WRKDIR}/test-freebsd-sysctl.so
 	${PYTHON_CMD} ${FILESDIR}/test-freebsd-sysctl.py ${WRKDIR}/test-freebsd-sysctl.so ${STAGEDIR}${PYTHON_SITELIBDIR}
+	cd ${WRKDIR} && ${SETENV} PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=${STAGEDIR}${PYTHON_SITELIBDIR} ${PYTHON_CMD} -m pytest -q -c /dev/null --import-mode=importlib ${WRKSRC}/tests/test_bsd.py
 
 post-install:
 	${FIND} ${STAGEDIR}${PYTHON_SITELIBDIR} -name '*.so' -exec ${STRIP_CMD} {} +
