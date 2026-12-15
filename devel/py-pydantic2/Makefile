@@ -52,6 +52,6 @@ TEST_ARGS=	--import-mode=importlib -p pydantic_test_markers \
 NO_ARCH=	yes
 
 pre-test:
-	${TAR} -xf ${DISTDIR}/${DOCS_REV} -C ${WRKSRC} --strip-components 1 pydantic-${DOCS_REV}/docs
+	${TAR} -xf ${_DISTDIR}/${DOCS_REV} -C ${WRKSRC} --strip-components 1 pydantic-${DOCS_REV}/docs
 
 .include <bsd.port.mk>
