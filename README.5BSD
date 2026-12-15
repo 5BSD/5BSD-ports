@@ -945,7 +945,8 @@ staged with private build tools and NO_DEPENDS; stage QA and packing-list
 checks passed. Its staged SPDX validation suite passed 278 tests with one
 skip using staged dependencies and private test tools. A wider SPDX 2 test
 run had 885 passes, three skips and one failure due to missing
-semantic-version. The resulting archive
+semantic-version. After staging that dependency, all 886 SPDX 2 tests passed
+with three skips. The resulting archive
 omits unregistered runtime dependencies and records older host Python
 3.12.15_1, so it is not a qualified package. Its full suite, complete
 dependency build and installed-package test remain open. Poetry-core 2.5.0
@@ -964,6 +965,10 @@ now adapts its upstream tests to Python 3.12 and tests the staged module:
 43 lexer and 42 parser cases passed. Stage QA and packing-list checks passed
 with private tools and NO_DEPENDS. The archive records older host Python
 3.12.15_1; a clean build and installed-package test remain open.
+The upstream-derived devel/py-xmltodict 1.1.1_1 port now tests the staged
+module: 329 tests passed. Stage QA, packing-list and extracted-package parsing
+checks passed using private tools and NO_DEPENDS. The archive records older
+host Python 3.12.15_1; a clean build and installed-package test remain open.
 The upstream-derived net/py-uritools
 7.0.3_1 port now runs its staged unittest suite: 59 tests passed. Its stage QA,
 packing-list and extracted-package URI probe passed with private build tools
