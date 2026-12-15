@@ -862,8 +862,11 @@ A guest then built and installed Pydantic 2.14.4 and Pydantic Settings
 and pkg dependency checks passed, as did installed settings validation and
 rejection of invalid input; the guest was VM_CLEAN. These builds used
 NO_DEPENDS and private helpers. Their inputs included the earlier Pydantic
-core built with Rust 1.98.1 and other dependency-bypassed candidates, so a
-clean current-toolchain dependency build and full native tests remain open.
+core built with Rust 1.98.1 and other dependency-bypassed candidates. A
+repeat guest using the core built with the FreeBSD Rust 1.99.1 bootstrap
+passed the same checks and was VM_CLEAN. Its input packages still include
+dependency-bypassed candidates; a clean ports-built toolchain and dependency
+build and full native tests remain open.
 A later guest built and installed python-dotenv 1.2.4, urllib3 2.8.0_1,1
 and Requests 2.34.2_1 after registering their direct dependencies. Stage QA
 and packing-list checks, recorded-dependency checks, pkg dependency checking,
