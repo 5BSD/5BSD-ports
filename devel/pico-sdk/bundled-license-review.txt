@@ -1,0 +1,26 @@
+Pico SDK 2.3.1: top-level bundled component notice review
+
+This records the top-level notices in the staged package, not a complete
+license or redistribution review. The entire extracted trees are installed,
+including third-party files with additional terms. The filenames below remain
+in the installed SDK. Consult the actual notices and the filename inventory;
+do not infer permission for an entire component tree from its root notice.
+
+SDK root (LICENSE.TXT): BSD three-clause terms.
+TinyUSB (lib/tinyusb/LICENSE): MIT terms.
+lwIP (lib/lwip/COPYING): BSD three-clause terms.
+Mbed TLS (lib/mbedtls/LICENSE): Apache-2.0 OR GPL-2.0-or-later, with
+additional component notices to review.
+Mbed TLS framework (lib/mbedtls/framework/LICENSE): Apache-2.0 OR
+GPL-2.0-or-later, with additional component notices to review.
+BTstack (lib/btstack/LICENSE): personal, noncommercial use and
+redistribution terms; its README discusses separate commercial licensing.
+CYW43 driver (lib/cyw43-driver/LICENSE): personal, noncommercial terms;
+lib/cyw43-driver/LICENSE.RP supplies alternative terms limited to Raspberry
+Pi semiconductor devices. Both notices require retention of notices.
+
+Open: determine the effect of file-specific notices, firmware and all bundled
+third-party content; evaluate packaging, distribution, and use restrictions;
+then encode complete, accurate port license metadata. The current port's
+BSD3CLAUSE setting describes only the SDK root and is not a complete package
+license declaration.
