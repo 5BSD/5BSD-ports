@@ -1,0 +1,11 @@
+--- tests/http.test.orig
++++ tests/http.test
+@@ -625,7 +625,7 @@
+ test http-4.15 {http::Event} -body {
+     # This test may fail if you use a proxy server. That is to be
+     # expected and is not a problem with Tcl.
+-    set token [http::geturl //not_a_host.tcl.tk -timeout 3000 -command \#]
++    set token [http::geturl //no-such-host.invalid -timeout 3000 -command \#]
+     http::wait $token
+     http::status $token
+     # error codes vary among platforms.

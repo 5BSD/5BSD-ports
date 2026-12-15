@@ -1,0 +1,14 @@
+--- tests/unixFCmd.test.orig
++++ tests/unixFCmd.test
+@@ -55,8 +55,11 @@
+     set f [makeFile "whatever" probe]
+     catch {
+ 	file attributes $f -readonly
++	file attributes $f -readonly 1
++	file attributes $f -readonly 0
+ 	testConstraint readonlyAttr 1
+     }
++    catch {file attributes $f -readonly 0}
+     removeFile probe
+ }
+ 
