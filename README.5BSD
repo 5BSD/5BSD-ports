@@ -958,7 +958,11 @@ pytest-timeout. A later registered-dependency guest passed stage QA and
 packing-list checks, but its suite had 726 passes, three skips, one expected
 failure and two failures in the one-second ReDoS timing tests (1.091 and
 1.485 seconds). The guest used TCG under load; the cause and security
-implications of the timing failures remain to be investigated. It stopped
+implications of the timing failures remain to be investigated. A native
+host diagnostic with the same failing inputs at 15,000, 30,000 and 60,000
+characters took 0.047, 0.093 and 0.192 CPU seconds for dollarmath-label,
+and 0.028, 0.049 and 0.089 CPU seconds for texmath-dollar, respectively.
+This limited scaling probe is not a passing guest suite. The guest stopped
 before packaging and was VM_NOT_CLEAN. No registered-dependency package or
 clean build is established.
 The upstream-derived textproc/py-packageurl-python 0.17.6_1 port now
