@@ -925,8 +925,9 @@ staged files passed 728 upstream tests, with three skips and one expected
 failure, using an extracted Markdown 4.3.0 candidate and private test tools.
 The timeout pytest plugin was absent, so marked test deadlines were not
 enforced. No registered-dependency package or clean build is established.
-The upstream-derived devel/py-websockets 17.4_1 port built with private
-tools and NO_DEPENDS; stage QA and packing-list checks passed. Its staged
+The upstream-derived devel/py-websockets 17.4_2 port tests staged files
+using a checksummed upstream test archive. A diagnostic build with private
+tools and NO_DEPENDS passed stage QA and packing-list checks. Its staged
 C extension imported and 378 selected upstream protocol tests passed; an
 extracted package also imported it. Its archive records Python 3.12.15_1;
 a clean build and installed-package verification remain open. For both
