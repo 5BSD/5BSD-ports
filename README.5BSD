@@ -940,8 +940,15 @@ QA and packing-list checks using these staged dependencies and private build
 tools; 157 selected model and format tests passed. The previously excluded IRI
 tests later passed all 25 cases using staged jsonschema-rs. The SPDX-format
 tests passed all 26 cases using the checked spdx-tools source and staged
-dependencies. The full suite and registered package remain open; full-suite
-collection also needs pdm-backend. The upstream-derived net/py-uritools
+dependencies. A full run with staged pdm-backend had 665 passes, 19 skips,
+one missing staged console script and 13 example errors from unavailable build
+backends. With the staged console script in PATH, all 666 non-example tests
+passed with one skip; example coverage and a registered package remain open.
+The upstream-derived devel/py-pdm-backend 2.5.0_1 port now has a staged test
+target: 86 tests passed with 10 skips. Its stage QA, packing-list and extracted
+backend import passed with private test tools and NO_DEPENDS. Its archive
+records older host Python 3.12.15_1; a clean dependency build and installed
+package test remain open. The upstream-derived net/py-uritools
 7.0.3_1 port now runs its staged unittest suite: 59 tests passed. Its stage QA,
 packing-list and extracted-package URI probe passed with private build tools
 and NO_DEPENDS. The archive records older host Python 3.12.15_1; a clean
