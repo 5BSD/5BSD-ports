@@ -1017,8 +1017,9 @@ passed with one skip. With staged or private backends, the Poetry and
 scikit-build-core and Meson example groups each passed two tests; two
 delocate tests skipped, and the Maturin group passed four with two skips. The
 port now declares the missing example backends and native build tools as test
-dependencies; a full run with those registered, including uv-build, and a
-registered package remain open. Meson-python's metadata dependency,
+dependencies. After a native uv build, its uv-build example passed both tests
+with the staged wrapper and binary. A full run with registered test
+dependencies and a registered package remain open. Meson-python's metadata dependency,
 devel/py-pyproject-metadata 0.12.1_1, now tests the staged module with its
 exceptiongroup test dependency: all 406 tests passed. Stage QA, packing-list
 and extracted-module checks passed with private tools and NO_DEPENDS; its
@@ -1556,8 +1557,10 @@ The current upstream devel/libedit 3.1.20260512_1,1 port built with
 NO_DEPENDS and a vulnerability-check override. Stage QA and packing-list
 checks passed. A native program linked to the staged library and exercised
 history insertion and editor initialization. Its diagnostic package declares
-no package runtime dependencies; installed-package and upstream test-suite
-verification remain open.
+no package runtime dependencies. A guest installed that package, passed a
+dependency check and the same probe, and completed VM_CLEAN; it used the
+host-built, dependency-bypassed archive. Upstream test-suite verification
+remains open.
 
 The current upstream devel/libunwind 20250904_1 port built with NO_DEPENDS
 and a vulnerability-check override. Stage QA and packing-list checks passed.
@@ -1573,3 +1576,10 @@ port option loads libedit dynamically. The staged interpreter executed Lua
 and compiled and loaded bytecode. Its diagnostic package records older host
 libedit 3.1.20260512,1; current-dependency registration, installed-package
 verification and the upstream test suite remain open.
+
+The current upstream devel/uv 0.13.13 port built with a private Rust bootstrap,
+NO_DEPENDS and a vulnerability-check override. Stage QA and packing-list
+checks passed; its staged uv command reports 0.13.13 and its uv-build binary
+passed the Python SBOM example above. The diagnostic package records host
+zstd 1.5.7_2, older than the current port. Native upstream tests, registered
+current dependencies and an installed-package check remain open.
