@@ -922,6 +922,14 @@ tools; the test environment lacked the port-declared TeX dependency. Stage QA,
 packing-list and an extracted lexer/formatter probe passed with NO_DEPENDS.
 The archive records older host Python 3.12.15_1; a clean current-dependency
 build and installed-package verification remain open.
+The upstream-derived security/py-cryptography 51.0.1,1 port built with
+the checksum-verified FreeBSD Rust 1.99.1 bootstrap, host OpenSSL and
+NO_DEPENDS. Stage QA and packing-list checks passed; 64 selected upstream
+SHA and AES-GCM tests passed with one skip using checksummed 51.0.1 vectors
+and private test tools. An extracted-package SHA-256 and AES-GCM probe passed.
+The archive records older host Python 3.12.15_1; a ports-built Rust, clean
+dependency build, full suite and installed-package check remain open. The
+SDK constraint requires its separately packaged cryptography version.
 Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
 and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
