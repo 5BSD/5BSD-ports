@@ -1211,8 +1211,10 @@ passed, and an extracted-package probe accepted and rejected integer instances
 as expected. Its archive records older host Python 3.12.15_1. An upstream
 Python suite using a per-draft generated helper collected 27,271 cases, but
 aborted when a JSON-text custom keyword received an integer too large for
-Python to construct. The same SIGABRT reproduces without the helper or pytest;
-the upstream test expects ValueError. The cause is under investigation, and
+Python to construct. The same SIGABRT reproduces without the helper or pytest.
+A further run excluding those cases also aborted when a custom number-format
+callback raised ValueError. Both upstream tests expect a Python exception;
+the cause is under investigation, and
 this package is not qualified. The full native suite, a ports-built Rust, a
 clean dependency build and installed-package verification remain open.
 The devel/py-flit-core 3.12.0 bootstrap port now tests the staged module
