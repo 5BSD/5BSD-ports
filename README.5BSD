@@ -1217,9 +1217,13 @@ aborted when a JSON-text custom keyword received an integer too large for
 Python to construct. The same SIGABRT reproduces without the helper or pytest.
 A further run excluding those cases also aborted when a custom number-format
 callback raised ValueError. Both upstream tests expect a Python exception;
-the cause is under investigation, and
-this package is not qualified. The full native suite, a ports-built Rust, a
-clean dependency build and installed-package verification remain open.
+an explicit Rust unwind-profile diagnostic rebuild passed those five cases
+and the full upstream Python suite (27,270 passed, one expected failure).
+The per-draft helper covered all 1,867 validator IDs required by the suite;
+private Rust and test tools were used. This is not a test of the normal port
+build or an installed package. A candidate port build with the unwind setting,
+a ports-built Rust, a clean dependency build and installed-package
+verification remain open; the existing package is not qualified.
 The devel/py-flit-core 3.12.0 bootstrap port now tests the staged module
 instead of the source copy. Its self-build test fixture uses the source
 project as input while exercising the staged module. A native stage and port
