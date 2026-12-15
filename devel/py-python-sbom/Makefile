@@ -1,5 +1,6 @@
 PORTNAME=	python-sbom
 DISTVERSION=	0.3.1
+PORTREVISION=	1
 CATEGORIES=	devel python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -30,11 +31,19 @@ TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}covdefaults>=2.3:devel/py-covdefaults@${PY_
 		${PYTHON_PKGNAMEPREFIX}hatchling>=1.28:devel/py-hatchling@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}installer>=1.1:devel/py-installer@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}jsonschema-rs>=0.60.3:devel/py-jsonschema-rs@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}maturin>=1.12<2:devel/py-maturin@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}meson-python>=0.18:devel/meson-python@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pdm-backend>=2.4:devel/py-pdm-backend@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}poetry-core>=2:devel/py-poetry-core@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pytest-cov>=7.1:devel/py-pytest-cov@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pytest-mock>=3.15.1:devel/py-pytest-mock@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}scikit-build-core>=0.11:devel/py-scikit-build-core@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}setuptools>=63.1.0:devel/py-setuptools@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}spdx-tools>=0.8.5:misc/py-spdx-tools@${PY_FLAVOR}
+		${PYTHON_PKGNAMEPREFIX}spdx-tools>=0.8.5:misc/py-spdx-tools@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}uv-build>=0.9:devel/py-uv-build@${PY_FLAVOR} \
+		cargo:lang/rust \
+		cmake:devel/cmake-core \
+		ninja:devel/ninja
 
 USES=		python
 USE_PYTHON=	pep517 autoplist pytest

@@ -977,7 +977,12 @@ NO_DEPENDS. Its staged backend passed the two Python-sbom Poetry example
 tests; its own native suite and installed package remain unverified. A full run with staged pdm-backend had 665 passes, 19 skips,
 one missing staged console script and 13 example errors from unavailable build
 backends. With the staged console script in PATH, all 666 non-example tests
-passed with one skip; example coverage and a registered package remain open.
+passed with one skip. With staged or private backends, the Poetry and
+scikit-build-core and Meson example groups each passed two tests; two
+delocate tests skipped, and the Maturin group passed four with two skips. The
+port now declares the missing example backends and native build tools as test
+dependencies; a full run with those registered, including uv-build, and a
+registered package remain open.
 The upstream-derived devel/py-pdm-backend 2.5.0_1 port now has a staged test
 target: 86 tests passed with 10 skips. Its stage QA, packing-list and extracted
 backend import passed with private test tools and NO_DEPENDS. Its archive
