@@ -26,8 +26,8 @@ def run(args):
 if run([gcc, '-dumpmachine']).strip() != 'riscv32-pico-elf':
     raise RuntimeError('compiler target is not riscv32-pico-elf')
 try:
-    gdb_output = run([gdb, '-nx', '-batch', '-ex',
-                      'python print("PICO_GDB_PYTHON_PASS")'])
+    gdb_output = run([gdb, '-nx', '-batch', '--data-directory=' + str(root / 'share' / 'gdb'),
+                      '-ex', 'python import gdb; print("PICO_GDB_PYTHON_PASS")'])
 except subprocess.CalledProcessError as exc:
     raise RuntimeError('GDB Python support did not run') from exc
 if 'PICO_GDB_PYTHON_PASS' not in gdb_output:
