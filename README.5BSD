@@ -640,8 +640,10 @@ Full transitive closure and physical-device operation remain unverified. A later
 pseudo-terminal ROM exchange and simulated detect/flash-block checks for all
 ten RISC-V targets. Several upstream test groups passed, including 76 and 89
 cases, but the guest exceeded its deadline before package creation; it was
-VM_NOT_CLEAN and did not qualify the package; a complete guest run remains
-needed. A host-specific make missing scan lists 123 absent build/runtime origins or
+VM_NOT_CLEAN and did not qualify the package. A later five-hour retry again
+passed the simulated detection and flash checks but reached its deadline during
+the C61 virtual eFuse group; it was VM_NOT_CLEAN and did not create a package.
+A longer guest run is underway. A host-specific make missing scan lists 123 absent build/runtime origins or
 flavors in devel/esp-idf/host-dependency-audit-20261215.txt; it is not a
 clean-build or version-constraint test. The SDK draft declares Python, Bash,
 Expect and Ruby for bundled executable scripts; dependency validation remains open.
