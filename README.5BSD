@@ -706,8 +706,12 @@ license metadata and redistribution conditions require a complete review. A disa
 SDK, pioasm, picotool, CMake and Ninja together without introducing a build
 dependency cycle. Its CMake discovery and version test passes with staged
 host tools and dependency checks bypassed; its throwaway dependency-bypassed package lacks registered dependencies and is
-not installable. Target cross-toolchains are not yet included. The existing
-devel/riscv32-unknown-elf-gcc port builds GCC and libgcc without target
+not installable. The work/pico-sdk-dependencies draft adds the Pico RISC-V
+compiler to the suite and guards package creation against unregistered runtime
+dependencies. Its staged-toolchain test produced a 32-bit RISC-V object, and
+the guard rejected a package attempt with missing dependencies. An installed
+suite and clean dependency build remain unverified; it remains disabled. The
+existing devel/riscv32-unknown-elf-gcc port builds GCC and libgcc without target
 headers or a C library, so it is not a complete Pico SDK toolchain.
 Raspberry Pi SDK tools commit 4ddc34c32f58 selects riscv-gnu-toolchain
 2026.08.27 and Hazard3 GCC and binutils forks. Its native recipe uses the
@@ -753,8 +757,12 @@ The test command returned success despite both failures; installed-package
 and clean dependency builds remain unverified. With the test corrections on
 work/tcl-sdk-native-tests, the HTTP case passed and the readonly cases skipped.
 A full rerun reported 43,751 passed, 3,406 skipped and two different failures
-in HTTP and socket cases; each passed a separate rerun. The suite as a whole
-has not passed cleanly. Zstd 1.6.0_2 passed its native
+in HTTP and socket cases; each passed a separate rerun. A second full rerun
+reported 43,743 passed, 3,406 skipped and ten socket failures; a separate
+socket-file run had eleven failures. A direct IPv4 nonblocking loopback probe
+returned both immediate ECONNREFUSED and EINPROGRESS, whereas several tests
+assume a pending connection. This observation does not explain every failure;
+the full suite has not passed cleanly. Zstd 1.6.0_2 passed its native
 upstream test target and packing-list check using a private LZ4 installation,
 but stage QA reported that LZ4 was unregistered and the resulting archive
 omits that dependency. That archive is not qualified for distribution.
