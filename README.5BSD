@@ -1547,3 +1547,10 @@ installed, passed the dependency check, and configured, built and ran a C
 program using Ninja; the guest completed VM_CLEAN. The stage and guest inputs
 used NO_DEPENDS, vulnerability-check overrides and older dependency packages.
 A fresh build, full CMake tests and clean current dependency closure remain open.
+
+The current upstream devel/libedit 3.1.20260512_1,1 port built with
+NO_DEPENDS and a vulnerability-check override. Stage QA and packing-list
+checks passed. A native program linked to the staged library and exercised
+history insertion and editor initialization. Its diagnostic package declares
+no package runtime dependencies; installed-package and upstream test-suite
+verification remain open.
