@@ -1239,8 +1239,15 @@ its GDB runs with /usr/local/lib in RUNPATH. With this staged compiler and
 staged SDK and host tools, the Pico suite passed C and C++ compiler probes
 and built and inspected ELF and UF2 firmware for both Arm and RISC-V. This
 build used NO_DEPENDS, private GNU getopt and findutils tools, and a
-vulnerability-check override. A clean registered-dependency build, installed
-package and physical-board testing remain open.
+vulnerability-check override. A clean registered-dependency build and
+physical-board testing remain open. A subsequent guest installed
+that Arm package alongside the Pico SDK, host tools and RISC-V compiler,
+checked registered package dependencies and built Pico 2 W firmware for both
+architectures through Bazel. Readelf identified both ELF architectures and
+picotool identified the Arm and RISC-V UF2 files; the guest was VM_CLEAN. The
+input packages used dependency bypasses, and the Arm package records the older
+host Python 3.12.15_1. Bazel uses local SDK and toolchain inputs and is not a
+hermetic build; no physical board was tested.
 The staged ESP compiler accepts the Pico SDK preferred ISA flags but
 selects its default rv32gc multilib, whose object attributes include floating
 point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
