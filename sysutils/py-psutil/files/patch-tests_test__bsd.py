@@ -26,7 +26,66 @@
  
      @pytest.mark.skipif(
          not shutil.which("sysctl"), reason="sysctl cmd not available"
-@@ -261,24 +269,44 @@
+@@ -227,58 +235,86 @@
+     @retry_on_failure()
+     def test_cpu_times(self):
+         tested = []
++        p = psutil.Process(self.pid)
++        before = p.cpu_times()
+         out = sh(f"procstat -r {self.pid}")
+-        p = psutil.Process(self.pid)
++        after = p.cpu_times()
+         for line in out.split('\n'):
+             line = line.lower().strip()
+             if 'user time' in line:
+-                pstat_value = float('0.' + line.split()[-1].split('.')[-1])
+-                psutil_value = p.cpu_times().user
+-                assert pstat_value == psutil_value
+-                tested.append(None)
++                field = 'user'
+             elif 'system time' in line:
+-                pstat_value = float('0.' + line.split()[-1].split('.')[-1])
+-                psutil_value = p.cpu_times().system
+-                assert pstat_value == psutil_value
+-                tested.append(None)
+-        if len(tested) != 2:
+-            raise RuntimeError("couldn't find lines match in procstat out")
++                field = 'system'
++            else:
++                continue
++            hours, minutes, seconds = line.split()[-1].split(':')
++            pstat_value = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
++            # The process can accumulate CPU time between snapshots. Allow
++            # one microsecond for the procstat display's rounding.
++            assert getattr(before, field) - 0.000001 <= pstat_value
++            assert pstat_value <= getattr(after, field) + 0.000001
++            tested.append(field)
++        if sorted(tested) != ['system', 'user']:
++            raise RuntimeError("couldn't find user and system times in procstat output")
+ 
+ 
+ @pytest.mark.skipif(not FREEBSD, reason="FREEBSD only")
+ class FreeBSDSystemTestCase(PsutilTestCase):
+     @staticmethod
+     def parse_swapinfo():
+-        # the last line is always the total
+-        output = sh("swapinfo -k").splitlines()[-1]
+-        parts = re.split(r'\s+', output)
+-
+-        if not parts:
+-            raise ValueError(f"Can't parse swapinfo: {output}")
++        lines = sh("swapinfo -k").splitlines()
++        if not lines or not lines[0].split()[:2] == ['Device', '1K-blocks']:
++            raise ValueError(f"Can't parse swapinfo: {lines}")
++        # A machine without swap devices prints only the header.
++        if len(lines) == 1:
++            return 0, 0, 0
++        parts = lines[-1].split()
++        if len(parts) < 4:
++            raise ValueError(f"Can't parse swapinfo: {lines[-1]}")
+ 
+         # the size is in 1k units, so multiply by 1024
+         total, used, free = (int(p) * 1024 for p in parts[1:4])
          return total, used, free
  
      def test_cpu_frequency_against_sysctl(self):
@@ -79,7 +138,7 @@
  
      # --- virtual_memory(); tests against sysctl
  
-@@ -299,7 +327,13 @@
+@@ -299,7 +335,13 @@
  
      @retry_on_failure()
      def test_vmem_cached(self):
@@ -94,7 +153,7 @@
          assert abs(psutil.virtual_memory().cached - syst) < TOLERANCE_SYS_MEM
  
      @retry_on_failure()
-@@ -475,11 +509,17 @@
+@@ -475,11 +517,17 @@
              )
  
              sensor = f"dev.cpu.{cpu}.coretemp.tjmax"
