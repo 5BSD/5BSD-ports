@@ -49,7 +49,8 @@ post-patch:
 	cd ${WRKSRC_pico_gcc} && ${PATCH} -p1 < ${WRKSRC_pico_tools}/packages/common/patches/gcc/0001-multilib-dirname-alias.patch
 
 do-build:
-	cd ${CONFIGURE_WRKSRC} && ${SETENV} ${MAKE_ENV} MAKEFLAGS="" MAKE="${GMAKE}" \
+# Let each configure select its own preprocessor, including target libgcc.
+	cd ${CONFIGURE_WRKSRC} && ${SETENV} ${MAKE_ENV} MAKEFLAGS="" MAKE="${GMAKE}" CPP="" CPPFLAGS="" \
 		NEWLIB_TUPLE=riscv32-pico-elf \
 		CFLAGS_FOR_TARGET_EXTRA="-mstrict-align -mtune=hazard3" \
 		GCC_EXTRA_CONFIGURE_FLAGS="--with-gmp=${LOCALBASE} --with-mpfr=${LOCALBASE} --with-mpc=${LOCALBASE}" \
