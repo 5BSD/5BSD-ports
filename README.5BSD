@@ -1033,8 +1033,11 @@ recovery steps and its staged compiler linked a freestanding Cortex-M33 ELF;
 its packing list matched. Stage QA reported unregistered private-prefix host
 libraries, and the resulting debugger embeds that prefix in its RUNPATH. This
 diagnostic build used bypassed dependencies and is not a usable package or a
-clean build of the port in this tree. A registered-dependency build, complete
-Pico SDK firmware build, package installation and hardware test remain open.
+clean build of the port in this tree. With that compiler and staged SDK and
+host tools, a Pico 2 W wireless example built via CMake and Ninja; readelf
+identified an ARM ELF and picotool identified its UF2 as RP2350 ARM Secure.
+A registered-dependency build, package installation and hardware test remain
+open; this example has not been run on a board.
 The staged ESP compiler accepts the Pico SDK preferred ISA flags but
 selects its default rv32gc multilib, whose object attributes include floating
 point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
