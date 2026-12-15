@@ -35,6 +35,8 @@ def fake_glob(pattern, *args, **kwargs):
 
 def fake_run(args, *positional, **kwargs):
     if args == ['/usr/sbin/devinfo', '-rv']:
+        if os.environ.get('PYSERIAL_TEST_NO_DEVINFO'):
+            raise OSError('simulated unavailable devinfo')
         return types.SimpleNamespace(stdout=(
             b'ucom0 vendor=0x303a product=0x1001 sernum="ESP_TEST" '
             b'ugen=ugen0.7 ttyname=U7 ttyports=1\\n'
@@ -48,8 +50,12 @@ subprocess.run = fake_run
     env['PYSERIAL_TEST_STAGE'] = str(stage)
     env['PYTHONPATH'] = str(root) + os.pathsep + env.get('PYTHONPATH', '')
 
-    def run(*args):
-        result = subprocess.run([sys.executable, str(command), *args], env=env,
+    def run(*args, no_devinfo=False):
+        child_env = env.copy()
+        child_env.pop('PYSERIAL_TEST_NO_DEVINFO', None)
+        if no_devinfo:
+            child_env['PYSERIAL_TEST_NO_DEVINFO'] = '1'
+        result = subprocess.run([sys.executable, str(command), *args], env=child_env,
                                 capture_output=True, text=True, timeout=120)
         if result.returncode:
             raise AssertionError(f'pyserial-ports failed: {result.stdout}{result.stderr}')
@@ -70,4 +76,11 @@ subprocess.run = fake_run
     empty = run('-q', 'NO_MATCH_EXPECTED')
     if empty.stdout or empty.stderr:
         raise AssertionError('serial discovery returned an unexpected filtered port')
-print('staged pyserial-ports lists, identifies, and filters simulated FreeBSD devices')
+    fallback = run('-v', no_devinfo=True)
+    if '/dev/cuaU7.0' not in fallback.stdout or '/dev/cuau0' not in fallback.stdout:
+        raise AssertionError('serial discovery lost device paths without devinfo')
+    if '303A:1001' in fallback.stdout or '/dev/cuaU7.0.init' in fallback.stdout:
+        raise AssertionError('serial discovery returned invalid fallback metadata')
+    if '2 ports found' not in fallback.stderr:
+        raise AssertionError('serial fallback reported the wrong port count')
+print('staged pyserial-ports lists, identifies, filters, and falls back for simulated FreeBSD devices')
