@@ -744,8 +744,17 @@ compressed and decompressed a message; clean build and installation remain
 unverified. JsonCpp 1.9.8_1 built with a private checksum-verified Meson and
 NO_DEPENDS; stage QA, packing-list and all three native upstream test groups
 passed. An extracted-package program parsed JSON successfully. Its clean
-dependency build and installation remain unverified. A repeat of the
-historical 120-origin SDK archive identity screen
+dependency build and installation remain unverified. Tcl 8.6.18_2 staged,
+passed stage QA and packing-list checks, and built with NO_DEPENDS; its native
+suite reported 43,755 passed, 3,402 skipped and two failed. The HTTP failure
+uses a supposedly invalid hostname which resolved here, while the readonly
+file test failed because this filesystem rejected setting its immutable flag.
+The test command returned success despite both failures; installed-package
+and clean dependency builds remain unverified. Zstd 1.6.0_2 passed its native
+upstream test target and packing-list check using a private LZ4 installation,
+but stage QA reported that LZ4 was unregistered and the resulting archive
+omits that dependency. That archive is not qualified for distribution.
+A repeat of the historical 120-origin SDK archive identity screen
 found exact candidates for 81 origins and missed 39; this is not a dependency
 closure, clean build or vulnerability verdict.
 The Pico toolchain checksums, extraction, patch, configure, native
