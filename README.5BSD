@@ -1178,6 +1178,8 @@ port now declares the missing example backends and native build tools as test
 dependencies. After a native uv build, its uv-build example passed both tests
 with the staged wrapper and binary. The full suite then passed 689 tests,
 with nine skips, using staged and private dependencies and build backends.
+A repeat with the port-built jsonschema-rs 0.65.0_1 extension and the same
+private test dependencies and backends also passed 689 tests, with nine skips.
 A full run with registered test dependencies and a registered package remain
 open. Meson-python's metadata dependency,
 devel/py-pyproject-metadata 0.12.1_1, now tests the staged module with its
