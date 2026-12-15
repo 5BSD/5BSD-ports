@@ -1,0 +1,21 @@
+#include <libusb.h>
+#include <stdlib.h>
+#include <string.h>
+int libusb_init(libusb_context **ctx) { *ctx=(libusb_context *)1; return 0; }
+void libusb_exit(libusb_context *ctx) { (void)ctx; }
+ssize_t libusb_get_device_list(libusb_context *ctx, libusb_device ***list) {
+    (void)ctx; *list=calloc(2,sizeof(**list)); if (!*list) return LIBUSB_ERROR_NO_MEM;
+    (*list)[0]=(libusb_device *)1; return 1;
+}
+void libusb_free_device_list(libusb_device **list, int unref) { (void)unref; free(list); }
+uint8_t libusb_get_bus_number(libusb_device *dev) { (void)dev; return 4; }
+uint8_t libusb_get_device_address(libusb_device *dev) { (void)dev; return 7; }
+int libusb_get_device_descriptor(libusb_device *dev, struct libusb_device_descriptor *desc) {
+    (void)dev; memset(desc,0,sizeof(*desc)); desc->idVendor=0x2e8a; desc->idProduct=0x000f; return 0;
+}
+int libusb_get_active_config_descriptor(libusb_device *dev, struct libusb_config_descriptor **cfg) {
+    static struct libusb_config_descriptor config; (void)dev; *cfg=&config; return 0;
+}
+int libusb_open(libusb_device *dev, libusb_device_handle **handle) {
+    (void)dev; *handle=NULL; return LIBUSB_ERROR_ACCESS;
+}

@@ -1,6 +1,6 @@
 PORTNAME=	picotool
 DISTVERSION=	2.3.1
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
@@ -55,6 +55,13 @@ do-test:
 	${GREP} -Eq '5a +ff +8b +e4' ${WRKDIR}/smoke-header.txt
 	${STAGEDIR}${PREFIX}/bin/picotool info ${WRKDIR}/smoke.uf2 > ${WRKDIR}/smoke-info.txt
 	${GREP} -q 'rp2350-riscv' ${WRKDIR}/smoke-info.txt
+	${CC} ${CFLAGS} -fPIC -shared ${FILESDIR}/test-usb-denied.c -o ${WRKDIR}/test-usb-denied.so
+	@if ${SETENV} LD_PRELOAD=${WRKDIR}/test-usb-denied.so ${STAGEDIR}${PREFIX}/bin/picotool info > ${WRKDIR}/usb-denied.txt 2>&1; then \
+	    ${ECHO_MSG} "Mock USB access denial unexpectedly succeeded"; exit 1; \
+	fi
+	${GREP} -q 'RP2350 device at bus 4, address 7' ${WRKDIR}/usb-denied.txt
+	${GREP} -q 'check your permissions' ${WRKDIR}/usb-denied.txt
+	@! ${GREP} -q 'Zadig' ${WRKDIR}/usb-denied.txt
 .if defined(PICOTOOL_HARDWARE_TEST)
 	${STAGEDIR}${PREFIX}/bin/picotool info
 	${STAGEDIR}${PREFIX}/bin/picotool load --verify "${PICOTOOL_TEST_UF2}"
