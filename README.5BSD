@@ -573,8 +573,9 @@ scan found additional license texts in bundled subtrees, including an LGPL
 with additional binary-use restrictions. Package metadata, native host
 integration, and dependencies also remain open. A screen found 54 notice-like
 files in the 6.1.1 source; all 54 are present in the dependency-bypassed test
-archive and match staged copies by SHA-256. The screen is not exhaustive and
-does not settle license classification or redistribution.
+archive and match staged copies by SHA-256. The port test checks these
+inventoried files against their recorded hashes. The screen is not exhaustive
+and does not settle license classification or redistribution.
 A focused review of selected embedded notices, including the distinct terms
 under the same LicenseRef-Included tag, is in
 devel/esp-idf/bundled-license-review.txt; it is not a complete review.
