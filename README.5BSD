@@ -845,8 +845,9 @@ installed-package verification remain open.
 Pydantic 2.14.4 built with private Python tools and NO_DEPENDS; stage QA and
 packing-list checks passed. Against staged files and private dependencies,
 37 selected upstream model tests passed, with two deselected and conftest
-disabled because its jsonschema test dependency was unavailable. An extracted
-model probe passed. Its archive omits unregistered annotated-types, Pydantic
+disabled. A later run supplied private jsonschema test dependencies and ran
+168 model, field and construction tests with the upstream fixtures enabled;
+one additional case was an expected failure. An extracted model probe passed. Its archive omits unregistered annotated-types, Pydantic
 core and typing-inspection dependencies and records older host Python; it is
 not qualified for installation. The full suite and clean registered-dependency
 build remain open.
