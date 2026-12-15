@@ -56,9 +56,36 @@ constraints file and Python dependencies installed at those locations. ESP32-H21
 and ESP32-H4 are preview targets in ESP-IDF 6.1.1.
 
 The SDK, compiler, Python environment and host programs are absolute-path host
-inputs that Bazel does not track. The rule requests no remote execution or
-cache, but Bazel may reuse a local incremental action result. Run `bazel clean` after changing the SDK, compiler
-or host tools before building again. It is intended for local builds and is not
-hermetic. ESP-IDF component manager behavior and network access are not yet constrained by this
+inputs. Without the optional host-state input below, Bazel does not track them
+and may reuse a local incremental result; run `bazel clean` after they change.
+It is intended for local builds and is not hermetic. ESP-IDF component manager behavior and network access are not yet constrained by this
 prototype. Avoid relying on it for reproducible or offline builds until those
 inputs are packaged and tracked. Never use Linux binaries as native 5BSD tools.
+
+## Tracking selected installed inputs
+
+The rule can track selected installed trees through a local Bazel repository.
+Add this to `MODULE.bazel` (choose the actual SDK and compiler directories):
+
+```starlark
+idf_host_state = use_repo_rule("@esp_idf_5bsd//:host_state.bzl", "host_state_repository")
+idf_host_state(
+    name = "idf_installed_inputs",
+    roots = ["/usr/local/share/esp-idf", "/usr/local/riscv32-esp-elf-idf61"],
+    python = "/usr/local/bin/python3.12",
+)
+```
+
+Add `host_state = "@idf_installed_inputs//:state.txt"` to `esp_idf_firmware`.
+Bazel watches the listed directory trees and fingerprints their contents,
+including symlink targets; a change to those inputs causes the action to run
+again. The Python executable is also tracked. The fingerprint rejects broken
+links, directory cycles and special files rather than silently omitting them.
+Scanning large trees can take time. List directories containing all other host
+inputs as well, including the Python environment, host tools and their data
+and libraries. The example only covers the SDK and target compiler. Changes
+outside the listed trees remain untracked: run `bazel clean` after those
+changes. Bazel may not notice permission- or ownership-only changes in a
+watched tree. After those changes run `bazel shutdown` before building again;
+the local repository is then re-evaluated. This mechanism does not make the
+build hermetic or prevent inputs changing during an action.

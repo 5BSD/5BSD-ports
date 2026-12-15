@@ -1,4 +1,4 @@
-"""Local Pico 2 CMake action; installed host inputs are not tracked by Bazel."""
+"""Local Pico 2 CMake action with optional installed-input tracking."""
 
 def _firmware_impl(ctx):
     if ctx.attr.board not in ["pico2", "pico2_w"]:
@@ -34,7 +34,7 @@ def _firmware_impl(ctx):
     ctx.actions.run(
         executable = ctx.attr.python,
         arguments = [ctx.file._runner.path, args],
-        inputs = depset(ctx.files.srcs + [ctx.file._runner]),
+        inputs = depset(ctx.files.srcs + [ctx.file._runner] + ([ctx.file.host_state] if ctx.file.host_state else [])),
         outputs = [output],
         mnemonic = "Pico2Firmware",
         progress_message = "Building Pico 2 firmware %{label}",
@@ -46,6 +46,7 @@ pico2_firmware = rule(
     implementation = _firmware_impl,
     attrs = {
         "srcs": attr.label_list(allow_files = True, mandatory = True),
+        "host_state": attr.label(allow_single_file = True),
         "board": attr.string(default = "pico2"),
         "platform": attr.string(default = "rp2350-riscv"),
         "triple": attr.string(mandatory = True),

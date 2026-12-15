@@ -1,6 +1,6 @@
 PORTNAME=	pico-sdk
 DISTVERSION=	2.3.1
-PORTREVISION=	5
+PORTREVISION=	6
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
@@ -55,6 +55,7 @@ do-test:
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/check-spdx-inventory-test.py ${FILESDIR}/check-spdx-inventory.py
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/check-package-deps-test.py ${FILESDIR}/check-package-deps.py
 	${PYTHON_CMD} ${FILESDIR}/bazel-runner-test.py ${STAGEDIR}${PREFIX}/share/pico-sdk-bazel/pico_sdk_runner.py
+	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/bazel-host-state-test.py ${STAGEDIR}${PREFIX}/share/pico-sdk-bazel/host_state.py
 
 post-install:
 	@${FIND} -s ${STAGEDIR}${PREFIX}/share/pico-sdk ${STAGEDIR}${PREFIX}/share/pico-sdk-bazel \

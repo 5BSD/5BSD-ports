@@ -47,8 +47,35 @@ This writes the board's flash. Select the intended device if more than one
 board is connected; see `picotool help load` for device-selection options.
 Detection and flashing through this port have not yet been verified on a
 physical board.
-The rule uses local absolute-path tools and SDK contents that Bazel does not
-track. It requests no remote execution or cache, but Bazel can still reuse a
-local incremental action result. Run `bazel clean` after changing the SDK,
-compiler or host tools before building again. The rule is not hermetic. Never
-use a Linux-hosted compiler on 5BSD.
+The rule uses local absolute-path tools and SDK contents. Without the optional
+host-state input below, Bazel does not track them and can reuse a local
+incremental result; run `bazel clean` after they change. The rule is not
+hermetic. Never use a Linux-hosted compiler on 5BSD.
+
+## Tracking selected installed inputs
+
+The rule can track selected installed trees through a local Bazel repository.
+Add this to `MODULE.bazel` (choose the actual SDK and compiler directories):
+
+```starlark
+pico_host_state = use_repo_rule("@pico_sdk_5bsd//:host_state.bzl", "host_state_repository")
+pico_host_state(
+    name = "pico_installed_inputs",
+    roots = ["/usr/local/share/pico-sdk", "/usr/local/riscv32-pico-elf"],
+    python = "/usr/local/bin/python3.12",
+)
+```
+
+Add `host_state = "@pico_installed_inputs//:state.txt"` to `pico2_firmware`.
+Bazel watches the listed directory trees and fingerprints their contents,
+including symlink targets; a change to those inputs causes the action to run
+again. The Python executable is also tracked. The fingerprint rejects broken
+links, directory cycles and special files rather than silently omitting them.
+Scanning large trees can take time. List directories containing all other host
+inputs as well, including the Python environment, host tools and their data
+and libraries. The example only covers the SDK and target compiler. Changes
+outside the listed trees remain untracked: run `bazel clean` after those
+changes. Bazel may not notice permission- or ownership-only changes in a
+watched tree. After those changes run `bazel shutdown` before building again;
+the local repository is then re-evaluated. This mechanism does not make the
+build hermetic or prevent inputs changing during an action.

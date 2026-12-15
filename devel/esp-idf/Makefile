@@ -1,7 +1,7 @@
 PORTNAME=	esp-idf
 DISTVERSIONPREFIX=	v
 DISTVERSION=	6.1.1
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	devel
 
 MAINTAINER=	ports@5bsd.org
@@ -160,6 +160,7 @@ do-test:
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/debug-exit-test.py ${STAGEDIR}${PREFIX}/share/esp-idf/tools/idf_py_actions/debug_ext.py
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/check-bazel-targets.py ${WRKSRC} ${FILESDIR}/bazel/esp_idf.bzl
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/bazel-runner-test.py ${STAGEDIR}${PREFIX}/share/esp-idf-bazel/esp_idf_runner.py
+	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/bazel-host-state-test.py ${STAGEDIR}${PREFIX}/share/esp-idf-bazel/host_state.py
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/rom-symbols-test.py ${WRKSRC} ${ESP_IDF_ROM_ELF_DIR}
 
 post-install:

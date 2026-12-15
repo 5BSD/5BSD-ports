@@ -1,9 +1,9 @@
 """Local Bazel action for an installed 5BSD ESP-IDF SDK.
 
 This action uses the installed native SDK and compiler as host tools. It is
-marked for local execution without remote caching: their installed content
-is not yet tracked by Bazel. Bazel may still reuse a local incremental result.
-It is not a hermetic toolchain implementation.
+marked for local execution without remote caching. Installed content is
+tracked only when an optional host-state input is supplied. Other host inputs
+remain untracked, and this is not a hermetic toolchain implementation.
 """
 
 _RISCV_TARGETS = [
@@ -44,7 +44,7 @@ def _firmware_impl(ctx):
     ctx.actions.run(
         executable = ctx.attr.python,
         arguments = [ctx.file._runner.path, args],
-        inputs = depset(ctx.files.srcs + [ctx.file._runner]),
+        inputs = depset(ctx.files.srcs + [ctx.file._runner] + ([ctx.file.host_state] if ctx.file.host_state else [])),
         outputs = [output],
         mnemonic = "EspIdfFirmware",
         progress_message = "Building ESP-IDF firmware %{label}",
@@ -56,6 +56,7 @@ esp_idf_firmware = rule(
     implementation = _firmware_impl,
     attrs = {
         "srcs": attr.label_list(allow_files = True, mandatory = True),
+        "host_state": attr.label(allow_single_file = True),
         "target": attr.string(mandatory = True),
         "sdk_path": attr.string(default = "/usr/local/share/esp-idf"),
         "toolchain_bin": attr.string(default = "/usr/local/riscv32-esp-elf-idf61/bin"),
