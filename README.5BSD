@@ -761,8 +761,11 @@ ARM ELF32 object with the diagnostic, dependency-bypassed compiler. The
 suite now also links a std::vector C++ probe for both CPUs with nosys stubs and
 checks the ELF architectures; the complete suite test passed using private
 host tools and staged, dependency-bypassed cross compilers. A missing Arm
-C++ compiler was rejected. A suite test using a registered Arm package remains
-open. An earlier 2.3.1_1 suite with only the RISC-V compiler was packaged
+C++ compiler was rejected. The suite now also configures and builds a small
+Pico SDK firmware for each CPU, checks its ELF architecture and its UF2
+family with picotool. The expanded test passed with the staged SDK, private
+host tools and dependency-bypassed cross compilers. A suite test using a
+registered Arm package remains open. An earlier 2.3.1_1 suite with only the RISC-V compiler was packaged
 with its six direct dependencies registered, installed, tested and checked
 in a VM_CLEAN guest; its staged input packages and test build used NO_DEPENDS.
 That result predates the Arm and C++ requirements and does not qualify the
