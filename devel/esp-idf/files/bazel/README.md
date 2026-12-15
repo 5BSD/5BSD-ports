@@ -6,7 +6,10 @@ Python packages, and compiler must first be installed and configured. A clean
 package installation remains unverified. Hello-world firmware has built
 through this action for all ten ESP-IDF 6.1.1 RISC-V targets using the staged
 SDK, native compiler, and private host dependencies; image IDs and checksums
-were verified. H21 and H4 are preview targets.
+were verified. The target names are `esp32c2`, `esp32c3`, `esp32c5`,
+`esp32c6`, `esp32c61`, `esp32h2`, `esp32h21`, `esp32h4`, `esp32p4`, and
+`esp32s31`. H21 and H4 are preview targets. ESP-IDF 6.1.1 does not list an
+`esp32p3` target; check the device's exact chip name before selecting P4.
 
 With the SDK package installed, add the module from `/usr/local/share/esp-idf-bazel`:
 
