@@ -1187,6 +1187,13 @@ passed, and an extracted-package probe accepted and rejected integer instances
 as expected. Its archive records older host Python 3.12.15_1; native upstream
 tests, a ports-built Rust, a clean dependency build and installed-package
 verification remain open.
+The devel/py-flit-core 3.12.0 bootstrap port now tests the staged module
+instead of the source copy. Its self-build test fixture uses the source
+project as input while exercising the staged module. A native stage and port
+test passed packing-list and stage QA checks, 210 tests and one skip; a
+missing-stage guard rejected the test. This used private test tools and
+NO_DEPENDS on Python 3.12.15_1. A registered dependency build, package
+installation and installed-package verification remain open.
 The devel/py-build 1.6.1 port requires Python 3.10 or newer and runs staged
 upstream tests, including integration tests. It corrects a permission fixture
 that passed a negative mode to chmod and narrowly accepts the legacy license
