@@ -1525,6 +1525,7 @@ test.
 The current ports-mgmt/pkg 2.9.4 source built natively with NO_DEPENDS and a
 vulnerability-check override. Stage QA and packing-list checks passed. A
 separate build of the same port-patched source enabled the upstream suite using
-the base ATF C library; 32 selected checksum, dependency formula, CPE, hash,
-stringset and vector unit tests passed natively. The full suite, installation
-and clean dependency closure remain unverified.
+the base ATF C library; 63 selected checksum, dependency formula, CPE, hash,
+stringset, vector, merge, upgrade decision, formatting, validation, advisory
+and key-value unit tests passed natively. The full suite, installation and
+clean dependency closure remain unverified.
