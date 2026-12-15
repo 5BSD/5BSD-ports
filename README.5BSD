@@ -887,10 +887,12 @@ runs the upstream BSD suite with local fixes for changing disk/frequency
 snapshots, anonymous mounts and unavailable optional sysctls: 28 passed and
 20 skipped on this host. A guest run found two more upstream test assumptions:
 procstat parsing discarded whole seconds, and swapinfo with no swap devices
-printed only a header. The tests now handle both; the guest rerun is pending.
-The wider upstream suite was not run. Stage QA, packing-list and an extracted-
-package CPU/swap/temperature probe pass with NO_DEPENDS; a clean current-
-dependency build remains open.
+printed only a header. After correcting both, a guest build passed the BSD
+suite with 26 passes and 22 skips, the simulated regression tests, stage QA,
+packing-list, package installation and pkg dependency checks. It records
+Python 3.12.16_3 and was VM_CLEAN. The host extracted-package probe also
+passed. Builds used NO_DEPENDS and private tools; the wider upstream suite
+and a clean transitive dependency build remain open.
 The upstream-derived devel/py-pyyaml 6.0.4 port (FreeBSD maintainer
 python@FreeBSD.org) now tests staged files. Its native libyaml-enabled build
 passed 2,617 upstream tests with ten skips; a staged pure-Python test passed
