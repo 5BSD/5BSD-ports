@@ -1,7 +1,7 @@
 PORTNAME=	esp-idf
 DISTVERSIONPREFIX=	v
 DISTVERSION=	6.1.1
-PORTREVISION=	2
+PORTREVISION=	3
 CATEGORIES=	devel
 
 MAINTAINER=	ports@5bsd.org
@@ -43,7 +43,7 @@ RUN_DEPENDS=	bash:shells/bash \
 		${PYTHON_PKGNAMEPREFIX}pyparsing-esp-idf>=3.1<3.3:devel/py-pyparsing-esp-idf@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}packaging<26.5:devel/py-packaging@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}psutil<7.2.3:sysutils/py-psutil@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}pyserial>=3.5_5<3.6:comms/py-pyserial@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}pyserial>=3.5_6<3.6:comms/py-pyserial@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pyelftools<0.34:devel/py-pyelftools@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pyyaml<6.0.5:devel/py-pyyaml@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}rich<15.0.1:textproc/py-rich@${PY_FLAVOR} \

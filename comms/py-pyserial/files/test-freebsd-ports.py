@@ -39,6 +39,20 @@ class FreeBSDPorts(unittest.TestCase):
         self.assertEqual([p.device for p in ports], ['/dev/cuaU2.0'])
         self.assertEqual((ports[0].vid, ports[0].pid), (0x303a, 0x1001))
 
+    def test_unusable_metadata_does_not_hide_ports(self):
+        devices = ['/dev/cuaU0.0', '/dev/cuaU1.0']
+        info = (b'ugen0 sernum="prefix ttyname=not-a-field" vendor=0x303a\n'
+                b'ucom0 vendor=invalid product=0x1001 ttyname=U0\n'
+                b'ucom1 vendor=0x303a product=0x1002 ttyname=U1\n')
+        with patch.object(list_ports_freebsd.glob, 'glob', return_value=devices), \
+             patch.object(list_ports_freebsd.subprocess, 'run',
+                          return_value=types.SimpleNamespace(stdout=info)):
+            ports = {p.device: p for p in list_ports_freebsd.comports()}
+        self.assertEqual(set(ports), set(devices))
+        self.assertIsNone(ports['/dev/cuaU0.0'].vid)
+        self.assertEqual((ports['/dev/cuaU1.0'].vid, ports['/dev/cuaU1.0'].pid),
+                         (0x303a, 0x1002))
+
     def test_missing_devinfo(self):
         with patch.object(list_ports_freebsd.glob, 'glob', return_value=['/dev/cuaU2.0']), \
              patch.object(list_ports_freebsd.subprocess, 'run', side_effect=OSError('unavailable')):

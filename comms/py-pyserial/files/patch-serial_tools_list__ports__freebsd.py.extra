@@ -1,0 +1,11 @@
+--- serial/tools/list_ports_freebsd.py.orig
++++ serial/tools/list_ports_freebsd.py
+@@ -65,3 +65,7 @@
+             continue
+-        info = DevInfo(line)
++        try:
++            info = DevInfo(line)
++        except (KeyError, TypeError, ValueError):
++            # A malformed record must not hide other serial devices.
++            continue
+         base = info.device

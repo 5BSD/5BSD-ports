@@ -532,7 +532,7 @@ These SDK drafts are not verified release packages.
                                 devel/py-rich-click and security/py-cryptography.
                                 The SDK additionally uses its private Click and
                                 cryptography ports for its constrained environment.
-  comms/py-pyserial             FreeBSD serial discovery fix in checkout (3.5_5)
+  comms/py-pyserial             FreeBSD serial discovery fix in checkout (3.5_6)
   textproc/py-textual           Declares linkify-it-py for markdown-it linkify;
                                 linkify-it-py depends on py-uc-micro-py.
   Mk/Uses/python.mk             Wheel and RECORD normalization includes dots;
@@ -617,7 +617,15 @@ are source tests, not a clean ports package installation test. A draft pyserial 
 USB serial numbers and uninitialized port metadata. Its staged discovery, PTY
 transfer and upstream loopback tests pass with dependencies bypassed. The corrected package also passed registration, dependency checking and
 serial tests in an isolated guest using dependency-bypassed packages and an
-affected Python version. Hardware detection remains unverified. The draft esptool port stages,
+affected Python version. Revision 3.5_6 also falls back to device paths when
+individual devinfo records have unusable metadata. Its staged discovery, PTY
+and upstream loopback tests passed, as did an extracted-package discovery test;
+the diagnostic package records older Python 3.12.15_1. Esptool 5.3.1_2 and
+ESP-IDF 6.1.1_3 require that revision. With 3.5_6 staged, esptool 5.3.1
+passed simulated detection and flash-block transfers for all ten RISC-V targets,
+and the ESP-IDF staged port test passed. The running longer esptool guest uses
+3.5_5; its result will not qualify the new package revisions. Hardware
+detection remains unverified. The draft esptool port stages,
 and its packing-list and stage QA checks pass using private Python build tools
 and bypassed dependency checks; 192 host tests also passed against staged files with
 private runtime dependencies. Four more host suites pass 84 cases, including
