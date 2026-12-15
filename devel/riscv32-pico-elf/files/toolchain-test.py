@@ -26,6 +26,9 @@ def run(args):
 
 if run([gcc, '-dumpmachine']).strip() != 'riscv32-pico-elf':
     raise RuntimeError('compiler target is not riscv32-pico-elf')
+sysroot = Path(run([gcc, '-print-sysroot']).strip()).resolve()
+if not sysroot.is_relative_to(root.resolve()) or not sysroot.is_dir():
+    raise RuntimeError('compiler sysroot is outside the staged toolchain')
 try:
     gdb_output = run([gdb, '-nx', '-batch',
                       '-ex', 'python import gdb; print("PICO_GDB_MODULE=" + gdb.__file__)'])
@@ -52,6 +55,9 @@ with tempfile.TemporaryDirectory(prefix='pico-riscv-port-test-') as temp:
         libstdcxx = Path(run([gxx, *flags, '-print-file-name=libstdc++.a']).strip())
         if not libc.is_file() or not nano.is_file() or not libstdcxx.is_file():
             raise RuntimeError(f'{arch}: target runtime archives are missing')
+        if any(not archive.resolve().is_relative_to(root.resolve())
+               for archive in (libc, nano, libstdcxx)):
+            raise RuntimeError(f'{arch}: target runtime archive is outside the staged toolchain')
         paths.append(libc.resolve())
         nano_elf = directory / f'nano-{index}.elf'
         run([gcc, *flags, '-fno-builtin', '-nostdlib', '-nostartfiles', '-Wl,-e,main',

@@ -720,7 +720,8 @@ the host preprocessor and detected a host-only header. The draft now clears
 that inherited setting; the restarted target configure uses the cross
 preprocessor and reports the header absent. Staged C and C++ runtime links
 passed for the Pico CPU, preferred and fallback ISAs, and simulator ISA;
-the runtime dependency-guard and staged GDB Python tests also passed.
+the runtime dependency-guard and staged GDB Python tests also passed. The
+staged compiler selected its sysroot and target archives inside the stage.
 The first GDB lacked Python support. The rebuilt GDB in the private toolchain
 tree links Python 3.12, selects RISC-V, and imports its installed GDB Python
 module. A separate relocated GDB/data copy found and imported the module at
@@ -729,8 +730,12 @@ location. Full toolchain relocation and package validation remain pending.
 A package-time guard rejects unregistered
 runtime dependencies, including with NO_DEPENDS. Stage QA and the packing
 list check passed after declaring the linked host libraries, removing libtool
-archives and recording empty directories. Full package relocation,
-metadata, licenses and normal dependency-checked builds remain open.
+archives and recording empty directories. A development archive was built
+with the runtime dependency registration guard enabled; its manifest names
+the linked host dependencies. A fresh dependency-checked build, installed
+package/guest test and complete license metadata remain open. In particular,
+the archive has no complete license declaration and is not qualified for
+distribution.
 A shallow, non-exhaustive inventory of 63 selected source notice files is in
 devel/riscv32-pico-elf/source-license-inventory.txt; it does not establish
 the licenses of the resulting package.
