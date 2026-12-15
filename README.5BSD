@@ -574,8 +574,10 @@ and its packing-list and stage QA checks pass using private Python build tools
 and bypassed dependency checks; 192 host tests also passed against staged files with
 private runtime dependencies. Four more host suites pass 84 cases, including
 serial-port sorting, stub plugins and NAND command validation. Native tty
-transport, an esptool ROM register exchange, simulated C3 detection and a
-simulated flash-block transfer pass over a pseudo-terminal with a ROM responder; this is not a physical board test. A local test package lacks registered
+transport and an esptool ROM register exchange pass over a pseudo-terminal.
+A simulated ROM responder also exercised detection and a flash-block transfer
+for all ten ESP-IDF RISC-V targets; H21 and H4 are preview targets. These
+checks use staged dependencies and are not physical board tests. A local test package lacks registered
 dependencies and must not be installed. In a disposable guest, esptool was
 repackaged with its direct dependencies registered, installed, checked, and
 used for the simulated C3 transfer; the guest run completed cleanly. Its input
