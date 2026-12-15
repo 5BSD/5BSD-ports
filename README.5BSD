@@ -991,7 +991,13 @@ devel/py-pyproject-metadata 0.12.1_1, now tests the staged module with its
 exceptiongroup test dependency: all 406 tests passed. Stage QA, packing-list
 and extracted-module checks passed with private tools and NO_DEPENDS; its
 archive records host packaging 26.3 and older Python 3.12.15_1. A clean
-dependency build and installed-package test remain open.
+dependency build and installed-package test remain open. The upstream-derived
+devel/meson-python 0.22.1,1 port staged and passed packing-list and stage QA
+checks with private tools and NO_DEPENDS. Selected staged tag and wheel-file
+tests passed 11 cases, with four skips; its backend also passed two Python-sbom
+example tests. Its candidate archive omits unregistered Meson, patchelf and
+pyproject-metadata and records older Python 3.12.15_1; its full native suite,
+clean build and installed-package test remain open.
 The upstream-derived devel/py-pdm-backend 2.5.0_1 port now has a staged test
 target: 86 tests passed with 10 skips. Its stage QA, packing-list and extracted
 backend import passed with private test tools and NO_DEPENDS. Its archive
