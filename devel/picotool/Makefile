@@ -7,6 +7,7 @@ MAINTAINER=	kory@5bsd.org
 COMMENT=	Pico firmware and device management tool
 WWW=		https://github.com/raspberrypi/picotool
 
+# Root license only; bundled code and firmware licenses need full review.
 LICENSE=	BSD3CLAUSE
 LICENSE_FILE=	${WRKSRC}/LICENSE.TXT
 
@@ -19,6 +20,14 @@ GH_TUPLE=	raspberrypi:pico-sdk:${DISTVERSION}:sdk \
 PICO_SDK_PATH?=	${WRKSRC_sdk}
 CMAKE_ARGS=	-DPICO_SDK_PATH=${PICO_SDK_PATH} \
 		-DPICO_MBEDTLS_PATH=${WRKSRC_mbedtls}
+
+post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/share/picotool/licenses
+	${INSTALL_DATA} ${WRKSRC}/clipp/LICENSE ${STAGEDIR}${PREFIX}/share/picotool/licenses/clipp.txt
+	${INSTALL_DATA} ${WRKSRC}/lib/oofatfs/LICENSE ${STAGEDIR}${PREFIX}/share/picotool/licenses/oofatfs.txt
+	${INSTALL_DATA} ${WRKSRC}/lib/littlefs/LICENSE.md ${STAGEDIR}${PREFIX}/share/picotool/licenses/littlefs.txt
+	${INSTALL_DATA} ${WRKSRC}/lib/nlohmann_json/LICENSE.MIT ${STAGEDIR}${PREFIX}/share/picotool/licenses/nlohmann-json.txt
+	${INSTALL_DATA} ${WRKSRC_mbedtls}/LICENSE ${STAGEDIR}${PREFIX}/share/picotool/licenses/mbedtls.txt
 
 post-build:
 	${BUILD_WRKSRC}/picotool help > ${WRKDIR}/picotool-help.txt

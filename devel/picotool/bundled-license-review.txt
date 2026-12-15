@@ -1,0 +1,19 @@
+Picotool 2.3.1 bundled license screen (incomplete)
+
+The development port builds picotool against pinned Pico SDK and Mbed TLS
+sources. Its build enables native USB and statically compiles Mbed TLS. It
+also builds bundled clipp, littlefs, oofatfs, nlohmann JSON and whereami code,
+and installs three precompiled device ELF files from the picotool source.
+
+The staged package includes source notice files for clipp (MIT), littlefs
+(BSD-style), oofatfs (FatFs terms), nlohmann JSON (MIT) and Mbed TLS
+(Apache-2.0 or GPL-2.0-or-later), under share/picotool/licenses. The ports
+framework also stages the picotool root notice. The upstream whereami source
+files name their project, but this extracted copy contains no separate license
+file or embedded license header; verify its provenance and applicable terms.
+
+The port's BSD3CLAUSE metadata describes only the root license and is not a
+complete package license expression. Review the exact compiled files, all
+third-party and binary firmware notices, redistribution conditions, and the
+upstream whereami provenance before declaring the package suitable for release.
+The five staged notices are evidence of preservation, not a complete review.
