@@ -1565,3 +1565,11 @@ A native program linked to the staged library and unwound four stack frames.
 The diagnostic package declares no package runtime dependencies; its upstream
 test suite, installed-package check and clean build remain open. The port
 marks a concurrent upstream test unsafe because it can fail intermittently.
+
+The current upstream lang/lua53 5.3.6_2 port built with NO_DEPENDS and a
+vulnerability-check override. Stage QA and packing-list checks passed; QA
+warned that the libedit dependency may be unnecessary, although the default
+port option loads libedit dynamically. The staged interpreter executed Lua
+and compiled and loaded bytecode. Its diagnostic package records older host
+libedit 3.1.20260512,1; current-dependency registration, installed-package
+verification and the upstream test suite remain open.
