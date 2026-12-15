@@ -11,6 +11,7 @@ bin_dir = root / 'bin'
 gcc = bin_dir / 'riscv32-pico-elf-gcc'
 gxx = bin_dir / 'riscv32-pico-elf-g++'
 readelf = bin_dir / 'riscv32-pico-elf-readelf'
+nm = bin_dir / 'riscv32-pico-elf-nm'
 gdb = bin_dir / 'riscv32-pico-elf-gdb'
 architectures = (
     ('hazard3-rp2350', '-mcpu=hazard3-rp2350'),
@@ -36,16 +37,24 @@ with tempfile.TemporaryDirectory(prefix='pico-riscv-port-test-') as temp:
     directory = Path(temp)
     c = directory / 'smoke.c'
     cpp = directory / 'smoke.cc'
+    nano_c = directory / 'nano.c'
     c.write_text('#include <stdlib.h>\nint main(void) { void *p = malloc(8); free(p); return 0; }\n')
     cpp.write_text('#include <vector>\nint main() { std::vector<int> v(2, 7); return v[0] != 7; }\n')
+    nano_c.write_text('#include <string.h>\nvolatile char out[8]; int main(void) { memcpy((void *)out, "Pico", 5); return out[0] != 80; }\n')
     paths = []
     for index, (arch, arch_flag) in enumerate(architectures):
         flags = [arch_flag, '-mabi=ilp32', '-mstrict-align', '-mtune=hazard3']
         libc = Path(run([gcc, *flags, '-print-file-name=libc.a']).strip())
+        nano = Path(run([gcc, *flags, '-print-file-name=libc_nano.a']).strip())
         libstdcxx = Path(run([gxx, *flags, '-print-file-name=libstdc++.a']).strip())
-        if not libc.is_file() or not libstdcxx.is_file():
+        if not libc.is_file() or not nano.is_file() or not libstdcxx.is_file():
             raise RuntimeError(f'{arch}: target runtime archives are missing')
         paths.append(libc.resolve())
+        nano_elf = directory / f'nano-{index}.elf'
+        run([gcc, *flags, '-fno-builtin', '-nostdlib', '-nostartfiles', '-Wl,-e,main',
+             nano_c, '-lc_nano', '-o', nano_elf])
+        if not re.search(r'\bT memcpy$', run([nm, nano_elf]), re.MULTILINE):
+            raise RuntimeError(f'{arch}: Newlib Nano memcpy was not linked')
         for compiler, source, label in ((gcc, c, 'c'), (gxx, cpp, 'cxx')):
             obj = directory / f'{label}-{index}.o'
             elf = directory / f'{label}-{index}.elf'
