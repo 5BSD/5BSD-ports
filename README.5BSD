@@ -889,10 +889,12 @@ tests reported); a standalone libc probe and the installed Perl reproduce the
 weekday mismatch. A candidate base libc fix is on 5BSD branch
 fix/posix-tz-weekday; with it preloaded and the test patch applied, the
 upstream Perl harness passed 2,913 files and 1,350,863 tests (two TODOs
-unexpectedly passed). This was a diagnostic run with existing built sources
-and older host dependencies; the running libc remains unchanged. A package
-build and full test against an installed fixed libc with current dependencies
-remain open.
+unexpectedly passed). The port's do-test also passed 2,913 files and
+1,350,734 tests with the candidate explicitly in its cleared test environment;
+two TODO assertions passed. Both are diagnostic runs with existing built
+sources and older host dependencies; the running libc remains unchanged. A
+package build and full test against an installed fixed libc with current
+dependencies remain open.
 gettext-tools 1.0_1 built with NO_DEPENDS and a vulnerability-check override;
 stage QA and packing-list checks passed. Its native test passed 641 and skipped
 31 in the main group; five Gnulib character cases failed under the host
