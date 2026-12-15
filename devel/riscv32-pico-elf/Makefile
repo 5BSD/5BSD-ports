@@ -60,6 +60,10 @@ do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/${PORTNAME}
 	cd ${WRKDIR}/toolchain && ${PAX} -r -w -pe . ${STAGEDIR}${PREFIX}/${PORTNAME}
 
+post-install:
+	@${FIND} -s ${STAGEDIR}${PREFIX}/${PORTNAME} \( -type f -o -type l \) | \
+		${SED} 's,^${STAGEDIR}${PREFIX}/,,' >> ${TMPPLIST}
+
 do-test:
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/toolchain-test.py \
 		${STAGEDIR}${PREFIX}/${PORTNAME}
