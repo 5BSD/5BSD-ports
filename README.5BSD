@@ -1230,8 +1230,10 @@ pytest selection passed 31 tests, skipped 24 and expected-failed seven, with
 five subtests passed. Those skips included unavailable uv and an unsuffixed
 entrypoint. The port now points integration tests at the staged, version-suffixed
 command: eight previously skipped entrypoint cases passed, two were expected
-failures, and a missing staged command was rejected. These runs used private
-dependencies and NO_DEPENDS on Python 3.12.15_1; a
+failures, and a missing staged command was rejected. A separate run using the
+staged uv 0.13.13 candidate passed all 16 uv cases, including entrypoints;
+that uv was built against an older host zstd with dependency checks bypassed.
+These runs used private dependencies and NO_DEPENDS on Python 3.12.15_1; a
 clean registered dependency build and installed-package verification remain
 open.
 The upstream-derived devel/py-installer 1.1.0_1 and devel/py-platformdirs
