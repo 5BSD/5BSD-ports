@@ -727,8 +727,10 @@ module. A separate relocated GDB/data copy found and imported the module at
 its new path without a data-directory override; the port test checks that
 location. Full toolchain relocation and package validation remain pending.
 A package-time guard rejects unregistered
-runtime dependencies, including with NO_DEPENDS. Relocation, full package
-metadata, licenses, tests and normal dependency-checked builds remain open.
+runtime dependencies, including with NO_DEPENDS. Stage QA and the packing
+list check passed after declaring the linked host libraries, removing libtool
+archives and recording empty directories. Full package relocation,
+metadata, licenses and normal dependency-checked builds remain open.
 A shallow, non-exhaustive inventory of 63 selected source notice files is in
 devel/riscv32-pico-elf/source-license-inventory.txt; it does not establish
 the licenses of the resulting package.

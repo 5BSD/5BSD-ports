@@ -20,9 +20,12 @@ BUILD_DEPENDS=	bash:shells/bash \
 LIB_DEPENDS=	libgmp.so:math/gmp \
 		libmpfr.so:math/mpfr \
 		libmpc.so:math/mpc \
-		libexpat.so:textproc/expat2
+		libexpat.so:textproc/expat2 \
+		libzstd.so:archivers/zstd \
+		libxxhash.so:devel/xxhash \
+		libdebuginfod.so:devel/elfutils
 
-USES=		bison gmake iconv:wchar_t localbase:ldflags makeinfo pkgconfig python
+USES=		bison gettext-runtime gmake iconv:wchar_t libtool localbase:ldflags makeinfo pkgconfig python
 BINARY_ALIAS=	make=${GMAKE} python3=${PYTHON_CMD}
 USE_GITHUB=	yes
 GH_ACCOUNT=	riscv-collab
@@ -61,9 +64,11 @@ do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/${PORTNAME}
 	cd ${WRKDIR}/toolchain && ${PAX} -r -w -pe . ${STAGEDIR}${PREFIX}/${PORTNAME}
 
-post-install:
+post-stage:
 	@${FIND} -s ${STAGEDIR}${PREFIX}/${PORTNAME} \( -type f -o -type l \) | \
 		${SED} 's,^${STAGEDIR}${PREFIX}/,,' >> ${TMPPLIST}
+	@${FIND} -s ${STAGEDIR}${PREFIX}/${PORTNAME} -type d -empty | \
+		${SED} 's,^${STAGEDIR}${PREFIX}/,@dir ,' >> ${TMPPLIST}
 
 # Do not create archives with omitted dependencies from a bypassed build.
 pre-package:
