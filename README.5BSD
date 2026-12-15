@@ -682,9 +682,9 @@ with private build tools; its native build is in progress with dependency
 checks bypassed. Its native assembler produced a 32-bit soft-float RISC-V
 object using the Pico instruction set, and its native GDB selected RV32.
 That GDB lacked Python support; the draft now requires and tests Python
-scripting, and a rebuild is pending. Relocation, package metadata, licenses,
-tests and normal dependency-checked
-builds remain open.
+scripting, and a rebuild is pending. A package-time guard rejects unregistered
+runtime dependencies, including with NO_DEPENDS. Relocation, full package
+metadata, licenses, tests and normal dependency-checked builds remain open.
 Both Arm and RISC-V targets need native 5BSD-hosted cross toolchains, picotool,
 pioasm, pinned dependencies and real firmware build tests. Draft devel/pioasm
 2.3.1 built and packaged natively; its staged-binary PIO version 1 test, stage QA and

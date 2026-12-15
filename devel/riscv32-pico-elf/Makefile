@@ -64,6 +64,11 @@ post-install:
 	@${FIND} -s ${STAGEDIR}${PREFIX}/${PORTNAME} \( -type f -o -type l \) | \
 		${SED} 's,^${STAGEDIR}${PREFIX}/,,' >> ${TMPPLIST}
 
+# Do not create archives with omitted dependencies from a bypassed build.
+pre-package:
+	${PYTHON_CMD} ${FILESDIR}/check-runtime-deps.py ${PKG_BIN} ${LOCALBASE} \
+		${RUN_DEPENDS:C/.*/"&"/} ${LIB_DEPENDS:C/.*/"&"/}
+
 do-test:
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/toolchain-test.py \
 		${STAGEDIR}${PREFIX}/${PORTNAME}
