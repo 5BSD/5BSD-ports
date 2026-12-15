@@ -382,8 +382,12 @@ Upstream: https://github.com/espressif/esp-idf
 The 5BSD ports work targets ESP-IDF 6.1.1 and its ten RISC-V targets,
 including ESP32-C3, C6, P4 and S31. Sandboxed Bazel hello-world builds passed
 for all ten using the staged SDK, compiler and private Python dependencies;
-esptool verified each image's target ID, checksum and hash. H21 and H4 are
-upstream preview targets. A 5BSD guest built the SDK from verified source
+esptool verified each image's target ID, checksum and hash. For the staged C3
+Bazel output, esptool 5.3.1 consumed its generated flash_args with merge-bin;
+the bootloader, partition table and application matched the merged bytes at
+their specified offsets. The documented write-flash invocation parsed those
+arguments and reached the expected missing-device error; no hardware was
+flashed. H21 and H4 are upstream preview targets. A 5BSD guest built the SDK from verified source
 archives, passed port tests, packing-list and stage QA, created and installed
 its package, checked installed dependencies, and ran the launcher; the guest
 verdict was clean. This used bootstrap dependency packages, NO_DEPENDS and
