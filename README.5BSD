@@ -800,6 +800,13 @@ the port now declares Hypothesis as a test dependency. Stage QA and packing
 list checks passed, and an extracted-package internationalized domain round
 trip passed. A local repackage records the older host Python 3.12.15_1;
 a clean current-dependency build and installed-package test remain open.
+Python-dotenv 1.2.4 built with private Python tools and NO_DEPENDS; stage QA
+and packing-list checks passed. Its upstream suite passed 257 tests with one
+skip against staged files and private test dependencies, and an extracted
+package parser probe passed. The diagnostic archive omitted the unregistered
+Click dependency and records older host Python 3.12.15_1; it is not qualified
+for installation. A current registered-dependency build and installation
+test remain open.
 Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
 and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
