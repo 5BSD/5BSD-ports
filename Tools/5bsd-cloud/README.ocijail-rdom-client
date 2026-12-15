@@ -185,7 +185,9 @@ because the guest's own ticks showed a starved host; `FAIL` carries the count to
   features-1 stage (kern.rdom.features 1, /usr/obj/5BSD-s0-stage, test/sched-s0-pins kernel, dev E2)
     E52 negative suite: E52_REAL_VERDICT=PASS, conformance 173 lines identical.
     THE RUN WAS VM_NOT_CLEAN AND CANNOT BE CITED AS VM_CLEAN: kyua reported 8/32 for sys/kern/rdom_test (24 failed),
-    and the shutdown showed a lock order reversal (devfs/tmpfs) that this stage's known-lor list does not cover.
+    (the captured features-1 serials show no lock-order report; the devfs/tmpfs shutdown reversal was seen on the
+    E2N run 8).  Issues: ~/5bsd-issues/2026-12-15-features1-stage-rdom-test-built-from-other-checkout.md and
+    2026-12-15-shutdown-devfs-tmpfs-lock-order-unmatched-e2n-stage.md.
     The rdom_test binary in that stage was compiled from /usr/obj/5BSD-src-e1 and run against the sched-s0-pins
     kernel; that mismatch is the INFERRED cause of the 24 failures (the first failures name
     /usr/obj/5BSD-src-e1/tests/sys/kern/rdom_test.c).  Nobody reran a matching rdom_test binary, so the inference is
@@ -194,4 +196,13 @@ because the guest's own ticks showed a starved host; `FAIL` carries the count to
     E2N stage: E51_REAL_VERDICT=PASS unjudged=0, E51_MUTATION_PROOF=PASS, conformance 171 lines identical, VM_CLEAN.
     features-1 stage: E51_REAL_VERDICT=PASS unjudged=0, E51_MUTATION_PROOF=PASS, conformance 173 lines identical,
     VM_NOT_CLEAN (same stage defects as above; not citable as VM_CLEAN).
+    Binaries (sha256, staged in /usr/obj/5BSD-e52-wrk/guest-extra-dir-e51, same files in both runs):
+      38ae4edb72e0c3bcc7821b481736809a3d76a1f93e2d35ad059cbcf5dd3dee15 ocijail
+      8e73be67251ced30ef0e521a8ff9b89febcf7f7a9544902c81ad871561c1b36e ocijail-mut
+      ca59810222b8c391079c8af0355d14912978aceff9bae5dd7895e9bc0e6dd76b ocijail-fault
+      b7af6935bf6009c32f6c0d8516ea27ca762b2732548160f2e90b48b7acf6dff9 rdom-conformance
+      07bcd3e439428058ccd801b53eb9bc72dab1cc71e57f5ffa954ad4f16b76c509 guest-extra.sh (E5-1 suite; verified
+      identical to extra.sh inside both run dirs)
+    The guest code is that of cd2c5727570: b75df39a597 and f4bc4bd3376 change only this README.
+    The guest binaries themselves were not hashed out of the guest image; the hashes are of the staged inputs.
     Serials: evidence/guest/run-e51s-{f1b,e2n}-serial.log in the work dir /usr/obj/5BSD-e52-wrk.
