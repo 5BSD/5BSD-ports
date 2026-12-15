@@ -1,2 +1,2 @@
-A coordinated Raspberry Pi Pico SDK and native host tools installation.
-Target cross-toolchain integration remains under development.
+A coordinated Raspberry Pi Pico SDK, native host tools and Pico 2
+RISC-V cross-toolchain installation.

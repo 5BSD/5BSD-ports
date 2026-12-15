@@ -1,20 +1,34 @@
 PORTNAME=	picotool
 DISTVERSION=	2.3.1
+PORTREVISION=	2
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
 COMMENT=	Pico firmware and device management tool
 WWW=		https://github.com/raspberrypi/picotool
 
+# Root license only; bundled code and firmware licenses need full review.
 LICENSE=	BSD3CLAUSE
 LICENSE_FILE=	${WRKSRC}/LICENSE.TXT
 
-BUILD_DEPENDS=	${LOCALBASE}/share/pico-sdk/pico_sdk_init.cmake:devel/pico-sdk
 USES=		cmake pkgconfig
 USE_GITHUB=	yes
 GH_ACCOUNT=	raspberrypi
-PICO_SDK_PATH?=	${LOCALBASE}/share/pico-sdk
-CMAKE_ARGS=	-DPICO_SDK_PATH=${PICO_SDK_PATH}
+# Build from pinned SDK sources so the SDK can depend on picotool.
+GH_TUPLE=	raspberrypi:pico-sdk:${DISTVERSION}:sdk \
+		Mbed-TLS:mbedtls:0bebf8b8c7f07abe3571ded48a11aa907a1ffb20:mbedtls
+PICO_SDK_PATH?=	${WRKSRC_sdk}
+CMAKE_ARGS=	-DPICO_SDK_PATH=${PICO_SDK_PATH} \
+		-DPICO_MBEDTLS_PATH=${WRKSRC_mbedtls}
+
+post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/share/picotool/licenses
+	${INSTALL_DATA} ${WRKSRC}/clipp/LICENSE ${STAGEDIR}${PREFIX}/share/picotool/licenses/clipp.txt
+	${INSTALL_DATA} ${WRKSRC}/lib/oofatfs/LICENSE ${STAGEDIR}${PREFIX}/share/picotool/licenses/oofatfs.txt
+	${INSTALL_DATA} ${WRKSRC}/lib/littlefs/LICENSE.md ${STAGEDIR}${PREFIX}/share/picotool/licenses/littlefs.txt
+	${INSTALL_DATA} ${WRKSRC}/lib/nlohmann_json/LICENSE.MIT ${STAGEDIR}${PREFIX}/share/picotool/licenses/nlohmann-json.txt
+	${INSTALL_DATA} ${WRKSRC_mbedtls}/LICENSE ${STAGEDIR}${PREFIX}/share/picotool/licenses/mbedtls.txt
+	${INSTALL_DATA} ${FILESDIR}/whereami-LICENSE.MIT ${STAGEDIR}${PREFIX}/share/picotool/licenses/whereami.txt
 
 post-build:
 	${BUILD_WRKSRC}/picotool help > ${WRKDIR}/picotool-help.txt
@@ -41,6 +55,24 @@ do-test:
 	${GREP} -Eq '5a +ff +8b +e4' ${WRKDIR}/smoke-header.txt
 	${STAGEDIR}${PREFIX}/bin/picotool info ${WRKDIR}/smoke.uf2 > ${WRKDIR}/smoke-info.txt
 	${GREP} -q 'rp2350-riscv' ${WRKDIR}/smoke-info.txt
+	${CC} ${CFLAGS} -fPIC -shared ${FILESDIR}/test-usb-denied.c -o ${WRKDIR}/test-usb-denied.so
+	@if ${SETENV} LD_PRELOAD=${WRKDIR}/test-usb-denied.so ${STAGEDIR}${PREFIX}/bin/picotool info > ${WRKDIR}/usb-denied.txt 2>&1; then \
+	    ${ECHO_MSG} "Mock USB access denial unexpectedly succeeded"; exit 1; \
+	fi
+	${GREP} -q 'RP2350 device at bus 4, address 7' ${WRKDIR}/usb-denied.txt
+	${GREP} -q 'check your permissions' ${WRKDIR}/usb-denied.txt
+	@! ${GREP} -q 'Zadig' ${WRKDIR}/usb-denied.txt
+	@if ${SETENV} PICOTOOL_TEST_STDIO=1 LD_PRELOAD=${WRKDIR}/test-usb-denied.so ${STAGEDIR}${PREFIX}/bin/picotool info > ${WRKDIR}/usb-stdio-denied.txt 2>&1; then \
+	    ${ECHO_MSG} "Mock USB serial access denial unexpectedly succeeded"; exit 1; \
+	fi
+	${GREP} -q 'RP2350 device at bus 4, address 7' ${WRKDIR}/usb-stdio-denied.txt
+	${GREP} -q 'USB serial connection' ${WRKDIR}/usb-stdio-denied.txt
+	@! ${GREP} -q 'Zadig' ${WRKDIR}/usb-stdio-denied.txt
+	@if ${SETENV} PICOTOOL_TEST_FOREIGN=1 LD_PRELOAD=${WRKDIR}/test-usb-denied.so ${STAGEDIR}${PREFIX}/bin/picotool info > ${WRKDIR}/usb-foreign.txt 2>&1; then \
+	    ${ECHO_MSG} "Mock non-Pico device unexpectedly matched"; exit 1; \
+	fi
+	${GREP} -q 'No accessible RP-series devices' ${WRKDIR}/usb-foreign.txt
+	@! ${GREP} -q 'RP2350 device at bus 4, address 7' ${WRKDIR}/usb-foreign.txt
 .if defined(PICOTOOL_HARDWARE_TEST)
 	${STAGEDIR}${PREFIX}/bin/picotool info
 	${STAGEDIR}${PREFIX}/bin/picotool load --verify "${PICOTOOL_TEST_UF2}"

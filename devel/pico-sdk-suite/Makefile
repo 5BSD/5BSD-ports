@@ -1,5 +1,6 @@
 PORTNAME=	pico-sdk-suite
 DISTVERSION=	2.3.1
+PORTREVISION=	1
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
@@ -14,20 +15,33 @@ IGNORE=		port under development: target toolchains and package tests are incompl
 
 RUN_DEPENDS=	cmake:devel/cmake-core \
 		ninja:devel/ninja \
+		${LOCALBASE}/riscv32-pico-elf/bin/riscv32-pico-elf-gcc:devel/riscv32-pico-elf \
 		pico-sdk>=2.3.1<2.4:devel/pico-sdk \
 		pioasm>=2.3.1<2.4:devel/pioasm \
 		picotool>=2.3.1<2.4:devel/picotool
 
-USES=		metaport
+USES=		metaport python:3.10+,build
 PICO_CMAKE?=	${LOCALBASE}/bin/cmake
 PICO_NINJA?=	${LOCALBASE}/bin/ninja
 PICO_TEST_PREFIX?=	${LOCALBASE}
+PICO_RISCV_CC?=	${LOCALBASE}/riscv32-pico-elf/bin/riscv32-pico-elf-gcc
+
+# A bypassed dependency build must not create an incomplete metapackage.
+pre-package:
+	${PYTHON_CMD} ${FILESDIR}/check-package-deps.py ${PKG_BIN} ${RUN_DEPENDS:C/.*/"&"/}
 
 do-test:
+	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/check-package-deps-test.py ${FILESDIR}/check-package-deps.py
 	${PICO_CMAKE} -S ${FILESDIR}/tools-probe -B ${WRKDIR}/tools-probe \
 	    -G Ninja -DCMAKE_MAKE_PROGRAM=${PICO_NINJA} \
 	    -DCMAKE_PREFIX_PATH="${PICO_TEST_PREFIX}" \
 	    -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF
-	${PICO_CMAKE} --build ${WRKDIR}/tools-probe
+	${PICO_CMAKE} --build ${WRKDIR}/tools-probe --parallel ${MAKE_JOBS_NUMBER}
+	${PICO_RISCV_CC} -march=rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb \
+	    -mabi=ilp32 -mstrict-align -mtune=hazard3 -c \
+	    ${FILESDIR}/tools-probe/compiler.c -o ${WRKDIR}/tools-probe/compiler.o
+	/usr/bin/readelf -h ${WRKDIR}/tools-probe/compiler.o > ${WRKDIR}/tools-probe/compiler-header.txt
+	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/tools-probe/compiler-header.txt
+	${GREP} -Eq 'Machine:[[:space:]]+RISC-V' ${WRKDIR}/tools-probe/compiler-header.txt
 
 .include <bsd.port.mk>

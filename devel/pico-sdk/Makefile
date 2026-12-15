@@ -1,6 +1,6 @@
 PORTNAME=	pico-sdk
 DISTVERSION=	2.3.1
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
@@ -11,7 +11,11 @@ WWW=		https://github.com/raspberrypi/pico-sdk
 LICENSE=	BSD3CLAUSE
 LICENSE_FILE=	${WRKSRC}/LICENSE.TXT
 
-RUN_DEPENDS=	bash:shells/bash
+RUN_DEPENDS=	bash:shells/bash \
+		cmake:devel/cmake-core \
+		ninja:devel/ninja \
+		pioasm>=2.3.1:devel/pioasm \
+		picotool>=2.3.1_1:devel/picotool
 USES=		python:3.10+ shebangfix
 SHEBANG_GLOB=	*.py *.sh
 SHEBANG_FILES=	src/rp2350/boot_stage2/pad \
@@ -40,7 +44,11 @@ do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/share/pico-sdk-bazel
 	${INSTALL_DATA} ${FILESDIR}/bazel/* ${STAGEDIR}${PREFIX}/share/pico-sdk-bazel
 
+pre-package:
+	${PYTHON_CMD} ${FILESDIR}/check-package-deps.py ${PKG_BIN} ${RUN_DEPENDS:C/.*/"&"/}
+
 do-test:
+	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/check-package-deps-test.py ${FILESDIR}/check-package-deps.py
 	${PYTHON_CMD} ${FILESDIR}/bazel-runner-test.py ${STAGEDIR}${PREFIX}/share/pico-sdk-bazel/pico_sdk_runner.py
 
 post-install:

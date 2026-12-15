@@ -692,7 +692,13 @@ and Python 3.12.15_1 from the build host. A 5BSD guest installed it
 with newer Bash, Python, gettext and libffi candidate packages and selected
 previously built dependencies; pkg dependency and installed-file checks
 passed and the guest returned VM_CLEAN. A clean updated dependency build
-remains unverified. The draft declares Python and Bash for bundled scripts.
+remains unverified. A later guest built and installed pico-sdk 2.3.1_2
+with registered Bash, Python, CMake, Ninja, pioasm and picotool dependencies;
+stage QA, packing-list, runner and guard tests passed. The build used
+NO_DEPENDS and staged input packages. The installed package check passed, but
+Bazel 9.3.3 then crashed inside the guest OpenJDK 21 runtime; that run was not
+VM_CLEAN and the installed firmware build remains unverified. The draft
+requires the listed host tools and Python for bundled scripts.
 
 The pico-sdk port currently declares only its BSD-3-Clause root license.
 The staged source also includes 82 notice-like filenames, including BTstack
@@ -703,12 +709,12 @@ The top-level bundled notices and known restrictions are summarized in
 devel/pico-sdk/bundled-license-review.txt; file-specific terms remain open.
 This filename screen is not exhaustive, and the component terms, package
 license metadata and redistribution conditions require a complete review. A disabled devel/pico-sdk-suite draft declares the
-SDK, pioasm, picotool, CMake and Ninja together without introducing a build
-dependency cycle. Its CMake discovery and version test passes with staged
-host tools and dependency checks bypassed; its throwaway dependency-bypassed package lacks registered dependencies and is
-not installable. The work/pico-sdk-dependencies draft adds the Pico RISC-V
-compiler to the suite and guards package creation against unregistered runtime
-dependencies. Its staged-toolchain test produced a 32-bit RISC-V object, and
+SDK, pioasm, picotool, CMake, Ninja and the Pico RISC-V compiler together
+without introducing a build dependency cycle. Its CMake discovery and version
+test passes with staged host tools and dependency checks bypassed. The suite
+guards package creation against unregistered runtime dependencies; an earlier
+throwaway archive lacking those dependencies is not installable. Its
+staged-toolchain test produced a 32-bit RISC-V object, and
 the guard rejected a package attempt with missing dependencies. An installed
 suite and clean dependency build remain unverified; it remains disabled. The
 existing devel/riscv32-unknown-elf-gcc port builds GCC and libgcc without target
@@ -766,6 +772,10 @@ the full suite has not passed cleanly. Zstd 1.6.0_2 passed its native
 upstream test target and packing-list check using a private LZ4 installation,
 but stage QA reported that LZ4 was unregistered and the resulting archive
 omits that dependency. That archive is not qualified for distribution.
+A later guest built and installed a package with LZ4 registered and recorded,
+and a compression round trip passed. Its stage QA still reported LZ4 as
+unowned; that guest provided pkg-static while the QA script invokes pkg.
+The QA discrepancy and clean dependency build remain open.
 Capstone 5.0.9_1 built with NO_DEPENDS, passed stage QA and packing-list
 checks, and reported 38 successful upstream native checks; the port excludes
 fuzzallcorp. An extracted-package program disassembled a RISC-V instruction.
@@ -834,8 +844,12 @@ packing-list check passed with privately built CMake and Ninja and dependency
 checks bypassed. Draft devel/picotool 2.3.1 built and packaged with native
 USB support; its staged-binary version and USB command smoke tests, stage QA and packing-list
 check passed using the same private tools and dependency bypass; an RP2350
-RISC-V UF2 conversion test also passed. It uses
-upstream bundled device-side helper firmware. A read-only info command found no
+RISC-V UF2 conversion test also passed. A later draft builds against pinned
+SDK and Mbed TLS sources and includes bundled notice files. Simulated USB tests
+check permission-denied diagnostics and reject an unrelated USB vendor; they
+do not test physical detection or flashing. Its bundled license and firmware
+review remains incomplete (see devel/picotool/bundled-license-review.txt).
+It uses upstream bundled device-side helper firmware. A read-only info command found no
 accessible BOOTSEL device; detection and flashing remain untested on a board.
 An opt-in hardware test requires an explicit firmware file and performs a
 verified flash write, overwriting the selected device's existing contents. The existing
