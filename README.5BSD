@@ -888,6 +888,13 @@ snapshots, anonymous mounts and unavailable optional sysctls: 28 passed and
 20 skipped on this host. The wider upstream suite was not run. Stage QA,
 packing-list and an extracted-package CPU/swap/temperature probe pass with
 NO_DEPENDS; a clean current-dependency build remains open.
+The upstream-derived devel/py-pyyaml 6.0.4 port (FreeBSD maintainer
+python@FreeBSD.org) now tests staged files. Its native libyaml-enabled build
+passed 2,617 upstream tests with ten skips; a staged pure-Python test passed
+1,287 tests with the libyaml-only test excluded. Stage QA, packing-list and
+an extracted LibYAML parser probe passed with NO_DEPENDS and private tools.
+The archive records older host Python 3.12.15_1 and libyaml 0.2.5; a clean
+current-dependency build and installed-package test remain open.
 Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
 and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
