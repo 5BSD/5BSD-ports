@@ -70,6 +70,8 @@ pre-package:
 		${RUN_DEPENDS:C/.*/"&"/} ${LIB_DEPENDS:C/.*/"&"/}
 
 do-test:
+	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/check-runtime-deps-test.py \
+		${FILESDIR}/check-runtime-deps.py
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/toolchain-test.py \
 		${STAGEDIR}${PREFIX}/${PORTNAME}
 
