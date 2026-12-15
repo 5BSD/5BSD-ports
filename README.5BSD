@@ -954,7 +954,13 @@ files using a checksummed upstream test archive. A diagnostic build passed
 stage QA and packing-list checks with private build tools and NO_DEPENDS. Its
 port test passed 728 upstream tests, with three skips and one expected failure,
 using an extracted Markdown 4.3.0 candidate and private test tools including
-pytest-timeout. No registered-dependency package or clean build is established.
+pytest-timeout. A later registered-dependency guest passed stage QA and
+packing-list checks, but its suite had 726 passes, three skips, one expected
+failure and two failures in the one-second ReDoS timing tests (1.091 and
+1.485 seconds). The guest used TCG under load; the cause and security
+implications of the timing failures remain to be investigated. It stopped
+before packaging and was VM_NOT_CLEAN. No registered-dependency package or
+clean build is established.
 The upstream-derived textproc/py-packageurl-python 0.17.6_1 port now
 tests staged files with the checksummed upstream specification gitlink. Its
 984 upstream tests passed. The upstream-derived devel/py-zipremove 0.10.0
@@ -1504,3 +1510,7 @@ ts-warp's installed ts-warp_pf_freebsd.conf sample and natlook path. Every
 converted code port above except sysutils/podman and
 net/containernetworking-plugins still needs a native build and a VM runtime
 test.
+
+The current ports-mgmt/pkg 2.9.4 source built natively with NO_DEPENDS and a
+vulnerability-check override. Stage QA and packing-list checks passed. Its
+native tests, installation and clean dependency closure remain unverified.
