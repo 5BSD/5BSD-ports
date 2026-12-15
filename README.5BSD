@@ -710,7 +710,11 @@ compiled RISC-V objects for both. It also compiled with the SDK-preferred
 -mcpu=hazard3-rp2350 and selected the preferred multilib. It also compiled
 for the separate Hazard3 simulator multilib. Newlib and Newlib Nano built;
 a no-startup memcpy probe linked against each of their three multilibs.
-Full runtime links await final GCC, which remains in progress.
+The final GCC build initially failed because target libgcc configure used
+the host preprocessor and detected a host-only header. The draft now clears
+that inherited setting; the restarted target configure uses the cross
+preprocessor and reports the header absent. Full runtime links await final
+GCC, which remains in progress.
 That GDB lacked Python support; a separate native proof built GDB with
 Python 3.12 and imported its GDB module using the build data directory. The
 draft requires and tests Python scripting; its rebuild and installed-data
