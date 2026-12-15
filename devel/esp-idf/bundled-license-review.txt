@@ -1,0 +1,30 @@
+ESP-IDF 6.1.1 bundled-license review (incomplete)
+
+These observations refer to files in the staged 6.1.1 SDK source tree. They
+are not a complete inventory, a package license expression, or a conclusion
+about redistribution. The port currently declares only the SDK root's
+Apache-2.0 license; file-specific and binary-component terms remain open.
+
+* components/linux/fls.c identifies itself as BSD-4-Clause-UC. Check the
+  applicable notice and package metadata; the SPDX label is in the file.
+* components/lwip/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/license.txt
+  contains the LGPL 2.1 text. Establish its scope and whether the corresponding
+  bundled files are shipped and used before determining package obligations.
+* Four files in examples/zigbee/light_sample/HA_on_off_light/main and
+  examples/zigbee/light_sample/HA_on_off_switch/main (light_driver.c/.h and
+  switch_driver.c/.h) carry LicenseRef-Included and their own notice. That
+  notice states conditions on source and binary redistribution and restricts
+  reverse engineering, modification and disassembly of software in binary form.
+* The same LicenseRef-Included tag appears in the two gateway files under
+  examples/zigbee/esp_zigbee_gateway/main and the two zcl_utility files under
+  examples/zigbee/zb_common_components/examples_utils. Their embedded notices
+  instead describe a public-domain or CC0 option. Do not classify files solely
+  by the shared LicenseRef-Included tag.
+* components/bt/controller/lib_esp32c6/esp32c6-bt-lib/NOTICE credits Apache
+  Mynewt NimBLE and Espressif modifications. Preserve the notice; review the
+  associated binaries and license files separately.
+
+The filename-and-hash screen is in license-notice-inventory.txt. It does not
+identify every embedded notice, cover every binary, or establish whether all
+required texts and conditions are present. Complete a file and component
+review, including shipped binary libraries, before releasing the SDK package.
