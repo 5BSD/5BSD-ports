@@ -949,7 +949,14 @@ semantic-version. After staging that dependency, all 886 SPDX 2 tests passed
 with three skips. The resulting archive
 omits unregistered runtime dependencies and records older host Python
 3.12.15_1, so it is not a qualified package. Its full suite, complete
-dependency build and installed-package test remain open. Poetry-core 2.5.0
+dependency build and installed-package test remain open. The upstream-derived
+textproc/py-rdflib 7.6.0_1 and devel/py-semantic-version 2.10.0_1 ports
+staged with private build tools and NO_DEPENDS; both passed packing-list and
+stage QA checks. Staged RDF graph tests passed 213 cases with nine expected
+failures; staged semantic-version tests passed 52 cases and 586 subtests,
+with 16 skips including Django tests. The RDF archive omits unregistered
+pyparsing, and both record older host Python 3.12.15_1. Full suites, clean
+dependency builds and installed-package tests remain open. Poetry-core 2.5.0
 staged and passed QA and packing-list checks with private tools and
 NO_DEPENDS. Its staged backend passed the two Python-sbom Poetry example
 tests; its own native suite and installed package remain unverified. A full run with staged pdm-backend had 665 passes, 19 skips,
