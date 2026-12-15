@@ -710,7 +710,11 @@ build dependencies. The current devel/gperf 3.3_1 port passed native upstream
 tests, stage QA and packing-list checks and produced a package with its
 indexinfo dependency registered. An extracted executable generated C that
 compiled; the build used NO_DEPENDS and does not prove a clean dependency
-chain. The Pico toolchain checksums, extraction, patch, configure, native
+chain. The current lang/gawk 5.4.2 port also passed its native upstream
+tests, stage QA and packing-list checks; an extracted package executable
+passed a small input test. That build used NO_DEPENDS and its manifest
+records the host gettext-runtime 1.0_1, older than the tree revision.
+The Pico toolchain checksums, extraction, patch, configure, native
 build and staging passed with private build tools and dependency checks
 bypassed. Its native assembler produced a 32-bit soft-float RISC-V
 object using the Pico instruction set, and its native GDB selected RV32.
