@@ -1057,10 +1057,13 @@ The upstream-derived devel/py-websockets 17.4_2 port tests staged files
 using a checksummed upstream test archive. A diagnostic build with private
 tools and NO_DEPENDS passed stage QA and packing-list checks. Its staged
 C extension imported and 378 selected upstream protocol tests passed; an
-extracted package also imported it. Its archive records Python 3.12.15_1;
-a clean build and installed-package verification remain open. For both
-ports, separately downloaded upstream test archives matched the packaged
-source files; these were native host tests, not guest package tests.
+extracted package also imported it. Its archive records Python 3.12.15_1.
+A later guest with Python 3.12.16_3 registered passed the same 378 staged
+protocol tests, stage QA and packing-list checks, package installation,
+dependency checks and an installed C extension probe; it completed VM_CLEAN.
+Its build used NO_DEPENDS, private test and build tools, and dependency-bypassed
+input packages, so a clean dependency build remains open. For both ports,
+separately downloaded upstream test archives matched the packaged source files.
 The upstream-derived devel/py-wheel 0.48.0_1 port built with private tools
 and NO_DEPENDS; stage QA, packing-list and its 70 staged native tests passed.
 An extracted package reported its version; its archive records packaging
