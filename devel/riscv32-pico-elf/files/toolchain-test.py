@@ -13,8 +13,9 @@ gxx = bin_dir / 'riscv32-pico-elf-g++'
 readelf = bin_dir / 'riscv32-pico-elf-readelf'
 gdb = bin_dir / 'riscv32-pico-elf-gdb'
 architectures = (
-    'rv32ima_zicsr_zifencei_zba_zbb_zbs_zbkb_zca_zcb_zcmp',
-    'rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb',
+    ('hazard3-rp2350', '-mcpu=hazard3-rp2350'),
+    ('preferred ISA', '-march=rv32ima_zicsr_zifencei_zba_zbb_zbs_zbkb_zca_zcb_zcmp'),
+    ('fallback ISA', '-march=rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb'),
 )
 
 def run(args):
@@ -37,8 +38,8 @@ with tempfile.TemporaryDirectory(prefix='pico-riscv-port-test-') as temp:
     c.write_text('#include <stdlib.h>\nint main(void) { void *p = malloc(8); free(p); return 0; }\n')
     cpp.write_text('#include <vector>\nint main() { std::vector<int> v(2, 7); return v[0] != 7; }\n')
     paths = []
-    for index, arch in enumerate(architectures):
-        flags = ['-march=' + arch, '-mabi=ilp32', '-mstrict-align', '-mtune=hazard3']
+    for index, (arch, arch_flag) in enumerate(architectures):
+        flags = [arch_flag, '-mabi=ilp32', '-mstrict-align', '-mtune=hazard3']
         libc = Path(run([gcc, *flags, '-print-file-name=libc.a']).strip())
         libstdcxx = Path(run([gxx, *flags, '-print-file-name=libstdc++.a']).strip())
         if not libc.is_file() or not libstdcxx.is_file():
@@ -58,6 +59,8 @@ with tempfile.TemporaryDirectory(prefix='pico-riscv-port-test-') as temp:
             if not elf.is_file():
                 raise RuntimeError(f'{arch}: {label} link did not produce an ELF')
         print(f'{arch}: C and C++ compile/link passed with {libc}', flush=True)
-    if paths[0] == paths[1]:
+    if paths[0] != paths[1]:
+        raise RuntimeError('hazard3-rp2350 did not select the preferred libc multilib')
+    if paths[1] == paths[2]:
         raise RuntimeError('preferred and fallback architectures selected the same libc multilib')
 print('PICO_RISCV_TOOLCHAIN_TEST_PASS')
