@@ -957,7 +957,10 @@ flavors()
 	local rc pkgnames uniques
 	rc=0
 	if [ -n "${FLAVOR}" ]; then
-		pkgnames=$(make -C "${CURDIR}" flavors-package-names|sort)
+		if ! pkgnames=$(make -C "${CURDIR}" flavors-package-names|sort); then
+			err "Unable to determine package names for flavors"
+			return 1
+		fi
 		uniques=$(echo "${pkgnames}"|uniq)
 		if [ "$pkgnames" != "${uniques}" ]; then
 			err "Package names are not unique with flavors:"

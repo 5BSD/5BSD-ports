@@ -1224,11 +1224,13 @@ private Rust and test tools were used. The port now sets the release panic
 profile to unwind and tests the callback error paths against the staged module.
 The port's PEP 517 rebuild with that setting completed using private Rust and
 Python build tools; its separately staged module passed the five callback
-checks and a manually regenerated packing-list check. A QA invocation printed
-a recursive make error for the host's absent /usr/ports and is inconclusive.
-The full upstream suite is running against the port-built stage. A ports-built
-Rust, clean dependency build, conclusive QA and installed-package verification
-remain open; the earlier package is not qualified.
+checks and a manually regenerated packing-list check. A ports framework fix
+preserves the selected PORTSDIR during flavor QA and reports failed recursive
+makes; with it, stage QA completed against this stage. The full upstream suite
+is running against the port-built stage and has reported a canonicalization
+test failure that is under investigation. A ports-built Rust, clean dependency
+build and installed-package verification remain open; the earlier package is
+not qualified.
 The devel/py-flit-core 3.12.0 bootstrap port now tests the staged module
 instead of the source copy. Its self-build test fixture uses the source
 project as input while exercising the staged module. A native stage and port

@@ -1623,6 +1623,7 @@ CONFIGURE_ENV+=	TMPDIR="${TMPDIR}"
 .    endif # defined(TMPDIR)
 
 QA_ENV+=		STAGEDIR=${STAGEDIR} \
+				PORTSDIR=${PORTSDIR:Q} \
 				PREFIX=${PREFIX} \
 				LINUXBASE=${LINUXBASE} \
 				LOCALBASE=${LOCALBASE} \
@@ -4915,7 +4916,7 @@ pretty-flavors-package-names: .PHONY
 .    else
 .      for f in ${FLAVORS}
 	@${ECHO_CMD} -n "${f}: "
-	@cd ${.CURDIR} && ${SETENV} -i FLAVOR=${f} ${MAKE} -B -V PKGNAMES
+	@cd ${.CURDIR} && ${SETENV} -i FLAVOR=${f} PORTSDIR=${PORTSDIR:Q} ${MAKE} -B -V PKGNAMES
 .      endfor
 .    endif
 
@@ -4924,7 +4925,7 @@ flavors-package-names: .PHONY
 	@${ECHO_CMD} "${PKGNAMES}" | ${XARGS} -n 1
 .    else
 .      for f in ${FLAVORS}
-	@cd ${.CURDIR} && ${SETENV} -i FLAVOR=${f} ${MAKE} -B -V PKGNAMES | ${XARGS} -n 1
+	@set -o pipefail; cd ${.CURDIR} && ${SETENV} -i FLAVOR=${f} PORTSDIR=${PORTSDIR:Q} ${MAKE} -B -V PKGNAMES | ${XARGS} -n 1
 .      endfor
 .    endif
 
