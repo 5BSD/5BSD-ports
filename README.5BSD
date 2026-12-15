@@ -289,7 +289,10 @@ checks and the same functional checks, and returned VM_CLEAN.
 The synced libunistring 1.5 port staged and packaged with normal dependency
 checks; packing-list and stage QA passed. Its native suite reported 648
 passes, 34 skips and no failures. A representative test wrapper loaded the
-newly built shared library. Guest installation remains unverified.
+newly built shared library. A guest installed it with indexinfo, passed
+package dependency and file checks and a Unicode smoke test, and returned
+VM_CLEAN. Its stage declared five test-source roots; a clean-stage run remains
+unverified.
 
 The synced expat 2.11.0_1 port staged and packaged with normal dependency
 checks and the TEST option enabled; packing-list and stage QA passed. Its
