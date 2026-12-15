@@ -1590,8 +1590,9 @@ A native program linked to the staged library and unwound four stack frames.
 The diagnostic package declares no package runtime dependencies and installed
 in a guest. Its upstream suite passed 37 of 38 tests; Ltest-concurrent failed,
 so the guest result was VM_NOT_CLEAN. The port marks that concurrent test
-unsafe because it can fail intermittently; the cause in this run is unproven.
-A clean dependency build and passing upstream suite remain open.
+unsafe because it can fail intermittently; the cause in that run is unproven.
+A retry with the same diagnostic package passed all 38 upstream tests and
+completed VM_CLEAN. A clean dependency build remains open.
 
 The current upstream lang/lua53 5.3.6_2 port built with NO_DEPENDS and a
 vulnerability-check override. Stage QA and packing-list checks passed; QA
