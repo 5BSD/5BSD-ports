@@ -741,7 +741,11 @@ and clean dependency builds remain open for those two packages. The current
 liblz4 1.11.1_1,1 passed its default native check, stage QA and packing-list
 checks, and produced a package with NO_DEPENDS. An extracted-library test
 compressed and decompressed a message; clean build and installation remain
-unverified. A repeat of the historical 120-origin SDK archive identity screen
+unverified. JsonCpp 1.9.8_1 built with a private checksum-verified Meson and
+NO_DEPENDS; stage QA, packing-list and all three native upstream test groups
+passed. An extracted-package program parsed JSON successfully. Its clean
+dependency build and installation remain unverified. A repeat of the
+historical 120-origin SDK archive identity screen
 found exact candidates for 81 origins and missed 39; this is not a dependency
 closure, clean build or vulnerability verdict.
 The Pico toolchain checksums, extraction, patch, configure, native
