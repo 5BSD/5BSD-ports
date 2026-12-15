@@ -706,9 +706,9 @@ Raspberry Pi SDK tools commit 4ddc34c32f58 selects riscv-gnu-toolchain
 riscv32-pico-elf tuple, strict alignment and integer-only RP2350 multilibs;
 the fork branches are not pinned by that recipe. The guarded draft
 devel/riscv32-pico-elf pins observed source revisions and declares its host
-build dependencies. Its checksums, extraction, patch and configure passed
-with private build tools; its native build is in progress with dependency
-checks bypassed. Its native assembler produced a 32-bit soft-float RISC-V
+build dependencies. Its checksums, extraction, patch, configure, native
+build and staging passed with private build tools and dependency checks
+bypassed. Its native assembler produced a 32-bit soft-float RISC-V
 object using the Pico instruction set, and its native GDB selected RV32.
 First-stage GCC 16.1.0 selects distinct preferred and fallback multilibs and
 compiled RISC-V objects for both. It also compiled with the SDK-preferred
@@ -718,8 +718,9 @@ a no-startup memcpy probe linked against each of their three multilibs.
 The final GCC build initially failed because target libgcc configure used
 the host preprocessor and detected a host-only header. The draft now clears
 that inherited setting; the restarted target configure uses the cross
-preprocessor and reports the header absent. Full runtime links await final
-GCC, which remains in progress.
+preprocessor and reports the header absent. Staged C and C++ runtime links
+passed for the Pico CPU, preferred and fallback ISAs, and simulator ISA;
+the runtime dependency-guard and staged GDB Python tests also passed.
 The first GDB lacked Python support. The rebuilt GDB in the private toolchain
 tree links Python 3.12, selects RISC-V, and imports its installed GDB Python
 module. A separate relocated GDB/data copy found and imported the module at
@@ -731,8 +732,8 @@ metadata, licenses, tests and normal dependency-checked builds remain open.
 A shallow, non-exhaustive inventory of 63 selected source notice files is in
 devel/riscv32-pico-elf/source-license-inventory.txt; it does not establish
 the licenses of the resulting package.
-Both Arm and RISC-V targets need native 5BSD-hosted cross toolchains, picotool,
-pioasm, pinned dependencies and real firmware build tests. Draft devel/pioasm
+Both Arm and RISC-V targets need qualified native 5BSD-hosted toolchains,
+picotool, pioasm and pinned dependencies. Draft devel/pioasm
 2.3.1 built and packaged natively; its staged-binary PIO version 1 test, stage QA and
 packing-list check passed with privately built CMake and Ninja and dependency
 checks bypassed. Draft devel/picotool 2.3.1 built and packaged with native
@@ -750,9 +751,14 @@ The staged ESP compiler accepts the Pico SDK preferred ISA flags but
 selects its default rv32gc multilib, whose object attributes include floating
 point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
 Upstream's Bazel support currently lists RP2350 RISC-V as unsupported and
-provides host-specific toolchains for other operating systems. A draft local Bazel-to-CMake action passes a Pico 2 W mock sandbox build and
-rejects the incompatible ESP compiler prefix; a port test exercises the
-staged runner with mock tools. An experimental blink firmware build passed
+provides host-specific toolchains for other operating systems. The draft
+local Bazel-to-CMake action built a Pico 2 W wireless example using the
+new private RISC-V toolchain and staged SDK and host tools. The output ELF
+is 32-bit RISC-V with a soft-float ABI; picotool identifies its UF2 as an
+RP2350 RISC-V image. This was not run on a board, and the SDK and tools are
+untracked local Bazel inputs. The action also rejects the incompatible ESP
+compiler prefix; a port test exercises the staged runner with mock tools.
+An experimental blink firmware build passed
 only after forcing an integer-only multilib in a temporary SDK copy; calloc
 then exposed a null-returning Newlib reentrancy stub. A second temporary
 probe selected the integer-only Espressif Picolibc and built a calloc-using
