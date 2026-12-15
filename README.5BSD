@@ -968,9 +968,14 @@ older Rust than the ports framework requires and records older host Python
 3.12.15_1. A fresh build with the checksum-verified official FreeBSD Rust
 1.99.1 bootstrap passed the same 526 selected tests with one skip, stage QA
 and packing-list checks, plus an extracted validation probe. It also used
-NO_DEPENDS and records older host Python. A native ports-built Rust toolchain,
-the full suite, clean dependency build and installed-package verification
-remain open.
+NO_DEPENDS and records older host Python. The port now runs the full upstream
+suite against the staged extension, verifies the import path, and declares
+the test dependencies. Its port test passed 5,979, skipped 188 and reported
+nine expected failures using the Rust 1.99.1-bootstrap core package and
+private test tools, including Hypothesis built with Rust 1.98.1. The skips
+include upstream platform and missing optional-dependency cases. A native
+ports-built Rust toolchain, clean dependency build and installed-package
+verification remain open.
 Pydantic 2.14.4 built with private Python tools and NO_DEPENDS; stage QA and
 packing-list checks passed. Against staged files and private dependencies,
 37 selected upstream model tests passed, with two deselected and conftest
