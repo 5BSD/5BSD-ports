@@ -1,6 +1,6 @@
 PORTNAME=	psutil
 PORTVERSION=	7.2.2
-PORTREVISION=	2
+PORTREVISION=	3
 CATEGORIES=	sysutils python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -22,6 +22,10 @@ USE_PYTHON=	autoplist concurrent pep517
 LDFLAGS+=	-lutil
 
 CPE_VENDOR=	psutil_project
+
+do-test:
+	${CC} ${CFLAGS} -fPIC -shared ${FILESDIR}/test-freebsd-sysctl.c -o ${WRKDIR}/test-freebsd-sysctl.so
+	${PYTHON_CMD} ${FILESDIR}/test-freebsd-sysctl.py ${WRKDIR}/test-freebsd-sysctl.so ${STAGEDIR}${PYTHON_SITELIBDIR}
 
 post-install:
 	${FIND} ${STAGEDIR}${PYTHON_SITELIBDIR} -name '*.so' -exec ${STRIP_CMD} {} +
