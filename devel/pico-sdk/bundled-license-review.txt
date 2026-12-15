@@ -62,6 +62,14 @@ Additional bundled content identified in the installed package:
   The two archives and their associated header are checked by full-file hash
   in bundled-binary-inventory.txt; this does not establish provenance, source
   availability, applicable terms or a complete inventory of binary content.
+- A screen of the staged SDK for the standard ar archive magic found nine
+  archives in total. Besides the two PDM archives above, these include four
+  TI MSP432 driver libraries, a separate STM32 PDM library, a Renesas-tree
+  DSP library and an ASF-tree Arm math library. All nine archive files are
+  now checked by full-file hash in bundled-binary-inventory.txt. Identify
+  their source, provenance, applicable licenses and redistribution conditions.
+  The screen does not cover opaque firmware or other binary formats, and the
+  existing hash check does not detect newly introduced, uninventoried files.
 - lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains C# sources and
   an LGPL 2.1 license file. Determine which files and version terms apply.
 - The bundled SEGGER RTT notices in the BTstack and TinyUSB trees have

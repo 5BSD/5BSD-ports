@@ -746,6 +746,10 @@ to the parent license index needs review; their files and associated header are
 checked against bundled-binary-inventory.txt. The tree also includes an LGPL
 notice and distinct SEGGER notices. The known restrictions are summarized in
 devel/pico-sdk/bundled-license-review.txt; file-specific terms remain open.
+A later standard-ar-magic screen found nine static archives in the staged SDK;
+their full-file hashes and one associated header are checked by the port.
+Their provenance and redistribution conditions remain open, and this screen
+does not cover other binary formats or detect new uninventoried files.
 This filename screen is not exhaustive, and the component terms, package
 license metadata and redistribution conditions require a complete review. A
 disabled devel/pico-sdk-suite draft declares the SDK, pioasm, picotool, CMake,
