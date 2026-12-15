@@ -951,6 +951,11 @@ extracted package also imported it. Its archive records Python 3.12.15_1;
 a clean build and installed-package verification remain open. For both
 ports, separately downloaded upstream test archives matched the packaged
 source files; these were native host tests, not guest package tests.
+The upstream-derived devel/py-wheel 0.48.0_1 port built with private tools
+and NO_DEPENDS; stage QA, packing-list and its 70 staged native tests passed.
+An extracted package reported its version; its archive records packaging
+26.3 and the older host Python 3.12.15_1. A clean dependency build and
+installed-package verification remain open.
 Upstream-derived devel/py-click 8.5.0_1 built with private Python tools and
 NO_DEPENDS; stage QA and packing-list checks passed. Its staged upstream
 suite passed 32,991 tests, with 24 skips and one expected failure. An
