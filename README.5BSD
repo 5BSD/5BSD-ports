@@ -986,7 +986,12 @@ scikit-build-core and Meson example groups each passed two tests; two
 delocate tests skipped, and the Maturin group passed four with two skips. The
 port now declares the missing example backends and native build tools as test
 dependencies; a full run with those registered, including uv-build, and a
-registered package remain open.
+registered package remain open. Meson-python's metadata dependency,
+devel/py-pyproject-metadata 0.12.1_1, now tests the staged module with its
+exceptiongroup test dependency: all 406 tests passed. Stage QA, packing-list
+and extracted-module checks passed with private tools and NO_DEPENDS; its
+archive records host packaging 26.3 and older Python 3.12.15_1. A clean
+dependency build and installed-package test remain open.
 The upstream-derived devel/py-pdm-backend 2.5.0_1 port now has a staged test
 target: 86 tests passed with 10 skips. Its stage QA, packing-list and extracted
 backend import passed with private test tools and NO_DEPENDS. Its archive
