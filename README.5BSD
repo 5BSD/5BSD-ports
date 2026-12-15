@@ -789,8 +789,13 @@ source revision and redistribution terms remain open. The host LLVM objcopy
 aborts on this HEX's 32-bit start address; GNU Arm objcopy completed the
 comparison. A ZIP-signature screen found five further bundled files: two
 identical Android support-library JARs, two identical fuzz corpora and a
-presentation. Their outer hashes are checked; the JAR version, provenance,
-notices and nested contents remain to be reviewed. A further signature screen
+presentation. Both JARs exactly match the corresponding JARs in Google's
+Android Support Library revision 19 archive. The port installs its original
+Apache 2.0 notice beside each JAR and checks both notice hashes. A manual
+NO_DEPENDS stage passed the native port test and its generated file list
+matched the staged files; no registered package or stage QA was checked in this
+run. Applicability, third-party terms and nested contents remain to be
+reviewed. A further signature screen
 hashes 156 PNG, 14 JPEG and nine PDF files, including a CMSIS end-user license
 PDF; their authorship and terms remain open. The package test rejects new
 unlisted ar, ELF, ZIP, PNG, JPEG or PDF-signature files and .bin or .hex files;

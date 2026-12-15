@@ -191,3 +191,7 @@ SHA256 c8c9d41951a05ad7c87694bcd9659cdd15366dbd2fc199372362dbfbca485ffd COUNT 1
 
 SHA256 88f7b87e7570f815ebec4ac5d7263ef3af3109717d3ffb090236ce279ee05e1f COUNT 1
   lib/btstack/port/renesas-ek-ra6m4a-da14531/README.md
+
+SHA256 b193674306e54fdaed82c34261139f2d93590d8a6487ce605d4aba111ea0c058 COUNT 2
+  lib/btstack/port/mtk/LEScan/libs/NOTICE.android-support-v4.txt
+  lib/btstack/port/mtk/SPPClient/libs/NOTICE.android-support-v4.txt

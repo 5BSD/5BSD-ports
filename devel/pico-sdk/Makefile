@@ -1,6 +1,6 @@
 PORTNAME=	pico-sdk
 DISTVERSION=	2.3.1
-PORTREVISION=	6
+PORTREVISION=	7
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
@@ -41,6 +41,10 @@ post-patch:
 do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/share/pico-sdk
 	${CP} -Rp ${WRKSRC}/. ${STAGEDIR}${PREFIX}/share/pico-sdk
+	${INSTALL_DATA} ${FILESDIR}/android-support-r19-NOTICE.txt \
+	    ${STAGEDIR}${PREFIX}/share/pico-sdk/lib/btstack/port/mtk/LEScan/libs/NOTICE.android-support-v4.txt
+	${INSTALL_DATA} ${FILESDIR}/android-support-r19-NOTICE.txt \
+	    ${STAGEDIR}${PREFIX}/share/pico-sdk/lib/btstack/port/mtk/SPPClient/libs/NOTICE.android-support-v4.txt
 	${MKDIR} ${STAGEDIR}${PREFIX}/share/pico-sdk-bazel
 	${INSTALL_DATA} ${FILESDIR}/bazel/* ${STAGEDIR}${PREFIX}/share/pico-sdk-bazel
 

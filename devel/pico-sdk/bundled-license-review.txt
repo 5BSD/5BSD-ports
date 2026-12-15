@@ -89,11 +89,20 @@ Additional bundled content identified in the installed package:
   names remain outside the screen.
 - A ZIP-signature screen found five files: two identical Android support-v4
   JARs under the BTstack MediaTek port, two identical TinyUSB fuzz-corpus ZIPs,
-  and a BTstack documentation PPTX. The JAR contains compiled Android support
-  classes and 527 ZIP entries; no entry name contains LICENSE or NOTICE.
-  Establish its exact version, provenance, and applicable notices before
-  distribution. The fuzz ZIPs each contain 94 entries. All five outer files
-  are hash-checked; this does not inventory or assess their nested contents.
+  and a BTstack documentation PPTX. The 621451-byte JARs each have SHA-256
+  953efed5fd6d178c10384f242c8de6553752cedc4cfdc1c0d95ff34d509eacd1 and
+  exactly match support/v4/android-support-v4.jar and the second JAR in Google's
+  Android Support Library revision 19 archive (support/source.properties says
+  Pkg.Revision=19): https://dl.google.com/android/repository/support_r19.zip
+  The downloaded archive has SHA-256
+  18ef2951dabb4c529f2125b4d5163ec692c563d71ed71c74d290d3eac2fbeb95.
+  Its support/NOTICE.txt says it is a notice for all files in that folder and
+  contains Android Open Source Project copyright and Apache 2.0 terms. The JAR
+  contains 527 ZIP entries with no LICENSE or NOTICE entry. This port installs
+  the original notice next to each JAR; both notice copies are hash-checked.
+  Verify applicability and completeness of terms, including any third-party
+  material, before distribution. The fuzz ZIPs each contain 94 entries. All
+  five outer files are hash-checked; their nested contents remain unreviewed.
 - A signature screen found 156 PNG, 14 JPEG and nine PDF files (80 distinct
   hashes), including documentation graphics and a CMSIS end-user license PDF.
   Their full-file hashes are inventoried. The screen does not establish their
