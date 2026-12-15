@@ -4,7 +4,7 @@
  		return nil, fmt.Errorf("container %s is not running or created state: %s", c.ID(), state.Status)
  	}
  
-+	if err := validatePlatformResourceUpdate(req.GetLinux(), req.GetWindows()); err != nil {
++	if err := validatePlatformResourceUpdateWith(req.GetLinux(), req.GetWindows(), s.rdomCaps(ctx, c.Sandbox())); err != nil {
 +		return nil, err
 +	}
 +
@@ -16,7 +16,7 @@
  		}
  
 +		// NRI may replace the request; validate its result before conversion too.
-+		if err := validatePlatformResourceUpdate(updated, nil); err != nil {
++		if err := validatePlatformResourceUpdateWith(updated, nil, s.rdomCaps(ctx, c.Sandbox())); err != nil {
 +			return nil, err
 +		}
 +

@@ -1,16 +1,28 @@
 --- /dev/null
 +++ server/resource_create_freebsd.go
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,48 @@
 +package server
 +
 +import (
 +	"fmt"
++
++	"github.com/cri-o/cri-o/internal/oci"
 +	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 +)
 +
 +// validatePlatformResourceCreate rejects standard CRI limits before image or
 +// runtime setup when this runtime cannot preserve their requested semantics.
++// It is the strict form: no resource control is enforced, as on a kernel
++// without resource domains.
 +func validatePlatformResourceCreate(r *types.LinuxContainerResources) error {
++	return validatePlatformResourceCreateWith(r, oci.RDOMCaps{})
++}
++
++// validatePlatformResourceCreateWith is the same check for a runtime that
++// enforces the controls in caps (E5-1: the CPU quota, when its kernel has
++// RDOM_CAP_CPU_BANDWIDTH).  Everything the runtime does not enforce stays
++// rejected here, before any image, storage or runtime side effect.
++func validatePlatformResourceCreateWith(r *types.LinuxContainerResources, caps oci.RDOMCaps) error {
 +	if r == nil {
 +		return nil
 +	}
@@ -35,14 +47,5 @@
 +	if r.CpuShares > 2 {
 +		return fmt.Errorf("FreeBSD CPU weight enforcement is unsupported")
 +	}
-+	if r.CpuQuota < -1 {
-+		return fmt.Errorf("invalid FreeBSD CPU quota: %d", r.CpuQuota)
-+	}
-+	if r.CpuQuota > 0 {
-+		return fmt.Errorf("FreeBSD CPU quota enforcement is unsupported")
-+	}
-+	if r.CpuPeriod != 0 && r.CpuPeriod != 100000 {
-+		return fmt.Errorf("FreeBSD CPU period enforcement is unsupported")
-+	}
-+	return nil
++	return validateFreeBSDCPUBandwidth(r.CpuQuota, r.CpuPeriod, caps, true)
 +}

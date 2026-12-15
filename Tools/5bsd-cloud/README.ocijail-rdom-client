@@ -1,0 +1,208 @@
+ocijail resource-domain client (Kubernetes E5-0: plumbing, no behaviour change)
+==============================================================================
+Design: /home/koryheard/5bsd-designs/kubernetes-e5-runtime-enforcement.md rev 5.
+
+What it is.  ocijail is the one rdom(4) client of the runtime.  E5-0 adds the client
+library, the read-only and sweep commands, the readback JSON and the records that later
+slices fill; it creates no domain and applies no limit, and removes no gate.
+
+Files (sysutils/ocijail/files):
+  rdom/rdom_client.{h,cpp}   device interface (the six ioctls), real /dev/rdom device,
+                             request builders, unit conversion, key paths, client
+  rdom/rdom_runtime.{h,cpp}  state record, stop_requested, readback JSON, the final
+                             readback at the first stopped `state`, the sweep, the
+                             state-lock probe (LOCK_NB, no O_CREAT), the feature report
+  rdom/rdom_cmd.{h,cpp}      `ocijail resources [--pod] ID`, `ocijail rdom sweep --keep
+                             ID... [--dry-run]`, `ocijail rdom check`
+  patch-z...z-rdom-e5-0      main.h/main.cpp registration, features, kill (stop_requested),
+                             state (first-stopped trigger)
+  tests/                     rdom-client, rdom-runtime (unit, in the port's do-test),
+                             rdom-conformance (fake against /dev/rdom, guest only),
+                             fake_rdom.h (test programs only; never in the shipped binary)
+
+Commands.
+  ocijail features                     now carries annotation io.5bsd.resources.rdom (JSON)
+  ocijail resources ID                 readback of a container's domain chain (read only)
+  ocijail resources --pod SANDBOX-ID   readback of the pod domain
+  ocijail rdom sweep --keep ID...      retire orphan domains (design 3.4 rules 1-5)
+  ocijail rdom check                   key=value report; non-zero only if an enforced
+                                       control needs a kernel bit the kernel lacks
+
+Builder.  build-ocijail-package.py --rdom-include-root DIR (default: the staged world
+include root) validates that DIR/sys/rdom.h equals /usr/src/sys/sys/rdom.h, copies only
+that header into a private include directory, builds against it, checks the hash the
+port recorded, runs the two unit tests and scans the shipped binary for test-build code.
+Without the option the installed system header is used, unverified (reported as such).
+
+Tests: python3.12 -B test-ocijail-rdom-header.py; python3.12 -B test-kubelet-rdom-labels.py;
+the unit tests run in the port's do-test; the conformance suite runs in a guest through
+vm-provider.sh EXTRA_SCRIPT/EXTRA_DIR (see the E5-0 report).  No test enters a host jail
+or touches host /dev/rdom; the conformance binary refuses to run without /dev/rdom.
+
+Ports-only code, no new kernel ABI, no world/kernel/staging/signing/publication change:
+no build-bsd change is needed (the worker image is built by build-worker.py from a
+build-bsd stage; see design 15.3).
+
+E5-1: CPU quota (design kubernetes-e5-runtime-enforcement.md rev 5, slice E5-1)
+------------------------------------------------------------------------------
+ocijail now applies linux.resources.cpu.quota/period (microseconds, converted to the kernel's
+nanoseconds) through a per-container resource domain, when the running kernel has
+RDOM_CAP_CPU_BANDWIDTH (rdom::current_caps(), read from kern.rdom.features).  On any other
+kernel the E5-0 behaviour is unchanged: the quota is rejected, never accepted and dropped.
+Memory (RDOM_CAP_MEMORY), nested quotas (RDOM_CAP_CPU_NESTED), CPU weight, realtime, idle and
+burst stay rejected whatever the kernel has.
+
+  rdom/rdom_cpu.h        cpu_request, resource_caps (header only)
+  patch-ocijail_update_resources.h
+                         parse_create_resources/parse_update_resources(json, caps): the gate
+                         O1-O3; update_cpu_mask/create_cpu_mask keep the strict (no-capability)
+                         behaviour, pinned by Tools/5bsd-cloud/ocijail-update-resources-test.cpp
+  rdom/rdom_apply.{h,cpp} create_domain (pod/container chain, quota, retire on failure),
+                         update_cpu (resolve against the live values, verify, restore),
+                         retire_record_domain, describe_error, rethrow_attach_error
+  patch-z..z-rdom-e5-1   create (intent record first, domain, rdom_fd, retire on failure), update
+                         (readback JSON on stdout, undo if the affinity then fails), delete (final
+                         readback, retire), state (a create that died before its jail reports
+                         stopped), exec (EPERM at attach names the scheduling class), jail
+                         (rdom_id, rdom_fd), features (enforce lists cpu.quota on a capable kernel)
+  tests/rdom-apply.cpp   unit tests against the fake (host-safe; no kernel call)
+  tests/rdom-conformance.cpp
+                         scenario S10: the same sequences against the fake and /dev/rdom
+
+Annotations: org.freebsd.parentJail names the pod (the infra container's id); the infra
+container's domain is 5bsd-cri/<id>, a container's 5bsd-cri/<pod>/<id>.
+io.5bsd.resources.rdom=off creates no domain (and refuses a quota).  A container of a pod made
+before the upgrade (no pod domain) starts without a domain and without a quota, and is refused
+with a quota.
+
+Mutation check: `make OCIJAIL_TEST_CXXFLAGS=-DOCIJAIL_TEST_SKIP_RDOM_POLICY` builds an ocijail
+that validates everything and skips the one policy call; the guest suite (guest-extra.sh) must
+FAIL its rate checks on it.  The define is build-time only; its name fails the shipped-binary
+scan.
+
+Guest run: /usr/obj/5BSD-e51-wrk/drive-e51.sh builds (heavy-build queue) then runs
+guest/guest-extra.sh through the fair slot; verdict lines are E51_<REAL|MUT>_<NAME>=PASS|FAIL.
+
+E5-1 review 1 follow-up
+-----------------------
+  ocijail-fault          a third build, -DOCIJAIL_TEST_RDOM_FAULT_POINT (OCIJAIL_TEST_CXXFLAGS): create
+                         pauses between the domain and the jail with the state lock held, on the fifos
+                         <root>/fault.<id>.reached and .go.  The guest suite kills it there and runs
+                         state, delete and the sweep on what a crash leaves (M1).
+  restore_cpu            the placement-failure rollback restores from the kernel values read before the
+                         change (M2); delete runs the OCI poststop hooks again (H1).
+  tests/guest-e51.sh     poststop, rollback, crash-window and live-pod-sweep cases (E51_REAL_H1_*,
+                         M2_*, M1_*, SWEEP_LIVE_POD_KEPT), 100 leak cycles, a banded CTR_RATE.
+The guest kernel is the E2N stage (/usr/obj/5BSD-e2n-stage), a superset of dev E2; the S10 line that
+pins dev's one-quota-per-chain EBUSY is printed only on a kernel without RDOM_CAP_CPU_NESTED.
+
+E5-2: pod-level CPU quota, nested (design kubernetes-e5-runtime-enforcement.md rev 5, slice E5-2)
+------------------------------------------------------------------------------------------------
+The pod quota is the quota of the infra container's domain, which is the pod domain; the containers'
+domains are below it.  It is applied only where the kernel nests quotas: BOTH RDOM_CAP_CPU_BANDWIDTH (0x1)
+and RDOM_CAP_CPU_NESTED (0x8) in kern.rdom.features, i.e. 0x9.  A kernel with one bit of the two keeps the
+E5-1 behaviour (one quota per chain) and never enables nesting.
+
+  ocijail features          enforce lists "cpu.nested" only on such a kernel; `ocijail rdom check` needs 0x9
+                            for it (rdom_runtime.cpp: caps_for_features, needed_bits)
+  create_domain/update_cpu  take the resource_caps; a container quota below a limited pod is refused BEFORE any
+                            kernel call, and before any domain is made, when the runtime does not nest (EBUSY,
+                            message names RDOM_CAP_CPU_NESTED); a refused policy call says which cause it is
+                            from the domain's own capability bits (no nesting, or more than
+                            RDOM_CPU_NEST_MAX = 4 quotas on one chain)
+  ocijail resources         cpu.chain: every level's quota/period/usage/throttling (container first, pod last);
+                            cpu.effective: the level that binds (least quota/period rate, the innermost on a
+                            tie), or null.  cpu.quota_us stays the container's OWN quota: a pod quota below it
+                            limits the container although it is larger
+  attach (start, exec)      EPERM at jail attach names the realtime/idle class when the container's own quota OR
+                            any quota on its chain (a pod quota above a container with none) is the cause
+                            (chain_has_quota, read only on that error path)
+  Semantics (kernel, E2N): the effective quota is the least on the chain; an inner quota above the outer is
+  accepted and does not raise the limit; clearing the outer leaves the inner; a fifth limited level is EBUSY.
+
+Consumers: CRI-O RDOMCaps.CPUNested (runtime lists cpu.nested AND kernel 0x9); the kubelet gate
+KUBELET_FREEBSD_POD_CPU_QUOTA=1, set by the rc script from `kubelet-rdom-labels --pod-quota`, with the label
+5bsd.io/cpu-quota-nested=enforced.  Without nesting a pod quota is a loud error at RunPodSandbox, never dropped.
+
+Tests: tests/rdom-apply.cpp and rdom-runtime.cpp (fake models the nesting rule; host-safe), rdom-conformance.cpp
+scenario S11 (fake against /dev/rdom), tests/guest-e52.sh (real ocijail on an E2N kernel: pod rate, update,
+clear, mutation build must FAIL POD_RATE_ENFORCED).  The ocijail build header must be the E2N rdom.h (the
+guest kernel tree's): --rdom-include-root.
+
+Mutation checks (compile-time define only, as E5-1): make OCIJAIL_TEST_CXXFLAGS=-DOCIJAIL_TEST_SKIP_RDOM_POLICY.
+
+E5-1 review 2 follow-up
+-----------------------
+  delete (jail-less state)  looks the jail up by name and removes it: a creator killed after jail::create and
+                         before the jid was saved leaves a live jail whose name would block the id (M1).
+                         A second fault stage, OCIJAIL_TEST_RDOM_FAULT=post, pauses exactly there.
+  delete (retire)        a failed retire keeps the state (with poststop_done) and fails the delete, so CRI-O's
+                         retry retries it; bounded at 5 attempts, then the domain is left to the sweep.  The sweep
+                         runs ONCE, at CRI-O start; there is no container-GC sweep (M2).
+  delete (poststop)      not run for a state with no jail: its create never reached the hooks (M3).
+  ocijail-fault          pauses only when OCIJAIL_TEST_RDOM_FAULT names the stage (pre|post); with
+                         OCIJAIL_TEST_RETIRE_FAIL_ONCE=<file> its next retire fails once (and removes the file).
+                         The cases that create under test use this build; state, delete and the sweep run on the same
+                         binary, which differs from the shipped one by the define only.
+  The red twin           guest-extra-red/: the fault build with the three delete fixes reverted; the new cases FAIL on it.
+
+Rate gates (M5).  The suite does not measure rate accuracy and must not be cited for it.  Its gates are relative
+inside one guest run: the half-CPU container ran at most half of what the same spinners ran unthrottled; quota
+0.5 < 2.0 < unlimited, with 4x the quota giving >= 1.5x the CPU; the domain was charged, 4x the quota was charged
+1.5x..8x as much, and charged never exceeded the guest's busy time by more than 0.2.  No absolute number is
+asserted, and no band was widened.  Guest busy (kern.cp_time, tick sampled) minus charged (the domain's usage_ns)
+is printed as E51_*_GAP and is not a gate.  Readings: charged <= busy in every run (runs 6, 8, 9, 11); the gap was
+0.07/0.05 (run 11), 0.13/0.34 (run 8), 0.34/1.57 (run 9, host load 20-47).  Candidate causes, not separated by any
+measurement: (a) the sampling commands (`ocijail resources`, sysctl, awk) run inside the guest and are counted in busy
+but not charged to the domain, and under a starved guest take seconds, which also skews the two sample times by a
+different amount each; (b) cp_time is sampled on statclock ticks while usage_ns is charged by exact runtime, and
+under host steal a descheduled vCPU resumes with ticks that were never run; (c) the kernel charging less than it lets
+run (under-charging).  Over-charging was never seen.  A quiet bhyve run is the way to tell (a)/(b) from (c).
+
+E5-1 review 2 re-review follow-up (R-M1..R-M3)
+  R-M1  a jail-less delete removes a same-name jail only when its rdom_id is the id of this record's domain
+        (jail_belongs_to_record); a foreign jail, one without a domain id, or a domain that is gone leaves the jail
+        in place and logs it.
+  R-M2  a state kept for a retry has its jid erased, so the sweep judges it jail-less and reclaims the domain if
+        CRI-O never retries; a /dev/rdom that cannot be used counts as a failed retire (bounded at 5) instead of
+        removing the state.
+  R-M3  Q_RATE_ENFORCED: busy <= 0.25 of the unthrottled run (was 0.5).  The under-charging direction is gated:
+        busy - charged <= 0.2, judged only when the guest's tick count over the window is >= 0.9 of
+        stathz x ncpu x seconds (an independent reading, from kern.cp_time, of whether the guest was starved by its
+        host); on a starved guest the gap is an E51_*_UNDERCHARGE_WARN line and is not judged.  Still not a
+        measurement of rate accuracy.
+  Aborted runs of the first campaign: 2 and 10 (SIGINT from an unidentified sh, pids 14195 and 74090), 3 (stopped by
+  me), 4-5 (script iterations), 7 (red), 8 (handshake defects), 9 (absolute rate band, host load 20-47).
+
+E5-2 guest evidence note (what each run can and cannot be cited for)
+--------------------------------------------------------------------
+Verdict lines carry an `unjudged=N` count in both suites (E51_*_VERDICT and E52_*_VERDICT): `PASS unjudged=0` means
+every gate was judged and held; `UNJUDGED unjudged=N` means the judged gates passed and N could not be judged
+because the guest's own ticks showed a starved host; `FAIL` carries the count too.
+
+  E2N stage (kern.rdom.features 9, /usr/obj/5BSD-e2n-stage, GENERIC-TEST)
+    E52 suite: E52_REAL_VERDICT=PASS, E52_MUTATION_PROOF=PASS, conformance 171 lines identical (run 9).
+  features-1 stage (kern.rdom.features 1, /usr/obj/5BSD-s0-stage, test/sched-s0-pins kernel, dev E2)
+    E52 negative suite: E52_REAL_VERDICT=PASS, conformance 173 lines identical.
+    THE RUN WAS VM_NOT_CLEAN AND CANNOT BE CITED AS VM_CLEAN: kyua reported 8/32 for sys/kern/rdom_test (24 failed),
+    (the captured features-1 serials show no lock-order report; the devfs/tmpfs shutdown reversal was seen on the
+    E2N run 8).  Issues: ~/5bsd-issues/2026-12-15-features1-stage-rdom-test-built-from-other-checkout.md and
+    2026-12-15-shutdown-devfs-tmpfs-lock-order-unmatched-e2n-stage.md.
+    The rdom_test binary in that stage was compiled from /usr/obj/5BSD-src-e1 and run against the sched-s0-pins
+    kernel; that mismatch is the INFERRED cause of the 24 failures (the first failures name
+    /usr/obj/5BSD-src-e1/tests/sys/kern/rdom_test.c).  Nobody reran a matching rdom_test binary, so the inference is
+    unconfirmed.  The E52_* lines of that run are the verdicts of the extra script only.
+  E5-1 suite (guest-e51.sh) with the E5-2 ocijail binary:
+    E2N stage: E51_REAL_VERDICT=PASS unjudged=0, E51_MUTATION_PROOF=PASS, conformance 171 lines identical, VM_CLEAN.
+    features-1 stage: E51_REAL_VERDICT=PASS unjudged=0, E51_MUTATION_PROOF=PASS, conformance 173 lines identical,
+    VM_NOT_CLEAN (same stage defects as above; not citable as VM_CLEAN).
+    Binaries (sha256, staged in /usr/obj/5BSD-e52-wrk/guest-extra-dir-e51, same files in both runs):
+      38ae4edb72e0c3bcc7821b481736809a3d76a1f93e2d35ad059cbcf5dd3dee15 ocijail
+      8e73be67251ced30ef0e521a8ff9b89febcf7f7a9544902c81ad871561c1b36e ocijail-mut
+      ca59810222b8c391079c8af0355d14912978aceff9bae5dd7895e9bc0e6dd76b ocijail-fault
+      b7af6935bf6009c32f6c0d8516ea27ca762b2732548160f2e90b48b7acf6dff9 rdom-conformance
+      07bcd3e439428058ccd801b53eb9bc72dab1cc71e57f5ffa954ad4f16b76c509 guest-extra.sh (E5-1 suite; verified
+      identical to extra.sh inside both run dirs)
+    The guest code is that of cd2c5727570: b75df39a597 and f4bc4bd3376 change only this README.
+    The guest binaries themselves were not hashed out of the guest image; the hashes are of the staged inputs.
+    Serials: evidence/guest/run-e51s-{f1b,e2n}-serial.log in the work dir /usr/obj/5BSD-e52-wrk.

@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	66
+PORTREVISION=	69
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -42,12 +42,52 @@ post-patch:
 	${CP} ${FILESDIR}/ocicni_cache_cancel_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_cache_cancel_test.go
 	${CP} ${FILESDIR}/ocicni_checknetwork_cancel_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_checknetwork_cancel_test.go
 
+# E5-0: the resource-domain handshake parser/probe and the Stopping accessor.
+do-test-rdom-features:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(Test5BSDRDOMFeaturesParse|Test5BSDRDOMFeaturesAccessors|Test5BSDRDOMRuntimeProbe|TestContainerStoppingAccessor|Test5BSDRDOMCapsMatrix|Test5BSDRDOMCapsNested|TestRDOMCapsForPathProbesOnceAndDoesNotCacheFailure|TestRuntimeRDOMCapsUnknownOrEmptyHandler|TestRDOMSweepArgs)$$' ./internal/oci)
+
+# E5-1: the CPU quota gate flip (per-bit gating) and the pins that stay strict.
+do-test-resource-cpu:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestFreeBSDCPUBandwidthRule|TestFreeBSDCreateWithCapabilityKeepsTheOtherGates|TestFreeBSDUpdateWithCapability|TestFreeBSDPodQuotaStaysRejectedInE51|TestFreeBSDPodCPUBandwidthRule|TestFreeBSDPodCPUWithNestedQuota|TestFreeBSDPodUpdateValidationWithNestedQuota|TestPodSandboxCPUUsesTheRuntimeHandlersCapabilities|TestValidatePlatformResourceUpdate|TestFreeBSDPodCPUComposition|TestFreeBSDPodCPUGenerator)$$' ./server)
+
+# E5-1 review 1 M4: the OCI CPU section CRI-O writes for the kubelet's requests.
+do-test-oci-json:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestFreeBSDResourceSpecRejectsUnenforcedFields|TestFreeBSDOCICPUSection)$$' ./internal/factory/container)
+
+do-test: do-test-resource-cpu do-test-oci-json
+
+# E5-1 review 1 L1: go vet on both platforms and gofmt of what E5-1 added.  Prints;
+# the gate script keeps only diagnostics in E5-1 files.
+do-vet-e51:
+	-(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} vet -tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		./internal/oci ./server ./internal/factory/container 2>&1)
+	-(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off GOOS=linux GOARCH=amd64 CGO_ENABLED=0 ${GO_CMD} vet \
+		-tags=test,exclude_graphdriver_btrfs,exclude_graphdriver_devicemapper,containers_image_openpgp,containers_image_ostree_stub \
+		./internal/oci ./server 2>&1)
+	(cd ${GO_WRKSRC}; ${LOCALBASE}/bin/gofmt126 -l \
+		internal/oci/rdom_caps.go internal/oci/rdom_caps_freebsd.go internal/oci/rdom_caps_other.go \
+		internal/oci/rdom_caps_freebsd_test.go internal/oci/rdom_sweep_freebsd.go internal/oci/rdom_sweep_freebsd_test.go \
+		server/rdom_caps.go server/rdom_sweep.go server/resource_cpu_freebsd.go server/resource_cpu_freebsd_test.go \
+		server/resource_create_freebsd.go server/resource_update_freebsd.go server/resource_update_other.go \
+		server/platform_guards_linux.go internal/factory/container/oci_cpu_json_test.go; echo GOFMT_DONE)
+
 do-test-ocicni:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-run '^(TestIfconfigCancelClosesInheritedOutput|TestIfconfigExitedChildRetainsOutputIsError|TestIfconfigParsing|TestGetContainerDetailsIfconfig|TestGetContainerDetailsCanceled|TestGetContainerDetailsCancelInFlight|TestGetContainerDetailsCancelDuringMAC|TestCheckNetworkCacheMissCancelAfterIPv4|TestCheckNetworkCachedResultCanceled)$$' ./vendor/github.com/cri-o/ocicni/pkg/ocicni)
 
-do-test: do-test-ocicni
+do-test: do-test-ocicni do-test-rdom-features
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off CRIO_PORTS_SAMPLE=${FILESDIR}/crio.conf.sample \
 		${GO_CMD} test ${GO_TESTFLAGS} -tags=containers_image_openpgp,containers_image_ostree_stub \

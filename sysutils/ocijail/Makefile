@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	26
+PORTREVISION=	29
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -23,6 +23,23 @@ MAKEFILE=	${FILESDIR}/Makefile.native
 CXXFLAGS+=	-std=c++20 -I${WRKSRC} \
 		-I${WRKDIR}/headers/CLI11-2.3.2/include \
 		-I${WRKDIR}/headers/include
+
+# The resource-domain header.  sys/rdom.h is installed by the world, and the
+# ocijail build must use the one matching the kernel it runs on: the port
+# builder passes the staged world include root here (build-ocijail-package.py
+# --rdom-include-root) and refuses a stale header; an unset root means the
+# installed system header.  The hash of the header actually used is recorded in
+# ${WRKDIR}/rdom-header.sha256 for the candidate record.
+RDOM_INCLUDE_ROOT?=
+.if !empty(RDOM_INCLUDE_ROOT)
+CXXFLAGS+=	-I${RDOM_INCLUDE_ROOT}
+.endif
+# Mutation-check builds only (design 6): the tests of enforcement must FAIL on a
+# binary built with OCIJAIL_TEST_SKIP_RDOM_POLICY.  A build-time define and
+# nothing else: no runtime switch exists, and a binary carrying the define's
+# string fails the shipped-binary scan.
+OCIJAIL_TEST_CXXFLAGS?=
+CXXFLAGS+=	${OCIJAIL_TEST_CXXFLAGS}
 MAKE_ARGS+=	CXX="${CXX}" CXXFLAGS="${CXXFLAGS}" LDFLAGS="${LDFLAGS}"
 PLIST_FILES=	bin/ocijail
 
@@ -30,6 +47,17 @@ post-extract:
 	${MKDIR} ${WRKDIR}/headers
 	${TAR} -xf ${WRKSRC}/distfiles/v2.3.2.zip -C ${WRKDIR}/headers
 	${TAR} -xf ${WRKSRC}/distfiles/include.zip -C ${WRKDIR}/headers
+
+post-patch:
+	${INSTALL_DATA} ${FILESDIR}/rdom/rdom_client.h ${FILESDIR}/rdom/rdom_client.cpp \
+		${FILESDIR}/rdom/rdom_runtime.h ${FILESDIR}/rdom/rdom_runtime.cpp \
+		${FILESDIR}/rdom/rdom_cmd.h ${FILESDIR}/rdom/rdom_cmd.cpp \
+		${FILESDIR}/rdom/rdom_cpu.h \
+		${FILESDIR}/rdom/rdom_apply.h ${FILESDIR}/rdom/rdom_apply.cpp \
+		${WRKSRC}/ocijail/
+.if !empty(RDOM_INCLUDE_ROOT)
+	/sbin/sha256 -q ${RDOM_INCLUDE_ROOT}/sys/rdom.h > ${WRKDIR}/rdom-header.sha256
+.endif
 
 do-test:
 	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/rlimits-infinity.cpp \
@@ -83,6 +111,20 @@ do-test:
 	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/tmpcopyup-directory.cpp \
 		${LDFLAGS} -o ${WRKDIR}/test-tmpcopyup-directory
 	${WRKDIR}/test-tmpcopyup-directory
+
+	${CXX} ${CXXFLAGS} -Wall -Wextra -I${FILESDIR}/tests \
+		${FILESDIR}/tests/rdom-client.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-rdom-client
+	${WRKDIR}/test-rdom-client
+	${CXX} ${CXXFLAGS} -Wall -Wextra -I${FILESDIR}/tests \
+		${FILESDIR}/tests/rdom-runtime.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
+		${WRKSRC}/ocijail/rdom_runtime.cpp ${LDFLAGS} -o ${WRKDIR}/test-rdom-runtime
+	${WRKDIR}/test-rdom-runtime
+	${CXX} ${CXXFLAGS} -Wall -Wextra -I${FILESDIR}/tests \
+		${FILESDIR}/tests/rdom-apply.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
+		${WRKSRC}/ocijail/rdom_runtime.cpp ${WRKSRC}/ocijail/rdom_apply.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-rdom-apply
+	${WRKDIR}/test-rdom-apply
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin
