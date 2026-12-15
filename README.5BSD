@@ -500,6 +500,11 @@ These SDK drafts are not verified release packages.
                                 constraints match the checkout origins; package
                                 resolution and installation remain unverified.
                                 A 6.0.1 graph audit also covered 211 constraints.
+                                A refreshed identity-only archive screen for
+                                120 previously inventoried origins found current
+                                versions for 74 and found none for 46 in the
+                                screened locations. This is not dependency
+                                resolution, provenance or vulnerability proof.
   Bazel integration             Draft local action invoking SDK CMake/Ninja;
                                 sandboxed builds for all ten 6.1.1 RISC-V
                                 targets passed with staged tools; GDB loaded C3
