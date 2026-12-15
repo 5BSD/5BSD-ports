@@ -620,8 +620,14 @@ serial tests in an isolated guest using dependency-bypassed packages and an
 affected Python version. Revision 3.5_6 also falls back to device paths when
 individual devinfo records have unusable metadata. Its staged discovery, PTY
 and upstream loopback tests passed, as did an extracted-package discovery test;
-the diagnostic package records older Python 3.12.15_1. Esptool 5.3.1_2 and
-ESP-IDF 6.1.1_3 require that revision. With 3.5_6 staged, esptool 5.3.1
+the diagnostic package records older Python 3.12.15_1. A subsequent 5BSD
+guest built revision 3.5_6 with registered Python 3.12.16_3 and setuptools,
+without NO_DEPENDS or a vulnerability-check override. Stage QA, packing-list,
+five discovery tests, PTY transfer, 15 upstream loopback tests, package
+installation, installed discovery and PTY tests, and pkg dependency checking
+passed; the guest was VM_CLEAN. Some input packages were previously built
+with dependency checks bypassed, so this does not qualify their full
+transitive build chain. Esptool 5.3.1_2 and ESP-IDF 6.1.1_3 require that revision. With 3.5_6 staged, esptool 5.3.1
 passed simulated detection and flash-block transfers for all ten RISC-V targets,
 and the ESP-IDF staged port test passed. The running longer esptool guest uses
 3.5_5; its result will not qualify the new package revisions. Hardware
