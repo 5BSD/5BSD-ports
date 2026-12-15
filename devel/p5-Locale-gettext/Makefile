@@ -17,6 +17,9 @@ CONFIGURE_ENV+=	LOCALBASE=${LOCALBASE}
 USES=		gettext perl5
 USE_PERL5=	configure
 
+# The translation tests need a non-C message locale.
+TEST_ENV+=	LC_ALL=fr_FR.UTF-8
+
 post-install:
 	${STRIP_CMD} ${STAGEDIR}${PREFIX}/${SITE_ARCH_REL}/auto/Locale/gettext/gettext.so
 

@@ -857,7 +857,10 @@ GNU make 4.4.1_1 built with NO_DEPENDS and a vulnerability-check override;
 stage QA and packing-list checks passed. Its upstream regression suite passed
 1,442 tests in 134 categories. The diagnostic archive records the older host
 gettext-runtime 1.0_1; a clean current-dependency build and installed-package
-test remain open.
+test remain open. A guest built GNU make with gettext-runtime 1.0_2
+registered, but its test failed three cases as root. An unprivileged retry
+failed only functions/shell; neither guest was VM_CLEAN. The cause of that
+remaining failure is not yet established.
 Perl 5.42.3_1 built with NO_DEPENDS and a vulnerability-check override;
 stage QA and packing-list checks passed. Its native upstream test initially
 failed four assertions: one porting test treated a patch backup as a program,
@@ -866,6 +869,13 @@ The porting test now ignores .orig backups and passed its focused rerun. A
 full rerun still failed the three time assertions (2,913 files, 1,350,725
 tests reported); a standalone libc probe and the installed Perl reproduce the
 weekday mismatch. A passing full test and clean package remain open.
+p5-Locale-libintl 1.37 and p5-Locale-gettext 1.07 built with NO_DEPENDS and
+a vulnerability-check override; stage QA and packing-list checks passed.
+The libintl suite passed 3,753 tests. The gettext suite initially failed
+three translation tests under the ports C.UTF-8 test environment; it passed
+all five with fr_FR.UTF-8. The port now sets that locale for its test. The
+archives record older host Perl and gettext; clean builds and installed-package
+tests remain open.
 Texinfo 7.3_4,1 built with NO_DEPENDS and a vulnerability-check override;
 stage QA and packing-list checks passed. Its upstream check reported 273 passes
 and 46 skips across its test groups. The archive records older host Perl,
