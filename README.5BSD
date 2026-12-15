@@ -264,6 +264,8 @@ vector. The merged 3.8.2_4 candidate restores the corresponding slot; its staged
 Bison generated the failing parser, which passed at -O0 and -O2. Package
 creation, packing-list and stage QA checks passed. The full native suite
 passed 716 tests, with 60 skipped.
+The extracted 3.8.2_4,1 package generated a parser that compiled natively;
+its manifest records gettext-runtime 1.0_1, older than the current tree.
 
 The synced Bash 5.3.20_1 port staged with normal dependency checks and
 passed packing-list and stage QA, producing an archive. Its build used
