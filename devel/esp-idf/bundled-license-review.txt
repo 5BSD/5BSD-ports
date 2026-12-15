@@ -40,8 +40,14 @@ The bundled radio-library trees contain more specific provenance evidence:
   and point to their respective NOTICE files. Review those notices and any
   other applicable third-party terms rather than treating the README summaries
   as complete redistribution determinations.
-These nine README files are now hash-checked in license-notice-inventory.txt;
-their accompanying LICENSE and NOTICE files were already in that inventory.
+* The C2 and H2 controller README files also identify Mynewt NimBLE-derived
+  code and point to their respective NOTICE files. The H4 README describes
+  Apache-2.0 libraries and Mynewt NimBLE-derived code. The S31 README
+  describes Apache-2.0 libraries and identifies both Mynewt NimBLE- and
+  Zephyr-derived code, with references to notices and licensing exceptions.
+  The relevant NOTICE files and the H4 and S31 LICENSE files are inventoried;
+  assess their scope and other applicable terms separately.
+These thirteen README files are hash-checked in license-notice-inventory.txt.
 
 A staged-tree screen found 183 standard ar archives, five ELF files, 92 .bin
 files and three .hex files, including prebuilt chip libraries, firmware and

@@ -162,5 +162,15 @@ SHA256 08a874b6747136b0f5b3443c660a1338c5d5ad50510aeb6f68e36b38ebc78ef2 COUNT 1
 SHA256 65dfa6a58c5593dd57e917daeaa21fcc8b1d027fae8af29afbf0e8a1ceaa0725 COUNT 1
   components/bt/controller/lib_esp32c5/esp32c5-bt-lib/README.md
 
-SHA256 b66fb704fa8bc0ed69a350c29771118f767cd1a997bca909873974bbdffa137b COUNT 1
+SHA256 b66fb704fa8bc0ed69a350c29771118f767cd1a997bca909873974bbdffa137b COUNT 2
   components/bt/controller/lib_esp32c6/esp32c6-bt-lib/README.md
+  components/bt/controller/lib_esp32c2/esp32c2-bt-lib/README.md
+
+SHA256 65dfa6a58c5593dd57e917daeaa21fcc8b1d027fae8af29afbf0e8a1ceaa0725 COUNT 1
+  components/bt/controller/lib_esp32h2/esp32h2-bt-lib/README.md
+
+SHA256 163eed4ed9ed61b364d1a76a7ff1c6f471329cc11c53cc944d93c2c4b1dee324 COUNT 1
+  components/bt/controller/lib_esp32h4/esp32h4-bt-lib/README.md
+
+SHA256 660eb8d1391c044a96de0ddd2b8aa71ecb2dbcf3e68e11d51e4d8c43ed22d95f COUNT 1
+  components/bt/controller/lib_esp32s31/esp32s31-bt-lib/README.md
