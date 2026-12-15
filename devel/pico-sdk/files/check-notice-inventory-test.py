@@ -27,7 +27,10 @@ with tempfile.TemporaryDirectory() as temp:
                        ("new.bin", b"fixture"), ("new.HEX", b":00000001FF"),
                        ("new.data", b"PK\x03\x04fixture"),
                        ("empty.zip", b"PK\x05\x06fixture"),
-                       ("spanned.data", b"PK\x07\x08fixture")):
+                       ("spanned.data", b"PK\x07\x08fixture"),
+                       ("picture.data", b"\x89PNG\r\n\x1a\nfixture"),
+                       ("photo.data", b"\xff\xd8\xfffixture"),
+                       ("document.data", b"%PDF-fixture")):
         file = root / name
         file.write_bytes(data)
         result = run("--reject-unlisted-binaries")

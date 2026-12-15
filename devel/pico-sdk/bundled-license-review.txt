@@ -84,9 +84,9 @@ Additional bundled content identified in the installed package:
   source revision or redistribution terms. The README is hash-checked as
   provenance evidence; the firmware files are hash-checked along with the
   archives and associated header. The package
-  test rejects new unlisted ar, ELF or ZIP-signature files and .bin or .hex
-  files. Other binary formats and opaque files with other names remain outside
-  the screen.
+  test rejects new unlisted ar, ELF, ZIP, PNG, JPEG or PDF-signature files
+  and .bin or .hex files. Other binary formats and opaque files with other
+  names remain outside the screen.
 - A ZIP-signature screen found five files: two identical Android support-v4
   JARs under the BTstack MediaTek port, two identical TinyUSB fuzz-corpus ZIPs,
   and a BTstack documentation PPTX. The JAR contains compiled Android support
@@ -94,6 +94,11 @@ Additional bundled content identified in the installed package:
   Establish its exact version, provenance, and applicable notices before
   distribution. The fuzz ZIPs each contain 94 entries. All five outer files
   are hash-checked; this does not inventory or assess their nested contents.
+- A signature screen found 156 PNG, 14 JPEG and nine PDF files (80 distinct
+  hashes), including documentation graphics and a CMSIS end-user license PDF.
+  Their full-file hashes are inventoried. The screen does not establish their
+  authorship, applicable terms or completeness, and does not examine embedded
+  assets or text-based graphics such as SVG.
 - lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains C# sources and
   an LGPL 2.1 license file. Determine which files and version terms apply.
 - The bundled SEGGER RTT notices in the BTstack and TinyUSB trees have

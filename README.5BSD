@@ -767,9 +767,12 @@ aborts on this HEX's 32-bit start address; GNU Arm objcopy completed the
 comparison. A ZIP-signature screen found five further bundled files: two
 identical Android support-library JARs, two identical fuzz corpora and a
 presentation. Their outer hashes are checked; the JAR version, provenance,
-notices and nested contents remain to be reviewed. The package test rejects
-new unlisted ar, ELF or ZIP-signature files and .bin or .hex files; other
-formats and archive contents remain outside this screen.
+notices and nested contents remain to be reviewed. A further signature screen
+hashes 156 PNG, 14 JPEG and nine PDF files, including a CMSIS end-user license
+PDF; their authorship and terms remain open. The package test rejects new
+unlisted ar, ELF, ZIP, PNG, JPEG or PDF-signature files and .bin or .hex files;
+other formats, text-based graphics and archive contents remain outside this
+screen.
 This filename screen is not exhaustive, and the component terms, package
 license metadata and redistribution conditions require a complete review. A
 disabled devel/pico-sdk-suite draft declares the SDK, pioasm, picotool, CMake,
