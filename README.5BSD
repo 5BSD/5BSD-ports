@@ -989,8 +989,14 @@ tests staged files with the checksummed upstream specification gitlink. Its
 984 upstream tests passed. The upstream-derived devel/py-zipremove 0.10.0
 staged port test passed 210 tests, with 55 skips and 340 subtests. Both passed
 stage QA and packing-list checks with private tools and NO_DEPENDS; their
-archives record older host Python 3.12.15_1. Clean builds and installed
-package verification remain open. Python-sbom 0.3.1 also staged and passed
+archives record older host Python 3.12.15_1. A later VM_CLEAN guest built and
+registered current packaging, wheel, installer, packageurl-python, zipremove
+and Python-sbom packages against Python 3.12.16_3. The wheel, installer,
+packageurl and zipremove tests passed 70, 150, 984 and 210 cases respectively;
+zipremove also skipped 55 cases and passed 340 subtests. Packaging and
+Python-sbom full suites were not run in that guest. These builds used
+NO_DEPENDS, private build and test tools, and a vulnerability-check override;
+a clean dependency build remains open. Python-sbom 0.3.1 also staged and passed
 QA and packing-list checks using these staged dependencies and private build
 tools; 157 selected model and format tests passed. The previously excluded IRI
 tests later passed all 25 cases using staged jsonschema-rs. The SPDX-format
