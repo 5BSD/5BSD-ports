@@ -700,8 +700,13 @@ Bazel 9.3.3 then crashed inside the guest OpenJDK 21 runtime; that run was not
 VM_CLEAN. A second guest using JVM interpreter mode completed the installed
 Pico 2 W RISC-V Bazel firmware build. That run was also not VM_CLEAN because
 its harness used the wrong Picotool subcommand for the final UF2 check; it
-does not establish the cause of the Java crash. The draft requires the listed
-host tools and Python for bundled scripts.
+does not establish the cause of the Java crash. A third guest installed the
+SDK candidate and registered inputs, built the Pico 2 W RISC-V firmware in
+Bazel with JVM interpreter mode, and verified an ELF32 RISC-V executable and
+an RP2350 RISC-V UF2 with picotool. The guest returned VM_CLEAN. Inputs still
+include dependency-bypassed candidates; the default-JVM crash and physical
+board testing remain open. The draft requires the listed host tools and
+Python for bundled scripts.
 
 The pico-sdk port currently declares only its BSD-3-Clause root license.
 The staged source also includes 82 notice-like filenames, including BTstack
