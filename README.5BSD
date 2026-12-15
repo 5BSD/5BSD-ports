@@ -905,6 +905,13 @@ using private test tools, and an extracted parser probe passed. Stage QA and
 packing-list checks passed with NO_DEPENDS. The diagnostic archive omits
 unregistered mdurl and records older host Python; it is not qualified for
 installation. A current registered-dependency build remains open.
+Upstream-derived devel/py-click 8.5.0_1 built with private Python tools and
+NO_DEPENDS; stage QA and packing-list checks passed. Its staged upstream
+suite passed 32,991 tests, with 24 skips and one expected failure. An
+extracted-package command-line probe passed. The archive records older host
+Python 3.12.15_1; a clean current-dependency build and installed-package
+verification remain open. The SDK uses its separately constrained Click
+version, so this result does not qualify that private package.
 Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
 and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
