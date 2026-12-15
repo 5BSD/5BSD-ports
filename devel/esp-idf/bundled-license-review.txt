@@ -24,6 +24,25 @@ Apache-2.0 license; file-specific and binary-component terms remain open.
   Mynewt NimBLE and Espressif modifications. Preserve the notice; review the
   associated binaries and license files separately.
 
+The bundled radio-library trees contain more specific provenance evidence:
+* The README files in components/esp_wifi/lib, components/esp_phy/lib,
+  components/esp_coex/lib, components/openthread/lib and
+  components/bt/esp_ble_mesh/lib/lib describe their respective prebuilt
+  libraries as provided under the accompanying Apache-2.0 LICENSE. Each also
+  identifies Espressif copyright. These statements cover the libraries those
+  README files describe; they do not establish source availability or settle
+  terms for other firmware or bundled content.
+* components/bt/controller/lib_esp32c3_family/README.md makes the same
+  Apache-2.0 statement for its C3/S3 BLE libraries.
+* components/bt/esp_ble_audio/lib/lib/README.md describes Apache-2.0 binary
+  libraries and identifies Zephyr-derived code and an accompanying NOTICE.
+  The C5 and C6 controller README files identify Mynewt NimBLE-derived code
+  and point to their respective NOTICE files. Review those notices and any
+  other applicable third-party terms rather than treating the README summaries
+  as complete redistribution determinations.
+These nine README files are now hash-checked in license-notice-inventory.txt;
+their accompanying LICENSE and NOTICE files were already in that inventory.
+
 A staged-tree screen found 183 standard ar archives, five ELF files, 92 .bin
 files and three .hex files, including prebuilt chip libraries, firmware and
 test fixtures. Their paths and full-file hashes are in

@@ -1,4 +1,4 @@
-ESP-IDF 6.1.1 staged source notice filenames grouped by SHA-256.
+ESP-IDF 6.1.1 staged source notices and selected provenance files grouped by SHA-256.
 This filename-based inventory is not exhaustive and does not determine applicable license terms.
 
 SHA256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 COUNT 11
@@ -137,3 +137,30 @@ SHA256 18966391f39ca24b82904319d1969956687a1e65b1deb19b183f5c333e21bdd8 COUNT 1
 SHA256 437757808adf6e1a2c14b9d507664b8398dd9db932f25873bcb8125d3e53b7c2 COUNT 1
   docs/zh_CN/contribute/copyright-guide.rst
 
+
+SHA256 022e8b5b4aef443c7284f09ad3b5f78db534b42c7d018bc19c274b8af01cf46e COUNT 1
+  components/esp_wifi/lib/README.rst
+
+SHA256 ba87dc777ff15fdf6b10d7a31035fae20c9a30ff0ab3e64a6d9e8cb4aa889382 COUNT 1
+  components/esp_phy/lib/README.rst
+
+SHA256 a4518406da8311ff23f796437bafe2d6f036863de3d0215d381d54980eaab5a2 COUNT 1
+  components/esp_coex/lib/README.md
+
+SHA256 0a941ca7f27401b1b56b9ae990fe41a6088a6c5504d4a8a4404e927e4cdd7623 COUNT 1
+  components/openthread/lib/README.rst
+
+SHA256 35ad30e399dc4c48fbe527145d6bf8b664c252ecbd7c6469c04b2b683da89a22 COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/README.rst
+
+SHA256 986da852342e87524632c7e3899f3bae5ddfeb71c89d10c38f2f5f6254f6539b COUNT 1
+  components/bt/esp_ble_audio/lib/lib/README.md
+
+SHA256 08a874b6747136b0f5b3443c660a1338c5d5ad50510aeb6f68e36b38ebc78ef2 COUNT 1
+  components/bt/controller/lib_esp32c3_family/README.md
+
+SHA256 65dfa6a58c5593dd57e917daeaa21fcc8b1d027fae8af29afbf0e8a1ceaa0725 COUNT 1
+  components/bt/controller/lib_esp32c5/esp32c5-bt-lib/README.md
+
+SHA256 b66fb704fa8bc0ed69a350c29771118f767cd1a997bca909873974bbdffa137b COUNT 1
+  components/bt/controller/lib_esp32c6/esp32c6-bt-lib/README.md
