@@ -1531,5 +1531,14 @@ separate build of the same port-patched source enabled the upstream suite using
 the base ATF C library; 75 selected checksum, dependency formula, CPE, hash,
 stringset, vector, merge, upgrade decision, formatting, validation, advisory,
 key-value, binary format, repository metadata and shared-library unit tests
-passed natively. The full suite, installation and clean dependency closure
-remain unverified.
+passed natively. A later guest installed the native package, reported 2.9.4,
+and passed its registered-dependency check. The full suite and clean
+dependency closure remain unverified.
+
+The current devel/cmake-core 3.31.12_4 port was repackaged in that VM from a
+previously built 3.31.12_3 stage; its port files differed only in the revision.
+With pkg 2.9.4 and its direct runtime dependencies registered, the package
+installed, passed the dependency check, and configured, built and ran a C
+program using Ninja; the guest completed VM_CLEAN. The stage and guest inputs
+used NO_DEPENDS, vulnerability-check overrides and older dependency packages.
+A fresh build, full CMake tests and clean current dependency closure remain open.
