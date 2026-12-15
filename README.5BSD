@@ -1549,9 +1549,11 @@ passed natively. A later guest installed the native package, reported 2.9.4,
 and passed its registered-dependency check. A separate upstream test run in
 a guest passed 150 cases, but 62 frontend programs could not enumerate cases,
 so the run was VM_NOT_CLEAN. Their /usr/bin/env atf-sh interpreter is outside
-the guest's PATH; adding a guest-local PATH entry makes a frontend program list
-its tests on the host, and a guest retry is pending. The full suite and clean
-dependency closure remain unverified.
+the guest's PATH. With a guest-local PATH entry, the retry completed VM_CLEAN:
+596 tests passed and 13 skipped. Twelve needed python3, which was not present;
+one requires a non-root user. A further retry is prepared with Python and an
+unprivileged run of that case. The suite uses a separate port-patched build;
+the clean dependency closure remains unverified.
 
 The current devel/cmake-core 3.31.12_4 port was repackaged in that VM from a
 previously built 3.31.12_3 stage; its port files differed only in the revision.
