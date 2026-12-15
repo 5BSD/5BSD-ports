@@ -1587,8 +1587,12 @@ vulnerability-check override. Stage QA and packing-list checks passed; QA
 warned that the libedit dependency may be unnecessary, although the default
 port option loads libedit dynamically. The staged interpreter executed Lua
 and compiled and loaded bytecode. Its diagnostic package records older host
-libedit 3.1.20260512,1; current-dependency registration, installed-package
-verification and the upstream test suite remain open.
+libedit 3.1.20260512,1. A later guest built the port from checksummed source
+with libedit 3.1.20260512_1,1 registered, passed stage QA and packing-list
+checks, installed the package and passed interpreter and bytecode probes;
+the guest completed VM_CLEAN. That build used NO_DEPENDS and a
+vulnerability-check override and its libedit input was host-built with the
+same bypasses. A clean dependency build and upstream test suite remain open.
 
 The current upstream devel/uv 0.13.13 port built with a private Rust bootstrap,
 NO_DEPENDS and a vulnerability-check override. Stage QA and packing-list
