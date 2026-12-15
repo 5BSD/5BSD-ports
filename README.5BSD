@@ -758,8 +758,10 @@ their full-file hashes and one associated header are checked by the port.
 Their provenance and redistribution conditions remain open. The review records
 nearby TI and Arm three-clause notices, including one that explicitly covers
 the inventoried Arm math library; the notices are hash-checked. This screen
-does not cover other binary formats; the package test rejects new unlisted
-standard ar archives.
+now also covers 14 .bin files and one .hex file, including a Renesas-board
+firmware pair whose provenance and terms remain open. The package test rejects
+new unlisted ar or ELF files and .bin or .hex files; other formats remain
+outside this screen.
 This filename screen is not exhaustive, and the component terms, package
 license metadata and redistribution conditions require a complete review. A
 disabled devel/pico-sdk-suite draft declares the SDK, pioasm, picotool, CMake,

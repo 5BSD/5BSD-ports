@@ -1,21 +1,51 @@
-# Files identified by the ar magic screen plus one associated header; other binary formats are not screened.
-SHA256 85bd354ec8aff30d240d8faa46ef98bca0d2616c063529fa9a377ba81c4be3ad COUNT 1
-  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Inc/pdm2pcm_glo.h
-SHA256 f50ca67f28a2645c9afb7812e2b4bdf1e346f86720605bb8853d50c278beb27e COUNT 1
-  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Lib/libPDMFilter_CM4_GCC_wc32.a
-SHA256 7291cab9388d298ac9fdea364dc4c1c9f07f89f2cef687623399bd9b44ad5ce6 COUNT 1
-  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Lib/libPDMFilter_CM4_IAR_wc32.a
-SHA256 d4e0a64f20079e64fe6daa61ae7fe01c944cb16e781e8a3a3b0f7f324c662fef COUNT 1
-  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/ccs/msp432p4xx_driverlib.lib
-SHA256 b6484af882b575ab82af1a3e729d435e81c08c8ae6e44a30b0437f32fc1eb009 COUNT 1
-  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/gcc/msp432p4xx_driverlib.a
-SHA256 9ed26b8ddffcff554e374ce29ccb4776aac6974537575b982b9ad4edd8e6bfe4 COUNT 1
-  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/iar/msp432p4xx_driverlib.a
-SHA256 27e156a24c352a51574344be54024f1bf14a43aca759e1bef8ab60420b5a0d1b COUNT 1
-  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/keil/msp432p4xx_driverlib.lib
-SHA256 b367d7049f973f2b99b3e9df605cff9253d72ebd02e0a27ad6d1bd9a03ef7e99 COUNT 1
-  lib/btstack/port/renesas-tb-s1ja-cc256x/template/btstack_example/synergy/ssp/src/bsp/cmsis/DSP_Lib/cm23_gcc/libDSP_Lib.a
+# Standard ar and ELF magic, .bin/.hex filename screen, and one associated header.
+SHA256 05ade08fcfb104f40b2536a14dfcd6e916d643f5cf8044b19028b607ae8f4908 COUNT 1
+  lib/mbedtls/framework/data_files/pkcs7_data.bin
 SHA256 13eef6bf1f4cb05cb5280b1296a22294886208f615db74ebfbe4b4fe88ca9fce COUNT 1
   lib/btstack/port/samv71-xplained-atwilc3000/ASF/thirdparty/CMSIS/Lib/GCC/libarm_cortexM7lfsp_math_softfp.a
+SHA256 1f061bca04aed291a4cc2212f925804c59fa1f0a4057931ae1b909b5723e27d7 COUNT 1
+  lib/lwip/test/fuzz/inputs/udp/udp_port_5000.bin
+SHA256 26ea55018874ba3d28eb3f269699df5bb0f9ea53921d219100690613fea5a75a COUNT 1
+  tools/example_keys/privateaes.bin
+SHA256 27e156a24c352a51574344be54024f1bf14a43aca759e1bef8ab60420b5a0d1b COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/keil/msp432p4xx_driverlib.lib
+SHA256 2c4c8e93785f654e678a9309d7f8f142df493b5d923fc1d9770da99143e7166f COUNT 1
+  lib/lwip/test/fuzz/inputs/ipv6/neighbor_solicitation.bin
+SHA256 2e14d174cdc3cb77552e335564ccd69c7f77926dad05443b81888c04ead63c17 COUNT 1
+  tools/example_keys/privateaes_old.bin
+SHA256 2eca882ce2bf0816fadb653f0aa8296ab7c2dab10fdcaf17d9c35979d87c909c COUNT 1
+  lib/btstack/port/renesas-ek-ra6m4a-da14531/firmware/hci_531_rx05_tx06_rts07_cts08_468000.hex
+SHA256 6ddff1c9506617bd8ff835154841f1c4553608ad96adaf0757694f5b3b17d8e8 COUNT 1
+  lib/mbedtls/framework/data_files/base64/def_b64_ff.bin
 SHA256 6f306149e1c4038d9db4bdead23f8ebd71cd232d741961d70048f12367c3e88a COUNT 1
   lib/btstack/port/stm32-f4discovery-usb/pdm/libPDMFilter_CM4_GCC.a
+SHA256 7291cab9388d298ac9fdea364dc4c1c9f07f89f2cef687623399bd9b44ad5ce6 COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Lib/libPDMFilter_CM4_IAR_wc32.a
+SHA256 85bd354ec8aff30d240d8faa46ef98bca0d2616c063529fa9a377ba81c4be3ad COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Inc/pdm2pcm_glo.h
+SHA256 8b136902714d3318066a465c6bbb659fb53290ffde7b4e44ce91cb51f8457cf3 COUNT 1
+  lib/lwip/test/fuzz/inputs/icmp/icmp_ping.bin
+SHA256 90136462593149d9a7367a3ff8224baed060c562464aed70fd73a3a2eb56e054 COUNT 1
+  lib/lwip/test/fuzz/inputs/arp/arp_req.bin
+SHA256 9ed26b8ddffcff554e374ce29ccb4776aac6974537575b982b9ad4edd8e6bfe4 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/iar/msp432p4xx_driverlib.a
+SHA256 b367d7049f973f2b99b3e9df605cff9253d72ebd02e0a27ad6d1bd9a03ef7e99 COUNT 1
+  lib/btstack/port/renesas-tb-s1ja-cc256x/template/btstack_example/synergy/ssp/src/bsp/cmsis/DSP_Lib/cm23_gcc/libDSP_Lib.a
+SHA256 b6484af882b575ab82af1a3e729d435e81c08c8ae6e44a30b0437f32fc1eb009 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/gcc/msp432p4xx_driverlib.a
+SHA256 b8101ee6af4a6e9951bae98730c072f3e628c712a817d8c246af082ed2342dab COUNT 1
+  lib/btstack/port/renesas-ek-ra6m4a-da14531/firmware/hci_531_rx05_tx06_rts07_cts08_468000.bin
+SHA256 d4e0a64f20079e64fe6daa61ae7fe01c944cb16e781e8a3a3b0f7f324c662fef COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/ccs/msp432p4xx_driverlib.lib
+SHA256 df4e26a04a444901b95afef44e4a96cfae34690fff2ad2c66389c70079cdff2b COUNT 1
+  lib/mbedtls/framework/data_files/pkcs7_data_1.bin
+SHA256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 COUNT 1
+  lib/mbedtls/framework/data_files/pkcs7_zerolendata.bin
+SHA256 e3bfc711c6a6b5e984affe4ac5ce190b08c5bc755ff7bb214c3482838d48efbf COUNT 1
+  tools/example_keys/ivsalt.bin
+SHA256 efe0fa3a120d28ef1f8242fbf6e32722f072922cdf323268c7563c6f553192f1 COUNT 1
+  lib/lwip/test/fuzz/inputs/ipv6/router_adv.bin
+SHA256 f45051b6f9215e7c539982b1f3ada384c5d87da7f98aabc891c4aa069cc8fc73 COUNT 1
+  lib/lwip/test/fuzz/inputs/tcp/tcp_syn.bin
+SHA256 f50ca67f28a2645c9afb7812e2b4bdf1e346f86720605bb8853d50c278beb27e COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Lib/libPDMFilter_CM4_GCC_wc32.a

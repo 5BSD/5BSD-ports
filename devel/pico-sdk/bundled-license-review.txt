@@ -74,9 +74,13 @@ Additional bundled content identified in the installed package:
   under three-clause terms; the inventoried Arm math archive is in that GCC
   directory. Both notices are also hash-checked in license-notice-inventory.txt.
   Establish source availability, applicable terms for the remaining archives,
-  and all redistribution conditions before release. The package test also
-  rejects new, uninventoried standard ar archives. The
-  screen does not cover opaque firmware or other binary formats.
+  and all redistribution conditions before release.
+- A later screen also found 14 .bin files and one .hex file. They include
+  test data and a firmware pair under port/renesas-ek-ra6m4a-da14531/firmware;
+  determine that firmware's provenance and redistribution terms. These files
+  are hash-checked along with the archives and associated header. The package
+  test rejects new unlisted ar or ELF files and .bin or .hex files. Other
+  binary formats and opaque files with other names remain outside the screen.
 - lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains C# sources and
   an LGPL 2.1 license file. Determine which files and version terms apply.
 - The bundled SEGGER RTT notices in the BTstack and TinyUSB trees have

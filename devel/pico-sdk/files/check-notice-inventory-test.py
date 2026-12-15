@@ -23,12 +23,17 @@ with tempfile.TemporaryDirectory() as temp:
         )
 
     assert run("--reject-unlisted-ar").returncode == 0
-    (root / "new.a").write_bytes(b"!<arch>\nnew")
-    result = run("--reject-unlisted-ar")
-    assert result.returncode != 0 and "new.a: unlisted ar archive" in result.stderr
-    assert run().returncode == 0
-    (root / "new.a").unlink()
+    for name, data in (("new.a", b"!<arch>\nnew"), ("new.elf", b"\x7fELFnew"),
+                       ("new.bin", b"fixture"), ("new.HEX", b":00000001FF")):
+        file = root / name
+        file.write_bytes(data)
+        result = run("--reject-unlisted-binaries")
+        assert result.returncode != 0 and f"{name}: unlisted binary-screen file" in result.stderr
+        assert run().returncode == 0
+        if name == "new.a":
+            assert run("--reject-unlisted-ar").returncode != 0
+        file.unlink()
     archive.write_bytes(b"!<arch>\nmodified")
     result = run("--reject-unlisted-ar")
     assert result.returncode != 0 and "SHA-256 mismatch" in result.stderr
-print("notice inventory detects modified and new archives")
+print("notice inventory detects modified and new screened files")
