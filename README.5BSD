@@ -925,6 +925,15 @@ stage QA and packing-list checks with private build tools and NO_DEPENDS. Its
 port test passed 728 upstream tests, with three skips and one expected failure,
 using an extracted Markdown 4.3.0 candidate and private test tools including
 pytest-timeout. No registered-dependency package or clean build is established.
+The upstream-derived textproc/py-packageurl-python 0.17.6_1 port now
+tests staged files with the checksummed upstream specification gitlink. Its
+984 upstream tests passed. The upstream-derived devel/py-zipremove 0.10.0
+staged suite passed 210 tests, with 55 skips and 340 subtests. Both passed
+stage QA and packing-list checks with private tools and NO_DEPENDS; their
+archives record older host Python 3.12.15_1. Clean builds and installed
+package verification remain open. Python-sbom 0.3.1 also staged and passed
+QA and packing-list checks using these staged dependencies and private build
+tools; its tests and registered package remain open.
 The upstream-derived devel/py-websockets 17.4_2 port tests staged files
 using a checksummed upstream test archive. A diagnostic build with private
 tools and NO_DEPENDS passed stage QA and packing-list checks. Its staged

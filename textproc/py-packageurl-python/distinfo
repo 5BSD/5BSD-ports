@@ -1,3 +1,5 @@
-TIMESTAMP = 1764342966
-SHA256 (packageurl_python-0.17.6.tar.gz) = 1252ce3a102372ca6f86eb968e16f9014c4ba511c5c37d95a7f023e2ca6e5c25
-SIZE (packageurl_python-0.17.6.tar.gz) = 50618
+TIMESTAMP = 1797320385
+SHA256 (packageurl-python/packageurl_python-0.17.6.tar.gz) = 1252ce3a102372ca6f86eb968e16f9014c4ba511c5c37d95a7f023e2ca6e5c25
+SIZE (packageurl-python/packageurl_python-0.17.6.tar.gz) = 50618
+SHA256 (packageurl-python/c398646bb2d642ccdd43bfbf5923cf650d69dc6a.tar.gz) = 9d1f8b37a689e2b7da0645592d55473a1f0f5fc571f811028441cdfaed9dbda3
+SIZE (packageurl-python/c398646bb2d642ccdd43bfbf5923cf650d69dc6a.tar.gz) = 109981
