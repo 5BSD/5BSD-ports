@@ -27,12 +27,15 @@ def run(args):
 if run([gcc, '-dumpmachine']).strip() != 'riscv32-pico-elf':
     raise RuntimeError('compiler target is not riscv32-pico-elf')
 try:
-    gdb_output = run([gdb, '-nx', '-batch', '--data-directory=' + str(root / 'share' / 'gdb'),
-                      '-ex', 'python import gdb; print("PICO_GDB_PYTHON_PASS")'])
+    gdb_output = run([gdb, '-nx', '-batch',
+                      '-ex', 'python import gdb; print("PICO_GDB_MODULE=" + gdb.__file__)'])
 except subprocess.CalledProcessError as exc:
     raise RuntimeError('GDB Python support did not run') from exc
-if 'PICO_GDB_PYTHON_PASS' not in gdb_output:
-    raise RuntimeError('GDB Python support did not run')
+module_line = next((line for line in gdb_output.splitlines()
+                    if line.startswith('PICO_GDB_MODULE=')), None)
+expected_module = (root / 'share' / 'gdb' / 'python' / 'gdb' / '__init__.py').resolve()
+if module_line is None or Path(module_line.split('=', 1)[1]).resolve() != expected_module:
+    raise RuntimeError('GDB did not load Python support from the staged toolchain')
 with tempfile.TemporaryDirectory(prefix='pico-riscv-port-test-') as temp:
     directory = Path(temp)
     c = directory / 'smoke.c'

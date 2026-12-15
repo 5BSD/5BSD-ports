@@ -722,7 +722,9 @@ preprocessor and reports the header absent. Full runtime links await final
 GCC, which remains in progress.
 The first GDB lacked Python support. The rebuilt GDB in the private toolchain
 tree links Python 3.12, selects RISC-V, and imports its installed GDB Python
-module; package relocation and installed-data validation remain pending.
+module. A separate relocated GDB/data copy found and imported the module at
+its new path without a data-directory override; the port test checks that
+location. Full toolchain relocation and package validation remain pending.
 A package-time guard rejects unregistered
 runtime dependencies, including with NO_DEPENDS. Relocation, full package
 metadata, licenses, tests and normal dependency-checked builds remain open.
