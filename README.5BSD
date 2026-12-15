@@ -774,6 +774,10 @@ GMP 6.3.0_1 built with NO_DEPENDS, passed stage QA and packing-list checks,
 and passed all 200 reported native tests. An extracted-package C++ program
 performed a large-integer multiplication. Its archive records indexinfo;
 a clean dependency build and installed-package verification remain open.
+Ncurses 6.6_1 built with NO_DEPENDS and passed stage QA and packing-list
+checks. Its port test target ran no upstream tests; an extracted-package
+probe compiled a terminfo entry and read its capabilities through the library.
+A clean dependency build and installed-package verification remain open.
 A repeat of the historical 120-origin SDK archive identity screen
 found exact candidates for 81 origins and missed 39; this is not a dependency
 closure, clean build or vulnerability verdict.
