@@ -1194,8 +1194,10 @@ classifier warning in its metadata test. A native staged port build using
 private test/build dependencies and NO_DEPENDS passed packing-list and stage
 QA; its port test passed 268 cases, skipped 20, deselected 62 network cases,
 and had one expected failure, with setuptools 84.2.1 and Python 3.12.15_1.
-A missing-stage guard rejected a host-module fallback. Network-marked cases
-are selectable with PY_BUILD_NETWORK_TESTS=yes and remain unverified. A
+A missing-stage guard rejected a host-module fallback, and the staged
+pyproject-build command passed a version smoke test and rejected a missing
+command. Network-marked cases are selectable with PY_BUILD_NETWORK_TESTS=yes
+and remain unverified. A
 registered dependency build and installed-package verification remain open.
 The upstream-derived devel/py-installer 1.1.0_1 and devel/py-platformdirs
 4.14.10_1 ports staged with private build tools and NO_DEPENDS, and passed
