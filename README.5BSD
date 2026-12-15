@@ -348,9 +348,12 @@ skipped 45 and failed none. It also fixes three UTF-8 Greek case mappings.
 The source candidate and locale are not installed or merged, and this is not
 yet a passing native port test on the installed system.
 The port's xargs signal-test helper also needed the configured gettext
-library at link time; a test-only Makefile patch adds it. A private helper
-link succeeded, and the full port test is being rerun with the candidate
-locale. The patch does not change installed findutils binaries.
+library at link time; a test-only Makefile patch adds it. With that patch
+and the private candidate locale, the port test completed successfully:
+the final shell-test stage passed 23 and skipped six, in addition to the
+gnulib results above. Dependency checks were bypassed for this run. The
+patch does not change installed findutils binaries; the running system still
+needs the locale correction for these results to apply without the override.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
