@@ -1593,5 +1593,9 @@ The current upstream devel/uv 0.13.13 port built with a private Rust bootstrap,
 NO_DEPENDS and a vulnerability-check override. Stage QA and packing-list
 checks passed; its staged uv command reports 0.13.13 and its uv-build binary
 passed the Python SBOM example above. The diagnostic package records host
-zstd 1.5.7_2, older than the current port. Native upstream tests, registered
-current dependencies and an installed-package check remain open.
+zstd 1.5.7_2, older than the current port. A guest repackaged that staged
+binary with zstd 1.6.0_2 and liblz4 registered, installed it, checked package
+dependencies and built a Python wheel with uv-build; it completed VM_CLEAN.
+The binaries were built against the older host zstd, and the guest inputs used
+dependency and vulnerability bypasses. Native upstream tests and a fresh build
+against the current dependency closure remain open.
