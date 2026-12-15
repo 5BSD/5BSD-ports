@@ -290,12 +290,15 @@ The synced expat 2.11.0_1 port staged and packaged with normal dependency
 checks and the TEST option enabled; packing-list and stage QA passed. Its
 native test binary passed 5,556 checks against an instrumented static test
 library, and an XML parsing smoke test passed against the staged shared
-library. A clean-guest package installation has not yet been checked.
+library. A 5BSD guest installed it and libyaml, passed pkg dependency and
+XML/YAML parsing checks, and returned VM_CLEAN. The guest stage explicitly
+declared five test-source roots; a clean-stage run remains unverified.
 
 The synced libyaml 0.2.7 port staged and packaged with normal dependency
 checks, passed packing-list and stage QA, and passed all three native tests.
 Libtool execution resolves the freshly built library in the build tree.
-A clean-guest package installation has not yet been checked.
+The same mixed-test-source guest installed it with expat and passed package
+dependency and parser smoke checks (VM_CLEAN); a clean-stage run remains open.
 
 The synced findutils 4.11.0_1 and getopt 2.42.4 ports staged and
 packaged with normal dependency checks; packing-list and stage QA checks
