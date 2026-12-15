@@ -296,6 +296,8 @@ The synced rhash 1.4.6_1 port staged and packaged with normal dependency
 checks, passed packing-list and stage QA, and passed 26 native test groups.
 A staged shared-library SHA-256 smoke check passed. Its archive records the
 older host gettext-runtime 1.0_1; a clean build against 1.0_2 remains open.
+A mixed-test-source guest attempt timed out under load before the package
+check; it gives no installation verdict.
 
 The synced libunistring 1.5 port staged and packaged with normal dependency
 checks; packing-list and stage QA passed. Its native suite reported 648
