@@ -919,12 +919,12 @@ using private test tools, and an extracted parser probe passed. Stage QA and
 packing-list checks passed with NO_DEPENDS. The diagnostic archive omits
 unregistered mdurl and records older host Python; it is not qualified for
 installation. A current registered-dependency build remains open.
-The upstream-derived textproc/py-mdit-py-plugins 0.7.0 port built and passed
+The upstream-derived textproc/py-mdit-py-plugins 0.7.0_1 port tests staged
+files using a checksummed upstream test archive. A diagnostic build passed
 stage QA and packing-list checks with private build tools and NO_DEPENDS. Its
-staged files passed 728 upstream tests, with three skips and one expected
-failure, using an extracted Markdown 4.3.0 candidate and private test tools.
-The timeout pytest plugin was absent, so marked test deadlines were not
-enforced. No registered-dependency package or clean build is established.
+port test passed 728 upstream tests, with three skips and one expected failure,
+using an extracted Markdown 4.3.0 candidate and private test tools including
+pytest-timeout. No registered-dependency package or clean build is established.
 The upstream-derived devel/py-websockets 17.4_2 port tests staged files
 using a checksummed upstream test archive. A diagnostic build with private
 tools and NO_DEPENDS passed stage QA and packing-list checks. Its staged
