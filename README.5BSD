@@ -853,6 +853,11 @@ Capstone 5.0.9_1 built with NO_DEPENDS, passed stage QA and packing-list
 checks, and reported 38 successful upstream native checks; the port excludes
 fuzzallcorp. An extracted-package program disassembled a RISC-V instruction.
 Clean dependency build and installed-package verification remain open.
+GNU make 4.4.1_1 built with NO_DEPENDS and a vulnerability-check override;
+stage QA and packing-list checks passed. Its upstream regression suite passed
+1,442 tests in 134 categories. The diagnostic archive records the older host
+gettext-runtime 1.0_1; a clean current-dependency build and installed-package
+test remain open.
 GMP 6.3.0_1 built with NO_DEPENDS, passed stage QA and packing-list checks,
 and passed all 200 reported native tests. An extracted-package C++ program
 performed a large-integer multiplication. Its archive records indexinfo;
