@@ -941,7 +941,11 @@ check passed using the same private tools and dependency bypass; an RP2350
 RISC-V UF2 conversion test also passed. A later draft builds against pinned
 SDK and Mbed TLS sources and includes bundled notice files. Simulated USB tests
 check permission-denied diagnostics and reject an unrelated USB vendor; they
-do not test physical detection or flashing. Its bundled license and firmware
+do not test physical detection or flashing. A 5BSD guest built picotool
+2.3.1_2 against its pinned SDK and Mbed TLS sources; stage QA, packing-list,
+UF2 conversion, simulated USB checks, package installation and pkg dependency
+checking passed, and the guest was VM_CLEAN. The build used NO_DEPENDS and
+dependency-bypassed input packages, so a clean build remains open. Its bundled license and firmware
 review remains incomplete (see devel/picotool/bundled-license-review.txt).
 It uses upstream bundled device-side helper firmware. A read-only info command found no
 accessible BOOTSEL device; detection and flashing remain untested on a board.
