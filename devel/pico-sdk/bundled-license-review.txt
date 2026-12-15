@@ -15,6 +15,10 @@ Mbed TLS framework (lib/mbedtls/framework/LICENSE): Apache-2.0 OR
 GPL-2.0-or-later, with additional component notices to review.
 BTstack (lib/btstack/LICENSE): personal, noncommercial use and
 redistribution terms; its README discusses separate commercial licensing.
+The SDK also contains src/rp2_common/pico_btstack/LICENSE.RP, which grants
+named Product purchasers a separate license limited to specified Raspberry
+Pi products and customer products, including Pico 2 W. Review its full
+definitions and distribution conditions before relying on that grant.
 CYW43 driver (lib/cyw43-driver/LICENSE): personal, noncommercial terms;
 lib/cyw43-driver/LICENSE.RP supplies alternative terms limited to Raspberry
 Pi semiconductor devices. Both notices require retention of notices.
