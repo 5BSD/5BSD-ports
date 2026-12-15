@@ -400,8 +400,14 @@ origin. It does not verify versions, options, provenance or installation.
 A compiler guest also failed before its test because the cached host GCC
 package requires 32-bit compatibility libraries absent from that guest. A
 native host GCC package without that optional multilib was built and installed
-in a guest; the compiler package validation is still in progress. This does
-not change the RISC-V target scope.
+in a guest. A later 2026-12-12 guest repackaged the staged ESP compiler with
+its six declared runtime origins registered, installed it, passed pkg check,
+and used the installed C and C++ compilers to link RISC-V smoke programs. The
+guest completed VM_CLEAN. Its input stage and dependencies used bypasses,
+including vulnerability checks, and Python 3.12.15_2; this is not a clean
+current-dependency build or release qualification. The exported archive SHA-256
+is 4501bf667fffa9d9ce787dd1e882c150b6c32796211f176b80f8a0d95f4acf43.
+This does not change the RISC-V target scope.
 The native libuv dependency is patched for nested kqueues and FreeBSD
 unspecified-address behavior. Revision 2 passed staging, package checks and
 its native suite: 438 cases passed, 13 skipped and none failed, using a
