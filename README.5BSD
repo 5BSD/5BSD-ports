@@ -675,7 +675,12 @@ headers or a C library, so it is not a complete Pico SDK toolchain.
 Raspberry Pi SDK tools commit 4ddc34c32f58 selects riscv-gnu-toolchain
 2026.08.27 and Hazard3 GCC and binutils forks. Its native recipe uses the
 riscv32-pico-elf tuple, strict alignment and integer-only RP2350 multilibs;
-the fork branches are not pinned by that recipe. A native port remains open.
+the fork branches are not pinned by that recipe. The guarded draft
+devel/riscv32-pico-elf pins observed source revisions and declares its host
+build dependencies. Its checksums, extraction, patch and configure passed
+with private build tools; its native build is in progress with dependency
+checks bypassed. Relocation, package metadata, licenses, tests and normal
+dependency-checked builds remain open.
 Both Arm and RISC-V targets need native 5BSD-hosted cross toolchains, picotool,
 pioasm, pinned dependencies and real firmware build tests. Draft devel/pioasm
 2.3.1 built and packaged natively; its staged-binary PIO version 1 test, stage QA and

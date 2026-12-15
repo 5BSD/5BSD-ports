@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Exercise the staged toolchain's Pico 2 code generation and C/C++ runtimes."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+root = Path(sys.argv[1])
+bin_dir = root / 'bin'
+gcc = bin_dir / 'riscv32-pico-elf-gcc'
+gxx = bin_dir / 'riscv32-pico-elf-g++'
+readelf = bin_dir / 'riscv32-pico-elf-readelf'
+architectures = (
+    'rv32ima_zicsr_zifencei_zba_zbb_zbs_zbkb_zca_zcb_zcmp',
+    'rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb',
+)
+
+def run(args):
+    return subprocess.run([str(x) for x in args], check=True, text=True,
+                          stdout=subprocess.PIPE).stdout
+
+if run([gcc, '-dumpmachine']).strip() != 'riscv32-pico-elf':
+    raise RuntimeError('compiler target is not riscv32-pico-elf')
+with tempfile.TemporaryDirectory(prefix='pico-riscv-port-test-') as temp:
+    directory = Path(temp)
+    c = directory / 'smoke.c'
+    cpp = directory / 'smoke.cc'
+    c.write_text('#include <stdlib.h>\nint main(void) { void *p = malloc(8); free(p); return 0; }\n')
+    cpp.write_text('#include <vector>\nint main() { std::vector<int> v(2, 7); return v[0] != 7; }\n')
+    paths = []
+    for index, arch in enumerate(architectures):
+        flags = ['-march=' + arch, '-mabi=ilp32', '-mstrict-align', '-mtune=hazard3']
+        libc = Path(run([gcc, *flags, '-print-file-name=libc.a']).strip())
+        libstdcxx = Path(run([gxx, *flags, '-print-file-name=libstdc++.a']).strip())
+        if not libc.is_file() or not libstdcxx.is_file():
+            raise RuntimeError(f'{arch}: target runtime archives are missing')
+        paths.append(libc.resolve())
+        for compiler, source, label in ((gcc, c, 'c'), (gxx, cpp, 'cxx')):
+            obj = directory / f'{label}-{index}.o'
+            elf = directory / f'{label}-{index}.elf'
+            run([compiler, *flags, '-c', source, '-o', obj])
+            attrs = run([readelf, '-A', obj])
+            match = re.search(r'Tag_RISCV_arch: "([^"]+)"', attrs)
+            if not match or not match.group(1).startswith('rv32'):
+                raise RuntimeError(f'{arch}: missing RISC-V architecture attributes')
+            if re.search(r'(?:^|_)[fdq][0-9]', match.group(1)):
+                raise RuntimeError(f'{arch}: unexpected floating-point ISA attribute')
+            run([compiler, *flags, '-specs=nosys.specs', source, '-o', elf])
+            if not elf.is_file():
+                raise RuntimeError(f'{arch}: {label} link did not produce an ELF')
+        print(f'{arch}: C and C++ compile/link passed with {libc}', flush=True)
+    if paths[0] == paths[1]:
+        raise RuntimeError('preferred and fallback architectures selected the same libc multilib')
+print('PICO_RISCV_TOOLCHAIN_TEST_PASS')

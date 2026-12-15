@@ -1,0 +1,13 @@
+TIMESTAMP = 1797295401
+SHA256 (riscv-collab-riscv-gnu-toolchain-2026.08.27-d118e5335a33d4dc77fdc64e5a5223931ab422a0_GH0.tar.gz) = 41e3a623ae4c575f30d3279990326a96a7ced0bba13237f804474d1f79ac958b
+SIZE (riscv-collab-riscv-gnu-toolchain-2026.08.27-d118e5335a33d4dc77fdc64e5a5223931ab422a0_GH0.tar.gz) = 1933253
+SHA256 (Wren6991-gcc-72df3690ad153538c1934974f1c91a325248dd47_GH0.tar.gz) = 5bdc9b96d438eb35a9e3f1284d1a4563375fd91aa2985fed3f954ddfc3cb736b
+SIZE (Wren6991-gcc-72df3690ad153538c1934974f1c91a325248dd47_GH0.tar.gz) = 163934629
+SHA256 (Wren6991-binutils-gdb-c002e5a57f2bcc3c5e83c8fa18cbbd1eeb49ff27_GH0.tar.gz) = 842c52048978cc2ad18d2a8a83941ee859d29910671e2c5479725399db16e67c
+SIZE (Wren6991-binutils-gdb-c002e5a57f2bcc3c5e83c8fa18cbbd1eeb49ff27_GH0.tar.gz) = 71468848
+SHA256 (cygwin-cygwin-8ba4275b83ec27529f67e0d477611fa6d8d6e6bd_GH0.tar.gz) = 8e27b243f9e677af3714e411fd9b7bdb687b2963218a08c48a109b5537e033cc
+SIZE (cygwin-cygwin-8ba4275b83ec27529f67e0d477611fa6d8d6e6bd_GH0.tar.gz) = 12561512
+SHA256 (gnutools-binutils-gdb-7adf9fa6b1ccb3c70f86cb630368b9d3dffcf3aa_GH0.tar.gz) = 9fd79937e7de1eee5d65188225a1986172ae052eb48181a4f81660b01ad7aaa3
+SIZE (gnutools-binutils-gdb-7adf9fa6b1ccb3c70f86cb630368b9d3dffcf3aa_GH0.tar.gz) = 67161255
+SHA256 (raspberrypi-pico-sdk-tools-4ddc34c32f58be6ddf4fefb966f8e7f367063db9_GH0.tar.gz) = b9707abde6ecdec50cda260d2ec98356d5c3702b84cc6e07618afd6aa1a15891
+SIZE (raspberrypi-pico-sdk-tools-4ddc34c32f58be6ddf4fefb966f8e7f367063db9_GH0.tar.gz) = 43425

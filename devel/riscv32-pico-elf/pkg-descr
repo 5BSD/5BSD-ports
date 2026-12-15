@@ -1,0 +1,6 @@
+Experimental 5BSD-hosted RISC-V cross toolchain for the Raspberry Pi Pico 2
+and Pico 2 W. The draft follows Raspberry Pi's Hazard3 toolchain recipe and
+includes pinned GCC, binutils, GDB and Newlib sources.
+
+This port is disabled while its build, package relocation, native tests and
+license inventory are being completed.

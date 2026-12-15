@@ -6820,6 +6820,7 @@
     SUBDIR += rinutils
     SUBDIR += riscv32-esp-elf
     SUBDIR += riscv32-esp-elf-gdb
+    SUBDIR += riscv32-pico-elf
     SUBDIR += riscv32-unknown-elf-gcc
     SUBDIR += riscv64-none-elf-gcc
     SUBDIR += rkcommon
