@@ -714,6 +714,12 @@ chain. The current lang/gawk 5.4.2 port also passed its native upstream
 tests, stage QA and packing-list checks; an extracted package executable
 passed a small input test. That build used NO_DEPENDS and its manifest
 records the host gettext-runtime 1.0_1, older than the tree revision.
+Native packages for brotli 1.2.1_2,1, curl 8.24.0 and expat 2.11.0_1
+were built with NO_DEPENDS for a 1600027 guest. Brotli passed 28 tests, and
+an Expat build with TEST enabled passed 5,556 checks; staged curl passed
+a local-file transfer using its staged library. A metadata audit of the
+guest inputs checked OS versions and ordered dependency origins and minimum
+versions; installation and clean dependency builds remain to be verified.
 The Pico toolchain checksums, extraction, patch, configure, native
 build and staging passed with private build tools and dependency checks
 bypassed. Its native assembler produced a 32-bit soft-float RISC-V
