@@ -23,6 +23,21 @@ CYW43 driver (lib/cyw43-driver/LICENSE): personal, noncommercial terms;
 lib/cyw43-driver/LICENSE.RP supplies alternative terms limited to Raspberry
 Pi semiconductor devices. Both notices require retention of notices.
 
+
+Additional bundled content identified in the installed package:
+- lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/
+  includes a header and two prebuilt libPDMFilter archives. Its LICENSE.txt
+  says package terms take precedence, with SLA0047 as a fallback; SLA0047
+  describes ST-device-limited use and object-code distribution conditions.
+  The parent STM32CubeF4/LICENSE.md instead lists STM32_Audio under SLA0044.
+  No file named Package_license or SLA0044 was found by filename in this
+  bundled tree. Determine the applicable terms and source/archive
+  redistribution permissions before treating the package as redistributable.
+- lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains C# sources and
+  an LGPL 2.1 license file. Determine which files and version terms apply.
+- The bundled SEGGER RTT notices in the BTstack and TinyUSB trees have
+  different text and redistribution conditions; retain and assess each notice.
+
 Open: determine the effect of file-specific notices, firmware and all bundled
 third-party content; evaluate packaging, distribution, and use restrictions;
 then encode complete, accurate port license metadata. The current port's
