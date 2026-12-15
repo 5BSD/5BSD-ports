@@ -799,6 +799,12 @@ and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
 not assess trust policy. The archive records the older host Python 3.12.15_1;
 a clean current-dependency build and installed-package test remain open.
+Truststore 0.10.5 built with private Python tools and NO_DEPENDS; stage QA
+and packing-list checks passed. Its port test target ran no upstream tests.
+An extracted-package OpenSSL-backend probe loaded the host default CA file;
+a local TLS test accepted the configured test CA and rejected an untrusted CA
+and wrong hostname. The archive records the older host Python 3.12.15_1;
+a clean current-dependency build and installed-package test remain open.
 A repeat of the historical 120-origin SDK archive identity screen
 found exact candidates for 86 origins and missed 34, including candidates
 that still need package QA. This is not a dependency closure, clean build or
