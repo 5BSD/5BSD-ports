@@ -1,4 +1,4 @@
-# Standard ar and ELF magic, .bin/.hex filename screen, and one associated header.
+# Standard ar, ELF and ZIP magic, .bin/.hex filename screen, and one associated header.
 SHA256 05ade08fcfb104f40b2536a14dfcd6e916d643f5cf8044b19028b607ae8f4908 COUNT 1
   lib/mbedtls/framework/data_files/pkcs7_data.bin
 SHA256 13eef6bf1f4cb05cb5280b1296a22294886208f615db74ebfbe4b4fe88ca9fce COUNT 1
@@ -49,3 +49,11 @@ SHA256 f45051b6f9215e7c539982b1f3ada384c5d87da7f98aabc891c4aa069cc8fc73 COUNT 1
   lib/lwip/test/fuzz/inputs/tcp/tcp_syn.bin
 SHA256 f50ca67f28a2645c9afb7812e2b4bdf1e346f86720605bb8853d50c278beb27e COUNT 1
   lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Lib/libPDMFilter_CM4_GCC_wc32.a
+SHA256 39650e6a4560f85d73e360442612c370f40c2c278a8b9b53e03001f75c1eba24 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/btstack-figs.pptx
+SHA256 7ac30ad5f391dd286e7f35c6d2678d1d25909d611f619579f7573ab6b4a4fc83 COUNT 2
+  lib/tinyusb/test/fuzz/device/cdc/cdc_seed_corpus.zip
+  lib/tinyusb/test/fuzz/device/msc/msc_seed_corpus.zip
+SHA256 953efed5fd6d178c10384f242c8de6553752cedc4cfdc1c0d95ff34d509eacd1 COUNT 2
+  lib/btstack/port/mtk/LEScan/libs/android-support-v4.jar
+  lib/btstack/port/mtk/SPPClient/libs/android-support-v4.jar

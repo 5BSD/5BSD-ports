@@ -24,7 +24,10 @@ with tempfile.TemporaryDirectory() as temp:
 
     assert run("--reject-unlisted-ar").returncode == 0
     for name, data in (("new.a", b"!<arch>\nnew"), ("new.elf", b"\x7fELFnew"),
-                       ("new.bin", b"fixture"), ("new.HEX", b":00000001FF")):
+                       ("new.bin", b"fixture"), ("new.HEX", b":00000001FF"),
+                       ("new.data", b"PK\x03\x04fixture"),
+                       ("empty.zip", b"PK\x05\x06fixture"),
+                       ("spanned.data", b"PK\x07\x08fixture")):
         file = root / name
         file.write_bytes(data)
         result = run("--reject-unlisted-binaries")
@@ -32,6 +35,8 @@ with tempfile.TemporaryDirectory() as temp:
         assert run().returncode == 0
         if name == "new.a":
             assert run("--reject-unlisted-ar").returncode != 0
+        else:
+            assert run("--reject-unlisted-ar").returncode == 0
         file.unlink()
     archive.write_bytes(b"!<arch>\nmodified")
     result = run("--reject-unlisted-ar")
