@@ -1227,8 +1227,11 @@ setuptools deprecation warnings treated as errors. The port removes its patch
 backups and narrowly filters those warnings in the affected integration test;
 all seven failures passed in targeted reruns. A subsequent full network-marked
 pytest selection passed 31 tests, skipped 24 and expected-failed seven, with
-five subtests passed. Skips include unavailable uv and an unsuffixed entrypoint.
-These runs used private dependencies and NO_DEPENDS on Python 3.12.15_1; a
+five subtests passed. Those skips included unavailable uv and an unsuffixed
+entrypoint. The port now points integration tests at the staged, version-suffixed
+command: eight previously skipped entrypoint cases passed, two were expected
+failures, and a missing staged command was rejected. These runs used private
+dependencies and NO_DEPENDS on Python 3.12.15_1; a
 clean registered dependency build and installed-package verification remain
 open.
 The upstream-derived devel/py-installer 1.1.0_1 and devel/py-platformdirs

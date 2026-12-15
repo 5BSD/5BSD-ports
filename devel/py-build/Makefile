@@ -30,6 +30,7 @@ USE_PYTHON=	allflavors autoplist concurrent pep517 pytest
 NO_ARCH=	yes
 
 TEST_ENV=	PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR}:${WRKSRC}/tests:${LOCALBASE}/share/esp-idf-python/lib/python${PYTHON_VER}/site-packages \
+		PY_BUILD_TEST_ENTRYPOINT=${STAGEDIR}${PREFIX}/bin/pyproject-build-${PYTHON_VER} \
 		PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
 TEST_ARGS=	--import-mode=importlib --run-integration -p pytest_mock -p pytest_rerunfailures
 
