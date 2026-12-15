@@ -750,10 +750,18 @@ suite reported 43,755 passed, 3,402 skipped and two failed. The HTTP failure
 uses a supposedly invalid hostname which resolved here, while the readonly
 file test failed because this filesystem rejected setting its immutable flag.
 The test command returned success despite both failures; installed-package
-and clean dependency builds remain unverified. Zstd 1.6.0_2 passed its native
+and clean dependency builds remain unverified. With the test corrections on
+work/tcl-sdk-native-tests, the HTTP case passed and the readonly cases skipped.
+A full rerun reported 43,751 passed, 3,406 skipped and two different failures
+in HTTP and socket cases; each passed a separate rerun. The suite as a whole
+has not passed cleanly. Zstd 1.6.0_2 passed its native
 upstream test target and packing-list check using a private LZ4 installation,
 but stage QA reported that LZ4 was unregistered and the resulting archive
 omits that dependency. That archive is not qualified for distribution.
+Capstone 5.0.9_1 built with NO_DEPENDS, passed stage QA and packing-list
+checks, and reported 38 successful upstream native checks; the port excludes
+fuzzallcorp. An extracted-package program disassembled a RISC-V instruction.
+Clean dependency build and installed-package verification remain open.
 A repeat of the historical 120-origin SDK archive identity screen
 found exact candidates for 81 origins and missed 39; this is not a dependency
 closure, clean build or vulnerability verdict.
