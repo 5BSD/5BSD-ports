@@ -1,6 +1,7 @@
 PORTNAME=	esp-idf
 DISTVERSIONPREFIX=	v
 DISTVERSION=	6.1.1
+PORTREVISION=	1
 CATEGORIES=	devel
 
 MAINTAINER=	ports@5bsd.org
@@ -150,6 +151,8 @@ pre-package:
 # the packing list from the staged tree, including symlinks and empty dirs.
 do-test:
 	${PYTHON_CMD} ${FILESDIR}/check-notice-inventory.py ${STAGEDIR}${PREFIX}/share/esp-idf ${.CURDIR}/license-notice-inventory.txt
+	${PYTHON_CMD} ${FILESDIR}/check-spdx-inventory.py ${STAGEDIR}${PREFIX}/share/esp-idf ${.CURDIR}/spdx-marker-inventory.txt
+	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/check-spdx-inventory-test.py ${FILESDIR}/check-spdx-inventory.py
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/check-package-deps-test.py ${FILESDIR}/check-package-deps.py
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/launcher-test.py ${FILESDIR}/esp-idf.in
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/debug-exit-test.py ${STAGEDIR}${PREFIX}/share/esp-idf/tools/idf_py_actions/debug_ext.py

@@ -24,6 +24,13 @@ Apache-2.0 license; file-specific and binary-component terms remain open.
   Mynewt NimBLE and Espressif modifications. Preserve the notice; review the
   associated binaries and license files separately.
 
+A standalone-marker screen records 13,969 SPDX entries with file paths and
+shebang-normalized hashes in spdx-marker-inventory.txt. It includes generic
+LicenseRef tags and an example placeholder; a marker can quote other material
+and does not establish a file's license. Binary files, other marker formats,
+and files without a marker require separate review. The port test checks the
+recorded screen.
+
 The filename-and-hash screen is in license-notice-inventory.txt. It does not
 identify every embedded notice, cover every binary, or establish whether all
 required texts and conditions are present. Complete a file and component
