@@ -62,6 +62,12 @@ do-test:
 	${GREP} -q 'RP2350 device at bus 4, address 7' ${WRKDIR}/usb-denied.txt
 	${GREP} -q 'check your permissions' ${WRKDIR}/usb-denied.txt
 	@! ${GREP} -q 'Zadig' ${WRKDIR}/usb-denied.txt
+	@if ${SETENV} PICOTOOL_TEST_STDIO=1 LD_PRELOAD=${WRKDIR}/test-usb-denied.so ${STAGEDIR}${PREFIX}/bin/picotool info > ${WRKDIR}/usb-stdio-denied.txt 2>&1; then \
+	    ${ECHO_MSG} "Mock USB serial access denial unexpectedly succeeded"; exit 1; \
+	fi
+	${GREP} -q 'RP2350 device at bus 4, address 7' ${WRKDIR}/usb-stdio-denied.txt
+	${GREP} -q 'USB serial connection' ${WRKDIR}/usb-stdio-denied.txt
+	@! ${GREP} -q 'Zadig' ${WRKDIR}/usb-stdio-denied.txt
 .if defined(PICOTOOL_HARDWARE_TEST)
 	${STAGEDIR}${PREFIX}/bin/picotool info
 	${STAGEDIR}${PREFIX}/bin/picotool load --verify "${PICOTOOL_TEST_UF2}"
