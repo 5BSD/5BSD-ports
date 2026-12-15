@@ -869,6 +869,14 @@ The porting test now ignores .orig backups and passed its focused rerun. A
 full rerun still failed the three time assertions (2,913 files, 1,350,725
 tests reported); a standalone libc probe and the installed Perl reproduce the
 weekday mismatch. A passing full test and clean package remain open.
+gettext-tools 1.0_1 built with NO_DEPENDS and a vulnerability-check override;
+stage QA and packing-list checks passed. Its native test passed 641 and skipped
+31 in the main group; five Gnulib character cases failed under the host
+GB18030 locale (431 passed, 42 skipped). With the private candidate GB18030
+locale, the full rerun passed: 641 and 436 tests in those groups, with 31 and
+42 skips. This is not a passing test on the installed locale. The archive
+records older host gettext-runtime, libtextstyle, libunistring and Python; a
+clean dependency build and installed-package test remain open.
 p5-Locale-libintl 1.37 and p5-Locale-gettext 1.07 built with NO_DEPENDS and
 a vulnerability-check override; stage QA and packing-list checks passed.
 The libintl suite passed 3,753 tests. The gettext suite initially failed
