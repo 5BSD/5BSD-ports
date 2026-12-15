@@ -1,0 +1,139 @@
+ESP-IDF 6.1.1 staged source notice filenames grouped by SHA-256.
+This filename-based inventory is not exhaustive and does not determine applicable license terms.
+
+SHA256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 COUNT 11
+  LICENSE
+  components/bt/controller/lib_esp32/LICENSE
+  components/bt/controller/lib_esp32c3_family/LICENSE
+  components/bt/controller/lib_esp32h4/esp32h4-bt-lib/LICENSE
+  components/bt/controller/lib_esp32s31/esp32s31-bt-lib/LICENSE
+  components/bt/esp_ble_audio/lib/lib/LICENSE
+  components/bt/esp_ble_mesh/lib/lib/LICENSE
+  components/esp_coex/lib/LICENSE
+  components/esp_phy/lib/LICENSE
+  components/esp_wifi/lib/LICENSE
+  components/openthread/lib/LICENSE
+
+SHA256 ebd002217a1a76e3cce23cd89d0916477da6c7907a6a46c8a7f1fb209e3cb333 COUNT 2
+  components/bt/controller/lib_esp32c5/esp32c5-bt-lib/NOTICE
+  components/bt/controller/lib_esp32c6/esp32c6-bt-lib/NOTICE
+
+SHA256 9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b COUNT 2
+  components/mbedtls/mbedtls/LICENSE
+  components/openthread/openthread/third_party/mbedtls/repo/LICENSE
+
+SHA256 11402351e38392230bb8934ba1095c0c0049a296c0f8821f76e4672dff54b490 COUNT 2
+  components/mbedtls/mbedtls/tf-psa-crypto/framework/LICENSE
+  components/openthread/openthread/third_party/mbedtls/repo/framework/LICENSE
+
+SHA256 ffd8b033d2df7568c25a98866bd92b1656f7da82d7f813c0b2eb85ec36611193 COUNT 1
+  components/bootloader/subproject/components/micro-ecc/micro-ecc/LICENSE.txt
+
+SHA256 270e0b63ce74421f1ccaaf03f9c7daa430cdb16c9856259ca4c2e3c74880d589 COUNT 1
+  components/bt/common/tinycrypt/LICENSE
+
+SHA256 9db49cb1e535c496d7655dd54d5481404e7634353dc3bc0817c7d07767acc6e8 COUNT 1
+  components/bt/controller/lib_esp32c2/esp32c2-bt-lib/NOTICE
+
+SHA256 a1a74b78d60bf3feb4f493f058ac8ee4022e40387783085171670e34b001d8dd COUNT 1
+  components/bt/controller/lib_esp32h2/esp32h2-bt-lib/NOTICE
+
+SHA256 0fb015a87495b52ed70e9f8b684be9fc5aba1d70c86911b9761c8500808c981e COUNT 1
+  components/bt/controller/lib_esp32h4/esp32h4-bt-lib/NOTICE
+
+SHA256 b5e461826137f9575beba4ca6d25924897d041ccd96cf87c19a64d617d859a2e COUNT 1
+  components/bt/controller/lib_esp32s31/esp32s31-bt-lib/NOTICE
+
+SHA256 97073d1ebcf3f4eec0a248bca3826ae419454691c0a1e645f1361d859d9cf606 COUNT 1
+  components/bt/esp_ble_audio/lib/lib/NOTICE
+
+SHA256 0deb15bc7df50b1d009c644b008f92e1062909e9521328d337c5fad3a5d4921c COUNT 1
+  components/bt/host/nimble/nimble/LICENSE
+
+SHA256 b838c4733a5020cd8e2bafbe70842acd8c8dc7816012965b77d10c1f4c0727f6 COUNT 1
+  components/bt/host/nimble/nimble/NOTICE
+
+SHA256 b2d451fcba3577b118741d733d37ebd15bdd0b6b381e554a7345bdbfa3743108 COUNT 1
+  components/bt/host/nimble/nimble/ext/tinycrypt/LICENSE
+
+SHA256 a228c2871b9a779a6542a49470c5b567f2806dddcbcf90af861bb4d39291626c COUNT 1
+  components/cmock/CMock/LICENSE.txt
+
+SHA256 3ed9b51da86f52c729c96cc99fdde6444b2297c788a9cf4ad1d3649dc34c4985 COUNT 1
+  components/cmock/CMock/vendor/unity/LICENSE.txt
+
+SHA256 a97df648b7db77f9f6f5e1ef5fe44eb6b154ecb8ae26ad39c92ea44201cce45c COUNT 1
+  components/console/argtable3/LICENSE
+
+SHA256 efe1692aa5b869edaa0ac88f95eb0276c1125304ffc636a299db3ebbab47f62b COUNT 1
+  components/console/linenoise/LICENSE
+
+SHA256 0681089a556e93791da82718d68011ba452de245f7f59c3846936304756ac0c0 COUNT 1
+  components/esp_libc/COPYING.NEWLIB
+
+SHA256 fa72ebf6e3c9b3d674f89da06648b0c17d3bcb1ce05ed5956cc102fba1e6964d COUNT 1
+  components/esp_libc/COPYING.picolibc
+
+SHA256 987bc9b0c53619b35efeb26326be620497556226b1194358ce6fe741305398c7 COUNT 1
+  components/esp_wifi/remote/scripts/copyright_header.h
+
+SHA256 8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643 COUNT 1
+  components/esptool_py/LICENSE
+
+SHA256 508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1 COUNT 1
+  components/freertos/FreeRTOS-Kernel/LICENSE.md
+
+SHA256 3aced2d086d3f59cafb6589770c30c1e45a5bdf50c1d4375060b81a615db604c COUNT 1
+  components/http_parser/LICENSE.txt
+
+SHA256 ef4aac92e05e87cd1cdc140870ed52206ba03d4a7fe46c1e11d7ffa6c87d252b COUNT 1
+  components/lwip/lwip/COPYING
+
+SHA256 ef1f7505cfdff240e72602bc50ef1cdba37c681c84611cdf30e4371320c70942 COUNT 1
+  components/lwip/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/license.txt
+
+SHA256 da8c58f05f135a9d15e9ffad4ecf854cfcc1f014c8abfd75ba05f62630ccc118 COUNT 1
+  components/mbedtls/mbedtls/tf-psa-crypto/LICENSE
+
+SHA256 26ee68617256be39e12fbbb0fb0c8c7087980a2020ded46e3ef3c3810c35d847 COUNT 1
+  components/mbedtls/mbedtls/tf-psa-crypto/drivers/pqcp/mldsa-native/LICENSE
+
+SHA256 c5ebc5c092628cbb9018d4b73d7330ffc84e3f44576c1bddcd884c3e5158a18c COUNT 1
+  components/mbedtls/mbedtls/tf-psa-crypto/drivers/pqcp/mldsa-native/examples/custom_backend/mldsa_native/src/fips202/native/custom/src/LICENSE
+
+SHA256 e164182fc3e6378533ba706800087469a14dcd5913ee55e2e8ae3fb14f3cdbbb COUNT 1
+  components/openthread/openthread/LICENSE
+
+SHA256 1b37f4fbb95506a0529a15c007aa53053e0e2bf03b1547fb244fdebacf49374f COUNT 1
+  components/openthread/openthread/NOTICE
+
+SHA256 9a160ebc4406ed363f5fb397cc8cd201613ab29e67a2439474f7bafd77e3ce07 COUNT 1
+  components/openthread/openthread/third_party/jlink/SEGGER_RTT_V640/License.txt
+
+SHA256 d29b8f5c1c666698dfe7717c53e10f82981e0889a06f8a3ebc093d9dccc35aa4 COUNT 1
+  components/openthread/openthread/tools/otci/LICENSE
+
+SHA256 b8999cb392cc5bbe8cd679de59584ad8d2f26033123e76f1d662fa14b9d4f287 COUNT 1
+  components/protobuf-c/protobuf-c/LICENSE
+
+SHA256 d19257540156a51ed50c2378e7159066415d8bbbe147779f8deb0d3e73f1b0a7 COUNT 1
+  components/spiffs/spiffs/LICENSE
+
+SHA256 7d710553eaf7174f383699ed4eebac67fe7cda7971cbe892f700cd0e087f860f COUNT 1
+  components/unity/unity/LICENSE.txt
+
+SHA256 a87ac4e333d0f120408a9d814e40c3672cd27f365af89b4f2f6631f7a9338953 COUNT 1
+  components/wpa_supplicant/COPYING
+
+SHA256 16651aef77120d3337d94c99891b25906ab86f15dd6840df3eed999ee113f1da COUNT 1
+  docs/en/COPYRIGHT.rst
+
+SHA256 d19a556a0a5dda6754881582cc5f941031ba6a11394ed9d705cfc4de61c4aba4 COUNT 1
+  docs/en/contribute/copyright-guide.rst
+
+SHA256 18966391f39ca24b82904319d1969956687a1e65b1deb19b183f5c333e21bdd8 COUNT 1
+  docs/zh_CN/COPYRIGHT.rst
+
+SHA256 437757808adf6e1a2c14b9d507664b8398dd9db932f25873bcb8125d3e53b7c2 COUNT 1
+  docs/zh_CN/contribute/copyright-guide.rst
+
