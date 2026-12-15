@@ -338,8 +338,12 @@ under zh_CN.GB18030; 373 passed and 45 skipped. A separate host-libc
 probe finds that the fullwidth small m is neither alphabetic nor lowercase
 and does not uppercase in zh_CN.GB18030, while it is classified and mapped
 in zh_CN.GB2312 and en_US.UTF-8. The current source locale data includes
-the character and its GB18030 mapping; the installed locale discrepancy
-is not yet diagnosed. This is not a passing full native suite.
+the character and its GB18030 mapping. Regenerating LC_CTYPE produced the
+installed file byte-for-byte. Its extended rune ranges are unsigned-sorted,
+but libc searches signed ranges; sorting the three range arrays in a test process
+restores classification and case mapping for that character. Four-byte
+GB18030 handling and a complete fix remain to be investigated. This is not
+a passing full native suite.
 
 The ports vulnerability check honors an explicit AUDITFILE. Its default
 remains the package database vulnerability file; an alternate database
