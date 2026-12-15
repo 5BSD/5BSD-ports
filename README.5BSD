@@ -729,14 +729,18 @@ to the parent license index needs review; the tree also includes an LGPL
 notice and distinct SEGGER notices. The known restrictions are summarized in
 devel/pico-sdk/bundled-license-review.txt; file-specific terms remain open.
 This filename screen is not exhaustive, and the component terms, package
-license metadata and redistribution conditions require a complete review. A disabled devel/pico-sdk-suite draft declares the
-SDK, pioasm, picotool, CMake, Ninja and the Pico RISC-V compiler together
+license metadata and redistribution conditions require a complete review. A
+disabled devel/pico-sdk-suite draft declares the SDK, pioasm, picotool, CMake,
+Ninja, the Pico RISC-V compiler and gcc-arm-embedded together
 without introducing a build dependency cycle. Its CMake discovery and version
 test passes with staged host tools and dependency checks bypassed. The suite
 guards package creation against unregistered runtime dependencies; an earlier
 throwaway archive lacking those dependencies is not installable. Its
 staged-toolchain test produced a 32-bit RISC-V object, and
-the guard rejected a package attempt with missing dependencies. An installed
+the guard rejected a package attempt with missing dependencies. The suite now
+also checks a Cortex-M33 compile and ELF header. Its new Arm probe produced an
+ARM ELF32 object with the diagnostic, dependency-bypassed compiler; a suite
+test using a registered Arm package remains open. An installed
 suite and clean dependency build remain unverified; it remains disabled. The
 existing devel/riscv32-unknown-elf-gcc port builds GCC and libgcc without target
 headers or a C library, so it is not a complete Pico SDK toolchain.

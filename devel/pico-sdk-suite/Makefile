@@ -1,6 +1,6 @@
 PORTNAME=	pico-sdk-suite
 DISTVERSION=	2.3.1
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
@@ -15,6 +15,7 @@ IGNORE=		port under development: target toolchains and package tests are incompl
 
 RUN_DEPENDS=	cmake:devel/cmake-core \
 		ninja:devel/ninja \
+		${LOCALBASE}/gcc-arm-embedded-14.2.rel1/bin/arm-none-eabi-gcc:devel/gcc-arm-embedded \
 		${LOCALBASE}/riscv32-pico-elf/bin/riscv32-pico-elf-gcc:devel/riscv32-pico-elf \
 		pico-sdk>=2.3.1<2.4:devel/pico-sdk \
 		pioasm>=2.3.1<2.4:devel/pioasm \
@@ -24,6 +25,7 @@ USES=		metaport python:3.10+,build
 PICO_CMAKE?=	${LOCALBASE}/bin/cmake
 PICO_NINJA?=	${LOCALBASE}/bin/ninja
 PICO_TEST_PREFIX?=	${LOCALBASE}
+PICO_ARM_CC?=	${LOCALBASE}/gcc-arm-embedded-14.2.rel1/bin/arm-none-eabi-gcc
 PICO_RISCV_CC?=	${LOCALBASE}/riscv32-pico-elf/bin/riscv32-pico-elf-gcc
 
 # A bypassed dependency build must not create an incomplete metapackage.
@@ -43,5 +45,10 @@ do-test:
 	/usr/bin/readelf -h ${WRKDIR}/tools-probe/compiler.o > ${WRKDIR}/tools-probe/compiler-header.txt
 	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/tools-probe/compiler-header.txt
 	${GREP} -Eq 'Machine:[[:space:]]+RISC-V' ${WRKDIR}/tools-probe/compiler-header.txt
+	${PICO_ARM_CC} -mcpu=cortex-m33 -mthumb -c \
+	    ${FILESDIR}/tools-probe/compiler.c -o ${WRKDIR}/tools-probe/compiler-arm.o
+	/usr/bin/readelf -h ${WRKDIR}/tools-probe/compiler-arm.o > ${WRKDIR}/tools-probe/compiler-arm-header.txt
+	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/tools-probe/compiler-arm-header.txt
+	${GREP} -Eq 'Machine:[[:space:]]+ARM' ${WRKDIR}/tools-probe/compiler-arm-header.txt
 
 .include <bsd.port.mk>
