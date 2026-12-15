@@ -755,8 +755,12 @@ suite now also links a std::vector C++ probe for both CPUs with nosys stubs and
 checks the ELF architectures; the complete suite test passed using private
 host tools and staged, dependency-bypassed cross compilers. A missing Arm
 C++ compiler was rejected. A suite test using a registered Arm package remains
-open. An installed
-suite and clean dependency build remain unverified; it remains disabled. The
+open. An earlier 2.3.1_1 suite with only the RISC-V compiler was packaged
+with its six direct dependencies registered, installed, tested and checked
+in a VM_CLEAN guest; its staged input packages and test build used NO_DEPENDS.
+That result predates the Arm and C++ requirements and does not qualify the
+current 2.3.1_3 suite. A clean dependency build remains unverified; the suite
+remains disabled. The
 existing devel/riscv32-unknown-elf-gcc port builds GCC and libgcc without target
 headers or a C library, so it is not a complete Pico SDK toolchain.
 Raspberry Pi SDK tools commit 4ddc34c32f58 selects riscv-gnu-toolchain
