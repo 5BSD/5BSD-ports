@@ -1,6 +1,6 @@
 Pico SDK 2.3.1 staged-package notice filenames grouped by SHA-256.
 
-This filename-based inventory is not exhaustive and does not determine applicable license terms.
+This filename-based inventory and selected evidence files are not exhaustive and do not determine applicable license terms.
 
 SHA256 65541519480733dbac92b99c66743b855f811d8fd93268ccd337bc14c3397d8a COUNT 32
   lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Adafruit_Shield/LICENSE.txt
@@ -188,3 +188,6 @@ SHA256 32f1e3bcd646ca960f4a9cb2e393f4bc8e13d77aa1530e15de78561678d4a3fc COUNT 1
   lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_soc.h
 SHA256 c8c9d41951a05ad7c87694bcd9659cdd15366dbd2fc199372362dbfbca485ffd COUNT 1
   lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_svc.h
+
+SHA256 88f7b87e7570f815ebec4ac5d7263ef3af3109717d3ffb090236ce279ee05e1f COUNT 1
+  lib/btstack/port/renesas-ek-ra6m4a-da14531/README.md

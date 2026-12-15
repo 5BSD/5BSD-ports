@@ -76,9 +76,14 @@ Additional bundled content identified in the installed package:
   Establish source availability, applicable terms for the remaining archives,
   and all redistribution conditions before release.
 - A later screen also found 14 .bin files and one .hex file. They include
-  test data and a firmware pair under port/renesas-ek-ra6m4a-da14531/firmware;
-  determine that firmware's provenance and redistribution terms. These files
-  are hash-checked along with the archives and associated header. The package
+  test data and a firmware pair under port/renesas-ek-ra6m4a-da14531/firmware.
+  The port README describes DA14531 HCI firmware, points to the HCI project in
+  a DA145xx SDK and instructs programming the bundled HEX. The HEX converted
+  with GNU objcopy and 0xff gap fill matches the bundled BIN byte for byte.
+  This identifies the pair's intended use but does not establish the exact
+  source revision or redistribution terms. The README is hash-checked as
+  provenance evidence; the firmware files are hash-checked along with the
+  archives and associated header. The package
   test rejects new unlisted ar or ELF files and .bin or .hex files. Other
   binary formats and opaque files with other names remain outside the screen.
 - lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains C# sources and

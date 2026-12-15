@@ -759,9 +759,13 @@ Their provenance and redistribution conditions remain open. The review records
 nearby TI and Arm three-clause notices, including one that explicitly covers
 the inventoried Arm math library; the notices are hash-checked. This screen
 now also covers 14 .bin files and one .hex file, including a Renesas-board
-firmware pair whose provenance and terms remain open. The package test rejects
-new unlisted ar or ELF files and .bin or .hex files; other formats remain
-outside this screen.
+firmware pair. Its BTstack port README describes a DA145xx SDK HCI project and
+programming the bundled HEX; the README is now hash-checked. Converting that
+HEX with GNU objcopy and 0xff gap fill reproduces the bundled BIN. The exact
+source revision and redistribution terms remain open. The host LLVM objcopy
+aborts on this HEX's 32-bit start address; GNU Arm objcopy completed the
+comparison. The package test rejects new unlisted ar or ELF files and .bin or
+.hex files; other formats remain outside this screen.
 This filename screen is not exhaustive, and the component terms, package
 license metadata and redistribution conditions require a complete review. A
 disabled devel/pico-sdk-suite draft declares the SDK, pioasm, picotool, CMake,
