@@ -39,6 +39,11 @@ TEST_ENV+=	PIP_NO_INDEX=1
 TEST_ARGS+=	-m 'not network'
 .endif
 
+post-patch:
+	${RM} ${WRKSRC}/tests/conftest.py.orig \
+	    ${WRKSRC}/tests/test_integration.py.orig \
+	    ${WRKSRC}/tests/test_projectbuilder.py.orig
+
 pre-test:
 	${SETENV} PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} ${PYTHON_CMD} -c \
 	    'import build, pathlib, sys; sys.exit(0 if pathlib.Path(build.__file__).resolve().is_relative_to(pathlib.Path("${STAGEDIR}").resolve()) else "build was not imported from the stage")'
