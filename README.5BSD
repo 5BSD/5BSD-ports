@@ -609,7 +609,10 @@ metadata edges before repeating the simulated transfer. A later clean guest
 repeated simulated detection and transfer with Python 3.12.15_2 and exported
 five candidates; each records all current declared direct dependency origins.
 Its staged inputs and rebuilds used dependency and vulnerability bypasses.
-Full transitive closure and physical-device operation remain unverified. The SDK draft declares Python, Bash,
+Full transitive closure and physical-device operation remain unverified. A
+host-specific make missing scan lists 123 absent build/runtime origins or
+flavors in devel/esp-idf/host-dependency-audit-20261215.txt; it is not a
+clean-build or version-constraint test. The SDK draft declares Python, Bash,
 Expect and Ruby for bundled executable scripts; dependency validation remains open.
 ESP-IDF constrains Click, cryptography and pyparsing below the versions in
 this tree. Draft private versions, plus setuptools, stage and pass package-list
