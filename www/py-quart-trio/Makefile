@@ -17,7 +17,7 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}hypercorn>=0.12.0:www/py-hypercorn@${PY_FLAV
 		${PYTHON_PKGNAMEPREFIX}quart>=0.23:www/py-quart@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}trio>=0.19.0:net/py-trio@${PY_FLAVOR}
 
-USES=		python:3.12+
+USES=		python:3.13+
 USE_PYTHON=	autoplist concurrent pep517
 
 NO_ARCH=	yes

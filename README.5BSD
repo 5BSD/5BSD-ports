@@ -956,8 +956,9 @@ IPv4/IPv6 and SSL warning assumptions. With those fixes, the upstream suite
 passed 2,418 tests, skipped 288 and reported four expected failures; its
 integration-marked cases remain skipped by default. This diagnostic used
 Python 3.12-compatible private Quart 0.22.0 and Quart Trio 0.12.0 and is not a
-clean port test. Current Quart ports declare Python 3.12 but their upstream
-sources require 3.13; a packaged compatible test-dependency path remains open.
+clean port test. Quart 0.23.1 and Quart Trio 0.13.0 require Python 3.13;
+their port bounds now reflect their upstream sources. A packaged compatible
+Python 3.12 test-dependency path remains open.
 The diagnostic archive omitted the unregistered PySocks dependency and records
 older host Python 3.12.15_1; it is not qualified for installation. A clean
 registered-dependency build and installation test remain open.
