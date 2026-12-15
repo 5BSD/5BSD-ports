@@ -840,8 +840,12 @@ packing-list checks passed; 526 selected upstream configuration, validation,
 serialization and error tests passed with one skip using private test tools.
 An extracted-package validation probe passed. This diagnostic build used an
 older Rust than the ports framework requires and records older host Python
-3.12.15_1; the full native suite, current-toolchain dependency build and
-installed-package verification remain open.
+3.12.15_1. A fresh build with the checksum-verified official FreeBSD Rust
+1.99.1 bootstrap passed the same 526 selected tests with one skip, stage QA
+and packing-list checks, plus an extracted validation probe. It also used
+NO_DEPENDS and records older host Python. A native ports-built Rust toolchain,
+the full suite, clean dependency build and installed-package verification
+remain open.
 Pydantic 2.14.4 built with private Python tools and NO_DEPENDS; stage QA and
 packing-list checks passed. Against staged files and private dependencies,
 37 selected upstream model tests passed, with two deselected and conftest
