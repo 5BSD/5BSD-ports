@@ -1,0 +1,359 @@
+# Standard ar and ELF magic screen; other binary formats are not covered.
+SHA256 038ac2bc37dc297e295811bc095d2b360a49aa0dddaa51ccb4b60ce2d1b2b73f COUNT 1
+  components/esp_phy/lib/esp32s3/libphy.a
+SHA256 047abbd867c826a9c438a30a9ec3f19922d937fee29783d8b4e0a9d71bbeebdf COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32c5/log_compressed/libble_mesh.a
+SHA256 04b3b2179877d3fe496c1371758d99b0bb0ea4e4a47369b8ba79160b2a1150c4 COUNT 1
+  components/esp_wifi/lib/esp32s3/libnet80211.a
+SHA256 05389b15a39246101614a6dfbf56224432d7426a0fab43ba2d47863d13edbfd9 COUNT 1
+  components/bt/controller/lib_esp32c2/esp32c2-bt-lib/libble_app.a
+SHA256 0561839b132216a9b740689c3291ceda47b8acd72993d58d148212a277531cda COUNT 1
+  components/esp_wifi/lib/esp32c61/libsmartconfig.a
+SHA256 065c30fc564ccb2935d04c6ca351cacb6258056cbf4cb29f44cce2f2df80cdb6 COUNT 1
+  components/esp_wifi/lib/esp32s3/libmesh.a
+SHA256 0a2522225cc725b68c6de447814dc1a66d7642b1cb4bcce293f695871b153af1 COUNT 1
+  components/esp_wifi/lib/esp32/libespnow.a
+SHA256 0b7f8a2efdf871ee4bf71b9165884ff44535ccd065b8df270c0614e6aff7d26a COUNT 2
+  components/esp_wifi/lib/esp32c6/libmesh.a
+  components/esp_wifi/lib/esp32c61/libmesh.a
+SHA256 0be6bc6e6f76ce89f68721f30acd83de606c598231aea13154fa094b57fee483 COUNT 1
+  components/esp_phy/lib/esp32h21/libbtbb.a
+SHA256 0f9680b41612762d854accf2334412e3e01b206a3ec290bbbb232842fdaec7ba COUNT 1
+  components/esp_phy/lib/esp32c5/librftest.a
+SHA256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2 COUNT 1
+  components/esp_phy/lib/esp32s31/libphy.a
+SHA256 13b1e1d2a1550400ddb2622648933288aee6a285d3aad454978314c4af685147 COUNT 1
+  components/esp_coex/lib/esp32s31/libcoexist.a
+SHA256 15b9e5dc6631b480c9313237646a50e1d9d4c422cdaa521af2670a805764c359 COUNT 1
+  components/esp_wifi/lib/esp32c5/libmesh.a
+SHA256 17cdfede65d13d9061605eb4efafb93a4932fcd4f35b2fbefc6302b3cc00f4d7 COUNT 1
+  components/esp_phy/lib/esp32/librftest.a
+SHA256 1834dd120bdc5caf940b60638b5170875dad378b4d1d7ca26677b17ae356e57a COUNT 1
+  components/openthread/lib/esp32s3/libopenthread_br.a
+SHA256 1843c31dbd6abfabe33439882bf1ad4ffa5ac60d885da98040c0d909872187e2 COUNT 1
+  components/esp_phy/lib/esp32c6/libbtbb.a
+SHA256 19231fd9556d1df1837062d7eb705a207c2742057a5c6f2dd9b285a16568caf7 COUNT 1
+  components/esp_wifi/lib/esp32c5/libespnow.a
+SHA256 1aec9567542e7a8b6dd39ae9fa82cef4d32cf86785d37b6ca028ba998d6e63d3 COUNT 1
+  components/esp_wifi/lib/esp32s2/libcore.a
+SHA256 1b9fead63b27caeb604a930b9a979fb7d151fdbfa508ed22bd661908a26b9643 COUNT 1
+  components/esp_coex/lib/esp32s2/libcoexist.a
+SHA256 1d3bd3bdd4fe228ad2cc43d5ce4b5cd5f44260567386e124a6c4aba040bf5ceb COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32h2/log_compressed/libble_mesh.a
+SHA256 1df1502795f9d802d5773d0ddcf0b87ee17606de9a6bd459e1fb7c34effc75e0 COUNT 1
+  components/esp_wifi/lib/esp32s31/libsmartconfig.a
+SHA256 23d2d067cfe4f057950e9c80cb44eb0e2a797bf0bf9f23c498b23d9d5f3e1131 COUNT 1
+  components/esp_wifi/lib/esp32c61/libnet80211.a
+SHA256 2502788b25b8e52d71fdb52ebad4f73ae91a2af949d7444d92010c07ca0dd6b0 COUNT 1
+  components/esp_phy/lib/esp32c3/librftest.a
+SHA256 296d6289e93357e656fc279f04f1a78473b9775e48c34253f37677e88684197a COUNT 2
+  components/openthread/lib/esp32c5/libopenthread_br.a
+  components/openthread/lib/esp32c61/libopenthread_br.a
+SHA256 2c503e2f86294f7284cec7c879abb2ad3d3c76252b27d85d682cb643880f08e7 COUNT 1
+  components/bt/controller/lib_esp32c3_family/esp32c3/libbtdm_app.a
+SHA256 2d7867d2cc363f820bf0e2a00aa400e3edb16d08a57f217b89655414044a67af COUNT 1
+  components/esp_wifi/lib/esp32_host/libespnow.a
+SHA256 2d8151fd417b34cf8de716f503d212223f652b06f2defae439f915ccdf661118 COUNT 1
+  components/esp_phy/lib/esp32s31/libbttestmode.a
+SHA256 2e26ed05ad6b28b9495cf3a3d38232910f45abcd544baa17a9d7fb49bca55404 COUNT 1
+  components/esp_phy/lib/esp32h2/librftest.a
+SHA256 31f7a50a538d78ea2b96cce7a22d4f1f59a9f495e9ab915e103d36d2761fa50c COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32s3/log_compressed/libble_mesh.a
+SHA256 34a8d89d24cc31b47385e9183dbb0008c25969688c92d9010fd9fd1288a9a93f COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32h21/log_compressed/libble_mesh.a
+SHA256 35cc741979cd054b23e6c41addea9d9e2e207e9ea99fcf225652a96ecc35c15c COUNT 1
+  components/esp_phy/lib/esp32c3/libbtbb.a
+SHA256 3895b309c7fac73f67d212142403a5149e392ddd9f80f003795a53b36e19044e COUNT 1
+  components/esp_phy/lib/esp32s2/librftest.a
+SHA256 3a5e0bdac0b8951497472ab0de1e49c382e40a3088f8445934cd2b3cda19f7b7 COUNT 1
+  components/esp_phy/lib/esp32c3/libbttestmode.a
+SHA256 3b22174a5975494a90a9cc7955176025616cd8e70e2f8a8c47cfbe78bdd323a2 COUNT 1
+  tools/esp_app_trace/test/logtrace/test.elf
+SHA256 3b2edc4f2bd22b7ba15cef1a1f63c7080ad89e648268133b668805fb98ca8176 COUNT 1
+  components/bt/controller/lib_esp32h2/esp32h2-bt-lib/esp32h2/libble_app.a
+SHA256 3b42186126b1426c39dedbbe4953f6a1b505dd18cecb8223db1fc4eb80820e86 COUNT 1
+  components/esp_wifi/lib/esp32/libmesh.a
+SHA256 3dd7ff0ed5a24241c2b5b7661c30fc73dc31fe3e299384526b57025cc0034872 COUNT 1
+  components/esp_phy/lib/esp32s2/libphy.a
+SHA256 3efe2383c5e8349af672e724173d41e7789d22064ec4f55303f5ddb99364b53d COUNT 1
+  components/esp_wifi/lib/esp32c6/libpp.a
+SHA256 3fd9bcfaf603b04facc723ad476cebe4022f3c09619d60224d9945628b098ae0 COUNT 2
+  components/bt/esp_ble_mesh/lib/lib/esp32h4/libble_mesh.a
+  components/bt/esp_ble_mesh/lib/lib/esp32s31/libble_mesh.a
+SHA256 41d4130554b441d38820291982d49cf03c812a50ab655ac4aaf8ab29dfd91ddd COUNT 1
+  components/esp_wifi/lib/esp32c6/libnet80211.a
+SHA256 4408e504e4c0721d59f4fa733ed4cf0219c718ef787fea00fd8adfdc45fcebe6 COUNT 1
+  components/esp_wifi/lib/esp32s3/libpp.a
+SHA256 44c88ea09412a5747b7b8434cad596dda9069fef7311d4a50a00c4e35b6f4fb2 COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32/log_compressed/libble_mesh.a
+SHA256 4540372b72dda0c1734d2566a36e99e3c5d156551d2eafb1374759f1d22b7706 COUNT 1
+  components/esp_wifi/lib/esp32s31/libwapi.a
+SHA256 45ccddacfc48bff6e94bbf65120744e97a62f0b80f7e19daf4e05acd4cdf8147 COUNT 1
+  components/bt/controller/lib_esp32h4/esp32h4-bt-lib/libbtdm_common.a
+SHA256 46f782ece38ac59bf3053f4ad9a5689f220cff06e6d8b2bddbe3c4a91b3848db COUNT 1
+  components/esp_phy/lib/esp32h21/libphy.a
+SHA256 4823e6c657199a6726f3163f15e1222edb85a8a33eeaafd2aad0cc06150cc4ec COUNT 1
+  components/xtensa/esp32s3/libxt_hal.a
+SHA256 4d60de87cad0fa9519d68e0e40778a68dc61af040853fd0b5c45efa2a010ee94 COUNT 1
+  components/esp_phy/lib/esp32s3/libbtbb.a
+SHA256 4e334e4c50224219d6736e81dd787bfc9bbf03ecb313ce8bacc3e5ce847eae2e COUNT 1
+  components/esp_wifi/lib/esp32c5/libsmartconfig.a
+SHA256 4e41ca6e20760f240bdb8e06a64def407c82947efdd48a3ff6b1881021421dc0 COUNT 1
+  components/esp_coex/lib/esp32s3/libcoexist.a
+SHA256 4f006a2ce8968ce5bde2d4159da04924139b7da62131c3b8be72b2aa6fa2e228 COUNT 6
+  components/bt/esp_ble_mesh/lib/lib/esp32c3/libble_mesh.a
+  components/bt/esp_ble_mesh/lib/lib/esp32c5/libble_mesh.a
+  components/bt/esp_ble_mesh/lib/lib/esp32c6/libble_mesh.a
+  components/bt/esp_ble_mesh/lib/lib/esp32c61/libble_mesh.a
+  components/bt/esp_ble_mesh/lib/lib/esp32h2/libble_mesh.a
+  components/bt/esp_ble_mesh/lib/lib/esp32h21/libble_mesh.a
+SHA256 50aad200d38dfd6e56be20abd906ea5428eda1468560cd7be280b045aea8c915 COUNT 2
+  components/esp_wifi/lib/esp32c6/libespnow.a
+  components/esp_wifi/lib/esp32c61/libespnow.a
+SHA256 513488f088f7806c5a815580fd00e189265962a8824091b1e60618b7f345d0c1 COUNT 1
+  components/bt/controller/lib_esp32c3_family/esp32s3/libbtdm_app.a
+SHA256 515560e6a3596b4fed80de58715bafe656a10e3f0c8d6269ad83b4922e382e74 COUNT 1
+  components/esp_phy/lib/esp32h4/libbtbb.a
+SHA256 5158635a2a8f8e819f63c054b77d23d5b754752c8c955e4eeed367dec1712c70 COUNT 1
+  components/esp_wifi/lib/esp32c3/libmesh.a
+SHA256 52a4d00d2462ecd078012b1e5ae26208b985594b0a5bc8ddd09f472c3acc09d6 COUNT 1
+  components/esp_wifi/lib/esp32/libcore.a
+SHA256 53335f169bf48555d524c3eed180c7a5b4161b1cf4ce08abde12a8e9a8c0fd27 COUNT 1
+  components/esp_phy/lib/esp32s3/libbttestmode.a
+SHA256 566743c69b4ed8aeea7e101bea257b802193056d0ce5c6eaa874c19cebf0597e COUNT 1
+  components/esp_wifi/lib/esp32_host/libmesh.a
+SHA256 58697899121fba1b0f0074be2912b24fa4efd0bf012f5447f358fcc1d339e052 COUNT 3
+  components/esp_wifi/lib/esp32c2/libcore.a
+  components/esp_wifi/lib/esp32c5/libcore.a
+  components/esp_wifi/lib/esp32c61/libcore.a
+SHA256 5b92a0b7a353b3d0913a2b44e71961b9306f07ba203875b8813ef4606fc628a1 COUNT 1
+  components/esp_wifi/lib/esp32_host/libnet80211.a
+SHA256 5b9c478d11d9aaf03345c35d83c0ec6db7b93f678415d5663892457ce40a2fd4 COUNT 1
+  components/esp_wifi/lib/esp32_host/libpp.a
+SHA256 5ca71065b21bc299d243749b63fe5f0541db5c84177ee221721c6573d324cc72 COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32c61/log_compressed/libble_mesh.a
+SHA256 5e0b1df2decc454a214cf1e4d2ab72918d9138f0c2e0e72d5cf0cdcda0429595 COUNT 1
+  components/openthread/lib/esp32/libopenthread_br.a
+SHA256 5e12275896a7d56ca2cef900ad8a0a8a6dc8a0279c58bf4a7bf55f996620c226 COUNT 1
+  components/esp_wifi/lib/esp32c3/libespnow.a
+SHA256 5ebda577864f5e90a34d90317360a5957d6c5ba133446461d697d65297caf04e COUNT 1
+  components/esp_phy/lib/esp32c6/libphy.a
+SHA256 5fb8ada397eab2fe93212bbc9a2a07bd4ff6fe3b62debd41cced46b89c230720 COUNT 1
+  components/bt/controller/lib_esp32s31/esp32s31-bt-lib/libbtdm_common.a
+SHA256 61515b96a55e57bf50e3998961d6bc606e64d4d4545d9c5c8e1fa4e8cb3aaaff COUNT 1
+  components/esp_wifi/lib/esp32c2/libnet80211.a
+SHA256 63d8b006d169c19667f6e50f16a0dbdaae2dc58928a9a146300ad292423b395f COUNT 1
+  components/esp_phy/lib/esp32c2/libphy.a
+SHA256 648e54dedabce4d4ffd8ad954c3a79d346620f67685d2e93971e045aea2bd9cf COUNT 1
+  components/esp_phy/lib/esp32h21/libbttestmode.a
+SHA256 65180991088fe7953e705dc041717a8988c492858a9f8237b109c3f059ed0378 COUNT 1
+  tools/test_idf_tools/platform_detection/arm32_header.elf
+SHA256 659e8f2bce9b7917843f85154da2c5a73204738c2729bea6c4bade47e7fa420b COUNT 1
+  components/esp_phy/lib/esp32h21/librftest.a
+SHA256 65c82d7603b70694892f3df1aaac74e3680f24e934c37a70f3ca135d54c580eb COUNT 1
+  components/esp_phy/lib/esp32c2/libbttestmode.a
+SHA256 65d3591af8d982c6497a6b083dafce8a10f7c7beb86dde9735cece4d0a69202f COUNT 1
+  components/esp_phy/lib/esp32c3/libphy.a
+SHA256 67c1bca346494ff215e20ca370d8a9eb765e6892bb0e03a7b7d613aa60d30d20 COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32h4/log_compressed/libble_mesh.a
+SHA256 67e024c95d7098fb45be178f217dd4cd33406400b1de4f60a2ade08770b8a9b0 COUNT 1
+  components/bt/controller/lib_esp32c6/esp32c6-bt-lib/esp32c6/libble_app.a
+SHA256 69c019ae80b0023c0438867f32a0b0afc405e4dd41d83e34025973da8f3a05f6 COUNT 1
+  components/esp_wifi/lib/esp32_host/libcore.a
+SHA256 6cce4245c008cb70bb2549ca61056751dcc110adfe65ba7d641d7bf3bad3edc8 COUNT 1
+  components/esp_wifi/lib/esp32c61/libpp.a
+SHA256 71bc6fc51524928869f0f3555bea584963d892f0d2045d81faa498dfaea681e4 COUNT 1
+  tools/test_idf_tools/platform_detection/arm64_header.elf
+SHA256 731fd741012a9aef412657c6b5b405b8af8d0960d21e4b2431e4c658777cf168 COUNT 1
+  components/esp_phy/lib/esp32h4/libphy.a
+SHA256 75c66b369538c1a2a5e981dd1720ba12645b52f6f5d667108a9900c75dd2c35e COUNT 4
+  components/esp_wifi/lib/esp32c3/libwapi.a
+  components/esp_wifi/lib/esp32c5/libwapi.a
+  components/esp_wifi/lib/esp32c6/libwapi.a
+  components/esp_wifi/lib/esp32c61/libwapi.a
+SHA256 7687598e010a65845d0ad2c2a21da79d6c6f7bac0eedefb92dee809f2527dba5 COUNT 1
+  components/xtensa/esp32s2/libxt_hal.a
+SHA256 76df461050487f0a7aa654d10bfe1d923bf7ebbb0a3344193db9f679b520c5dc COUNT 1
+  components/esp_phy/lib/esp32h4/librftest.a
+SHA256 782f67a4a61c3a6e60c0ec4c0ba5e61a2b68cc9966317ae6d6d39a0b2d533230 COUNT 1
+  components/esp_wifi/lib/esp32/libwapi.a
+SHA256 7b17f76f7e63554ecc4cbb72cc94e1203a80804bebf68461a888817d28ce6ecf COUNT 1
+  components/bt/controller/lib_esp32c3_family/esp32c3/libbtdm_app_flash.a
+SHA256 7b2ad1b920f13577762ca29b4102b2c2bb464925769c16935a7e754a50499547 COUNT 1
+  components/bt/controller/lib_esp32h2/esp32h2-bt-lib/esp32h2/beta2/libble_app.a
+SHA256 7b89b13efb32116d651cb4ef65521d622e77a0c54ffe5ff0f26237413c0ca552 COUNT 1
+  components/esp_coex/lib/esp32h4/libcoexist.a
+SHA256 7d64d8c2287d303b0dbe7fa66869d14a5ce604380ab6f1736e619e92a0e5d2e2 COUNT 1
+  components/esp_wifi/lib/esp32s31/libpp.a
+SHA256 7e426894d18c765097d4c98e3c2bfc4edfcdf91e583817bd4890799e0f723096 COUNT 1
+  components/esp_phy/lib/esp32c6/librftest.a
+SHA256 80febe5a27c3086e82f29b7914c930e8bce23317b5fea7b79cf0e45f05757d46 COUNT 1
+  components/esp_phy/lib/esp32c61/libbtbb.a
+SHA256 815f5e295ccd2660bd1c8ca4acc3a4182a1b098448022268a3905f4bd95b80ba COUNT 1
+  components/esp_phy/lib/esp32c61/libphy.a
+SHA256 871abb1796687e85d01abd10a8d9672d901ce3beae09665b992d644dc5687181 COUNT 1
+  components/bt/controller/lib_esp32c3_family/esp32s3/libbtdm_app_flash.a
+SHA256 89391a29599be5e1c09d22789caaa52606a63cf5829f4173d18fd10d748461ff COUNT 1
+  components/esp_wifi/lib/esp32s31/libcore.a
+SHA256 8a85654b276022213be6254b60f81336c003a523ba1e8c205f72f37b5d290132 COUNT 1
+  components/esp_coex/lib/esp32h21/libcoexist.a
+SHA256 8a991d7240eaf03f6025030cff97693b750ad2c4d741750f95aa3d865b5d1e7c COUNT 1
+  components/esp_wifi/lib/esp32/libnet80211.a
+SHA256 8b20e598dc382af4e1deb50563d77ca930a9944b48a49c75bcaedb26637afb4b COUNT 1
+  components/esp_wifi/lib/esp32s31/libnet80211.a
+SHA256 8c78d81f5cc586c792850faf465557ec916a30749e9fd9c79c7a5c30e238ed7c COUNT 1
+  tools/esp_app_trace/test/sysview/sysview_tracing_heap_log.elf
+SHA256 8ccf843aac8fd0b4aa2c90f022f52cf8f867aabe34436cd1d41f50ddf72c19e2 COUNT 1
+  components/xtensa/esp32/libxt_hal.a
+SHA256 8ddce4072d4182410115ce9409e3239caab0e5eae6c67745de7238c388d7c6e9 COUNT 1
+  components/bt/controller/lib_esp32c5/esp32c5-bt-lib/libble_app.a
+SHA256 95a378b7fa8c688fa0c93c9c3976fe2064300a042bc78157e7206af85a218397 COUNT 1
+  components/bt/controller/lib_esp32h2/esp32h2-bt-lib/esp32h2/beta1/libble_app.a
+SHA256 9bc82defc684741bf36d3d8fe5f2c7f33a56abffa57b257031c226b435956ff6 COUNT 2
+  components/bt/esp_ble_audio/lib/lib/esp32h4/log_compressed/libble_audio.a
+  components/bt/esp_ble_audio/lib/lib/esp32s31/log_compressed/libble_audio.a
+SHA256 9bd762f68df0c894d27c542f01591aad21ee800b69fd6403c8ec6226ceaa8895 COUNT 1
+  components/esp_phy/lib/esp32s31/libbtbb.a
+SHA256 9cbaf5bce18e6190dfab3213d2ecc65e2a5dd8bbde48bf5218dbbf47cc23da11 COUNT 1
+  components/esp_phy/lib/esp32c5/libbtbb.a
+SHA256 9d0b54be0f26b9ff96d9723220f2b6212c5fd58ca10928d5b1d1ca215f1b2431 COUNT 1
+  components/esp_wifi/lib/esp32s3/libcore.a
+SHA256 9ee213f19bc49b956c57ca7035e97b265d7c4f3e24314a700ba362acac541e63 COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32c6/log_compressed/libble_mesh.a
+SHA256 a2005fbd00abc910f82c285a868cfb7279be2f4868754cccf55568d7f4aaa46d COUNT 1
+  components/openthread/lib/esp32p4/libopenthread_br.a
+SHA256 a2d103296dbc2cdd401975e931aed27f7871b36cb4ab2a045c714a7b1249e9bd COUNT 1
+  components/openthread/lib/esp32c6/libopenthread_br.a
+SHA256 a36cbe4472b80782e76d7948316f2438fe777a4fe9f29d973e57163d76be5a71 COUNT 1
+  components/esp_phy/lib/esp32c6/libbttestmode.a
+SHA256 a46515b9625f62a863ce8629f6c91cb2e7cea76e61b7b37d61d2a37b39ab27a7 COUNT 1
+  components/bt/controller/lib_esp32/esp32/libbtdm_app.a
+SHA256 a69f6ece10de8d639937be7d64e419f3f6bf0f4bcd0569996f7a63aa643a6c1b COUNT 1
+  components/esp_phy/lib/esp32c5/libbttestmode.a
+SHA256 aa2bbe831afe10c6d2f7c353868a64f1bf2c3c6d05264267169944a2368e74be COUNT 1
+  components/esp_wifi/lib/esp32c5/libnet80211.a
+SHA256 aab91917e37224343407ba14a226291cb219aab5c2889a494beb0efd45b6b7b6 COUNT 1
+  components/esp_wifi/lib/esp32s3/libwapi.a
+SHA256 ae51d98e0e9d6aeeb8492de2726581a45f4400877e9ab19121b6fcb9c7a50fc3 COUNT 1
+  components/esp_phy/lib/esp32c61/libbttestmode.a
+SHA256 afc197a816f1ca299f05c1eb18754a40ff43bbf6168155c12dfd517bb81a538e COUNT 1
+  components/esp_wifi/lib/esp32s31/libmesh.a
+SHA256 b060fa28bc335e26993c22a058983251d82797ab08a97d7d1b0eaa43eec34783 COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32/libble_mesh.a
+SHA256 b4de1f864e6bd0526fe7423b404944afeb28729228fa40da0b93d4a00ebece03 COUNT 1
+  components/esp_wifi/lib/esp32_host/libsmartconfig.a
+SHA256 b55c0c735abdf5e96e67c0fd00fd2e42f9648a5e36d524dc27359011e13a50a3 COUNT 1
+  components/esp_wifi/lib/esp32c5/libpp.a
+SHA256 b64015a88ec9877e7d3d68f16ef7929e2be6ef704f316c4b6048c4cff9e4cd93 COUNT 1
+  components/esp_wifi/lib/esp32/libsmartconfig.a
+SHA256 b6fde1753a9f86798c073c5219fa9a98411660de06683ff721558c4108057237 COUNT 1
+  components/esp_wifi/lib/esp32s31/libespnow.a
+SHA256 baa8c2ebc6ab330afe2349e132f933f6c64ba06a082d64b426fe74ec86892ee4 COUNT 1
+  components/bt/controller/lib_esp32c6/esp32c6-bt-lib/esp32c61/libble_app.a
+SHA256 bb59f64bd28dc7d3c8a420849d4da2ae70d370b814579e0a6d9cb291b5a8470f COUNT 1
+  components/esp_wifi/lib/esp32s2/libwapi.a
+SHA256 bbb30a5f79a08c1c2471d6e86c4fc2663d2995bc93d883498e76116347569ac5 COUNT 1
+  components/bt/controller/lib_esp32h2/esp32h2-bt-lib/esp32h21/libble_app.a
+SHA256 bc01e01eef47c563ae07afcce35325430b8b9e465ceca4be21fe123ecf24bd26 COUNT 1
+  components/esp_coex/lib/esp32/libcoexist.a
+SHA256 bc6ab3a053c802e4849cd190d2b050493373590d7a76b2d7f8347109cd7b9dfd COUNT 1
+  components/bt/controller/lib_esp32s31/esp32s31-bt-lib/libble_app.a
+SHA256 bdc4105bd8881e76fbd7bed0af93062dfbc09bed4c880106ceb58764bf8f3243 COUNT 1
+  components/esp_wifi/lib/esp32c2/libsmartconfig.a
+SHA256 c18d114a4a070cf36c9b804e4e18ccfb0bb878d900ef8536ddee7fe69af85e51 COUNT 1
+  components/esp_wifi/lib/esp32s2/libnet80211.a
+SHA256 c1d731f85708279d0913e4e317cd02851e5edfe372b47e2a27b065355d12e66f COUNT 1
+  components/esp_wifi/lib/esp32s3/libsmartconfig.a
+SHA256 c2521071695734afa8f6f1ca3d3b604a1d08dd63fe52060449a11cfe8bac5740 COUNT 1
+  components/esp_phy/lib/esp32/libphy.a
+SHA256 c36a708306f40bb61bd4377006ee351771a4321b1e54be3f78d4466a2e35b655 COUNT 1
+  components/esp_phy/lib/esp32h2/libphy.a
+SHA256 c4c340086dec9f52e55cc4e133853526a9af35794d7df70d37aee9c632039793 COUNT 1
+  components/esp_coex/lib/esp32c6/libcoexist.a
+SHA256 c652d2dadad991cbf6a9744d2bcb88a9f51b4877076c9adbc6d3610923eb2bed COUNT 2
+  components/openthread/lib/esp32c2/libopenthread_br.a
+  components/openthread/lib/esp32c3/libopenthread_br.a
+SHA256 c719cd9d8b1c066be7719b6b32bfb0e83119b5ffacf3f0eeed4ea437cc146aef COUNT 1
+  components/esp_wifi/lib/esp32s3/libespnow.a
+SHA256 c76d201908e5da9e5ebe4d6fe23613c69d8bc68b0d829130d498723ff3b1480f COUNT 1
+  components/esp_wifi/lib/esp32s2/libespnow.a
+SHA256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a COUNT 1
+  components/esp_phy/lib/esp32s31/librftest.a
+SHA256 c86745299264a7147343dd347798acb7d1534587b8cd0ce4b44228699a075447 COUNT 1
+  components/esp_wifi/lib/esp32c2/libespnow.a
+SHA256 c8c5c31694094c6658246d15c954d60443ac535989950769bd77e36f1075ae07 COUNT 1
+  components/bt/controller/lib_esp32s31/esp32s31-bt-lib/libbredr_app.a
+SHA256 cc2a0cf532757f799aa1ff12c5dcf5f192988c32ae263050e35df6b8c4b16333 COUNT 1
+  components/esp_wifi/lib/esp32c3/libpp.a
+SHA256 cd2c470d1d2ed5ab3fda266d247af13bf3ddfbafccb4573f7975eb679691d877 COUNT 1
+  components/esp_phy/lib/esp32c61/librftest.a
+SHA256 cdc5abcb5e5404949dc7b3c08ed7fc35a467c293467cc7c82521fa2919dcd9cf COUNT 1
+  components/openthread/lib/esp32s2/libopenthread_br.a
+SHA256 ce1d11b74e544258c206275be6176366a24528e53190dd8fa310f78436791290 COUNT 1
+  components/esp_wifi/lib/esp32c3/libnet80211.a
+SHA256 cfdf97b5f067019e73936710d9a7b5ced757de7b69c1b53a10411f5fe21d3fdc COUNT 1
+  components/esp_wifi/lib/esp32_host/libwapi.a
+SHA256 d02285314608f3c68c33e8554bc8e4a2415ad807bb415d14d36bf2d247a0c5e8 COUNT 1
+  components/esp_phy/lib/esp32h2/libbtbb.a
+SHA256 d04e197dc5ffd228c3c461156f668375971f93529d561da804385de50174875e COUNT 1
+  tools/test_idf_tools/platform_detection/armhf_header.elf
+SHA256 d12c161f151a6a592992210180c37c77d493e4137f8a03ebb957f704b381a299 COUNT 1
+  components/esp_phy/lib/esp32h4/libbttestmode.a
+SHA256 d231b47be886fa569c9434c7ec6e0f66d0b0b2c140c5cfd93648353af37c76da COUNT 1
+  components/esp_wifi/lib/esp32s2/libmesh.a
+SHA256 d3e3b808dd21f62c94841c4fffc0e33b6a04a0c0e5357b9a6e8675a1cd107324 COUNT 1
+  components/esp_phy/lib/esp32s3/librftest.a
+SHA256 d424e564ab739bb7f8edbc027e4c0df9702c829af4be512243184e4e9a7ab646 COUNT 1
+  components/bt/controller/lib_esp32h4/esp32h4-bt-lib/libble_app.a
+SHA256 d4a9d343cde602f1b659313edb18a2d506e9fbb7dc3b802206a4fc41f0c5c8a9 COUNT 1
+  components/esp_coex/lib/esp32c2/libcoexist.a
+SHA256 d562656696f94896a2fda02605df75c15ba8e3a9e9d57038616d97e69e46e8a2 COUNT 1
+  components/openthread/lib/esp32s31/libopenthread_br.a
+SHA256 d75e5aef5e120a828ab244df69714c6db7999e88b19f829833d1af597aca7a62 COUNT 1
+  components/bt/controller/lib_esp32c2/esp32c2-bt-lib/libble_app_flash.a
+SHA256 da84488638af5192f7ccc466ba2ebb560abe7eee6fb817816cc0fb674d5323ef COUNT 1
+  components/esp_wifi/lib/esp32s2/libsmartconfig.a
+SHA256 db4f726dc8d5188b257eeb6897800582ade7a1b3a3327c5dd78be897a0ec0dab COUNT 1
+  components/esp_coex/lib/esp32h2/libcoexist.a
+SHA256 dbf33c418c8d408d4005c849d12a1432deea82e2e5e57de3c8ddf914d104fffb COUNT 1
+  components/esp_phy/lib/esp32c5/libphy.a
+SHA256 de883d649e4e2e9407a6ab0dc28d5d2aa4cd8d30d0071abfe5a9183348ceb627 COUNT 1
+  components/esp_coex/lib/esp32c5/libcoexist.a
+SHA256 e0e7f5d98da0b0eb0fea60aaa4642825212a78879d69b62eac7a18b3c9a929d2 COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32s3/libble_mesh.a
+SHA256 e3411aeeb48d1da8acd304808290196baa0d6a2397db1a0c7741abee85dade61 COUNT 1
+  components/esp_phy/lib/esp32/librtc.a
+SHA256 e3b1d29dca0b687bcd7835559afdb8cad0d43c8ddbd84d271ff7583c6904307d COUNT 2
+  components/bt/esp_ble_audio/lib/lib/esp32h4/libble_audio.a
+  components/bt/esp_ble_audio/lib/lib/esp32s31/libble_audio.a
+SHA256 e468f1c82bbf19171e6dd259384f421d7a24a50cd424d3e9f7f9c1bac7751fcc COUNT 1
+  components/esp_wifi/lib/esp32s2/libpp.a
+SHA256 e904834e9d51ff08e494cea8bd2f18838ff49ab9655e39682d8065d568f2636b COUNT 1
+  components/esp_wifi/lib/esp32/libpp.a
+SHA256 eb69ef6063271832bb8c7b81011b0f530c4e87809f0b804ca865d9ca48a9ad86 COUNT 1
+  components/esp_wifi/lib/esp32c6/libsmartconfig.a
+SHA256 ed4b637c1cbeb2167132dd7ca960660c8db33fd1ff2cfbbfacfda96617ac9caf COUNT 1
+  components/esp_wifi/lib/esp32c3/libsmartconfig.a
+SHA256 ee10059ff7b7d9cd4b65b818a28beee9613bb89bd8ebe74f3524a57fb03d08b7 COUNT 1
+  components/esp_phy/lib/esp32h2/libbttestmode.a
+SHA256 ee3d196bd078c0284e772634c4d329a990487e74c246daa1f7ca6c72a1626e04 COUNT 1
+  components/esp_wifi/lib/esp32_host/libtarget.a
+SHA256 f0d97c7cd5bbad8d242c0c2decbd63414e968d6c24225b474de3d324fdab1ed5 COUNT 1
+  components/esp_coex/lib/esp32c3/libcoexist.a
+SHA256 f3787eaa36eea4b153aafbb08da8affcb170a45f0873489cab29e317a196850b COUNT 1
+  components/esp_wifi/lib/esp32c2/libpp.a
+SHA256 f5b991ebbe5c026fa8bd56732cfba63c6b298b0e3bcfe97235489ae3754ec6c9 COUNT 2
+  components/esp_wifi/lib/esp32c3/libcore.a
+  components/esp_wifi/lib/esp32c6/libcore.a
+SHA256 f7d1f414eec22b0092f1b22b6df178dd0068b5534eb2aae18344421de7ee8ec9 COUNT 1
+  components/esp_phy/lib/esp32c2/librftest.a
+SHA256 fab9299ddd5a8a7c2817be0fca23edc90bec68b060521b3166057fd1125bc2e5 COUNT 1
+  components/esp_coex/lib/esp32c61/libcoexist.a
+SHA256 faea63b284dd3d8bb88473a075383773c191cfd92abf5e2caa2f765480e70c17 COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32c3/log_compressed/libble_mesh.a
+SHA256 fb9c63f5bc690bdf956fbb1d26d38a4e282c5007414b8dc93e1cbc5f7ce5127d COUNT 1
+  components/esp_phy/lib/esp32c2/libbtbb.a
+SHA256 fd512e3155947f8b95ac8500556fda9d349011e37d0039b22a6ccce68d014dc8 COUNT 1
+  components/esp_phy/lib/esp32/libbttestmode.a
+SHA256 ff10f551b5248d7192605a001b976af1cee06a2734e3a3534821f1ba22902097 COUNT 1
+  components/bt/esp_ble_mesh/lib/lib/esp32s31/log_compressed/libble_mesh.a

@@ -24,6 +24,15 @@ Apache-2.0 license; file-specific and binary-component terms remain open.
   Mynewt NimBLE and Espressif modifications. Preserve the notice; review the
   associated binaries and license files separately.
 
+A standard-magic screen of the staged tree found 183 ar archives and five
+ELF files, including prebuilt chip libraries and test fixtures. Their paths and
+full-file hashes are in bundled-binary-inventory.txt; the port test detects
+changed files and new unlisted ar or ELF files. The archive inventory includes
+non-RISC-V chip content still present in the upstream SDK tree. Establish
+provenance, applicable terms, source availability, and whether to include each
+component before release. The screen does not identify opaque firmware or
+other binary formats and does not establish redistribution rights.
+
 A standalone-marker screen records 13,969 SPDX entries with file paths and
 shebang-normalized hashes in spdx-marker-inventory.txt. It includes generic
 LicenseRef tags and an example placeholder; a marker can quote other material
