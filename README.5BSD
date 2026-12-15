@@ -1607,3 +1607,11 @@ module description. A fresh native stage passed packing-list and QA checks,
 and the staged tool probes passed. This build used NO_DEPENDS and a
 vulnerability-check override; upstream tests and a clean registered package
 remain to be verified.
+
+The current devel/elfutils 0.187_4 port built in a diagnostic private
+LOCALBASE using staged gnulib and host libraries, with NO_DEPENDS and a
+vulnerability-check override. Its packing-list check passed, and staged
+eu-readelf identified a Pico RISC-V ELF32 firmware image. Stage QA reported
+unregistered library dependencies, including its own staged libraries under
+the nonstandard build prefix; the result is not a qualified package. A build
+with registered dependencies, upstream tests and installation remain open.
