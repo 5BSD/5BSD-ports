@@ -976,7 +976,15 @@ packing-list checks passed. Against staged files and private dependencies,
 37 selected upstream model tests passed, with two deselected and conftest
 disabled. A later run supplied private jsonschema test dependencies and ran
 168 model, field and construction tests with the upstream fixtures enabled;
-one additional case was an expected failure. An extracted model probe passed. Its archive omits unregistered annotated-types, Pydantic
+one additional case was an expected failure. The port now provides the full
+upstream test target, pins the matching documentation fixture absent from the
+PyPI source archive, and verifies that imports come from the staged package.
+With a staged package, core built using the FreeBSD Rust 1.99.1 bootstrap, and
+private test dependencies, the port test passed 10,965 tests, skipped 999 and
+reported 29 expected failures. The skips include documentation tests disabled
+by upstream on FreeBSD and other unavailable optional or version-specific
+features. This diagnostic run does not qualify the full dependency chain.
+An extracted model probe passed. Its archive omits unregistered annotated-types, Pydantic
 core and typing-inspection dependencies and records older host Python; it is
 not qualified for installation. The full suite and clean registered-dependency
 build remain open.
