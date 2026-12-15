@@ -737,7 +737,13 @@ and libssh2 1.11.1_2,3 also staged and packaged with NO_DEPENDS, passing
 stage QA and packing-list checks. A native program linked against the
 extracted packages and exercised Readline history and SSH session creation;
 libssh2 upstream tests were disabled in its default build. Installed-package
-and clean dependency builds remain open for those two packages.
+and clean dependency builds remain open for those two packages. The current
+liblz4 1.11.1_1,1 passed its default native check, stage QA and packing-list
+checks, and produced a package with NO_DEPENDS. An extracted-library test
+compressed and decompressed a message; clean build and installation remain
+unverified. A repeat of the historical 120-origin SDK archive identity screen
+found exact candidates for 81 origins and missed 39; this is not a dependency
+closure, clean build or vulnerability verdict.
 The Pico toolchain checksums, extraction, patch, configure, native
 build and staging passed with private build tools and dependency checks
 bypassed. Its native assembler produced a 32-bit soft-float RISC-V
