@@ -770,6 +770,10 @@ Capstone 5.0.9_1 built with NO_DEPENDS, passed stage QA and packing-list
 checks, and reported 38 successful upstream native checks; the port excludes
 fuzzallcorp. An extracted-package program disassembled a RISC-V instruction.
 Clean dependency build and installed-package verification remain open.
+GMP 6.3.0_1 built with NO_DEPENDS, passed stage QA and packing-list checks,
+and passed all 200 reported native tests. An extracted-package C++ program
+performed a large-integer multiplication. Its archive records indexinfo;
+a clean dependency build and installed-package verification remain open.
 A repeat of the historical 120-origin SDK archive identity screen
 found exact candidates for 81 origins and missed 39; this is not a dependency
 closure, clean build or vulnerability verdict.
