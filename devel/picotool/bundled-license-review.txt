@@ -12,7 +12,10 @@ share/picotool/licenses. The ports framework also stages the picotool root
 notice. The bundled whereami.c matches upstream gpakosz/whereami revision
 ba364cd54fd431c76c045393b6522b4bff547f50 except that its three-line dual
 WTFPLv2/MIT license header was removed. The MIT notice comes from LICENSE.MIT
-at that revision; review the other whereami files and modifications.
+at that revision. At the same revision, whereami.h has the same
+three-line license header removed and one documentation punctuation change.
+The C++ wrapper files are not present in that upstream revision; their
+provenance and terms still require review.
 
 The port's BSD3CLAUSE metadata describes only the root license and is not a
 complete package license expression. Review the exact compiled files, all
