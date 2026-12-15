@@ -1,6 +1,8 @@
-# Standard ar and ELF magic screen; other binary formats are not covered.
+# Standard ar and ELF magic and .bin/.hex filename screen; other formats are not covered.
 SHA256 038ac2bc37dc297e295811bc095d2b360a49aa0dddaa51ccb4b60ce2d1b2b73f COUNT 1
   components/esp_phy/lib/esp32s3/libphy.a
+SHA256 04420a986afce4a1db50eb0eb32fac83b601ae3e707b6d565230d2081e71ee84 COUNT 1
+  components/esp_security/test_apps/crypto_drivers/test_gen/k1_xts_aes.bin
 SHA256 047abbd867c826a9c438a30a9ec3f19922d937fee29783d8b4e0a9d71bbeebdf COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32c5/log_compressed/libble_mesh.a
 SHA256 04b3b2179877d3fe496c1371758d99b0bb0ea4e4a47369b8ba79160b2a1150c4 COUNT 1
@@ -9,6 +11,9 @@ SHA256 05389b15a39246101614a6dfbf56224432d7426a0fab43ba2d47863d13edbfd9 COUNT 1
   components/bt/controller/lib_esp32c2/esp32c2-bt-lib/libble_app.a
 SHA256 0561839b132216a9b740689c3291ceda47b8acd72993d58d148212a277531cda COUNT 1
   components/esp_wifi/lib/esp32c61/libsmartconfig.a
+SHA256 05ade08fcfb104f40b2536a14dfcd6e916d643f5cf8044b19028b607ae8f4908 COUNT 2
+  components/mbedtls/mbedtls/tf-psa-crypto/framework/data_files/pkcs7_data.bin
+  components/openthread/openthread/third_party/mbedtls/repo/framework/data_files/pkcs7_data.bin
 SHA256 065c30fc564ccb2935d04c6ca351cacb6258056cbf4cb29f44cce2f2df80cdb6 COUNT 1
   components/esp_wifi/lib/esp32s3/libmesh.a
 SHA256 0a2522225cc725b68c6de447814dc1a66d7642b1cb4bcce293f695871b153af1 COUNT 1
@@ -40,8 +45,26 @@ SHA256 1b9fead63b27caeb604a930b9a979fb7d151fdbfa508ed22bd661908a26b9643 COUNT 1
   components/esp_coex/lib/esp32s2/libcoexist.a
 SHA256 1d3bd3bdd4fe228ad2cc43d5ce4b5cd5f44260567386e124a6c4aba040bf5ceb COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32h2/log_compressed/libble_mesh.a
+SHA256 1d4065bee23b5ed4fcc743c463d5d19bb477f04cda2ae1873bc73862aed9ecb0 COUNT 6
+  components/nvs_flash/nvs_partition_generator/testdata/sample_encryption_keys.bin
+  components/nvs_flash/test_apps/main/encryption_keys.bin
+  components/nvs_flash/test_apps_bootloader/main/encryption_keys.bin
+  examples/security/flash_encryption/sample_encryption_keys.bin
+  examples/storage/nvs/nvs_bootloader/main/encryption_keys.bin
+  tools/mass_mfg/testdata/sample_encryption_keys.bin
 SHA256 1df1502795f9d802d5773d0ddcf0b87ee17606de9a6bd459e1fb7c34effc75e0 COUNT 1
   components/esp_wifi/lib/esp32s31/libsmartconfig.a
+SHA256 1f061bca04aed291a4cc2212f925804c59fa1f0a4057931ae1b909b5723e27d7 COUNT 1
+  components/lwip/lwip/test/fuzz/inputs/udp/udp_port_5000.bin
+SHA256 20056d7aa696a9ba97966454a7f8f874335e0ed5b5c7c094737da68872a00536 COUNT 1
+  examples/protocols/esp_http_client_mutual_auth/main/certs/esp_secure_cert_data/hmac_key.bin
+SHA256 2054600a17c72426ac024ae851e7ea26f9cf612f31140b445ff713ba15ac09c8 COUNT 2
+  examples/system/ota/advanced_https_ota/efuse_esp32c3.bin
+  tools/test_apps/security/secure_boot/test/esp32c3_efuses.bin
+SHA256 20a7ec84684f7fe124cb3727d049734ab0b7da2f52fcafbcef989ecfd91e870b COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/xts_aes/xts_aes_256_key.bin
+SHA256 22a3ebe973cef795e7ab08c77d021ca0a53fee48ce95cec3265ac318dac23f3f COUNT 1
+  components/nvs_flash/test_apps_bootloader/main/partition_encrypted.bin
 SHA256 23d2d067cfe4f057950e9c80cb44eb0e2a797bf0bf9f23c498b23d9d5f3e1131 COUNT 1
   components/esp_wifi/lib/esp32c61/libnet80211.a
 SHA256 2502788b25b8e52d71fdb52ebad4f73ae91a2af949d7444d92010c07ca0dd6b0 COUNT 1
@@ -49,6 +72,13 @@ SHA256 2502788b25b8e52d71fdb52ebad4f73ae91a2af949d7444d92010c07ca0dd6b0 COUNT 1
 SHA256 296d6289e93357e656fc279f04f1a78473b9775e48c34253f37677e88684197a COUNT 2
   components/openthread/lib/esp32c5/libopenthread_br.a
   components/openthread/lib/esp32c61/libopenthread_br.a
+SHA256 29fec0fd251bfccc352e3b3679501ac16e60cefe4dd75ce361d0a119bd89809b COUNT 1
+  components/nvs_flash/test_apps/main/partition_encrypted_hmac.bin
+SHA256 2b043f717f4a2acc3b00a5ec80b077cc4287b0af5e3a703754e43cdf7834d7d1 COUNT 2
+  components/nvs_flash/nvs_partition_generator/testdata/sample_blob.bin
+  tools/mass_mfg/testdata/sample_blob.bin
+SHA256 2c4c8e93785f654e678a9309d7f8f142df493b5d923fc1d9770da99143e7166f COUNT 1
+  components/lwip/lwip/test/fuzz/inputs/ipv6/neighbor_solicitation.bin
 SHA256 2c503e2f86294f7284cec7c879abb2ad3d3c76252b27d85d682cb643880f08e7 COUNT 1
   components/bt/controller/lib_esp32c3_family/esp32c3/libbtdm_app.a
 SHA256 2d7867d2cc363f820bf0e2a00aa400e3edb16d08a57f217b89655414044a67af COUNT 1
@@ -57,14 +87,22 @@ SHA256 2d8151fd417b34cf8de716f503d212223f652b06f2defae439f915ccdf661118 COUNT 1
   components/esp_phy/lib/esp32s31/libbttestmode.a
 SHA256 2e26ed05ad6b28b9495cf3a3d38232910f45abcd544baa17a9d7fb49bca55404 COUNT 1
   components/esp_phy/lib/esp32h2/librftest.a
+SHA256 30fd6c93b9db14d4c45b7ed00db1ab93e499016e809984b9805f1b1526efe8bf COUNT 1
+  tools/test_mkdfu/2/dfu.bin
 SHA256 31f7a50a538d78ea2b96cce7a22d4f1f59a9f495e9ab915e103d36d2761fa50c COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32s3/log_compressed/libble_mesh.a
 SHA256 34a8d89d24cc31b47385e9183dbb0008c25969688c92d9010fd9fd1288a9a93f COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32h21/log_compressed/libble_mesh.a
+SHA256 3529569fc485675b9006102fd869dce52a7fcaa7b609a941f919e3fd0ccc347a COUNT 1
+  components/nvs_flash/test_apps/main/partition_encrypted.bin
 SHA256 35cc741979cd054b23e6c41addea9d9e2e207e9ea99fcf225652a96ecc35c15c COUNT 1
   components/esp_phy/lib/esp32c3/libbtbb.a
+SHA256 36c994ff2754675483ead1a3f39e561a712fe198aa80e1616bfc395b4cc3ea3d COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/key_manager/k2.bin
 SHA256 3895b309c7fac73f67d212142403a5149e392ddd9f80f003795a53b36e19044e COUNT 1
   components/esp_phy/lib/esp32s2/librftest.a
+SHA256 39ae54657d7cff9d23a613f64f7e58dc2526923e64817a01b789f66e7bc654f0 COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/key_manager/rand_num.bin
 SHA256 3a5e0bdac0b8951497472ab0de1e49c382e40a3088f8445934cd2b3cda19f7b7 COUNT 1
   components/esp_phy/lib/esp32c3/libbttestmode.a
 SHA256 3b22174a5975494a90a9cc7955176025616cd8e70e2f8a8c47cfbe78bdd323a2 COUNT 1
@@ -73,6 +111,11 @@ SHA256 3b2edc4f2bd22b7ba15cef1a1f63c7080ad89e648268133b668805fb98ca8176 COUNT 1
   components/bt/controller/lib_esp32h2/esp32h2-bt-lib/esp32h2/libble_app.a
 SHA256 3b42186126b1426c39dedbbe4953f6a1b505dd18cecb8223db1fc4eb80820e86 COUNT 1
   components/esp_wifi/lib/esp32/libmesh.a
+SHA256 3b79b0fbbe5195c81b7fada3cf8aa5ee7367fe540a8037d4f712bd513b02f3ba COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/ds/keys/3072/ds_key1.bin
+SHA256 3c0c839e9aa80c4d4bbdee09b588d5c7fe6c9e62a8fa68919e9cf5a337b28e0e COUNT 2
+  examples/security/security_features_app/test/secure_jtag_token.bin
+  examples/security/security_features_app/test/test_secure_jtag_token.bin
 SHA256 3dd7ff0ed5a24241c2b5b7661c30fc73dc31fe3e299384526b57025cc0034872 COUNT 1
   components/esp_phy/lib/esp32s2/libphy.a
 SHA256 3efe2383c5e8349af672e724173d41e7789d22064ec4f55303f5ddb99364b53d COUNT 1
@@ -94,12 +137,16 @@ SHA256 46f782ece38ac59bf3053f4ad9a5689f220cff06e6d8b2bddbe3c4a91b3848db COUNT 1
   components/esp_phy/lib/esp32h21/libphy.a
 SHA256 4823e6c657199a6726f3163f15e1222edb85a8a33eeaafd2aad0cc06150cc4ec COUNT 1
   components/xtensa/esp32s3/libxt_hal.a
+SHA256 49a2a3e58af7628ad6378bd586cce8bbda378785f41a08fca992799f0b4bfc68 COUNT 1
+  components/esp_security/test_apps/crypto_drivers/test_gen/k2.bin
 SHA256 4d60de87cad0fa9519d68e0e40778a68dc61af040853fd0b5c45efa2a010ee94 COUNT 1
   components/esp_phy/lib/esp32s3/libbtbb.a
 SHA256 4e334e4c50224219d6736e81dd787bfc9bbf03ecb313ce8bacc3e5ce847eae2e COUNT 1
   components/esp_wifi/lib/esp32c5/libsmartconfig.a
 SHA256 4e41ca6e20760f240bdb8e06a64def407c82947efdd48a3ff6b1881021421dc0 COUNT 1
   components/esp_coex/lib/esp32s3/libcoexist.a
+SHA256 4ea2ef7a4bf2c7f9aa8ced2a03c8af1b3668196f6c0542818b0c3c59100397d2 COUNT 1
+  examples/security/security_features_app/test/test_hmac_key.bin
 SHA256 4f006a2ce8968ce5bde2d4159da04924139b7da62131c3b8be72b2aa6fa2e228 COUNT 6
   components/bt/esp_ble_mesh/lib/lib/esp32c3/libble_mesh.a
   components/bt/esp_ble_mesh/lib/lib/esp32c5/libble_mesh.a
@@ -120,8 +167,16 @@ SHA256 52a4d00d2462ecd078012b1e5ae26208b985594b0a5bc8ddd09f472c3acc09d6 COUNT 1
   components/esp_wifi/lib/esp32/libcore.a
 SHA256 53335f169bf48555d524c3eed180c7a5b4161b1cf4ce08abde12a8e9a8c0fd27 COUNT 1
   components/esp_phy/lib/esp32s3/libbttestmode.a
+SHA256 55987455844045041d2f27a2aa3ab8522d8e93b87541e852199004d043aea31d COUNT 1
+  components/partition_table/test_gen_esp32part_host/partitions-utf8-bom.bin
 SHA256 566743c69b4ed8aeea7e101bea257b802193056d0ce5c6eaa874c19cebf0597e COUNT 1
   components/esp_wifi/lib/esp32_host/libmesh.a
+SHA256 57799854fb44cf8fd4daa6c80834da63fa409e28f833ff0427d0b814744c1798 COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/ds/keys/3072/ds_key2.bin
+SHA256 57a9e10a141cd2a8dcb91d3e0603ee1419dee3a94b190ff1040f490bd16c60ee COUNT 1
+  examples/security/security_features_app/qemu/flash_image.bin
+SHA256 57ad34cd62f6076d1b490a35249ebe12d1677fb712f04c3c16b3ffbc97bf6b78 COUNT 1
+  components/nvs_flash/nvs_partition_generator/part_old_blob_format.bin
 SHA256 58697899121fba1b0f0074be2912b24fa4efd0bf012f5447f358fcc1d339e052 COUNT 3
   components/esp_wifi/lib/esp32c2/libcore.a
   components/esp_wifi/lib/esp32c5/libcore.a
@@ -130,6 +185,9 @@ SHA256 5b92a0b7a353b3d0913a2b44e71961b9306f07ba203875b8813ef4606fc628a1 COUNT 1
   components/esp_wifi/lib/esp32_host/libnet80211.a
 SHA256 5b9c478d11d9aaf03345c35d83c0ec6db7b93f678415d5663892457ce40a2fd4 COUNT 1
   components/esp_wifi/lib/esp32_host/libpp.a
+SHA256 5c4580a488c68d36162ca1d4a4bf3fa4833d099884869781e87a2c03310ffa1e COUNT 2
+  components/nvs_flash/nvs_partition_generator/testdata/sample_singlepage_blob.bin
+  tools/mass_mfg/testdata/sample_singlepage_blob.bin
 SHA256 5ca71065b21bc299d243749b63fe5f0541db5c84177ee221721c6573d324cc72 COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32c61/log_compressed/libble_mesh.a
 SHA256 5e0b1df2decc454a214cf1e4d2ab72918d9138f0c2e0e72d5cf0cdcda0429595 COUNT 1
@@ -158,10 +216,17 @@ SHA256 67c1bca346494ff215e20ca370d8a9eb765e6892bb0e03a7b7d613aa60d30d20 COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32h4/log_compressed/libble_mesh.a
 SHA256 67e024c95d7098fb45be178f217dd4cd33406400b1de4f60a2ade08770b8a9b0 COUNT 1
   components/bt/controller/lib_esp32c6/esp32c6-bt-lib/esp32c6/libble_app.a
+SHA256 6969f2c282790647a5e0e158a57b099833abccb4fc0403ae1d2dd985738586cf COUNT 1
+  components/esp_phy/esp32c5/phy_multiple_init_data.bin
 SHA256 69c019ae80b0023c0438867f32a0b0afc405e4dd41d83e34025973da8f3a05f6 COUNT 1
   components/esp_wifi/lib/esp32_host/libcore.a
 SHA256 6cce4245c008cb70bb2549ca61056751dcc110adfe65ba7d641d7bf3bad3edc8 COUNT 1
   components/esp_wifi/lib/esp32c61/libpp.a
+SHA256 6ddff1c9506617bd8ff835154841f1c4553608ad96adaf0757694f5b3b17d8e8 COUNT 2
+  components/mbedtls/mbedtls/tf-psa-crypto/framework/data_files/base64/def_b64_ff.bin
+  components/openthread/openthread/third_party/mbedtls/repo/framework/data_files/base64/def_b64_ff.bin
+SHA256 7098554a3e56c44ddbfa6be5ccfec4dabf66c4dc2af30b3b9333679b285f7e29 COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/ds/keys/4096/ds_key3.bin
 SHA256 71bc6fc51524928869f0f3555bea584963d892f0d2045d81faa498dfaea681e4 COUNT 1
   tools/test_idf_tools/platform_detection/arm64_header.elf
 SHA256 731fd741012a9aef412657c6b5b405b8af8d0960d21e4b2431e4c658777cf168 COUNT 1
@@ -175,8 +240,12 @@ SHA256 7687598e010a65845d0ad2c2a21da79d6c6f7bac0eedefb92dee809f2527dba5 COUNT 1
   components/xtensa/esp32s2/libxt_hal.a
 SHA256 76df461050487f0a7aa654d10bfe1d923bf7ebbb0a3344193db9f679b520c5dc COUNT 1
   components/esp_phy/lib/esp32h4/librftest.a
+SHA256 774d6a3d39da98e34b14bf89ef9dad6e79162f7854c9942e4205a41b39f31509 COUNT 1
+  examples/storage/nvs/nvs_bootloader/main/nvs_encrypted_hmac.bin
 SHA256 782f67a4a61c3a6e60c0ec4c0ba5e61a2b68cc9966317ae6d6d39a0b2d533230 COUNT 1
   components/esp_wifi/lib/esp32/libwapi.a
+SHA256 7901fd9279a463fbeb626eac8fe98a10d49fff5463a40979db5c6a458df13573 COUNT 1
+  tools/test_mkdfu/1/2.bin
 SHA256 7b17f76f7e63554ecc4cbb72cc94e1203a80804bebf68461a888817d28ce6ecf COUNT 1
   components/bt/controller/lib_esp32c3_family/esp32c3/libbtdm_app_flash.a
 SHA256 7b2ad1b920f13577762ca29b4102b2c2bb464925769c16935a7e754a50499547 COUNT 1
@@ -191,6 +260,8 @@ SHA256 80febe5a27c3086e82f29b7914c930e8bce23317b5fea7b79cf0e45f05757d46 COUNT 1
   components/esp_phy/lib/esp32c61/libbtbb.a
 SHA256 815f5e295ccd2660bd1c8ca4acc3a4182a1b098448022268a3905f4bd95b80ba COUNT 1
   components/esp_phy/lib/esp32c61/libphy.a
+SHA256 864d289b241ff3f711ea0e7c36f970e64ba0afa9e2b3be87051f10dcfc9034d9 COUNT 1
+  components/partition_table/test_gen_esp32part_host/partitions.bin
 SHA256 871abb1796687e85d01abd10a8d9672d901ce3beae09665b992d644dc5687181 COUNT 1
   components/bt/controller/lib_esp32c3_family/esp32s3/libbtdm_app_flash.a
 SHA256 89391a29599be5e1c09d22789caaa52606a63cf5829f4173d18fd10d748461ff COUNT 1
@@ -199,6 +270,8 @@ SHA256 8a85654b276022213be6254b60f81336c003a523ba1e8c205f72f37b5d290132 COUNT 1
   components/esp_coex/lib/esp32h21/libcoexist.a
 SHA256 8a991d7240eaf03f6025030cff97693b750ad2c4d741750f95aa3d865b5d1e7c COUNT 1
   components/esp_wifi/lib/esp32/libnet80211.a
+SHA256 8b136902714d3318066a465c6bbb659fb53290ffde7b4e44ce91cb51f8457cf3 COUNT 1
+  components/lwip/lwip/test/fuzz/inputs/icmp/icmp_ping.bin
 SHA256 8b20e598dc382af4e1deb50563d77ca930a9944b48a49c75bcaedb26637afb4b COUNT 1
   components/esp_wifi/lib/esp32s31/libnet80211.a
 SHA256 8c78d81f5cc586c792850faf465557ec916a30749e9fd9c79c7a5c30e238ed7c COUNT 1
@@ -207,8 +280,31 @@ SHA256 8ccf843aac8fd0b4aa2c90f022f52cf8f867aabe34436cd1d41f50ddf72c19e2 COUNT 1
   components/xtensa/esp32/libxt_hal.a
 SHA256 8ddce4072d4182410115ce9409e3239caab0e5eae6c67745de7238c388d7c6e9 COUNT 1
   components/bt/controller/lib_esp32c5/esp32c5-bt-lib/libble_app.a
+SHA256 8f85f32c9c488b52525b24b373918fc9bc312cd4ae1aab3f180e86825f3c0a20 COUNT 1
+  tools/test_mkdfu/1/3.bin
+SHA256 90136462593149d9a7367a3ff8224baed060c562464aed70fd73a3a2eb56e054 COUNT 1
+  components/lwip/lwip/test/fuzz/inputs/arp/arp_req.bin
+SHA256 90f73fe0a5ea296ff093188e64a2f7fd40309a1f1a1d9f8ddd355d6ecf3731c4 COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/key_manager/k1.bin
+SHA256 912dcdd00cc20e55353ada70dcc008458f0deef6ce00bf2907760205bf8badf1 COUNT 1
+  examples/security/security_features_app/test/test_nvs_encr_keys.bin
+SHA256 91cc98f02c3796ffd9d588c90cc0926cc99bc8858aef9abdfd8ecc59f2b74028 COUNT 1
+  components/esp_tee/test_apps/tee_test_fw/test_keys/tee_sec_stg_hmac_key.bin
+SHA256 9226c3aceeb3a3d9795252461490a32e71cc21292a62ccf2e5ae7ac7f7a9f527 COUNT 6
+  components/esp_phy/esp32c2/phy_multiple_init_data.bin
+  components/esp_phy/esp32c3/phy_multiple_init_data.bin
+  components/esp_phy/esp32c6/phy_multiple_init_data.bin
+  components/esp_phy/esp32c61/phy_multiple_init_data.bin
+  components/esp_phy/esp32s3/phy_multiple_init_data.bin
+  components/esp_phy/esp32s31/phy_multiple_init_data.bin
+SHA256 93f3e37e99c432d670cb8cc7a3211bbe1e801cb3a72957253af91f56c03dc94b COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/ds/keys/4096/ds_key2.bin
 SHA256 95a378b7fa8c688fa0c93c9c3976fe2064300a042bc78157e7206af85a218397 COUNT 1
   components/bt/controller/lib_esp32h2/esp32h2-bt-lib/esp32h2/beta1/libble_app.a
+SHA256 96405fb1e2f3ffa576ca85e08cf03a4be82153ac407ceb7eb9971d091b254fda COUNT 1
+  examples/system/efuse/test/esp32_rev3_efuses.bin
+SHA256 97523b59902dbbc180e960bfb64f1e3561c8df223849891245ae696203fb6fef COUNT 1
+  tools/test_mkdfu/1/dfu.bin
 SHA256 9bc82defc684741bf36d3d8fe5f2c7f33a56abffa57b257031c226b435956ff6 COUNT 2
   components/bt/esp_ble_audio/lib/lib/esp32h4/log_compressed/libble_audio.a
   components/bt/esp_ble_audio/lib/lib/esp32s31/log_compressed/libble_audio.a
@@ -220,6 +316,9 @@ SHA256 9d0b54be0f26b9ff96d9723220f2b6212c5fd58ca10928d5b1d1ca215f1b2431 COUNT 1
   components/esp_wifi/lib/esp32s3/libcore.a
 SHA256 9ee213f19bc49b956c57ca7035e97b265d7c4f3e24314a700ba362acac541e63 COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32c6/log_compressed/libble_mesh.a
+SHA256 9f9f5111f7b27a781f1f1ddde5ebc2dd2b796bfc7365c9c28b548e564176929f COUNT 2
+  components/nvs_flash/nvs_partition_generator/testdata/sample.hex
+  tools/mass_mfg/testdata/sample.hex
 SHA256 a2005fbd00abc910f82c285a868cfb7279be2f4868754cccf55568d7f4aaa46d COUNT 1
   components/openthread/lib/esp32p4/libopenthread_br.a
 SHA256 a2d103296dbc2cdd401975e931aed27f7871b36cb4ab2a045c714a7b1249e9bd COUNT 1
@@ -234,20 +333,40 @@ SHA256 aa2bbe831afe10c6d2f7c353868a64f1bf2c3c6d05264267169944a2368e74be COUNT 1
   components/esp_wifi/lib/esp32c5/libnet80211.a
 SHA256 aab91917e37224343407ba14a226291cb219aab5c2889a494beb0efd45b6b7b6 COUNT 1
   components/esp_wifi/lib/esp32s3/libwapi.a
+SHA256 ae216c2ef5247a3782c135efa279a3e4cdc61094270f5d2be58c6204b7a612c9 COUNT 7
+  components/esp_hal_security/test_apps/crypto/main/hmac/hmac_key.bin
+  components/esp_hal_security/test_apps/crypto/main/xts_aes/xts_aes_128_key.bin
+  components/esp_security/test_apps/crypto_drivers/main/hmac_key.bin
+  components/nvs_flash/nvs_partition_generator/testdata/sample_hmac_key.bin
+  components/nvs_flash/test_apps_bootloader/main/nvs_enc_hmac_key.bin
+  examples/storage/nvs/nvs_bootloader/main/nvs_enc_hmac_key.bin
+  tools/mass_mfg/testdata/sample_hmac_key.bin
 SHA256 ae51d98e0e9d6aeeb8492de2726581a45f4400877e9ab19121b6fcb9c7a50fc3 COUNT 1
   components/esp_phy/lib/esp32c61/libbttestmode.a
 SHA256 afc197a816f1ca299f05c1eb18754a40ff43bbf6168155c12dfd517bb81a538e COUNT 1
   components/esp_wifi/lib/esp32s31/libmesh.a
 SHA256 b060fa28bc335e26993c22a058983251d82797ab08a97d7d1b0eaa43eec34783 COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32/libble_mesh.a
+SHA256 b1c1f73eec084437c0489fe4643666cc8f21aec7372b7ecd96780c37cf9664c0 COUNT 1
+  tools/test_mkdfu/1/1.bin
+SHA256 b3c33da1d3cc5c18b1019f8345c34a3ecd3d669816fd059220b4718e64e25f58 COUNT 1
+  components/nvs_flash/test_apps_bootloader/main/partition_encrypted_hmac.bin
 SHA256 b4de1f864e6bd0526fe7423b404944afeb28729228fa40da0b93d4a00ebece03 COUNT 1
   components/esp_wifi/lib/esp32_host/libsmartconfig.a
 SHA256 b55c0c735abdf5e96e67c0fd00fd2e42f9648a5e36d524dc27359011e13a50a3 COUNT 1
   components/esp_wifi/lib/esp32c5/libpp.a
 SHA256 b64015a88ec9877e7d3d68f16ef7929e2be6ef704f316c4b6048c4cff9e4cd93 COUNT 1
   components/esp_wifi/lib/esp32/libsmartconfig.a
+SHA256 b6a8b23b976106fe2991ffa299390e4d4521813be6384498f7d8dbad47fe91d9 COUNT 1
+  examples/system/ota/partitions_ota/test/signed_storage.bin
 SHA256 b6fde1753a9f86798c073c5219fa9a98411660de06683ff721558c4108057237 COUNT 1
   components/esp_wifi/lib/esp32s31/libespnow.a
+SHA256 b7584daffff27bb54cc5ba095652065b8a3cacadbdfc5fb826ddf399b646dee1 COUNT 2
+  components/esp_hal_security/test_apps/crypto/main/key_manager/init_key.bin
+  components/esp_security/test_apps/crypto_drivers/test_gen/init_key.bin
+SHA256 b94aa693223ee1c743de55eccebb8c3983c864d5408e02d7b4545ad0f57a75fa COUNT 2
+  components/nvs_flash/nvs_partition_generator/testdata/sample_encryption_keys_hmac.bin
+  tools/mass_mfg/testdata/sample_encryption_keys_hmac.bin
 SHA256 baa8c2ebc6ab330afe2349e132f933f6c64ba06a082d64b426fe74ec86892ee4 COUNT 1
   components/bt/controller/lib_esp32c6/esp32c6-bt-lib/esp32c61/libble_app.a
 SHA256 bb59f64bd28dc7d3c8a420849d4da2ae70d370b814579e0a6d9cb291b5a8470f COUNT 1
@@ -283,6 +402,8 @@ SHA256 c86745299264a7147343dd347798acb7d1534587b8cd0ce4b44228699a075447 COUNT 1
   components/esp_wifi/lib/esp32c2/libespnow.a
 SHA256 c8c5c31694094c6658246d15c954d60443ac535989950769bd77e36f1075ae07 COUNT 1
   components/bt/controller/lib_esp32s31/esp32s31-bt-lib/libbredr_app.a
+SHA256 c9f815d7e07791ecf72993096e3209be674b81c355af6837ec7efd0c21782643 COUNT 1
+  components/mbedtls/test_apps/persistent_storage_format/fixtures/nvs_efuse_v1.bin
 SHA256 cc2a0cf532757f799aa1ff12c5dcf5f192988c32ae263050e35df6b8c4b16333 COUNT 1
   components/esp_wifi/lib/esp32c3/libpp.a
 SHA256 cd2c470d1d2ed5ab3fda266d247af13bf3ddfbafccb4573f7975eb679691d877 COUNT 1
@@ -295,8 +416,14 @@ SHA256 cfdf97b5f067019e73936710d9a7b5ced757de7b69c1b53a10411f5fe21d3fdc COUNT 1
   components/esp_wifi/lib/esp32_host/libwapi.a
 SHA256 d02285314608f3c68c33e8554bc8e4a2415ad807bb415d14d36bf2d247a0c5e8 COUNT 1
   components/esp_phy/lib/esp32h2/libbtbb.a
+SHA256 d02fbcfd0f0a4cb753db34e6eeb6c9f0e905a4cea9d1a791dc9043e821758873 COUNT 1
+  components/wear_levelling/test_apps/main/test_partition_v1.bin
 SHA256 d04e197dc5ffd228c3c461156f668375971f93529d561da804385de50174875e COUNT 1
   tools/test_idf_tools/platform_detection/armhf_header.elf
+SHA256 d05b75767d830c56292d6f57512e7d7d2cc79306e07a9bb0de0851431be17900 COUNT 3
+  components/nvs_flash/nvs_partition_generator/testdata/sample_multipage_blob.bin
+  components/nvs_flash/test_apps/main/sample.bin
+  tools/mass_mfg/testdata/sample_multipage_blob.bin
 SHA256 d12c161f151a6a592992210180c37c77d493e4137f8a03ebb957f704b381a299 COUNT 1
   components/esp_phy/lib/esp32h4/libbttestmode.a
 SHA256 d231b47be886fa569c9434c7ec6e0f66d0b0b2c140c5cfd93648353af37c76da COUNT 1
@@ -309,20 +436,38 @@ SHA256 d4a9d343cde602f1b659313edb18a2d506e9fbb7dc3b802206a4fc41f0c5c8a9 COUNT 1
   components/esp_coex/lib/esp32c2/libcoexist.a
 SHA256 d562656696f94896a2fda02605df75c15ba8e3a9e9d57038616d97e69e46e8a2 COUNT 1
   components/openthread/lib/esp32s31/libopenthread_br.a
+SHA256 d5a2739257c90388cea78c67d9ac35c0347cb4025a17224b398becc24c3dd6ca COUNT 1
+  components/esp_security/test_apps/crypto_drivers/test_gen/rand_num.bin
+SHA256 d6bd723ec5213b66fd7063867c84b76d6b3736c40d18085086402369abf8c0b5 COUNT 1
+  examples/storage/nvs/nvs_bootloader/main/nvs_encrypted.bin
+SHA256 d6beb44d19889a2a84971690aa49fb6a795c2ef80e67a4c23e8db51425edcd39 COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/ds/keys/4096/ds_key1.bin
 SHA256 d75e5aef5e120a828ab244df69714c6db7999e88b19f829833d1af597aca7a62 COUNT 1
   components/bt/controller/lib_esp32c2/esp32c2-bt-lib/libble_app_flash.a
 SHA256 da84488638af5192f7ccc466ba2ebb560abe7eee6fb817816cc0fb674d5323ef COUNT 1
   components/esp_wifi/lib/esp32s2/libsmartconfig.a
 SHA256 db4f726dc8d5188b257eeb6897800582ade7a1b3a3327c5dd78be897a0ec0dab COUNT 1
   components/esp_coex/lib/esp32h2/libcoexist.a
+SHA256 db7e6677c6136c39baa683b8b9025eea02b8019a78fe1ff2cb47306beddb6a08 COUNT 1
+  components/nvs_flash/test_apps_bootloader/main/nvs_partition.bin
 SHA256 dbf33c418c8d408d4005c849d12a1432deea82e2e5e57de3c8ddf914d104fffb COUNT 1
   components/esp_phy/lib/esp32c5/libphy.a
+SHA256 dd510f5d79b56dfdfcaee2045672a8b629bfbf4723c9709b3bf96e721980c7f3 COUNT 1
+  examples/protocols/esp_http_client_mutual_auth/main/certs/esp_secure_cert_data/esp_secure_cert.bin
 SHA256 de883d649e4e2e9407a6ab0dc28d5d2aa4cd8d30d0071abfe5a9183348ceb627 COUNT 1
   components/esp_coex/lib/esp32c5/libcoexist.a
+SHA256 df4e26a04a444901b95afef44e4a96cfae34690fff2ad2c66389c70079cdff2b COUNT 2
+  components/mbedtls/mbedtls/tf-psa-crypto/framework/data_files/pkcs7_data_1.bin
+  components/openthread/openthread/third_party/mbedtls/repo/framework/data_files/pkcs7_data_1.bin
 SHA256 e0e7f5d98da0b0eb0fea60aaa4642825212a78879d69b62eac7a18b3c9a929d2 COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32s3/libble_mesh.a
+SHA256 e1693ad6809cf3d1c254c2a579742b6d658acdf4cf9f8d83fd86506c3b3270f3 COUNT 1
+  examples/security/security_features_app/qemu/efuse_esp32c3.hex
 SHA256 e3411aeeb48d1da8acd304808290196baa0d6a2397db1a0c7741abee85dade61 COUNT 1
   components/esp_phy/lib/esp32/librtc.a
+SHA256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 COUNT 2
+  components/mbedtls/mbedtls/tf-psa-crypto/framework/data_files/pkcs7_zerolendata.bin
+  components/openthread/openthread/third_party/mbedtls/repo/framework/data_files/pkcs7_zerolendata.bin
 SHA256 e3b1d29dca0b687bcd7835559afdb8cad0d43c8ddbd84d271ff7583c6904307d COUNT 2
   components/bt/esp_ble_audio/lib/lib/esp32h4/libble_audio.a
   components/bt/esp_ble_audio/lib/lib/esp32s31/libble_audio.a
@@ -330,6 +475,10 @@ SHA256 e468f1c82bbf19171e6dd259384f421d7a24a50cd424d3e9f7f9c1bac7751fcc COUNT 1
   components/esp_wifi/lib/esp32s2/libpp.a
 SHA256 e904834e9d51ff08e494cea8bd2f18838ff49ab9655e39682d8065d568f2636b COUNT 1
   components/esp_wifi/lib/esp32/libpp.a
+SHA256 eaa52fa2623d1494bae46afa1f77bc9ea3a60dbade65b81cf92f750f30b91ff8 COUNT 1
+  examples/protocols/esp_http_client_mutual_auth/main/certs/esp_secure_cert_data/qemu_efuse.bin
+SHA256 eaa7f6691575efae9ef07758a5edbb96b6ebc5428dcae721a42c036a53974ddc COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/ds/keys/3072/ds_key3.bin
 SHA256 eb69ef6063271832bb8c7b81011b0f530c4e87809f0b804ca865d9ca48a9ad86 COUNT 1
   components/esp_wifi/lib/esp32c6/libsmartconfig.a
 SHA256 ed4b637c1cbeb2167132dd7ca960660c8db33fd1ff2cfbbfacfda96617ac9caf COUNT 1
@@ -338,10 +487,18 @@ SHA256 ee10059ff7b7d9cd4b65b818a28beee9613bb89bd8ebe74f3524a57fb03d08b7 COUNT 1
   components/esp_phy/lib/esp32h2/libbttestmode.a
 SHA256 ee3d196bd078c0284e772634c4d329a990487e74c246daa1f7ca6c72a1626e04 COUNT 1
   components/esp_wifi/lib/esp32_host/libtarget.a
+SHA256 efe0fa3a120d28ef1f8242fbf6e32722f072922cdf323268c7563c6f553192f1 COUNT 1
+  components/lwip/lwip/test/fuzz/inputs/ipv6/router_adv.bin
 SHA256 f0d97c7cd5bbad8d242c0c2decbd63414e968d6c24225b474de3d324fdab1ed5 COUNT 1
   components/esp_coex/lib/esp32c3/libcoexist.a
 SHA256 f3787eaa36eea4b153aafbb08da8affcb170a45f0873489cab29e317a196850b COUNT 1
   components/esp_wifi/lib/esp32c2/libpp.a
+SHA256 f3c9fe32bb7e8757798fb60012795dc7b437a57399ae6fd74c49f86da83fd36c COUNT 1
+  components/esp_hal_security/test_apps/crypto/main/key_manager/k1_64.bin
+SHA256 f4416d76d9be0102f98d9dfcf4702fd877f5e1ad4d57d736494913a5ad00784d COUNT 1
+  examples/system/ota/partitions_ota/test/storage.bin
+SHA256 f45051b6f9215e7c539982b1f3ada384c5d87da7f98aabc891c4aa069cc8fc73 COUNT 1
+  components/lwip/lwip/test/fuzz/inputs/tcp/tcp_syn.bin
 SHA256 f5b991ebbe5c026fa8bd56732cfba63c6b298b0e3bcfe97235489ae3754ec6c9 COUNT 2
   components/esp_wifi/lib/esp32c3/libcore.a
   components/esp_wifi/lib/esp32c6/libcore.a
@@ -353,6 +510,9 @@ SHA256 faea63b284dd3d8bb88473a075383773c191cfd92abf5e2caa2f765480e70c17 COUNT 1
   components/bt/esp_ble_mesh/lib/lib/esp32c3/log_compressed/libble_mesh.a
 SHA256 fb9c63f5bc690bdf956fbb1d26d38a4e282c5007414b8dc93e1cbc5f7ce5127d COUNT 1
   components/esp_phy/lib/esp32c2/libbtbb.a
+SHA256 fcbe1949d1631c3445721efd6b35a65d307958a52422ba5c46cdcd7b8ee1895f COUNT 2
+  components/esp_phy/esp32/phy_multiple_init_data.bin
+  components/esp_phy/esp32s2/phy_multiple_init_data.bin
 SHA256 fd512e3155947f8b95ac8500556fda9d349011e37d0039b22a6ccce68d014dc8 COUNT 1
   components/esp_phy/lib/esp32/libbttestmode.a
 SHA256 ff10f551b5248d7192605a001b976af1cee06a2734e3a3534821f1ba22902097 COUNT 1

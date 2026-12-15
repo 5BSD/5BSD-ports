@@ -50,13 +50,14 @@ def check(root: Path, inventory: Path, reject_unlisted_binaries: bool = False) -
                 continue
             with file.open("rb") as stream:
                 magic = stream.read(8)
-            is_binary = magic == b"!<arch>\n" or magic.startswith(b"\x7fELF")
-            if is_binary and PurePosixPath(file.relative_to(root).as_posix()) not in expected:
-                failures.append(f"{file.relative_to(root)}: unlisted ar or ELF file")
+            selected = (magic == b"!<arch>\n" or magic.startswith(b"\x7fELF")
+                        or file.suffix.lower() in {".bin", ".hex"})
+            if selected and PurePosixPath(file.relative_to(root).as_posix()) not in expected:
+                failures.append(f"{file.relative_to(root)}: unlisted binary-screen file")
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1
-    print(f"{len(expected)} inventoried notice files match; license review remains open")
+    print(f"{len(expected)} inventoried files match; license review remains open")
     return 0
 
 
