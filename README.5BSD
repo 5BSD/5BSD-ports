@@ -895,6 +895,13 @@ passed 2,617 upstream tests with ten skips; a staged pure-Python test passed
 an extracted LibYAML parser probe passed with NO_DEPENDS and private tools.
 The archive records older host Python 3.12.15_1 and libyaml 0.2.5; a clean
 current-dependency build and installed-package test remain open.
+The upstream-derived textproc/py-markdown-it-py 4.3.0 port (FreeBSD maintainer
+sunpoet@FreeBSD.org) now tests staged files and declares regression and
+linkification test dependencies. It passed 1,189 upstream tests with one skip
+using private test tools, and an extracted parser probe passed. Stage QA and
+packing-list checks passed with NO_DEPENDS. The diagnostic archive omits
+unregistered mdurl and records older host Python; it is not qualified for
+installation. A current registered-dependency build remains open.
 Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
 and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
