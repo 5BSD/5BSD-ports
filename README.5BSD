@@ -1314,6 +1314,16 @@ A revision 1 development archive was built with dependency checks bypassed
 and the runtime registration guard enabled. Its six staged license files
 match their source-tree copies byte for byte; the staged native toolchain
 test passed again. This does not complete the license or package review.
+A registered-input Pico RISC-V toolchain guest initially stopped because
+four host-tool archives targeted a newer userland. Compatible replacements
+were selected or built; a subsequent toolchain guest is running. Native m4,
+GNU grep and GNU sed dependency checks exposed GB18030 locale failures in
+their bundled gnulib tests. The 5BSD source branch fix/localedef-gb18030
+(006b748dba3d) corrects the generator and adds a regression test; it is not
+installed. With a temporary locale made by the candidate generator, m4
+passed 335 upstream tests with 47 skips, and sed passed 305 with 57 skips
+across its program and gnulib suites. These dependency builds bypassed
+dependency checks and are not yet qualified.
 Both Arm and RISC-V targets need qualified native 5BSD-hosted toolchains,
 picotool, pioasm and pinned dependencies. Draft devel/pioasm
 2.3.1 built and packaged natively; its staged-binary PIO version 1 test, stage QA and
