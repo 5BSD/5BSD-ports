@@ -1399,8 +1399,11 @@ RISC-V UF2 conversion test also passed. The current native port test also
 checks RP2350 Arm secure and non-secure UF2 family headers and identification;
 it passed with the staged 2.3.1_2 guest-built package on the host. A later draft builds against pinned
 SDK and Mbed TLS sources and includes bundled notice files. Simulated USB tests
-check permission-denied diagnostics and reject an unrelated USB vendor; they
-do not test physical detection or flashing. A 5BSD guest built picotool
+check permission-denied diagnostics and reject an unrelated USB vendor. The
+port test also checks that load --verify refuses an inaccessible simulated
+RP2350 for RISC-V and both Arm UF2 families; the test passed against the
+extracted 2.3.1_2 guest-built candidate and rejected an injected false success.
+These checks do not test physical detection or flashing. A 5BSD guest built picotool
 2.3.1_2 against its pinned SDK and Mbed TLS sources; stage QA, packing-list,
 UF2 conversion, simulated USB checks, package installation and pkg dependency
 checking passed, and the guest was VM_CLEAN. The build used NO_DEPENDS and

@@ -74,6 +74,15 @@ do-test:
 	${GREP} -q 'RP2350 device at bus 4, address 7' ${WRKDIR}/usb-denied.txt
 	${GREP} -q 'check your permissions' ${WRKDIR}/usb-denied.txt
 	@! ${GREP} -q 'Zadig' ${WRKDIR}/usb-denied.txt
+	@set -e; for image in smoke.uf2 smoke-arm-s.uf2 smoke-arm-ns.uf2; do \
+	    if ${SETENV} LD_PRELOAD=${WRKDIR}/test-usb-denied.so ${STAGEDIR}${PREFIX}/bin/picotool load --verify ${WRKDIR}/$${image} > ${WRKDIR}/usb-load-denied.txt 2>&1; then \
+	        ${ECHO_MSG} "Mock USB load unexpectedly succeeded for $${image}"; exit 1; \
+	    fi; \
+	    ${GREP} -q 'RP2350 device at bus 4, address 7' ${WRKDIR}/usb-load-denied.txt; \
+	    ${GREP} -q 'check your permissions' ${WRKDIR}/usb-load-denied.txt; \
+	    if ${GREP} -q 'Zadig' ${WRKDIR}/usb-load-denied.txt; then exit 1; fi; \
+	    ${ECHO_MSG} "Mock USB load denied as expected for $${image}"; \
+	done
 	@if ${SETENV} PICOTOOL_TEST_STDIO=1 LD_PRELOAD=${WRKDIR}/test-usb-denied.so ${STAGEDIR}${PREFIX}/bin/picotool info > ${WRKDIR}/usb-stdio-denied.txt 2>&1; then \
 	    ${ECHO_MSG} "Mock USB serial access denial unexpectedly succeeded"; exit 1; \
 	fi
