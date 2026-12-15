@@ -741,7 +741,9 @@ the archive has no complete license declaration and is not qualified for
 distribution.
 A shallow, non-exhaustive inventory of 63 selected source notice files is in
 devel/riscv32-pico-elf/source-license-inventory.txt; it does not establish
-the licenses of the resulting package.
+the licenses of the resulting package. The guarded port stages principal GCC,
+binutils, GDB, Newlib and libgloss license and notice texts; the scope and
+remaining review are recorded in devel/riscv32-pico-elf/license-review.txt.
 Both Arm and RISC-V targets need qualified native 5BSD-hosted toolchains,
 picotool, pioasm and pinned dependencies. Draft devel/pioasm
 2.3.1 built and packaged natively; its staged-binary PIO version 1 test, stage QA and
