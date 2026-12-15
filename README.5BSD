@@ -733,7 +733,10 @@ list check passed after declaring the linked host libraries, removing libtool
 archives and recording empty directories. A development archive was built
 with the runtime dependency registration guard enabled; its manifest names
 the linked host dependencies. A fresh dependency-checked build, installed
-package/guest test and complete license metadata remain open. In particular,
+package/guest test and complete license metadata remain open. Extracting the
+archive to a separate temporary prefix and rerunning the toolchain test
+passed, including its sysroot, target-library and GDB Python path checks;
+this does not test package-manager installation. In particular,
 the archive has no complete license declaration and is not qualified for
 distribution.
 A shallow, non-exhaustive inventory of 63 selected source notice files is in
