@@ -936,12 +936,13 @@ QA and packing-list checks using these staged dependencies and private build
 tools; 157 selected model and format tests passed. Two test files requiring
 jsonschema-rs were excluded; the full suite and registered package remain open.
 The upstream-derived devel/py-installer 1.1.0 and devel/py-platformdirs
-4.14.10 ports staged with private build tools and NO_DEPENDS, and passed
+4.14.10_1 ports staged with private build tools and NO_DEPENDS, and passed
 packing-list, stage QA and extracted-package import checks. Installer passed
-150 upstream tests. Platformdirs passed 2,817 tests with 46 skips; its
-coverage-related test file was excluded because the host lacks Python SQLite.
-Their archives record Python 3.12.15_1; clean dependency builds and installed
-package verification remain open.
+150 upstream tests. Platformdirs now has a staged port test; all 2,878 tests
+passed, with 46 skipped, using private test tools and a staged Python 3.12.16
+SQLite extension with host Python 3.12.15. Their archives record Python
+3.12.15_1; clean dependency builds and installed package verification remain
+open.
 The upstream-derived devel/py-websockets 17.4_2 port tests staged files
 using a checksummed upstream test archive. A diagnostic build with private
 tools and NO_DEPENDS passed stage QA and packing-list checks. Its staged
