@@ -732,7 +732,12 @@ an Expat build with TEST enabled passed 5,556 checks; staged curl passed
 a local-file transfer using its staged library. The extracted Expat package
 accepted well-formed XML and rejected a malformed document. A metadata audit of the
 guest inputs checked OS versions and ordered dependency origins and minimum
-versions; installation and clean dependency builds remain to be verified.
+versions; clean dependency builds remain to be verified. Readline 8.3.6_1
+and libssh2 1.11.1_2,3 also staged and packaged with NO_DEPENDS, passing
+stage QA and packing-list checks. A native program linked against the
+extracted packages and exercised Readline history and SSH session creation;
+libssh2 upstream tests were disabled in its default build. Installed-package
+and clean dependency builds remain open for those two packages.
 The Pico toolchain checksums, extraction, patch, configure, native
 build and staging passed with private build tools and dependency checks
 bypassed. Its native assembler produced a 32-bit soft-float RISC-V
@@ -759,11 +764,14 @@ runtime dependencies, including with NO_DEPENDS. Stage QA and the packing
 list check passed after declaring the linked host libraries, removing libtool
 archives and recording empty directories. A development archive was built
 with the runtime dependency registration guard enabled; its manifest names
-the linked host dependencies. A fresh dependency-checked build, installed
-package/guest test and complete license metadata remain open. Extracting the
-archive to a separate temporary prefix and rerunning the toolchain test
+the linked host dependencies. A fresh dependency-checked build and complete license metadata remain open. In a 5BSD guest, a revision 1
+package and its selected dependencies installed and pkg dependency checks
+passed. The installed compiler passed C and C++ compile-and-link tests for
+all four tested CPU/ISA configurations; guest completion is still pending.
+The guest uses a mixed-source test stage and the compiler was built with
+dependency checks bypassed. Earlier, extracting the archive to a separate temporary prefix and rerunning the toolchain test
 passed, including its sysroot, target-library and GDB Python path checks;
-this does not test package-manager installation. In particular,
+that extraction alone did not test package-manager installation. In particular,
 the archive has no complete license declaration and is not qualified for
 distribution.
 A shallow, non-exhaustive inventory of 63 selected source notice files is in
