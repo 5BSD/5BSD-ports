@@ -716,6 +716,10 @@ The 82 notice files have 30 distinct byte contents; this grouping does not
 determine which terms apply (see devel/pico-sdk/license-notice-inventory.txt).
 The port test checks that these 82 inventoried files are present and retain
 their recorded hashes; this does not find other notices or classify terms.
+A second screen records 1,760 standalone SPDX marker entries and file hashes
+in devel/pico-sdk/spdx-marker-inventory.txt; the port test checks that screen.
+Five entries mention a Nordic license reference, including one README excerpt.
+This is not an exhaustive license inventory or a determination of terms.
 Bundled ST audio archives have a device-limited license notice whose relation
 to the parent license index needs review; the tree also includes an LGPL
 notice and distinct SEGGER notices. The known restrictions are summarized in

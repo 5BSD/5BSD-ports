@@ -24,6 +24,14 @@ lib/cyw43-driver/LICENSE.RP supplies alternative terms limited to Raspberry
 Pi semiconductor devices. Both notices require retention of notices.
 
 
+A separate text-file SPDX marker screen records 1,760 marker entries with
+file hashes in spdx-marker-inventory.txt. Five entries mention
+LicenseRef-Nordic-5-Clause (four Zephyr board configuration files and one
+README excerpt); determine the applicable terms and their availability.
+Markers may quote other files and do not themselves establish the license of
+a file. Binary files, differently formatted notices, and files without a
+marker require separate review. The port test checks the recorded screen.
+
 Additional bundled content identified in the installed package:
 - lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/
   includes a header and two prebuilt libPDMFilter archives. Its LICENSE.txt
