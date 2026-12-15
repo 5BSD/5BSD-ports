@@ -7,9 +7,15 @@ Apache-2.0 license; file-specific and binary-component terms remain open.
 
 * components/linux/fls.c identifies itself as BSD-4-Clause-UC. Check the
   applicable notice and package metadata; the SPDX label is in the file.
-* components/lwip/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/license.txt
-  contains the LGPL 2.1 text. Establish its scope and whether the corresponding
-  bundled files are shipped and used before determining package obligations.
+* components/lwip/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib contains
+  58 shipped regular files, including 53 C# sources and an LGPL 2.1 text. Its
+  AssemblyInfo.cs states LGPL 2.1 or later, identifies #SNMP contributors and
+  reports assembly version 7.0.011207.31. lwIP src/apps/snmp/snmp_core.c
+  describes the MIB compiler as based on a heavily modified SharpSnmpLib
+  revision a4bd05c6afb4. The two evidence files and license text are
+  hash-checked. All 58 regular files match the subtree in Pico SDK 2.3.1 byte
+  for byte. Review individual file terms, use and distribution obligations;
+  this evidence does not establish the terms of every file in the tree.
 * Four files in examples/zigbee/light_sample/HA_on_off_light/main and
   examples/zigbee/light_sample/HA_on_off_switch/main (light_driver.c/.h and
   switch_driver.c/.h) carry LicenseRef-Included and their own notice. That

@@ -591,6 +591,11 @@ standalone SPDX marker entries with shebang-normalized file hashes in
 devel/esp-idf/spdx-marker-inventory.txt; a port test verifies that screen.
 Markers include generic LicenseRef values and an example placeholder. Neither
 screen is exhaustive or settles license classification or redistribution.
+Both SDKs ship the same 58 regular SharpSnmpLib files in their lwIP MIB
+compiler trees. Assembly metadata says LGPL 2.1 or later, and lwIP documents
+its MIB compiler as based on a heavily modified SharpSnmpLib revision. The
+assembly metadata, documentation source and LGPL text are hash-checked in each
+port; the scope of terms and distribution obligations remain under review.
 A focused review of selected embedded notices, including the distinct terms
 under the same LicenseRef-Included tag, is in
 devel/esp-idf/bundled-license-review.txt; it is not a complete review.

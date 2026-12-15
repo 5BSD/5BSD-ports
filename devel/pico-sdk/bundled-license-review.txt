@@ -108,8 +108,15 @@ Additional bundled content identified in the installed package:
   Their full-file hashes are inventoried. The screen does not establish their
   authorship, applicable terms or completeness, and does not examine embedded
   assets or text-based graphics such as SVG.
-- lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains C# sources and
-  an LGPL 2.1 license file. Determine which files and version terms apply.
+- lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains 58 regular
+  files, including 53 C# sources and an LGPL 2.1 license file. Its assembly
+  metadata says LGPL 2.1 or later, identifies #SNMP contributors and gives
+  assembly version 7.0.011207.31. lwIP's src/apps/snmp/snmp_core.c describes
+  the MIB compiler as based on a heavily modified SharpSnmpLib revision
+  a4bd05c6afb4. Both evidence files and the license text are hash-checked.
+  The 58 regular files match the subtree bundled by ESP-IDF 6.1.1 byte for
+  byte. Review individual files and applicable distribution obligations;
+  these observations do not establish the terms of every file in the tree.
 - The bundled SEGGER RTT notices in the BTstack and TinyUSB trees have
   different text and redistribution conditions; retain and assess each notice.
 

@@ -195,3 +195,9 @@ SHA256 88f7b87e7570f815ebec4ac5d7263ef3af3109717d3ffb090236ce279ee05e1f COUNT 1
 SHA256 b193674306e54fdaed82c34261139f2d93590d8a6487ce605d4aba111ea0c058 COUNT 2
   lib/btstack/port/mtk/LEScan/libs/NOTICE.android-support-v4.txt
   lib/btstack/port/mtk/SPPClient/libs/NOTICE.android-support-v4.txt
+
+SHA256 fb2f6e53df317f25617e2f6c24b30d02e2b70c434aec88989f468b12870ac013 COUNT 1
+  lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/Properties/AssemblyInfo.cs
+
+SHA256 6a158170bd5b18f3e802e2f43c39b0200d19972c47e7bbcf43b9590e0798f030 COUNT 1
+  lib/lwip/src/apps/snmp/snmp_core.c

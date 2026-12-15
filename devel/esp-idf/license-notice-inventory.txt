@@ -174,3 +174,9 @@ SHA256 163eed4ed9ed61b364d1a76a7ff1c6f471329cc11c53cc944d93c2c4b1dee324 COUNT 1
 
 SHA256 660eb8d1391c044a96de0ddd2b8aa71ecb2dbcf3e68e11d51e4d8c43ed22d95f COUNT 1
   components/bt/controller/lib_esp32s31/esp32s31-bt-lib/README.md
+
+SHA256 fb2f6e53df317f25617e2f6c24b30d02e2b70c434aec88989f468b12870ac013 COUNT 1
+  components/lwip/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/Properties/AssemblyInfo.cs
+
+SHA256 b7e2e0157c22b0126e397e66f56daf343a4012f7f319d78fcc586163451ed50d COUNT 1
+  components/lwip/lwip/src/apps/snmp/snmp_core.c
