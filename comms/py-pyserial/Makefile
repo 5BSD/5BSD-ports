@@ -40,6 +40,9 @@ do-test:
 	${SETENV} PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} \
 	    ${PYTHON_CMD} ${FILESDIR}/test-freebsd-pty.py
 	${SETENV} PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} \
+	    ${PYTHON_CMD} ${FILESDIR}/test-freebsd-ports-cli.py \
+	    ${STAGEDIR}${PREFIX}/bin/pyserial-ports-${PYTHON_VER} ${STAGEDIR}
+	${SETENV} PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} \
 	    ${PYTHON_CMD} ${WRKSRC}/test/test.py
 
 .include <bsd.port.mk>
