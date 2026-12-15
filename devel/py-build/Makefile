@@ -41,7 +41,7 @@ TEST_ARGS+=	-m 'not network'
 
 pre-test:
 	${SETENV} PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} ${PYTHON_CMD} -c \
-	    'import build, pathlib; assert pathlib.Path(build.__file__).resolve().is_relative_to(pathlib.Path("${STAGEDIR}").resolve())'
+	    'import build, pathlib, sys; sys.exit(0 if pathlib.Path(build.__file__).resolve().is_relative_to(pathlib.Path("${STAGEDIR}").resolve()) else "build was not imported from the stage")'
 	@test -x ${STAGEDIR}${PREFIX}/bin/pyproject-build-${PYTHON_VER}
 	${SETENV} ${TEST_ENV} ${PYTHON_CMD} ${STAGEDIR}${PREFIX}/bin/pyproject-build-${PYTHON_VER} --version > ${WRKDIR}/build-version.txt
 	${GREP} -q '^build ${PORTVERSION} ' ${WRKDIR}/build-version.txt
