@@ -1,6 +1,6 @@
 PORTNAME=	ply
 PORTVERSION=	3.11
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	devel python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -26,6 +26,8 @@ OPTIONS_DEFINE=	DOCS EXAMPLES
 post-patch:
 	@${REINPLACE_CMD} -e 's|/usr/local/bin/python|${python_CMD}|' \
 	    ${WRKSRC}/example/yply/yply.py
+	@${REINPLACE_CMD} -e 's/self\.assert_(/self.assertTrue(/g' \
+	    ${WRKSRC}/test/testlex.py ${WRKSRC}/test/testyacc.py
 	@${FIND} ${WRKSRC} -name \*.bak -delete
 
 post-install-DOCS-on:
@@ -38,6 +40,9 @@ post-install-EXAMPLES-on:
 	cd ${WRKSRC}/example && ${COPYTREE_SHARE} . ${STAGEDIR}${EXAMPLESDIR}
 
 do-test:
-	@cd ${WRKSRC}/test && ${PYTHON_CMD} testlex.py && ${PYTHON_CMD} testyacc.py
+	@cd ${WRKSRC}/test && ${SETENV} PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} \
+	    ${PYTHON_CMD} -c 'import ply.lex, runpy; runpy.run_path("testlex.py", run_name="__main__")'
+	@cd ${WRKSRC}/test && ${SETENV} PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} \
+	    ${PYTHON_CMD} -c 'import ply.yacc, runpy; runpy.run_path("testyacc.py", run_name="__main__")'
 
 .include <bsd.port.mk>

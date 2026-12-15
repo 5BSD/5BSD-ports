@@ -948,7 +948,12 @@ The upstream-derived devel/py-pdm-backend 2.5.0_1 port now has a staged test
 target: 86 tests passed with 10 skips. Its stage QA, packing-list and extracted
 backend import passed with private test tools and NO_DEPENDS. Its archive
 records older host Python 3.12.15_1; a clean dependency build and installed
-package test remain open. The upstream-derived net/py-uritools
+package test remain open. The upstream-derived devel/py-ply 3.11_2 port
+now adapts its upstream tests to Python 3.12 and tests the staged module:
+43 lexer and 42 parser cases passed. Stage QA and packing-list checks passed
+with private tools and NO_DEPENDS. The archive records older host Python
+3.12.15_1; a clean build and installed-package test remain open.
+The upstream-derived net/py-uritools
 7.0.3_1 port now runs its staged unittest suite: 59 tests passed. Its stage QA,
 packing-list and extracted-package URI probe passed with private build tools
 and NO_DEPENDS. The archive records older host Python 3.12.15_1; a clean
