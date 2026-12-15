@@ -1208,9 +1208,13 @@ and NO_DEPENDS. The archive records older host Python 3.12.15_1; a clean
 dependency build and installed-package test remain open. The upstream-derived devel/py-jsonschema-rs 0.65.0 built using private
 Rust and Python build tools with NO_DEPENDS. Packing-list and stage QA checks
 passed, and an extracted-package probe accepted and rejected integer instances
-as expected. Its archive records older host Python 3.12.15_1; native upstream
-tests, a ports-built Rust, a clean dependency build and installed-package
-verification remain open.
+as expected. Its archive records older host Python 3.12.15_1. An upstream
+Python suite using a per-draft generated helper collected 27,271 cases, but
+aborted when a JSON-text custom keyword received an integer too large for
+Python to construct. The same SIGABRT reproduces without the helper or pytest;
+the upstream test expects ValueError. The cause is under investigation, and
+this package is not qualified. The full native suite, a ports-built Rust, a
+clean dependency build and installed-package verification remain open.
 The devel/py-flit-core 3.12.0 bootstrap port now tests the staged module
 instead of the source copy. Its self-build test fixture uses the source
 project as input while exercising the staged module. A native stage and port
