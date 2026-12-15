@@ -767,7 +767,8 @@ with the runtime dependency registration guard enabled; its manifest names
 the linked host dependencies. A fresh dependency-checked build and complete license metadata remain open. In a 5BSD guest, a revision 1
 package and its selected dependencies installed and pkg dependency checks
 passed. The installed compiler passed C and C++ compile-and-link tests for
-all four tested CPU/ISA configurations; guest completion is still pending.
+all four tested CPU/ISA configurations. The guest completed with VM_CLEAN;
+two additional locale system checks passed.
 The guest uses a mixed-source test stage and the compiler was built with
 dependency checks bypassed. Earlier, extracting the archive to a separate temporary prefix and rerunning the toolchain test
 passed, including its sysroot, target-library and GDB Python path checks;
