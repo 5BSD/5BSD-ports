@@ -150,3 +150,41 @@ SHA256 7bc7c70865b049eafc2d9654423f818cd43227d4b86cd5fb44d6fc93c81c979f COUNT 1
   lib/btstack/port/nrf5-cinnamon/main.c
 SHA256 9dd475344945b796e2675e833da3139c5f3c5c48b9896526f04cdf21d2f8e176 COUNT 1
   lib/btstack/port/nrf5-cinnamon/pca10040/config/sdk_config.h
+
+# Embedded Nordic notices in bundled TinyUSB headers.
+SHA256 56fb5f7232348ed81df7409bfc9fd02d8c3ae83349270bf67f463d6902bbb5bf COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble.h
+SHA256 3a33c272f5f3a952d0985ccaf5dfb6976596a58063ee49d16962fd55e6969892 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_err.h
+SHA256 580007c2b20ab69de2bfd04c7fb29887416d82bdfd124eed4ad1db3e35b743a5 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_gap.h
+SHA256 f03494fc8d0c47f9fab172489df545fc2c7e821a931005721d2ac682257deddc COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_gatt.h
+SHA256 ad45aba9869432f9bbef7b45bb6ece28182476c7dec9e3b3f8ed83970382179c COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_gattc.h
+SHA256 309dabaf75e95d46dbf73e694d77ce6c9edf7ee1fdda0bc4ac77a75923d6d403 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_gatts.h
+SHA256 61f96a40c8e064771d47cd530707a7d94fe56ced0c463fc245a3a107de7d79f6 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_hci.h
+SHA256 5ec9ced90aae77116168929591a73100bc86b6119b55aef0381e3ac11ed5e93a COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_l2cap.h
+SHA256 85ff720d832563ff372241a494fdbb7a139ec202ee3808715122bf1c2ab81761 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_ranges.h
+SHA256 e6d6ab2ba07a6a1cc1ed7171f74267c0b9c36b016b0d00ba9d9b8557512e9285 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_types.h
+SHA256 79af845fcaf5725c39852ffee67e075392598c2ccb944a1b47d5586c6e29de4c COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf52/nrf_mbr.h
+SHA256 e0b2a0aea6d28ca2f8215a66fb8816ae17852d505283e4d70863a7dc86f88fc5 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_error.h
+SHA256 06ff592f41b31ca4b9a465355d12bb0783d21efa328198169f1c0cc7992c459f COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_error_sdm.h
+SHA256 809df4e68f850f420a57c5e30b99fe93b58c69845a8cefdd58f14a75d9654598 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_error_soc.h
+SHA256 4505df359460dc12df197ab00cb523c0eb3214f379e1a0c24ae3bdc2070ea210 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_nvic.h
+SHA256 d422fdae7719177b9311bd10a33252e9338f2a60803a0712867f24cefe6895fe COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_sdm.h
+SHA256 32f1e3bcd646ca960f4a9cb2e393f4bc8e13d77aa1530e15de78561678d4a3fc COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_soc.h
+SHA256 c8c9d41951a05ad7c87694bcd9659cdd15366dbd2fc199372362dbfbca485ffd COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_svc.h

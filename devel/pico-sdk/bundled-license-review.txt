@@ -34,7 +34,13 @@ https://github.com/nrfconnect/sdk-nrf/blob/main/LICENSE
 The Pico SDK also ships two separately copyrighted Nordic files with embedded
 five-condition notices under lib/btstack/port/nrf5-cinnamon: main.c and
 pca10040/config/sdk_config.h. Their complete source files are now checked in
-the notice inventory. The Nordic source is evidence for reviewing the four
+the notice inventory. Eighteen TinyUSB Nordic S140 API headers under
+lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include also embed
+Nordic notices with the same device-use and binary reverse-engineering
+conditions; their copyright years differ and each full file is inventoried.
+These vendor-specific headers are shipped with TinyUSB, which has its own
+root license; that root notice does not replace their file notices.
+The Nordic source is evidence for reviewing the four
 marked files, not proof that this externally defined LicenseRef applies to
 every occurrence; confirm each file's provenance and the required terms.
 Markers may quote other files and do not themselves establish the license of
