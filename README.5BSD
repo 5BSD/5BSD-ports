@@ -419,8 +419,12 @@ SDK root license. Staged RISC-V libc source headers explicitly state
 additional terms. SPDX text matches also include documentation examples
 and do not settle the package-wide terms or redistribution review.
 The staged-source filename scan identified 54 notice paths with 41 distinct
-contents, grouped in devel/esp-idf/license-notice-inventory.txt. This scan is
-not exhaustive and does not determine which terms apply.
+contents, grouped in devel/esp-idf/license-notice-inventory.txt. Nine radio
+library README files are also hash-checked: several describe their prebuilt
+libraries as Apache-2.0, and the Bluetooth audio and C5/C6 controller files
+identify upstream-derived code and accompanying notices. The exact statements
+and remaining review are in devel/esp-idf/bundled-license-review.txt. This
+screen is not exhaustive and does not determine which terms apply.
 See https://github.com/espressif/esp-idf/releases/tag/v6.1.1
 and the work notes.
 Clean package installation and physical board tests remain unverified.
