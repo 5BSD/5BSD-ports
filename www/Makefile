@@ -2045,6 +2045,8 @@
     SUBDIR += py-qt6-webengine
     SUBDIR += py-quart
     SUBDIR += py-quart-trio
+    SUBDIR += py-quart-trio012
+    SUBDIR += py-quart022
     SUBDIR += py-quilt3
     SUBDIR += py-random-user-agent
     SUBDIR += py-readability-lxml

@@ -1,0 +1,2 @@
+Quart-Trio provides Trio integration for Quart. This version supports Python
+3.12 and the Quart 0.22 compatibility port for native port test dependencies.

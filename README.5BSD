@@ -954,11 +954,16 @@ with private test dependencies and the Hypercorn fork pinned by upstream
 initially found three test failures on this host. The port now fixes their
 IPv4/IPv6 and SSL warning assumptions. With those fixes, the upstream suite
 passed 2,418 tests, skipped 288 and reported four expected failures; its
-integration-marked cases remain skipped by default. This diagnostic used
-Python 3.12-compatible private Quart 0.22.0 and Quart Trio 0.12.0 and is not a
-clean port test. Quart 0.23.1 and Quart Trio 0.13.0 require Python 3.13;
-their port bounds now reflect their upstream sources. A packaged compatible
-Python 3.12 test-dependency path remains open.
+integration-marked cases remain skipped by default. The port now pins the
+upstream Hypercorn test fork, checks staged imports, and selects Quart test
+dependencies compatible with each Python version. The staged port test passed
+with the same counts using private helpers and locally staged Python 3.12
+compatibility packages; it is not a clean registered-dependency test.
+Quart 0.23.1 and Quart Trio 0.13.0 require Python 3.13. New 5BSD-maintained
+www/py-quart022 0.22.0 and www/py-quart-trio012 0.12.0 provide the Python
+3.12 test path; they passed 256 and 13 staged upstream tests respectively,
+plus stage QA and packing-list checks, with dependency checks bypassed.
+Their clean dependency builds and installed-package tests remain open.
 The diagnostic archive omitted the unregistered PySocks dependency and records
 older host Python 3.12.15_1; it is not qualified for installation. A clean
 registered-dependency build and installation test remain open.
