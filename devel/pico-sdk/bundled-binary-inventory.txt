@@ -1,0 +1,7 @@
+# Selected prebuilt payloads and associated header; not a complete binary inventory.
+SHA256 85bd354ec8aff30d240d8faa46ef98bca0d2616c063529fa9a377ba81c4be3ad COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Inc/pdm2pcm_glo.h
+SHA256 f50ca67f28a2645c9afb7812e2b4bdf1e346f86720605bb8853d50c278beb27e COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Lib/libPDMFilter_CM4_GCC_wc32.a
+SHA256 7291cab9388d298ac9fdea364dc4c1c9f07f89f2cef687623399bd9b44ad5ce6 COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Lib/libPDMFilter_CM4_IAR_wc32.a

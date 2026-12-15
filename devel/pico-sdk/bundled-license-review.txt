@@ -56,6 +56,12 @@ Additional bundled content identified in the installed package:
   No file named Package_license or SLA0044 was found by filename in this
   bundled tree. Determine the applicable terms and source/archive
   redistribution permissions before treating the package as redistributable.
+  ST publishes a current SLA0044 text at
+  https://www.st.com/resource/en/license_agreement/dm00216740.pdf; its
+  existence does not establish which version or terms apply to these files.
+  The two archives and their associated header are checked by full-file hash
+  in bundled-binary-inventory.txt; this does not establish provenance, source
+  availability, applicable terms or a complete inventory of binary content.
 - lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains C# sources and
   an LGPL 2.1 license file. Determine which files and version terms apply.
 - The bundled SEGGER RTT notices in the BTstack and TinyUSB trees have

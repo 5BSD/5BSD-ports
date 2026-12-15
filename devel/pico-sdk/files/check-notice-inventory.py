@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare inventoried Pico SDK notices with a staged or installed SDK.
+"""Compare inventoried Pico SDK files with a staged or installed SDK.
 
 This checks known file contents only; it is not a license or completeness audit.
 """
@@ -47,7 +47,7 @@ def check(root: Path, inventory: Path) -> int:
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1
-    print(f"{len(expected)} inventoried notice files match; license review remains open")
+    print(f"{len(expected)} inventoried files match; license review remains open")
     return 0
 
 
