@@ -1194,6 +1194,13 @@ test passed packing-list and stage QA checks, 210 tests and one skip; a
 missing-stage guard rejected the test. This used private test tools and
 NO_DEPENDS on Python 3.12.15_1. A registered dependency build, package
 installation and installed-package verification remain open.
+The devel/py-pyproject-hooks 1.3.3 port now runs upstream native tests
+against its staged module and declares the testpath test dependency. A native
+stage, packing-list and stage QA passed, as did all 42 port tests; the staged
+import guard rejected a fallback even with Python optimization enabled. The
+build used private dependencies and NO_DEPENDS on Python 3.12.15_1. A clean
+registered dependency build, package installation and installed-package test
+remain open.
 The devel/py-build 1.6.1 port requires Python 3.10 or newer and runs staged
 upstream tests, including integration tests. It corrects a permission fixture
 that passed a negative mode to chmod and narrowly accepts the legacy license
