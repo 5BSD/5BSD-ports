@@ -2,11 +2,14 @@
 
 This local action invokes the SDK's CMake/Ninja build. The SDK, native pioasm
 and picotool, CMake, Ninja, Python, and a compatible target compiler must be
-installed separately. Neither RP2350 firmware nor device programming has been
-verified with this rule. The ongoing ESP compiler build is not an established
-Pico compiler: its default multilib contains unsupported floating-point
-instructions when selected with the Pico SDK's preferred RISC-V flags. The
-rule rejects that compiler prefix for RISC-V until compatibility is verified.
+installed separately. A Pico 2 W RISC-V firmware build produced an RP2350 UF2
+with staged 5BSD-hosted SDK tools and the guarded riscv32-pico-elf compiler.
+That smoke build bypassed dependency checks; a clean installed-package build
+and physical device programming remain unverified. The Arm platform also
+needs validation. The ESP compiler is not an established Pico compiler: its
+default multilib contains unsupported floating-point instructions when selected
+with the Pico SDK's preferred RISC-V flags. The rule rejects that compiler
+prefix for RISC-V until compatibility is verified.
 
 ```starlark
 # MODULE.bazel

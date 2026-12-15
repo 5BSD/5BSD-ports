@@ -1,5 +1,6 @@
 PORTNAME=	pico-sdk
 DISTVERSION=	2.3.1
+PORTREVISION=	1
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
