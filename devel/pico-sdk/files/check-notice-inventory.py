@@ -10,7 +10,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 
-def check(root: Path, inventory: Path) -> int:
+def check(root: Path, inventory: Path, reject_unlisted_ar: bool = False) -> int:
     expected = {}
     digest = None
     remaining = 0
@@ -44,6 +44,14 @@ def check(root: Path, inventory: Path) -> int:
             continue
         if actual != wanted:
             failures.append(f"{path}: SHA-256 mismatch")
+    if reject_unlisted_ar:
+        for file in root.rglob("*"):
+            if file.is_symlink() or not file.is_file():
+                continue
+            with file.open("rb") as stream:
+                is_archive = stream.read(8) == b"!<arch>\n"
+            if is_archive and PurePosixPath(file.relative_to(root).as_posix()) not in expected:
+                failures.append(f"{file.relative_to(root)}: unlisted ar archive")
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1
@@ -52,9 +60,9 @@ def check(root: Path, inventory: Path) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit(f"usage: {sys.argv[0]} SDK_ROOT INVENTORY")
+    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "--reject-unlisted-ar"):
+        sys.exit(f"usage: {sys.argv[0]} SDK_ROOT INVENTORY [--reject-unlisted-ar]")
     try:
-        sys.exit(check(Path(sys.argv[1]), Path(sys.argv[2])))
+        sys.exit(check(Path(sys.argv[1]), Path(sys.argv[2]), len(sys.argv) == 4))
     except (OSError, ValueError) as exc:
         sys.exit(str(exc))

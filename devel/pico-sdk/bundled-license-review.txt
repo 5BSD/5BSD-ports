@@ -68,8 +68,8 @@ Additional bundled content identified in the installed package:
   DSP library and an ASF-tree Arm math library. All nine archive files are
   now checked by full-file hash in bundled-binary-inventory.txt. Identify
   their source, provenance, applicable licenses and redistribution conditions.
-  The screen does not cover opaque firmware or other binary formats, and the
-  existing hash check does not detect newly introduced, uninventoried files.
+  The package test also rejects new, uninventoried standard ar archives. The
+  screen does not cover opaque firmware or other binary formats.
 - lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains C# sources and
   an LGPL 2.1 license file. Determine which files and version terms apply.
 - The bundled SEGGER RTT notices in the BTstack and TinyUSB trees have

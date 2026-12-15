@@ -749,7 +749,8 @@ devel/pico-sdk/bundled-license-review.txt; file-specific terms remain open.
 A later standard-ar-magic screen found nine static archives in the staged SDK;
 their full-file hashes and one associated header are checked by the port.
 Their provenance and redistribution conditions remain open, and this screen
-does not cover other binary formats or detect new uninventoried files.
+does not cover other binary formats; the package test rejects new unlisted
+standard ar archives.
 This filename screen is not exhaustive, and the component terms, package
 license metadata and redistribution conditions require a complete review. A
 disabled devel/pico-sdk-suite draft declares the SDK, pioasm, picotool, CMake,
