@@ -1,6 +1,6 @@
 PORTNAME=	pico-sdk-suite
 DISTVERSION=	2.3.1
-PORTREVISION=	2
+PORTREVISION=	3
 CATEGORIES=	devel
 
 MAINTAINER=	kory@5bsd.org
@@ -26,7 +26,9 @@ PICO_CMAKE?=	${LOCALBASE}/bin/cmake
 PICO_NINJA?=	${LOCALBASE}/bin/ninja
 PICO_TEST_PREFIX?=	${LOCALBASE}
 PICO_ARM_CC?=	${LOCALBASE}/gcc-arm-embedded-14.2.rel1/bin/arm-none-eabi-gcc
+PICO_ARM_CXX?=	${LOCALBASE}/gcc-arm-embedded-14.2.rel1/bin/arm-none-eabi-g++
 PICO_RISCV_CC?=	${LOCALBASE}/riscv32-pico-elf/bin/riscv32-pico-elf-gcc
+PICO_RISCV_CXX?=	${LOCALBASE}/riscv32-pico-elf/bin/riscv32-pico-elf-g++
 
 # A bypassed dependency build must not create an incomplete metapackage.
 pre-package:
@@ -50,5 +52,16 @@ do-test:
 	/usr/bin/readelf -h ${WRKDIR}/tools-probe/compiler-arm.o > ${WRKDIR}/tools-probe/compiler-arm-header.txt
 	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/tools-probe/compiler-arm-header.txt
 	${GREP} -Eq 'Machine:[[:space:]]+ARM' ${WRKDIR}/tools-probe/compiler-arm-header.txt
+	${PICO_ARM_CXX} -mcpu=cortex-m33 -mthumb -specs=nosys.specs \
+	    ${FILESDIR}/tools-probe/compiler.cc -o ${WRKDIR}/tools-probe/compiler-arm-cxx.elf
+	/usr/bin/readelf -h ${WRKDIR}/tools-probe/compiler-arm-cxx.elf > ${WRKDIR}/tools-probe/compiler-arm-cxx-header.txt
+	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/tools-probe/compiler-arm-cxx-header.txt
+	${GREP} -Eq 'Machine:[[:space:]]+ARM' ${WRKDIR}/tools-probe/compiler-arm-cxx-header.txt
+	${PICO_RISCV_CXX} -march=rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb \
+	    -mabi=ilp32 -mstrict-align -mtune=hazard3 -specs=nosys.specs \
+	    ${FILESDIR}/tools-probe/compiler.cc -o ${WRKDIR}/tools-probe/compiler-riscv-cxx.elf
+	/usr/bin/readelf -h ${WRKDIR}/tools-probe/compiler-riscv-cxx.elf > ${WRKDIR}/tools-probe/compiler-riscv-cxx-header.txt
+	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/tools-probe/compiler-riscv-cxx-header.txt
+	${GREP} -Eq 'Machine:[[:space:]]+RISC-V' ${WRKDIR}/tools-probe/compiler-riscv-cxx-header.txt
 
 .include <bsd.port.mk>

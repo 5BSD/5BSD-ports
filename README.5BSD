@@ -750,8 +750,12 @@ throwaway archive lacking those dependencies is not installable. Its
 staged-toolchain test produced a 32-bit RISC-V object, and
 the guard rejected a package attempt with missing dependencies. The suite now
 also checks a Cortex-M33 compile and ELF header. Its new Arm probe produced an
-ARM ELF32 object with the diagnostic, dependency-bypassed compiler; a suite
-test using a registered Arm package remains open. An installed
+ARM ELF32 object with the diagnostic, dependency-bypassed compiler. The
+suite now also links a std::vector C++ probe for both CPUs with nosys stubs and
+checks the ELF architectures; the complete suite test passed using private
+host tools and staged, dependency-bypassed cross compilers. A missing Arm
+C++ compiler was rejected. A suite test using a registered Arm package remains
+open. An installed
 suite and clean dependency build remain unverified; it remains disabled. The
 existing devel/riscv32-unknown-elf-gcc port builds GCC and libgcc without target
 headers or a C library, so it is not a complete Pico SDK toolchain.
