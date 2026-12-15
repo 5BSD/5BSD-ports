@@ -58,6 +58,8 @@ do-test:
 	${GREP} -qx '${DISTVERSION}' ${WRKDIR}/esptool-version.txt
 	cd ${WRKDIR} && ${SETENV} ${TEST_ENV} ${PYTHON_CMD} ${FILESDIR}/serial-pty-test.py
 	cd ${WRKDIR} && ${SETENV} ${TEST_ENV} ${PYTHON_CMD} ${FILESDIR}/serial-detect-pty-test.py
+	cd ${WRKDIR} && ${SETENV} ${TEST_ENV} ${PYTHON_CMD} ${FILESDIR}/flash-args-test.py \
+	    ${STAGEDIR}${PREFIX}/bin/esptool-${PYTHON_VER} ${WRKSRC}/test/images
 	@set -e; cd ${TEST_WRKSRC}; for test in \
 		test/test_imagegen.py \
 		test/test_espsecure.py \
