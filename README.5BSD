@@ -850,6 +850,14 @@ model probe passed. Its archive omits unregistered annotated-types, Pydantic
 core and typing-inspection dependencies and records older host Python; it is
 not qualified for installation. The full suite and clean registered-dependency
 build remain open.
+A later guest built and installed python-dotenv 1.2.4, urllib3 2.8.0_1,1
+and Requests 2.34.2_1 after registering their direct dependencies. Stage QA
+and packing-list checks, recorded-dependency checks, pkg dependency checking,
+installed imports and a local Requests HTTP probe passed; the guest was
+VM_CLEAN. The packages record Python 3.12.16_3 and their declared direct
+Python dependencies. The build used NO_DEPENDS and private build helpers;
+input archives include dependency-bypassed candidates, so a clean transitive
+dependency build and full upstream suites remain open.
 Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
 and packing-list checks passed. Its port test target ran no upstream tests.
 An extracted-package Python SSL context parsed its 113-CA bundle; this does
