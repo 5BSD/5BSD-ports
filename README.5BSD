@@ -1187,13 +1187,16 @@ passed, and an extracted-package probe accepted and rejected integer instances
 as expected. Its archive records older host Python 3.12.15_1; native upstream
 tests, a ports-built Rust, a clean dependency build and installed-package
 verification remain open.
-The devel/py-build 1.6.1 checkout now corrects a test fixture that passed a
-negative mode to chmod on 5BSD. A staged diagnostic build using private tools
-and NO_DEPENDS passed packing-list and stage QA checks; the patched permission
-case passed. A separate non-network, non-isolated upstream test selection
-passed 251 cases, skipped 20 and deselected 34 with private test dependencies.
-The port does not yet run the full upstream suite; registered build and test
-dependencies, broader tests and installed-package verification remain open.
+The devel/py-build 1.6.1 port requires Python 3.10 or newer and runs staged
+upstream tests, including integration tests. It corrects a permission fixture
+that passed a negative mode to chmod and narrowly accepts the legacy license
+classifier warning in its metadata test. A native staged port build using
+private test/build dependencies and NO_DEPENDS passed packing-list and stage
+QA; its port test passed 268 cases, skipped 20, deselected 62 network cases,
+and had one expected failure, with setuptools 84.2.1 and Python 3.12.15_1.
+A missing-stage guard rejected a host-module fallback. Network-marked cases
+are selectable with PY_BUILD_NETWORK_TESTS=yes and remain unverified. A
+registered dependency build and installed-package verification remain open.
 The upstream-derived devel/py-installer 1.1.0_1 and devel/py-platformdirs
 4.14.10_1 ports staged with private build tools and NO_DEPENDS, and passed
 packing-list, stage QA and extracted-package import checks. Installer now has a
