@@ -144,3 +144,9 @@ SHA256 3fd3a80a06465d0b4affa1d1a16e18a8d2ef42a52eb52060109ae12f1f878f72 COUNT 1
 SHA256 abd4d8794808bacb1eb6924d49efafd9ab6eef88faaaeb5d3cfa13ee3670d672 COUNT 1
   test/pico_float_test/llvm/LICENSE.TXT
 
+
+# Additional embedded Nordic license notices, identified by contents.
+SHA256 7bc7c70865b049eafc2d9654423f818cd43227d4b86cd5fb44d6fc93c81c979f COUNT 1
+  lib/btstack/port/nrf5-cinnamon/main.c
+SHA256 9dd475344945b796e2675e833da3139c5f3c5c48b9896526f04cdf21d2f8e176 COUNT 1
+  lib/btstack/port/nrf5-cinnamon/pca10040/config/sdk_config.h

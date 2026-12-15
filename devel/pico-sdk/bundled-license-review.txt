@@ -27,7 +27,16 @@ Pi semiconductor devices. Both notices require retention of notices.
 A separate text-file SPDX marker screen records 1,760 marker entries with
 shebang-normalized file hashes in spdx-marker-inventory.txt. Five entries mention
 LicenseRef-Nordic-5-Clause (four Zephyr board configuration files and one
-README excerpt); determine the applicable terms and their availability.
+README excerpt). Nordic's nRF Connect SDK LICENSE defines that identifier and
+describes source/binary notice conditions, Nordic-device-only use and
+restrictions on reverse engineering and modification of supplied binaries:
+https://github.com/nrfconnect/sdk-nrf/blob/main/LICENSE
+The Pico SDK also ships two separately copyrighted Nordic files with embedded
+five-condition notices under lib/btstack/port/nrf5-cinnamon: main.c and
+pca10040/config/sdk_config.h. Their complete source files are now checked in
+the notice inventory. The Nordic source is evidence for reviewing the four
+marked files, not proof that this externally defined LicenseRef applies to
+every occurrence; confirm each file's provenance and the required terms.
 Markers may quote other files and do not themselves establish the license of
 a file. Binary files, differently formatted notices, and files without a
 marker require separate review. The port test checks the recorded screen.
