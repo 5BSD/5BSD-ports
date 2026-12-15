@@ -1,6 +1,6 @@
 PORTNAME=	gcc-arm-embedded
 PORTVERSION=	${FULL_VERSION:S/.rel/r/}
-PORTREVISION=	3
+PORTREVISION=	4
 CATEGORIES=	devel
 MASTER_SITES=	https://developer.arm.com/-/media/Files/downloads/gnu/${FULL_VERSION}/srcrel/:src
 DISTFILES=	arm-gnu-toolchain-src-snapshot-${FULL_VERSION}.tar.xz:src
@@ -19,14 +19,19 @@ BUILD_DEPENDS=	bash:shells/bash	\
 		gfind:misc/findutils	\
 		getopt>=0:misc/getopt
 
+LIB_DEPENDS=	libgmp.so:math/gmp \
+		libmpfr.so:math/mpfr \
+		libzstd.so:archivers/zstd
+
 FLAVORS=		default aarch64
 FLAVOR?=		${FLAVORS:[1]}
 
 aarch64_PKGNAMESUFFIX=	-aarch64
 aarch64_PLIST=		${PKGDIR}/pkg-plist.aarch64
 
-USES=		compiler:c++14-lang cpe gmake libtool:keepla makeinfo \
+USES=		compiler:c++14-lang cpe gettext-runtime gmake iconv:wchar_t libtool:keepla makeinfo \
 		shebangfix tar:xz
+BINARY_ALIAS=	make=${GMAKE} getopt=${LOCALBASE}/bin/getopt
 
 USE_GITLAB=	nodefault
 GL_SITE=	https://gitlab.arm.com:tools
@@ -102,6 +107,8 @@ post-extract:
 
 do-build:
 	${GMP_ABI}							\
+	MAKEFLAGS=""						\
+	MAKE="${GMAKE}"						\
 	CC="${CC}"							\
 	PATH=${WRKSRC}/gnu-devtools-for-arm:${PATH}			\
 	installdir=${WRKDIR}/${DIR_NAME}				\
@@ -110,6 +117,7 @@ do-build:
 		 -j ${MAKE_JOBS_NUMBER}					\
 		 --builddir=${WRKDIR}/build				\
 		 --target=${TARGET}					\
+		 --config-flags-binutils=--with-libiconv-prefix=${LOCALBASE} \
 		 --check-gdb						\
 		 --with-language=fortran				\
 		 ${MULTILIB_BUILD_OP}					\

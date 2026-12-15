@@ -1220,9 +1220,9 @@ It uses upstream bundled device-side helper firmware. A read-only info command f
 accessible BOOTSEL device; detection and flashing remain untested on a board.
 An opt-in hardware test requires an explicit firmware file and performs a
 verified flash write, overwriting the selected device's existing contents. The existing
-upstream-derived devel/gcc-arm-embedded and devel/riscv32-unknown-elf-gcc
-ports are candidates, not established compatible toolchains; the RISC-V port
-is GCC 11.3 and the required RP2350 instruction support must be verified.
+upstream-derived devel/gcc-arm-embedded port is being qualified for Arm.
+The older devel/riscv32-unknown-elf-gcc port is GCC 11.3 and has not been
+verified for the required RP2350 instruction support.
 A private, modified gcc-arm-embedded 14.2r1_4 build completed after manual
 recovery steps and its staged compiler linked a freestanding Cortex-M33 ELF;
 its packing list matched. Stage QA reported unregistered private-prefix host
@@ -1232,8 +1232,15 @@ clean build of the port in this tree. With that compiler and staged SDK and
 host tools, a Pico 2 W wireless example built through the local Bazel action;
 readelf identified an ARM ELF and picotool identified its UF2 as RP2350 ARM
 Secure. A separate Pico 2 C++ example using std::vector also built an Arm UF2.
-A registered-dependency build, package installation and hardware test remain
-open; this example has not been run on a board.
+The port now declares the required host libraries, uses GNU make and getopt
+in the upstream build, and supplies the iconv prefix. A fresh 14.2r1_4 build
+using the standard /usr/local prefix passed packing-list and stage QA checks;
+its GDB runs with /usr/local/lib in RUNPATH. With this staged compiler and
+staged SDK and host tools, the Pico suite passed C and C++ compiler probes
+and built and inspected ELF and UF2 firmware for both Arm and RISC-V. This
+build used NO_DEPENDS, private GNU getopt and findutils tools, and a
+vulnerability-check override. A clean registered-dependency build, installed
+package and physical-board testing remain open.
 The staged ESP compiler accepts the Pico SDK preferred ISA flags but
 selects its default rv32gc multilib, whose object attributes include floating
 point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
