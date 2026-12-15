@@ -540,9 +540,11 @@ These SDK drafts are not verified release packages.
                                 A 6.0.1 graph audit also covered 211 constraints.
                                 A refreshed identity-only archive screen for
                                 120 previously inventoried origins found current
-                                versions for 76 and found none for 44 in the
-                                screened locations. This is not dependency
-                                resolution, provenance or vulnerability proof.
+                                versions for 108 and found none for 12 in the
+                                screened locations. Some matches have failed
+                                tests or incomplete dependency metadata. This
+                                is not dependency resolution, provenance or
+                                vulnerability proof.
   Bazel integration             Draft local action invoking SDK CMake/Ninja;
                                 sandboxed builds for all ten 6.1.1 RISC-V
                                 targets passed with staged tools; GDB loaded C3
@@ -1056,11 +1058,16 @@ The upstream-derived textproc/py-pygments 2.21.0_1 port now tests staged
 files. Its native suite passed 5,330 tests with 16 skips using private test
 tools; the test environment lacked the port-declared TeX dependency. Stage QA,
 packing-list and an extracted lexer/formatter probe passed with NO_DEPENDS.
-The archive records older host Python 3.12.15_1; a clean current-dependency
-build and installed-package verification remain open. A later guest with
-Python 3.12.16_3 registered passed 5,330 Pygments tests (16 skipped) and
+That initial archive records older host Python 3.12.15_1 and was not
+installed. A later guest with Python 3.12.16_3 registered passed 5,330
+Pygments tests (16 skipped) and
 1,189 Markdown tests (one skipped), but its extra step expired before the
-Markdown package was created and exported; the run was VM_NOT_CLEAN.
+Markdown package was created and exported; the run was VM_NOT_CLEAN. A
+repeat guest completed VM_CLEAN: both suites passed with those same counts,
+both packages were created and installed with their direct dependencies
+registered, and installed lexer and Markdown rendering probes passed. Its
+inputs and builds used dependency and vulnerability bypasses and private test
+tools, so a clean dependency build remains open.
 The upstream-derived security/py-cryptography 51.0.1,1 port built with
 the checksum-verified FreeBSD Rust 1.99.1 bootstrap, host OpenSSL and
 NO_DEPENDS. Stage QA and packing-list checks passed; 64 selected upstream
@@ -1093,8 +1100,9 @@ A separate run including the property tests passed 64,649 tests with four
 skips. The package records the older host Python 3.12.15_1; clean current-dependency
 build and installed-package verification remain open.
 A repeat of the historical 120-origin SDK archive identity screen
-found exact candidates for 90 origins and missed 30, including candidates
-that still need package QA. This is not a dependency closure, clean build or
+found exact candidates for 108 origins and missed 12. This identity-only
+screen includes archives with incomplete dependency metadata or failed tests;
+it is not a dependency closure, package qualification, clean build or
 vulnerability verdict.
 The Pico toolchain checksums, extraction, patch, configure, native
 build and staging passed with private build tools and dependency checks
