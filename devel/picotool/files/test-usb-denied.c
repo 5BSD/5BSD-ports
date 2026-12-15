@@ -56,7 +56,8 @@ libusb_get_device_descriptor(libusb_device *dev,
 {
 	(void)dev;
 	memset(desc, 0, sizeof(*desc));
-	desc->idVendor = 0x2e8a;
+	desc->idVendor = getenv("PICOTOOL_TEST_FOREIGN") == NULL ?
+	    0x2e8a : 0x1234;
 	desc->idProduct = getenv("PICOTOOL_TEST_STDIO") == NULL ?
 	    0x000f : 0x0009;
 	return (0);
