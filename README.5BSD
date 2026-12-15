@@ -683,8 +683,9 @@ checks bypassed. Its native assembler produced a 32-bit soft-float RISC-V
 object using the Pico instruction set, and its native GDB selected RV32.
 First-stage GCC 16.1.0 selects distinct preferred and fallback multilibs and
 compiled RISC-V objects for both. It also compiled with the SDK-preferred
--mcpu=hazard3-rp2350 and selected the preferred multilib. Newlib and final
-GCC remain in progress.
+-mcpu=hazard3-rp2350 and selected the preferred multilib. It also compiled
+for the separate Hazard3 simulator multilib. Newlib and final GCC remain
+in progress.
 That GDB lacked Python support; the draft now requires and tests Python
 scripting, and a rebuild is pending. A package-time guard rejects unregistered
 runtime dependencies, including with NO_DEPENDS. Relocation, full package

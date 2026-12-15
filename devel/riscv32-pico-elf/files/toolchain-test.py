@@ -16,6 +16,7 @@ architectures = (
     ('hazard3-rp2350', '-mcpu=hazard3-rp2350'),
     ('preferred ISA', '-march=rv32ima_zicsr_zifencei_zba_zbb_zbs_zbkb_zca_zcb_zcmp'),
     ('fallback ISA', '-march=rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb'),
+    ('Hazard3 simulator ISA', '-march=rv32ima_zicsr_zifencei_zilsd_zba_zbb_zbs_zbkb_zbkx_zca_zcb_zclsd_zcmp_zibi'),
 )
 
 def run(args):
@@ -63,4 +64,6 @@ with tempfile.TemporaryDirectory(prefix='pico-riscv-port-test-') as temp:
         raise RuntimeError('hazard3-rp2350 did not select the preferred libc multilib')
     if paths[1] == paths[2]:
         raise RuntimeError('preferred and fallback architectures selected the same libc multilib')
+    if paths[3] in paths[1:3]:
+        raise RuntimeError('Hazard3 simulator selected a hardware libc multilib')
 print('PICO_RISCV_TOOLCHAIN_TEST_PASS')
