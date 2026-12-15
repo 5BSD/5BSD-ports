@@ -16,14 +16,34 @@ sysctlbyname(const char *name, void *oldp, size_t *oldlenp,
     uint32_t narrow = 42;
     uint16_t invalid = 42;
     int temperature = 3000;
+    int frequency = 2400;
+    const char *levels;
+    const char *suffix;
     const void *value;
     size_t size;
 
-    if (strcmp(name, "dev.cpu.0.coretemp.tjmax") == 0) {
+    suffix = strrchr(name, '.');
+    if (strncmp(name, "dev.cpu.", 8) == 0 && suffix != NULL &&
+        strcmp(suffix, ".freq_levels") == 0) {
+        levels = getenv("PSUTIL_TEST_FREQ_LEVELS");
+        if (levels == NULL || strcmp(levels, "missing") == 0) {
+            errno = ENOENT;
+            return (-1);
+        }
+        if (strcmp(levels, "valid") == 0)
+            levels = "3600/0 1200/0";
+        else
+            levels = "invalid";
+        value = levels;
+        size = strlen(levels) + 1;
+    } else if (strncmp(name, "dev.cpu.", 8) == 0 && suffix != NULL &&
+        strcmp(suffix, ".freq") == 0) {
+        value = &frequency;
+        size = sizeof(frequency);
+    } else if (strcmp(name, "dev.cpu.0.coretemp.tjmax") == 0) {
         errno = ENOENT;
         return (-1);
-    }
-    if (strcmp(name, "dev.cpu.0.temperature") == 0) {
+    } else if (strcmp(name, "dev.cpu.0.temperature") == 0) {
         value = &temperature;
         size = sizeof(temperature);
     } else if (strncmp(name, "vm.stats.sys.v_", 15) == 0 ||

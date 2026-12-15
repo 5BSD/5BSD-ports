@@ -32,4 +32,22 @@ else:
     raise AssertionError("invalid counter size was accepted")
 '''
 subprocess.run([sys.executable, "-c", invalid_width], env=env, check=True)
-print("FreeBSD 32/64-bit counters and missing temperature limit passed")
+freq_probe = '''
+import os
+import psutil
+values = psutil.cpu_freq(percpu=True)
+assert values
+valid = os.environ["PSUTIL_TEST_FREQ_LEVELS"] == "valid"
+for value in values:
+    assert value.current == 2400
+    assert value.min == (1200 if valid else 0.0)
+    assert value.max == (3600 if valid else 0.0)
+mean = psutil.cpu_freq()
+assert mean.current == 2400
+assert mean.min == (1200 if valid else 0.0)
+assert mean.max == (3600 if valid else 0.0)
+'''
+for levels in ("missing", "invalid", "valid"):
+    env["PSUTIL_TEST_FREQ_LEVELS"] = levels
+    subprocess.run([sys.executable, "-c", freq_probe], env=env, check=True)
+print("FreeBSD counter widths, optional temperature and frequency levels passed")

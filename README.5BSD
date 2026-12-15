@@ -875,12 +875,14 @@ VM_CLEAN. The packages record Python 3.12.16_3 and their declared direct
 Python dependencies. The build used NO_DEPENDS and private build helpers;
 input archives include dependency-bypassed candidates, so a clean transitive
 dependency build and full upstream suites remain open.
-The upstream-derived sysutils/py-psutil 7.2.2_3 port (FreeBSD maintainer
+The upstream-derived sysutils/py-psutil 7.2.2_4 port (FreeBSD maintainer
 sunpoet@FreeBSD.org) has local 5BSD compatibility patches: CPU and swap
 counters accept 32- or 64-bit sysctls, and a missing optional temperature
-limit no longer leaves a Python exception set. Its port test simulates both
-counter widths, an invalid width and a missing limit; seven previously
-failing native counter cases pass. The larger BSD suite still has four
+limit no longer leaves a Python exception set. Missing or malformed CPU
+frequency levels now return the documented zero limits without leaving an
+exception. Its port test simulates both counter widths, an invalid width,
+a missing temperature limit and missing, malformed and valid frequency
+levels; seven previously failing native counter cases pass. The larger BSD suite still has four
 failures involving disk/frequency comparisons and unavailable sysctls. Stage
 QA, packing-list and an extracted-package CPU/swap/temperature probe pass
 with NO_DEPENDS; a clean current-dependency build remains open.
