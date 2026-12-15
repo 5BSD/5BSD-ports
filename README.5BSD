@@ -789,8 +789,9 @@ checks. Its port test target ran no upstream tests; an extracted-package
 probe compiled a terminfo entry and read its capabilities through the library.
 A clean dependency build and installed-package verification remain open.
 A repeat of the historical 120-origin SDK archive identity screen
-found exact candidates for 81 origins and missed 39; this is not a dependency
-closure, clean build or vulnerability verdict.
+found exact candidates for 86 origins and missed 34, including candidates
+that still need package QA. This is not a dependency closure, clean build or
+vulnerability verdict.
 The Pico toolchain checksums, extraction, patch, configure, native
 build and staging passed with private build tools and dependency checks
 bypassed. Its native assembler produced a 32-bit soft-float RISC-V
