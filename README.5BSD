@@ -1322,8 +1322,9 @@ their bundled gnulib tests. The 5BSD source branch fix/localedef-gb18030
 (006b748dba3d) corrects the generator and adds a regression test; it is not
 installed. With a temporary locale made by the candidate generator, m4
 passed 335 upstream tests with 47 skips, and sed passed 305 with 57 skips
-across its program and gnulib suites. These dependency builds bypassed
-dependency checks and are not yet qualified.
+across its program and gnulib suites. GNU grep passed 393 and skipped 47
+across those suites. These dependency builds bypassed dependency checks and
+are not yet qualified.
 Both Arm and RISC-V targets need qualified native 5BSD-hosted toolchains,
 picotool, pioasm and pinned dependencies. Draft devel/pioasm
 2.3.1 built and packaged natively; its staged-binary PIO version 1 test, stage QA and
