@@ -713,6 +713,8 @@ The staged source also includes 82 notice-like filenames, including BTstack
 and CYW43 notices with noncommercial terms and separate Raspberry Pi terms.
 The 82 notice files have 30 distinct byte contents; this grouping does not
 determine which terms apply (see devel/pico-sdk/license-notice-inventory.txt).
+The port test checks that these 82 inventoried files are present and retain
+their recorded hashes; this does not find other notices or classify terms.
 The top-level bundled notices and known restrictions are summarized in
 devel/pico-sdk/bundled-license-review.txt; file-specific terms remain open.
 This filename screen is not exhaustive, and the component terms, package

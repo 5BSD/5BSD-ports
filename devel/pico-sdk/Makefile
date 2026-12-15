@@ -48,6 +48,7 @@ pre-package:
 	${PYTHON_CMD} ${FILESDIR}/check-package-deps.py ${PKG_BIN} ${RUN_DEPENDS:C/.*/"&"/}
 
 do-test:
+	${PYTHON_CMD} ${FILESDIR}/check-notice-inventory.py ${STAGEDIR}${PREFIX}/share/pico-sdk ${.CURDIR}/license-notice-inventory.txt
 	${SETENV} PYTHONDONTWRITEBYTECODE=1 ${PYTHON_CMD} ${FILESDIR}/check-package-deps-test.py ${FILESDIR}/check-package-deps.py
 	${PYTHON_CMD} ${FILESDIR}/bazel-runner-test.py ${STAGEDIR}${PREFIX}/share/pico-sdk-bazel/pico_sdk_runner.py
 
