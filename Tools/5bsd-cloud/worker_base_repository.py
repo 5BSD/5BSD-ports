@@ -18,8 +18,11 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def verify_base_repository(source_evidence, source_provenance, repo_receipt):
-    """Pin latest-built and verify system-packages' source/catalog receipt.
+BASE_REPOSITORY_LINKS = ('latest-built', 'candidate-built')
+
+
+def verify_base_repository(source_evidence, source_provenance, repo_receipt, link_name='latest-built'):
+    """Pin latest-built (or, when asked, candidate-built) and verify system-packages' source/catalog receipt.
 
     Required receipt fields are intentionally emitted by build-bsd, not by
     this consumer: schema, record, abi, generation, repository_root,
@@ -57,15 +60,17 @@ def verify_base_repository(source_evidence, source_provenance, repo_receipt):
     generation = receipt.get('generation')
     if not isinstance(generation, str) or not generation or Path(generation).name != generation:
         raise ValueError('invalid base repository generation')
-    latest = REPO_PARENT / 'latest-built'
+    if link_name not in BASE_REPOSITORY_LINKS:
+        raise ValueError('unsupported base repository link: ' + str(link_name))
+    latest = REPO_PARENT / link_name
     if not latest.is_symlink():
-        raise ValueError('base repository latest-built generation is missing')
+        raise ValueError('base repository ' + link_name + ' generation is missing')
     try:
         resolved = latest.resolve(strict=True)
     except OSError as error:
-        raise ValueError('base repository latest-built generation is stale') from error
+        raise ValueError('base repository ' + link_name + ' generation is stale') from error
     if resolved.parent != REPO_PARENT or resolved.name != generation or not resolved.is_dir():
-        raise ValueError('base repository receipt is stale for latest-built')
+        raise ValueError('base repository receipt is stale for ' + link_name)
     if receipt.get('repository_root') != str(resolved):
         raise ValueError('base repository receipt names a different generation path')
     files = receipt.get('catalog_files')
