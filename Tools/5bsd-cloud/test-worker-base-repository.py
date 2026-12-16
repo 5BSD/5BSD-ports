@@ -76,6 +76,25 @@ class BaseRepositoryTests(unittest.TestCase):
         self.assertEqual(evidence['generation'], self.generation.name)
         self.assertEqual(evidence['package_set_identity']['name'], '5BSD-set-base')
 
+    def test_candidate_built_link_is_matched_only_when_asked(self):
+        candidate = self.repo_parent / 'candidate-built'
+        candidate.symlink_to(self.generation.name)
+        self.latest.unlink()
+        (self.repo_parent / '16.other').mkdir()
+        self.latest.symlink_to('16.other')   # latest-built stays on another generation, as for an unpublished candidate
+        with self.assertRaisesRegex(ValueError, 'stale for latest-built'):
+            self.verify()
+        with patch.object(repo, 'REPO_PARENT', self.repo_parent):
+            evidence = repo.verify_base_repository(self.source, self.source_receipt,
+                                                   self.receipt, link_name='candidate-built')
+        self.assertEqual(evidence['generation'], self.generation.name)
+
+    def test_rejects_unknown_link_name(self):
+        with patch.object(repo, 'REPO_PARENT', self.repo_parent):
+            with self.assertRaisesRegex(ValueError, 'unsupported base repository link'):
+                repo.verify_base_repository(self.source, self.source_receipt,
+                                            self.receipt, link_name='latest')
+
     def test_rejects_missing_receipt(self):
         with self.assertRaises(FileNotFoundError):
             with patch.object(repo, 'REPO_PARENT', self.repo_parent):

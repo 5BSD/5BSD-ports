@@ -184,6 +184,7 @@ def main(argv=None):
             command = ['nice', '-n', '20', '/usr/local/bin/go126', 'test',
                        '-mod=vendor', '-trimpath', '-count=1', '-v',
                        'server/resource_update_freebsd.go',
+                       'server/resource_cpu_freebsd.go',
                        'server/resource_update_freebsd_test.go']
             test_env = dict(env, GOTOOLCHAIN='local', GOPROXY='off',
                             GOMAXPROCS=str(cpus),

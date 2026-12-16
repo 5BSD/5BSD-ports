@@ -213,7 +213,7 @@ def main(argv=None):
             require='PASS 63 resource validation cases (no jail syscalls)')
         if rdom_root is not None:
             # The header the build used is the one validated (recorded by the port).
-            used = (wrksrc.parent.parent / 'rdom-header.sha256')
+            used = (wrksrc.parent / 'rdom-header.sha256')
             if not used.is_file() or used.read_text().strip() != sha(rdom_root / 'sys/rdom.h'):
                 raise ValueError('port did not build against the validated rdom.h')
             files = root / 'sysutils/ocijail/files'

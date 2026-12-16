@@ -54,6 +54,8 @@ p.add_argument('--local-ports-root',
                help='verified local copy of the ports root under /mnt/workdisk')
 p.add_argument('--base-repository-provenance', type=Path, required=True,
                help='build-bsd system-packages provenance for latest-built')
+p.add_argument('--base-repository-link', default='latest-built', choices=('latest-built', 'candidate-built'),
+               help='repository link the receipt must match; candidate-built for an unpublished candidate (latest-built is never moved for it)')
 p.add_argument('--authorized-key', type=Path, required=True)
 p.add_argument('--hostname', required=True,
                help='unique DNS-label hostname to install in the worker image')
@@ -98,7 +100,8 @@ try:
         a.source_root, a.source_provenance,
         receipt_stage_root=a.source_root_receipt_path)
     base_repository_evidence = verify_base_repository(
-        source_evidence, a.source_provenance, a.base_repository_provenance)
+        source_evidence, a.source_provenance, a.base_repository_provenance,
+        link_name=a.base_repository_link)
 except (ValueError, KeyError, OSError) as error:
     p.error(str(error))
 
