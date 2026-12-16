@@ -644,8 +644,9 @@ passed; the guest was VM_CLEAN. Some input packages were previously built
 with dependency checks bypassed, so this does not qualify their full
 transitive build chain. Esptool 5.3.1_2 and ESP-IDF 6.1.1_3 require that revision. With 3.5_6 staged, esptool 5.3.1
 passed simulated detection and flash-block transfers for all ten RISC-V targets,
-and the ESP-IDF staged port test passed. The running longer esptool guest uses
-3.5_5; its result will not qualify the new package revisions. Hardware
+and the ESP-IDF staged port test passed. The longer esptool guest using 3.5_5
+was interrupted to relieve host load; it does not qualify the new package
+revisions. Hardware
 detection remains unverified. The draft esptool port stages,
 and its packing-list and stage QA checks pass using private Python build tools
 and bypassed dependency checks; 192 host tests also passed against staged files with
