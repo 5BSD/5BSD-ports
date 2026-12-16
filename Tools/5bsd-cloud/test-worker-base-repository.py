@@ -80,6 +80,7 @@ class BaseRepositoryTests(unittest.TestCase):
         candidate = self.repo_parent / 'candidate-built'
         candidate.symlink_to(self.generation.name)
         self.latest.unlink()
+        (self.repo_parent / '16.other').mkdir()
         self.latest.symlink_to('16.other')   # latest-built stays on another generation, as for an unpublished candidate
         with self.assertRaisesRegex(ValueError, 'stale for latest-built'):
             self.verify()
