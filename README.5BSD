@@ -736,8 +736,11 @@ component-manager passed 127 upstream manifest tests using private test
 dependencies; its native package dependency closure remains unverified.
 These ports are enabled; clean package and dependency checks remain incomplete.
 
-Upstream ports such as comms/py-esptool, CMake, Ninja and Python are
-external dependencies, not automatically 5BSD-maintained forks. Record any
+Upstream ports such as comms/py-esptool, CMake and Python are external
+dependencies, not automatically 5BSD-maintained forks. The Ninja 1.13.2
+port has a 5BSD test fix: it pins GoogleTest 1.16.0 source and links its
+test binary with pthread. A native port build passed stage QA, packing-list
+checks and all 403 tests, and produced a package; installation remains open. Record any
 new or modified dependency origin and its source, revision and maintainer here
 when it is added. Pin and checksum build inputs; do not silently download Linux
 host binaries. Verify native package builds and ESP32-C3, C6 and P4 firmware
