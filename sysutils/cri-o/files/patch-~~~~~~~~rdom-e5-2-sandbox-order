@@ -1,0 +1,14 @@
+--- server/rdom_caps.go
++++ server/rdom_caps.go
+@@ -22,5 +22,11 @@
+ // call site, so a test can answer for the runtime (server/rdom_caps_export_test.go);
+ // nothing outside a test replaces it.
+ var serverRDOMCaps = func(s *Server, ctx context.Context, handler string) oci.RDOMCaps {
++	// A server without a container server has no runtime to ask: nothing is
++	// enforced.  This protects only the podSandboxCPU path: Server.rdomCaps
++	// above calls getSandbox first, which a bare Server cannot answer.
++	if s.ContainerServer == nil {
++		return oci.RDOMCaps{}
++	}
+ 	return s.ContainerServer.Runtime().RDOMCaps(ctx, handler)
+ }
