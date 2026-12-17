@@ -1501,6 +1501,10 @@ The full Pico suite was also rerun with the compilers extracted from those
 two package archives; its C/C++ probes and ARM and RISC-V ELF/UF2 firmware
 checks passed. The SDK and host tools remained staged or extracted inputs,
 and this does not verify package registration or hardware execution.
+For those two archives, a rootless extraction check used pkg checksum to
+verify all 7,364 Arm and 2,128 RISC-V files against their manifests, and
+checked regular-file modes and the seven recorded symlink targets. It did not
+check root ownership or install the packages into a registered database.
 The staged ESP compiler accepts the Pico SDK preferred ISA flags but
 selects its default rv32gc multilib, whose object attributes include floating
 point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
