@@ -644,8 +644,9 @@ passed; the guest was VM_CLEAN. Some input packages were previously built
 with dependency checks bypassed, so this does not qualify their full
 transitive build chain. Esptool 5.3.1_2 and ESP-IDF 6.1.1_3 require that revision. With 3.5_6 staged, esptool 5.3.1
 passed simulated detection and flash-block transfers for all ten RISC-V targets,
-and the ESP-IDF staged port test passed. The running longer esptool guest uses
-3.5_5; its result will not qualify the new package revisions. Hardware
+and the ESP-IDF staged port test passed. The longer esptool guest using 3.5_5
+was interrupted to relieve host load; it does not qualify the new package
+revisions. Hardware
 detection remains unverified. The draft esptool port stages,
 and its packing-list and stage QA checks pass using private Python build tools
 and bypassed dependency checks; 192 host tests also passed against staged files with
@@ -676,7 +677,8 @@ cases, but the guest exceeded its deadline before package creation; it was
 VM_NOT_CLEAN and did not qualify the package. A later five-hour retry again
 passed the simulated detection and flash checks but reached its deadline during
 the C61 virtual eFuse group; it was VM_NOT_CLEAN and did not create a package.
-A longer guest run is underway. A host-specific make missing scan lists 123 absent build/runtime origins or
+A longer guest run was interrupted to relieve host load and did not complete
+package qualification. A host-specific make missing scan lists 123 absent build/runtime origins or
 flavors in devel/esp-idf/host-dependency-audit-20261215.txt; it is not a
 clean-build or version-constraint test. The SDK draft declares Python, Bash,
 Expect and Ruby for bundled executable scripts; dependency validation remains open.
@@ -734,8 +736,11 @@ component-manager passed 127 upstream manifest tests using private test
 dependencies; its native package dependency closure remains unverified.
 These ports are enabled; clean package and dependency checks remain incomplete.
 
-Upstream ports such as comms/py-esptool, CMake, Ninja and Python are
-external dependencies, not automatically 5BSD-maintained forks. Record any
+Upstream ports such as comms/py-esptool, CMake and Python are external
+dependencies, not automatically 5BSD-maintained forks. The Ninja 1.13.2
+port has a 5BSD test fix: it pins GoogleTest 1.16.0 source and links its
+test binary with pthread. A native port build passed stage QA, packing-list
+checks and all 403 tests, and produced a package; installation remains open. Record any
 new or modified dependency origin and its source, revision and maintainer here
 when it is added. Pin and checksum build inputs; do not silently download Linux
 host binaries. Verify native package builds and ESP32-C3, C6 and P4 firmware
@@ -1406,7 +1411,8 @@ match their source-tree copies byte for byte; the staged native toolchain
 test passed again. This does not complete the license or package review.
 A registered-input Pico RISC-V toolchain guest initially stopped because
 four host-tool archives targeted a newer userland. Compatible replacements
-were selected or built; a subsequent toolchain guest is running. Native m4,
+were selected or built; the subsequent toolchain guest was interrupted to
+relieve host load before package qualification completed. Native m4,
 GNU grep and GNU sed dependency checks exposed GB18030 locale failures in
 their bundled gnulib tests. The 5BSD source branch fix/localedef-gb18030
 (006b748dba3d) corrects the generator and adds a regression test; it is not
