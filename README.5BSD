@@ -1444,6 +1444,12 @@ dependency-bypassed input packages, so a clean build remains open. Its bundled l
 review remains incomplete (see devel/picotool/bundled-license-review.txt).
 It uses upstream bundled device-side helper firmware. A read-only info command found no
 accessible BOOTSEL device; detection and flashing remain untested on a board.
+On the native host, the current picotool port test passed against the patched
+staged candidate, including UF2 family checks and simulated USB detection,
+serial and load permission denials. The extracted pioasm candidate also passed
+its RP2350 assembly test. An older extracted picotool 2.3.1_1 package failed
+the current permission-message test because it predates the FreeBSD message
+patch; these results do not qualify that older package or a physical device.
 An opt-in hardware test requires an explicit firmware file and performs a
 verified flash write, overwriting the selected device's existing contents. The existing
 upstream-derived devel/gcc-arm-embedded port is being qualified for Arm.
