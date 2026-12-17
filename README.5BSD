@@ -1450,6 +1450,10 @@ serial and load permission denials. The extracted pioasm candidate also passed
 its RP2350 assembly test. An older extracted picotool 2.3.1_1 package failed
 the current permission-message test because it predates the FreeBSD message
 patch; these results do not qualify that older package or a physical device.
+The extracted picotool 2.3.1_2 candidate archive subsequently passed the same
+native test, including simulated detection and load denials. Its archive
+metadata lists only base-system shared libraries. This was an extracted-file
+test, not package registration or a physical flash.
 An opt-in hardware test requires an explicit firmware file and performs a
 verified flash write, overwriting the selected device's existing contents. The existing
 upstream-derived devel/gcc-arm-embedded port is being qualified for Arm.
