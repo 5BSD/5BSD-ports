@@ -1471,6 +1471,15 @@ picotool identified the Arm and RISC-V UF2 files; the guest was VM_CLEAN. The
 input packages used dependency bypasses, and the Arm package records the older
 host Python 3.12.15_1. Bazel uses local SDK and toolchain inputs and is not a
 hermetic build; no physical board was tested.
+A later native default-flavor build completed with the registered host runtime
+libraries and no vulnerability-check override on the command line. Its packing-list check initially
+found generated GDB Python bytecode; the port now prevents build-time bytecode
+and removes any cache directories from the stage. Restaging passed the packing
+list, Cortex-M33 C and C++ probes, ELF and GDB checks, and produced a package.
+Stage QA completed with unstripped-binary warnings. The build used privately
+extracted findutils and getopt executables in place of registered build
+dependencies, and the package records host gettext-runtime 1.0_1 and Python
+3.12.15_1. A clean dependency build and installed-package test remain open.
 The staged ESP compiler accepts the Pico SDK preferred ISA flags but
 selects its default rv32gc multilib, whose object attributes include floating
 point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
