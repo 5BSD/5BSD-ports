@@ -110,6 +110,7 @@ do-build:
 	MAKEFLAGS=""						\
 	MAKE="${GMAKE}"						\
 	CC="${CC}"							\
+	PYTHONDONTWRITEBYTECODE=1				\
 	PATH=${WRKSRC}/gnu-devtools-for-arm:${PATH}			\
 	installdir=${WRKDIR}/${DIR_NAME}				\
 	LOCALBASE="${LOCALBASE}"					\
@@ -132,6 +133,10 @@ do-build:
 # and avoid this step, but then `restage` will not work.
 do-install:
 	@cd ${WRKDIR} && ${PAX} -l -r -w ${DIR_NAME} ${STAGEDIR}${PREFIX}
+	@if [ -d ${STAGEDIR}${PREFIX}/${DIR_NAME}/share/gdb/python ]; then \
+		${FIND} ${STAGEDIR}${PREFIX}/${DIR_NAME}/share/gdb/python \
+		    -type d -name __pycache__ -prune -exec ${RM} -r {} +; \
+	fi
 
 post-install-SYMLINK-on:
 	@${LN} -s ${PORTNAME}-${FULL_VERSION} ${STAGEDIR}${PREFIX}/${PORTNAME}${PKGNAMESUFFIX}
