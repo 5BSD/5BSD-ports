@@ -77,6 +77,11 @@ with tempfile.TemporaryDirectory(prefix='pico-riscv-port-test-') as temp:
             run([compiler, *flags, '-specs=nosys.specs', source, '-o', elf])
             if not elf.is_file():
                 raise RuntimeError(f'{arch}: {label} link did not produce an ELF')
+            if index == 0 and label == 'cxx':
+                gdb_files = run([gdb, '-nx', '-batch', '-ex', f'file {elf}',
+                                 '-ex', 'info files'])
+                if 'file type elf32-littleriscv' not in gdb_files:
+                    raise RuntimeError('GDB could not identify the RISC-V ELF')
         print(f'{arch}: C and C++ compile/link passed with {libc}', flush=True)
     if paths[0] != paths[1]:
         raise RuntimeError('hazard3-rp2350 did not select the preferred libc multilib')

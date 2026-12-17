@@ -1505,6 +1505,9 @@ An offline Bazel build of the Pico 2 W wireless example also passed using
 both extracted compiler packages; readelf and picotool identified each
 architecture's ELF and UF2 family. Bazel's SDK and host-tool inputs were
 staged or extracted locally, rather than registered package installations.
+The RISC-V toolchain test also asks GDB to identify a linked Hazard3 ELF;
+the expanded native test passed, and GDB identified the suite's RISC-V
+firmware ELF separately. Neither check connects to a physical debugger.
 For those two archives, a rootless extraction check used pkg checksum to
 verify all 7,364 Arm and 2,128 RISC-V files against their manifests, and
 checked regular-file modes and the seven recorded symlink targets. It did not
