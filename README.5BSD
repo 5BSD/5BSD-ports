@@ -1480,6 +1480,17 @@ Stage QA completed with unstripped-binary warnings. The build used privately
 extracted findutils and getopt executables in place of registered build
 dependencies, and the package records host gettext-runtime 1.0_1 and Python
 3.12.15_1. A clean dependency build and installed-package test remain open.
+A native riscv32-pico-elf 2026.08.27_1 build subsequently passed packing-list
+and stage QA, its runtime-dependency guard and its C/C++ compile-and-link
+tests for Hazard3, preferred, fallback and simulator instruction sets, then
+created a package. Host runtime dependencies were registered, but findutils,
+gawk, gperf and bison were private extracted build tools, so this is not a
+clean registered-dependency build. With these freshly built Arm and RISC-V
+compilers, previously staged SDK sources and extracted host tools, the Pico
+suite built and identified ARM and RISC-V ELF and UF2 firmware. An offline
+Bazel build also produced a Pico 2 W wireless example for each architecture;
+readelf and picotool confirmed the ELF architectures and UF2 family IDs.
+These are build-only checks, not installed-package or physical-board tests.
 The staged ESP compiler accepts the Pico SDK preferred ISA flags but
 selects its default rv32gc multilib, whose object attributes include floating
 point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
