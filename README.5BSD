@@ -1501,6 +1501,10 @@ The full Pico suite was also rerun with the compilers extracted from those
 two package archives; its C/C++ probes and ARM and RISC-V ELF/UF2 firmware
 checks passed. The SDK and host tools remained staged or extracted inputs,
 and this does not verify package registration or hardware execution.
+An offline Bazel build of the Pico 2 W wireless example also passed using
+both extracted compiler packages; readelf and picotool identified each
+architecture's ELF and UF2 family. Bazel's SDK and host-tool inputs were
+staged or extracted locally, rather than registered package installations.
 For those two archives, a rootless extraction check used pkg checksum to
 verify all 7,364 Arm and 2,128 RISC-V files against their manifests, and
 checked regular-file modes and the seven recorded symlink targets. It did not
