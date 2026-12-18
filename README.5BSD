@@ -22,6 +22,14 @@ configured hardware update repository or a home-directory repository.
 
 What 5BSD maintains beyond upstream FreeBSD
 -----------------------------------------
+SPIRE: security/spire is an experimental port marked BROKEN until native
+workload peer identification and its security boundary are qualified. Do not
+use its experimental binaries to issue workload identities. A join-token
+node-attestation smoke test and a Workload API wiring test with a deliberately
+fake identity do not qualify workload authentication. Native peer identity,
+client and server integration, adversarial tests, and package installation
+remain open.
+
 Inventory checked 2026-11-05 after merging FreeBSD ports main 30927e6a72.
 Upstream is the "freebsd" remote (https://git.freebsd.org/ports.git); later
 syncs merge freebsd/main, without rewriting history. Run

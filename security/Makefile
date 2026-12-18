@@ -1374,6 +1374,7 @@
     SUBDIR += softhsm2
     SUBDIR += sops
     SUBDIR += spectre-meltdown-checker
+    SUBDIR += spire
     SUBDIR += spm
     SUBDIR += sqlmap
     SUBDIR += sqlninja
