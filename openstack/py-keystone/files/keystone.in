@@ -1,0 +1,55 @@
+#!/bin/sh
+#
+# PROVIDE: keystone
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+#
+# Add the following lines to /etc/rc.conf to run the Keystone API:
+#
+# keystone_enable (bool):	Set to "YES" to enable Keystone.  Default: "NO".
+# keystone_bind (str):		Listen address (gunicorn --bind).
+#				Default: "127.0.0.1:5000".
+# keystone_workers (int):	Gunicorn worker processes.  Default: "2".
+# keystone_user (str):		Default: "%%USERS%%".
+# keystone_group (str):		Default: "%%GROUPS%%".
+# keystone_logdir (str):	Default: "/var/log/keystone".
+# keystone_gunicorn_args (str):	More gunicorn arguments.  Default: "".
+#
+# The API reads %%PREFIX%%/etc/keystone/keystone.conf.  The database, the
+# key repositories and the bootstrap identity are set up with
+# keystone-manage before the first start (see pkg-message).
+
+. /etc/rc.subr
+
+name=keystone
+rcvar=keystone_enable
+
+load_rc_config $name
+
+: ${keystone_enable:=NO}
+: ${keystone_bind:=127.0.0.1:5000}
+: ${keystone_workers:=2}
+: ${keystone_user:=%%USERS%%}
+: ${keystone_group:=%%GROUPS%%}
+: ${keystone_logdir:=/var/log/keystone}
+: ${keystone_gunicorn_args:=}
+
+pidfile=/var/run/keystone/${name}.pid
+command=/usr/sbin/daemon
+command_args="-P ${pidfile} -f -S -T ${name} -u ${keystone_user} \
+    %%PYTHON_CMD%% -m gunicorn --bind ${keystone_bind} \
+    --workers ${keystone_workers} \
+    --error-logfile ${keystone_logdir}/gunicorn.log \
+    --access-logfile ${keystone_logdir}/access.log \
+    ${keystone_gunicorn_args} keystone.wsgi.api:application"
+required_files="%%PREFIX%%/etc/keystone/keystone.conf"
+start_precmd="keystone_precmd"
+
+keystone_precmd()
+{
+	install -d -o root -g wheel -m 0755 /var/run/keystone
+	install -d -o ${keystone_user} -g ${keystone_group} -m 0750 \
+	    ${keystone_logdir}
+}
+
+run_rc_command "$1"

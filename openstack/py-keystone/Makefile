@@ -48,7 +48,8 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=2.0.0:devel/py-pbr@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}jsonschema>=3.2.0:devel/py-jsonschema@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}msgpack>=0.5.0:devel/py-msgpack@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}osprofiler>=1.4.0:devel/py-osprofiler@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}werkzeug>=0.15.0:www/py-werkzeug@${PY_FLAVOR}
+		${PYTHON_PKGNAMEPREFIX}werkzeug>=0.15.0:www/py-werkzeug@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}gunicorn>=26.2.0:www/py-gunicorn@${PY_FLAVOR}
 
 TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}oslo.config>=6.8.0:devel/py-oslo.config@${PY_FLAVOR}
 
@@ -57,9 +58,15 @@ USE_PYTHON=	autoplist concurrent pep517
 NO_ARCH=	yes
 
 KEYSTONE_ETCDIR=	${PREFIX}/etc/keystone
-PLIST_FILES=	"@sample etc/keystone/sso_callback_template.html.sample"
+PLIST_FILES=	"@sample etc/keystone/sso_callback_template.html.sample" \
+		"@sample etc/keystone/keystone.conf.sample" \
+		"@dir(keystone,keystone,0750) /var/db/keystone"
 CONFLICTS_INSTALL=	py??-keystone-*
-SUB_FILES=	pkg-message
+SUB_FILES=	keystone.conf.sample pkg-message
+SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
+USE_RC_SUBR=	keystone
+USERS=		keystone
+GROUPS=		keystone
 
 OPTIONS_DEFINE=	LDAP
 LDAP_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}python-ldap>=3.0.0:net/py-python-ldap@${PY_FLAVOR} \
@@ -80,8 +87,9 @@ post-patch:
 		${WRKSRC}/keystone/conf/constants.py
 
 post-install:
-	${MKDIR} ${STAGEDIR}${KEYSTONE_ETCDIR}
+	${MKDIR} ${STAGEDIR}${KEYSTONE_ETCDIR} ${STAGEDIR}/var/db/keystone
 	${INSTALL_DATA} ${WRKSRC}/etc/sso_callback_template.html ${STAGEDIR}${KEYSTONE_ETCDIR}/sso_callback_template.html.sample
+	${INSTALL_DATA} ${WRKDIR}/keystone.conf.sample ${STAGEDIR}${KEYSTONE_ETCDIR}/keystone.conf.sample
 
 do-test:
 	${PYTHON_CMD} ${FILESDIR}/test-config-paths.py ${STAGEDIR}${PREFIX} ${STAGEDIR}${PYTHON_SITELIBDIR} ${PREFIX}

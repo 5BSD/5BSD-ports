@@ -1,4 +1,26 @@
 [
+{ type: install
+  message: <<EOM
+To set up the Keystone identity API on this host:
+
+1. Copy %%PREFIX%%/etc/keystone/keystone.conf.sample to keystone.conf
+   and review it (database, key repositories).
+2. As root, create the schema and the key repositories, owned by keystone:
+     su -m keystone -c 'keystone-manage db_sync'
+     keystone-manage fernet_setup --keystone-user keystone --keystone-group keystone
+     keystone-manage credential_setup --keystone-user keystone --keystone-group keystone
+3. Create the first administrator and the identity endpoint:
+     su -m keystone -c 'keystone-manage bootstrap --bootstrap-password PASSWORD \
+       --bootstrap-public-url http://127.0.0.1:5000/v3/ --bootstrap-region-id RegionOne'
+4. Enable and start the service:
+     sysrc keystone_enable=YES
+     service keystone start
+
+The API listens on 127.0.0.1:5000 (keystone_bind in rc.conf) through the
+gunicorn WSGI server.  Fernet keys must be rotated by the administrator
+(keystone-manage fernet_rotate).
+EOM
+}
 { type: upgrade
   message: <<EOM
 Keystone's default key and configuration paths now use

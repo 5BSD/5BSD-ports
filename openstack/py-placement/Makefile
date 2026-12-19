@@ -37,13 +37,28 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=3.1.1:devel/py-pbr@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.upgradecheck>=1.3.0:devel/py-oslo.upgradecheck@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}os-resource-classes>=1.1.0:openstack/py-os-resource-classes@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}os-traits>=3.9.0:openstack/py-os-traits@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}microversion-parse>=0.2.1:devel/py-microversion-parse@${PY_FLAVOR}
+		${PYTHON_PKGNAMEPREFIX}microversion-parse>=0.2.1:devel/py-microversion-parse@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}gunicorn>=26.2.0:www/py-gunicorn@${PY_FLAVOR}
 
 USES=		python:3.11+
 USE_PYTHON=	autoplist concurrent pep517
 NO_ARCH=	yes
+CONFLICTS_INSTALL=	py??-openstack-placement-*
+
+PLACEMENT_ETCDIR=	${PREFIX}/etc/placement
+PLIST_FILES=	"@sample etc/placement/placement.conf.sample" \
+		"@dir(placement,placement,0750) /var/db/placement"
+SUB_FILES=	placement.conf.sample pkg-message
+SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
+USE_RC_SUBR=	placement
+USERS=		placement
+GROUPS=		placement
 
 OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
 MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
+
+post-install:
+	${MKDIR} ${STAGEDIR}${PLACEMENT_ETCDIR} ${STAGEDIR}/var/db/placement
+	${INSTALL_DATA} ${WRKDIR}/placement.conf.sample ${STAGEDIR}${PLACEMENT_ETCDIR}/placement.conf.sample
 
 .include <bsd.port.mk>

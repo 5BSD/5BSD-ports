@@ -1,0 +1,55 @@
+#!/bin/sh
+#
+# PROVIDE: placement
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+#
+# Add the following lines to /etc/rc.conf to run the Placement API:
+#
+# placement_enable (bool):	Set to "YES" to enable Placement.  Default: "NO".
+# placement_bind (str):		Listen address (gunicorn --bind).
+#				Default: "127.0.0.1:8778".
+# placement_workers (int):	Gunicorn worker processes.  Default: "2".
+# placement_user (str):		Default: "%%USERS%%".
+# placement_group (str):		Default: "%%GROUPS%%".
+# placement_logdir (str):	Default: "/var/log/placement".
+# placement_gunicorn_args (str):	More gunicorn arguments.  Default: "".
+#
+# The API reads %%PREFIX%%/etc/placement/placement.conf.  The database
+# schema is created with placement-manage db sync before the first start
+# (see pkg-message).
+
+. /etc/rc.subr
+
+name=placement
+rcvar=placement_enable
+
+load_rc_config $name
+
+: ${placement_enable:=NO}
+: ${placement_bind:=127.0.0.1:8778}
+: ${placement_workers:=2}
+: ${placement_user:=%%USERS%%}
+: ${placement_group:=%%GROUPS%%}
+: ${placement_logdir:=/var/log/placement}
+: ${placement_gunicorn_args:=}
+
+pidfile=/var/run/placement/${name}.pid
+command=/usr/sbin/daemon
+command_args="-P ${pidfile} -f -S -T ${name} -u ${placement_user} \
+    %%PYTHON_CMD%% -m gunicorn --bind ${placement_bind} \
+    --workers ${placement_workers} \
+    --error-logfile ${placement_logdir}/gunicorn.log \
+    --access-logfile ${placement_logdir}/access.log \
+    ${placement_gunicorn_args} placement.wsgi.api:application"
+required_files="%%PREFIX%%/etc/placement/placement.conf"
+start_precmd="placement_precmd"
+
+placement_precmd()
+{
+	install -d -o root -g wheel -m 0755 /var/run/placement
+	install -d -o ${placement_user} -g ${placement_group} -m 0750 \
+	    ${placement_logdir}
+}
+
+run_rc_command "$1"

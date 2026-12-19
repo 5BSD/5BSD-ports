@@ -1,0 +1,20 @@
+[
+{ type: install
+  message: <<EOM
+To set up the Placement API on this host:
+
+1. In Keystone, create the service user (role admin or service in the
+   service project) and the placement service and endpoint.
+2. Copy %%PREFIX%%/etc/placement/placement.conf.sample to placement.conf
+   and set the [keystone_authtoken] credentials and the database.
+3. As root, create the schema:
+     su -m placement -c 'placement-manage db sync'
+4. Enable and start the service:
+     sysrc placement_enable=YES
+     service placement start
+
+The API listens on 127.0.0.1:8778 (placement_bind in rc.conf) through the
+gunicorn WSGI server.
+EOM
+}
+]
