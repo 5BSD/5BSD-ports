@@ -7,9 +7,10 @@ remains available upstream. The recipes are development work, not a working
 OpenStack deployment. Do not publish a service package or run the historical
 services on an exposed system.
 
-The category registers Glance, Keystone, Nova, Neutron, Placement,
-os-resource-classes and os-traits. All five service recipes are marked BROKEN
-pending the work below. The library versions os-resource-classes 1.1.0 and os-traits
+The category registers Glance, Keystone, Nova, Neutron, Placement, cotyledon,
+neutron-lib, os-ken, os-resource-classes and os-traits, plus a private build
+backend. All five service recipes, cotyledon, neutron-lib and os-ken are
+marked BROKEN pending the work below. The library versions os-resource-classes 1.1.0 and os-traits
 3.9.0 match OpenStack 2026.2 upper constraints as checked 2026-12-19.
 The os-traits wheel build is patched to accept the tree's setuptools 63.1,
 matching the tree's pbr compatibility policy; editable builds are not tested.
@@ -22,8 +23,9 @@ Compare and rebase their patches onto a maintained OpenStack release before
 using them. Existing devel/py-oslo.rootwrap and
 devel/py-taskflow supersede the imported copies. Their historical recipes and
 rootwrap patches are retained under reference/legacy-ports for comparison;
-they are not package origins. The Nova and Neutron recipes use unmodified
-2026.2 source releases; they do not apply the historical FreeBSD fork patches.
+they are not package origins. The Nova and Neutron recipes use 2026.2 source releases; they do not apply
+the historical FreeBSD fork patches. Nova carries a narrow nmdm XML patch,
+but no bhyve driver or working console integration is enabled.
 See SOURCE-INVENTORY.md for exact source and dependency references.
 
 This category does not add packages to a hardware profile or change the
@@ -48,3 +50,12 @@ Both libraries were staged with the patched pbr and setuptools ports. The four
 resource-classes and 13 traits upstream cases passed using a unittest shim for
 oslotest. These checks do not qualify full package installation, editable
 builds, other Python versions or any runtime service.
+
+Cotyledon 2.2.0 stages and passes six upstream unit tests and a bounded
+worker startup, reload, replacement and shutdown test using temporary build
+dependencies. Full functional tests and process-title integration remain
+unverified. The private setuptools backend stages without changing the system
+Python installation; complete package dependency builds have not been tested.
+
+The Nova nmdm XML patch passed focused serializer and libvirt schema tests
+with locally built lxml; the full Nova suite and a bhyve guest were not run.

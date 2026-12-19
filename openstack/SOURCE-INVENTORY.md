@@ -30,7 +30,8 @@ The Xena forks are not the sources named by the imported Glance, Keystone and
 Placement port distfiles. No claim is made that those ports carry the fork
 changes. Compare source versions and patches before integrating any behavior.
 The Nova and Neutron recipes now select upstream OpenStack 2026.2 releases,
-not the old forks, and do not yet implement the historic bhyve support. They
+not the old forks. Nova adds nmdm XML serialization, but the historic bhyve
+driver support and a functioning guest console are not implemented. They
 need complete dependency packaging, native integration, and runtime tests.
 The socat-manager and console work also needs review.
 
@@ -50,12 +51,15 @@ devel/py-oslo.rootwrap port.
 * Nova 34.1.0 (OpenStack 2026.2) and Neutron 29.0.0 (2026.2) use verified
   PyPI source archive checksums. Both remain BROKEN.
 * Direct requirements were mapped to current ports where available. Neutron
-  still needs ports for neutron-lib and os-ken; both services require the
-  oslo.service threading extra, including cotyledon, which is missing. The
+  now includes neutron-lib and os-ken; both services require the
+  oslo.service threading extra, including the new BROKEN cotyledon port. The
   tree's pecan 1.3.3 is below Neutron's >=1.4.0 requirement.
-* Both source trees use PEP 639 license metadata: the wheel stage succeeded
-  with temporary setuptools 84, while the tree's setuptools is 63.1.0. A
-  forced Nova build using the latter failed parsing the project.license field.
+* The source trees need newer setuptools for PEP 639 license metadata. A
+  private, versioned setuptools 80.9.0 build backend avoids replacing the
+  tree's system setuptools 63.1.0. Isolated stage builds succeeded using
+  it, but installation and a complete dependency build remain unverified.
+* neutron-lib 5.0.1 and os-ken 4.2.2 are registered but BROKEN pending
+  dependency and runtime validation. os-ken includes Linux-specific VRRP.
 * Current packages do not integrate service accounts, rc scripts, safe sample
   configuration, a FreeBSD Neutron backend or bhyve domain management.
   The source requires Linux-oriented networking and privilege APIs; existing
@@ -69,5 +73,5 @@ two exact distfiles and run:
     python3.12 tests/check-service-deps.py /usr/obj/5BSD-ports /path/to/distfiles
 
 The checker verifies hashes, the BROKEN guard, named dependency coverage and
-origin existence. It does not validate dependency versions, optional extras,
-transitive dependencies or service behavior.
+origin existence, plus the cotyledon threading dependency. It does not check
+dependency versions, other extras, transitive dependencies or service behavior.

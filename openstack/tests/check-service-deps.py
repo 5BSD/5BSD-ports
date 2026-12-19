@@ -13,7 +13,7 @@ import sys
 import tarfile
 
 SERIES = {'nova': ('34.1.0', set()),
-          'neutron': ('29.0.0', {'neutron-lib', 'os-ken'})}
+          'neutron': ('29.0.0', set())}
 
 
 def canonical(name):
@@ -63,6 +63,8 @@ def main():
             match = re.match(r'py\d+-(.+?)(?:[<>=]|$)', package)
             if match:
                 present.add(canonical(match.group(1)))
+        if 'cotyledon' not in present:
+            raise SystemExit(f'{name}: oslo.service threading extra missing cotyledon')
         if 'sqlalchemy20' in present:
             present.add('sqlalchemy')
         missing = requirements - present

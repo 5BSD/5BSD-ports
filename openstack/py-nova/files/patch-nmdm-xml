@@ -1,0 +1,56 @@
+--- nova/tests/unit/virt/libvirt/test_config.py
++++ nova/tests/unit/virt/libvirt/test_config.py
+@@ -2003,0 +2004,26 @@
++    def test_config_nmdm(self):
++        obj = config.LibvirtConfigGuestSerial()
++        obj.type = "nmdm"
++        obj.source_master = "/dev/nmdm42A"
++        obj.source_slave = "/dev/nmdm42B"
++        obj.target_port = 0
++
++        self.assertXmlEqual(obj.to_xml(), """
++            <serial type="nmdm">
++              <source master="/dev/nmdm42A" slave="/dev/nmdm42B"/>
++              <target port="0"/>
++            </serial>""")
++
++    def test_config_nmdm_invalid_paths(self):
++        for master, slave in ((None, None), ("/dev/nmdm0A", None),
++                              (None, "/dev/nmdm0B"), ("", "/dev/nmdm0B"),
++                              ("/dev/nmdm0A", ""),
++                              ("relative", "/dev/nmdm0B"),
++                              ("/dev/nmdm0A", "relative")):
++            with self.subTest(master=master, slave=slave):
++                obj = config.LibvirtConfigGuestSerial()
++                obj.type = "nmdm"
++                obj.source_master = master
++                obj.source_slave = slave
++                self.assertRaises(exception.InvalidInput, obj.to_xml)
++
+@@ -2042,0 +2069,11 @@
++
++    def test_config_nmdm(self):
++        obj = config.LibvirtConfigGuestConsole()
++        obj.type = "nmdm"
++        obj.source_master = "/dev/nmdm42A"
++        obj.source_slave = "/dev/nmdm42B"
++
++        self.assertXmlEqual(obj.to_xml(), """
++            <console type="nmdm">
++              <source master="/dev/nmdm42A" slave="/dev/nmdm42B"/>
++            </console>""")
+--- nova/virt/libvirt/config.py
++++ nova/virt/libvirt/config.py
+@@ -25,0 +26 @@
++import os
+@@ -2490,0 +2492,2 @@
++        self.source_master = None
++        self.source_slave = None
+@@ -2508,0 +2512,7 @@
++        elif self.type == "nmdm":
++            if not all(isinstance(path, str) and os.path.isabs(path)
++                       for path in (self.source_master, self.source_slave)):
++                raise exception.InvalidInput(
++                    _("nmdm requires absolute master and slave paths"))
++            dev.append(etree.Element("source", master=self.source_master,
++                                     slave=self.source_slave))
