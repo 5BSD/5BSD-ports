@@ -1,6 +1,6 @@
 PORTNAME=	keystone
 DISTVERSION=	23.0.0
-CATEGORIES=	www security python
+CATEGORIES=	openstack www security python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 
@@ -17,8 +17,7 @@ BUILD_DEPENDS=	rustc:lang/${RUST_DEFAULT} \
 		${PYTHON_PKGNAMEPREFIX}setuptools>=62.6:devel/py-setuptools@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}wheel>=0.37.1:devel/py-wheel@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pbr>=2.0.0:devel/py-pbr@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}tox>=3.18.0:devel/py-tox@${PY_FLAVOR} \
-		${LOCALBASE}/include/lber.h:net/openldap${OPENLDAP_VER}-client
+		${PYTHON_PKGNAMEPREFIX}tox>=3.18.0:devel/py-tox@${PY_FLAVOR}
 # XXX these dependencies are a problem because they need to exclude versions
 #		oslo.serialization!=2.19.1,>=2.18.0 : specify >2.19.1
 #		pycadf!=2.0.0,>=1.1.0 : specify >2.0.0
@@ -57,7 +56,7 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=2.0.0:devel/py-pbr@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}osprofiler>=1.4.0:devel/py-osprofiler@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pytz>=2013.6:devel/py-pytz@${PY_FLAVOR}
 
-USES=		python:3.8+
+USES=		ldap python:3.8+
 USE_PYTHON=	autoplist pep517
 NO_ARCH=	yes
 
@@ -79,10 +78,10 @@ MONGODB_DESC=		MongoDB support (used for messaging services)
 MYSQL_DESC=		MySQL/MariaDB support
 PGSQL_DESC=		PostgreSQL support
 
-LDAP_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}ldap>=2.4.20:net/py-ldap@${PY_FLAVOR} \
+LDAP_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}python-ldap>=2.4.20:net/py-python-ldap@${PY_FLAVOR} \
 			${PYTHON_PKGNAMEPREFIX}ldappool>=2.0.0:net/py-ldappool@${PY_FLAVOR}
 MEMCACHED_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}python-memcached>=1.56:databases/py-python-memcached@${PY_FLAVOR}
-MONGODB_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pymongo>=3.0.2:databases/pymongo@${PY_FLAVOR}
+MONGODB_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pymongo>=3.0.2:databases/py-pymongo@${PY_FLAVOR}
 MYSQL_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pymysql>=0:databases/py-pymysql@${PY_FLAVOR}
 PGSQL_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}psycopg2>=0:databases/py-psycopg2@${PY_FLAVOR}
 

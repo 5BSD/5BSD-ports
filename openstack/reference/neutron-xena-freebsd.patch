@@ -1,0 +1,32 @@
+diff --git a/neutron/common/utils.py b/neutron/common/utils.py
+index 853bce3a2..d05215736 100644
+--- a/neutron/common/utils.py
++++ b/neutron/common/utils.py
+@@ -693,9 +693,10 @@ def transaction_guard(f):
+         context = (args[0] if issubclass(type(args[0]),
+                                          n_context.ContextBaseWithSession) else
+                    args[1])
++        # HACK(starbops): disable guard
+         # FIXME(kevinbenton): get rid of all uses of this flag
+         if (context.session.is_active and
+-                getattr(context, 'GUARD_TRANSACTION', True)):
++                getattr(context, 'GUARD_TRANSACTION', False)):
+             raise RuntimeError(_("Method %s cannot be called within a "
+                                  "transaction.") % f)
+         return f(*args, **kwargs)
+diff --git a/neutron/db/provisioning_blocks.py b/neutron/db/provisioning_blocks.py
+index ee61740b3..24f731cd0 100644
+--- a/neutron/db/provisioning_blocks.py
++++ b/neutron/db/provisioning_blocks.py
+@@ -123,8 +123,9 @@ def provisioning_complete(context, object_id, object_type, entity):
+     log_dict = {'oid': object_id, 'entity': entity, 'otype': object_type}
+     # this can't be called in a transaction to avoid REPEATABLE READ
+     # tricking us into thinking there are remaining provisioning components
+-    if context.session.is_active:
+-        raise RuntimeError(_("Must not be called in a transaction"))
++    # HACK(starbops): disable check
++    # if context.session.is_active:
++    #     raise RuntimeError(_("Must not be called in a transaction"))
+     standard_attr_id = _get_standard_attr_id(context, object_id,
+                                              object_type)
+     if not standard_attr_id:

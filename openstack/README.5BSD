@@ -7,27 +7,32 @@ remains available upstream. The recipes are development work, not a working
 OpenStack deployment. Do not publish a service package or run the historical
 services on an exposed system.
 
-The category registers os-resource-classes 1.1.0 and os-traits 3.9.0, matching
-OpenStack 2026.2 upper constraints as checked 2026-12-19. Both are marked
-BROKEN: os-traits and the tree's current pbr build backend require setuptools
->=64, while the checkout provides 63.1.0. Version alignment alone does not
+The category registers Glance, Keystone, Placement, os-resource-classes and
+os-traits. All are marked BROKEN pending the work below. The library versions
+os-resource-classes 1.1.0 and os-traits 3.9.0 match
+OpenStack 2026.2 upper constraints as checked 2026-12-19. The libraries are
+blocked because os-traits and the tree's current pbr build backend require
+setuptools >=64, while the checkout provides 63.1.0. Version alignment alone does not
 establish functional support.
 
-The imported glance, keystone and placement directories remain unregistered
-and marked BROKEN; their versions are obsolete and their dependency and
-runtime integration have not been validated. Placement's origins for traits
-and resource classes need correction, as do several missing dependencies and
-its UID/GID. Compare and rebase their patches onto a maintained OpenStack
-release before integration. Existing devel/py-oslo.rootwrap and
-devel/py-taskflow supersede the imported copies; the imported versions are
-unregistered and BROKEN pending a patch comparison. Nova and Neutron were not
-in the original ports repository and require separate porting work.
+The imported Glance, Keystone and Placement versions are obsolete; their
+complete dependencies and runtime integration have not been validated. Glance
+still has its image-store dependency commented out; Placement needs a UID/GID.
+Compare and rebase their patches onto a maintained OpenStack release before
+using them. Existing devel/py-oslo.rootwrap and
+devel/py-taskflow supersede the imported copies. Their historical recipes and
+rootwrap patches are retained under reference/legacy-ports for comparison;
+they are not package origins. Nova and Neutron were not
+in the original ports repository and require separate porting work. See
+SOURCE-INVENTORY.md for exact upstream branch and commit references.
 
 This category does not add packages to a hardware profile or change the
 build-bsd publication workflow. Package builds must use the normal ports
 framework and be validated on 5BSD before use.
 
-Validation: both library ports passed ports-category checks, checksum
+Validation: all five registered recipes passed category, origin, and selected
+dependency-origin checks; category describe enumerated all five. These are
+metadata checks, not service builds. Both library ports also passed checksum
 verification, isolated stage builds, plist checks and staged API checks under
 Python 3.12 using pbr 7.1.2 and a temporary setuptools 70.3.0. A build using
 the tree's setuptools 63.1.0 with its Python 3.12 patch failed on pbr's

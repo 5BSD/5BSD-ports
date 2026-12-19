@@ -1,0 +1,239 @@
+diff --git a/nova/conf/libvirt.py b/nova/conf/libvirt.py
+index 199cc6cf5e..62094394ce 100644
+--- a/nova/conf/libvirt.py
++++ b/nova/conf/libvirt.py
+@@ -104,7 +104,7 @@ Related options:
+ """),
+     cfg.StrOpt('virt_type',
+                default='kvm',
+-               choices=('kvm', 'lxc', 'qemu', 'parallels'),
++               choices=('bhyve', 'kvm', 'lxc', 'qemu', 'parallels'),
+                help="""
+ Describes the virtualization type (or so called domain type) libvirt should
+ use.
+diff --git a/nova/network/neutron.py b/nova/network/neutron.py
+index 5b68d5ab10..867229bcb3 100644
+--- a/nova/network/neutron.py
++++ b/nova/network/neutron.py
+@@ -3233,7 +3233,7 @@ class API:
+             devname=devname,
+             active=vif_active,
+             preserve_on_delete=preserve_on_delete,
+-            delegate_create=True,
++            delegate_create=False,
+         )
+ 
+     def _log_error_if_vnic_type_changed(
+diff --git a/nova/virt/disk/api.py b/nova/virt/disk/api.py
+index 9902c0608b..a730fdc644 100644
+--- a/nova/virt/disk/api.py
++++ b/nova/virt/disk/api.py
+@@ -121,6 +121,9 @@ def extend(image, size):
+     if not can_resize_image(image.path, size):
+         return
+ 
++    if CONF.libvirt.virt_type == 'bhyve':
++        return
++
+     if (image.format == imgmodel.FORMAT_PLOOP):
+         nova.privsep.libvirt.ploop_resize(image.path, size)
+         return
+diff --git a/nova/virt/libvirt/blockinfo.py b/nova/virt/libvirt/blockinfo.py
+index f86a9c461c..a6329d888f 100644
+--- a/nova/virt/libvirt/blockinfo.py
++++ b/nova/virt/libvirt/blockinfo.py
+@@ -242,7 +242,7 @@ def get_disk_bus_for_device_type(instance,
+         return disk_bus
+ 
+     # Otherwise pick a hypervisor default disk bus
+-    if virt_type in ("qemu", "kvm"):
++    if virt_type in ("qemu", "kvm", "bhyve"):
+         if device_type == "cdrom":
+             guestarch = libvirt_utils.get_arch(image_meta)
+             if guestarch in (
+diff --git a/nova/virt/libvirt/config.py b/nova/virt/libvirt/config.py
+index de35247770..62bc47cf80 100644
+--- a/nova/virt/libvirt/config.py
++++ b/nova/virt/libvirt/config.py
+@@ -1550,6 +1550,7 @@ class LibvirtConfigGuestDiskEncryptionSecret(LibvirtConfigObject):
+ class LibvirtConfigGuestDiskEncryption(LibvirtConfigObject):
+     """https://libvirt.org/formatstorageencryption.html
+     """
++
+     def __init__(self, **kwargs):
+         super(LibvirtConfigGuestDiskEncryption, self).__init__(**kwargs)
+         self.format = None
+@@ -2317,12 +2318,20 @@ class LibvirtConfigGuestChar(LibvirtConfigGuestCharBase):
+     def __init__(self, **kwargs):
+         super(LibvirtConfigGuestChar, self).__init__(**kwargs)
+ 
++        self.source_master = None
++        self.source_slave = None
+         self.target_port = None
+         self.target_type = None
+ 
+     def format_dom(self):
+         dev = super(LibvirtConfigGuestChar, self).format_dom()
+-
++        if self.source_master is not None or self.source_slave is not None:
++            source = etree.Element("source")
++            if self.source_master is not None:
++                source.set("master", self.source_master)
++            if self.source_slave is not None:
++                source.set("slave", self.source_slave)
++            dev.append(source)
+         if self.target_port is not None or self.target_type is not None:
+             target = etree.Element("target")
+             if self.target_port is not None:
+diff --git a/nova/virt/libvirt/driver.py b/nova/virt/libvirt/driver.py
+index c9b40dcda5..8c08674c30 100644
+--- a/nova/virt/libvirt/driver.py
++++ b/nova/virt/libvirt/driver.py
+@@ -196,6 +196,7 @@ def patch_tpool_proxy():
+     or __repr__() calls. See bug #962840 for details.
+     We perform a monkey patch to replace those two instance methods.
+     """
++
+     def str_method(self):
+         return str(self._obj)
+ 
+@@ -425,7 +426,9 @@ class LibvirtDriver(driver.ComputeDriver):
+         }
+         super(LibvirtDriver, self).__init__(virtapi)
+ 
+-        if not sys.platform.startswith('linux'):
++        # HACK(starbops): Make it works on FreeBSD platforms
++        if (not sys.platform.startswith('linux') and
++            not sys.platform.startswith('freebsd')):
+             raise exception.InternalError(
+                 _('The libvirt driver only works on Linux'))
+ 
+@@ -1723,7 +1726,7 @@ class LibvirtDriver(driver.ComputeDriver):
+         # Set maximum attempt as 5, most test can remove the directory
+         # for the second time.
+         attempts = 0
+-        while(os.path.exists(target) and attempts < 5):
++        while (os.path.exists(target) and attempts < 5):
+             shutil.rmtree(target, ignore_errors=True)
+             if os.path.exists(target):
+                 time.sleep(random.randint(20, 200) / 100.0)
+@@ -3954,7 +3957,6 @@ class LibvirtDriver(driver.ComputeDriver):
+                           accel_info)
+ 
+     def trigger_crash_dump(self, instance):
+-
+         """Trigger crash dump by injecting an NMI to the specified instance."""
+         try:
+             self._host.get_guest(instance).inject_nmi()
+@@ -5891,6 +5893,9 @@ class LibvirtDriver(driver.ComputeDriver):
+             guest.features.append(vconfig.LibvirtConfigGuestFeatureACPI())
+             if not CONF.workarounds.libvirt_disable_apic:
+                 guest.features.append(vconfig.LibvirtConfigGuestFeatureAPIC())
++        elif CONF.libvirt.virt_type == 'bhyve':
++            guest.features.append(vconfig.LibvirtConfigGuestFeatureACPI())
++            guest.features.append(vconfig.LibvirtConfigGuestFeatureAPIC())
+ 
+         if CONF.libvirt.virt_type in ('qemu', 'kvm') and os_type == 'windows':
+             hv = vconfig.LibvirtConfigGuestFeatureHyperV()
+@@ -6369,6 +6374,12 @@ class LibvirtDriver(driver.ComputeDriver):
+             self._create_pty_device(
+                 guest_cfg, vconfig.LibvirtConfigGuestConsole,
+                 log_path=log_path)
++        elif CONF.libvirt.virt_type == 'bhyve':
++            self._create_nmdm_device(
++                guest_cfg, vconfig.LibvirtConfigGuestSerial,
++                instance.id)
++            self._create_consoles_qemu_kvm(
++                guest_cfg, instance, flavor, image_meta)
+         else:  # qemu, kvm
+             if self._is_s390x_guest(image_meta):
+                 self._create_consoles_s390x(
+@@ -6426,6 +6437,14 @@ class LibvirtDriver(driver.ComputeDriver):
+ 
+         guest_cfg.add_device(consolepty)
+ 
++    def _create_nmdm_device(self, guest_cfg, char_dev_cls, instance_id):
++        consolenmdm = char_dev_cls()
++        consolenmdm.type = "nmdm"
++        consolenmdm.source_master = "/dev/nmdm%dA" % instance_id
++        consolenmdm.source_slave = "/dev/nmdm%dB" % instance_id
++
++        guest_cfg.add_device(consolenmdm)
++
+     def _serial_ports_already_defined(self, instance):
+         try:
+             guest = self._host.get_guest(instance)
+@@ -6546,6 +6565,8 @@ class LibvirtDriver(driver.ComputeDriver):
+         here explicitly so that we can _disable_ it (by setting the model to
+         'none') if it's not necessary.
+         """
++        if CONF.libvirt.virt_type == 'bhyve':
++            return
+         usbhost = vconfig.LibvirtConfigGuestUSBHostController()
+         usbhost.index = 0
+         # an unset model means autodetect, while 'none' means don't add a
+diff --git a/nova/virt/libvirt/host.py b/nova/virt/libvirt/host.py
+index a7ca728971..79d54d6156 100644
+--- a/nova/virt/libvirt/host.py
++++ b/nova/virt/libvirt/host.py
+@@ -742,12 +742,11 @@ class Host(object):
+ 
+         :returns: set of online CPUs, raises libvirtError on error
+         """
+-        cpus, cpu_map, online = self.get_connection().getCPUMap()
++        cpus = os.cpu_count()
+ 
+         online_cpus = set()
+         for cpu in range(cpus):
+-            if cpu_map[cpu]:
+-                online_cpus.add(cpu)
++            online_cpus.add(cpu)
+ 
+         return online_cpus
+ 
+@@ -1166,7 +1165,8 @@ class Host(object):
+ 
+     @staticmethod
+     def _get_avail_memory_kb():
+-        with open('/proc/meminfo') as fp:
++        # HACK(starbops): replace with FreeBSD specific path
++        with open('/compat/linux/proc/meminfo') as fp:
+             m = fp.read().split()
+         idx1 = m.index('MemFree:')
+         idx2 = m.index('Buffers:')
+@@ -1514,10 +1514,8 @@ class Host(object):
+ 
+         # we don't use '/capabilities/host/cpu/topology' since libvirt doesn't
+         # guarantee the accuracy of this information
+-        for cell in self.get_capabilities().host.topology.cells:
+-            if any(len(cpu.siblings) > 1 for cpu in cell.cpus if cpu.siblings):
+-                self._has_hyperthreading = True
+-                break
++        # HACK(starbops): FreeBSD support
++        self._has_hyperthreading = False
+ 
+         return self._has_hyperthreading
+ 
+diff --git a/nova/virt/libvirt/vif.py b/nova/virt/libvirt/vif.py
+index d9ec024aa1..6d636a1814 100644
+--- a/nova/virt/libvirt/vif.py
++++ b/nova/virt/libvirt/vif.py
+@@ -77,6 +77,9 @@ SUPPORTED_VIF_MODELS = {
+         network_model.VIF_MODEL_RTL8139,
+         network_model.VIF_MODEL_E1000,
+     ],
++    'bhyve': [
++        network_model.VIF_MODEL_VIRTIO,
++    ]
+ }
+ 
+ 
+@@ -171,7 +174,7 @@ class LibvirtGenericVIFDriver(object):
+         # If the virt type is KVM/QEMU/VZ(Parallels), then use virtio according
+         # to the global config parameter
+         if (model is None and CONF.libvirt.virt_type in
+-                ('kvm', 'qemu', 'parallels') and
++                ('kvm', 'qemu', 'parallels', 'bhyve') and
+                 CONF.libvirt.use_virtio_for_bridges):
+             model = network_model.VIF_MODEL_VIRTIO
+ 

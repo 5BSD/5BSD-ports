@@ -1,6 +1,6 @@
 PORTNAME=	openstack-placement
 DISTVERSION=	10.0.0
-CATEGORIES=	www python
+CATEGORIES=	openstack www python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 
@@ -34,8 +34,8 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=3.1.1:devel/py-pbr@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.policy>=3.7.0:devel/py-oslo.policy@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.middleware>=3.31.0:devel/py-oslo.middleware@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.upgradecheck>=1.3.0:devel/py-oslo.upgradecheck@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}os-resource-classes>=1.1.0:devel/py-@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}os-traits>=3.0.0:devel/py-@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}os-resource-classes>=1.1.0:openstack/py-os-resource-classes@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}os-traits>=3.0.0:openstack/py-os-traits@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}microversion-parse>=0.2.1:devel/py-microversion-parse@${PY_FLAVOR}
 
 USES=		python:3.8+
