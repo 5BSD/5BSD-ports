@@ -1,5 +1,6 @@
 PORTNAME=	libvirt
 DISTVERSION=	12.9.0
+PORTREVISION=	1
 CATEGORIES=	devel
 MASTER_SITES=	http://libvirt.org/sources/ \
 		ftp://libvirt.org/libvirt/
@@ -219,6 +220,9 @@ post-install:
 		${MV} ${STAGEDIR}${ETCDIR}/${file} \
 		${STAGEDIR}${ETCDIR}/${file}.sample; fi
 .endfor
+
+post-test:
+	@${SETENV} PYTHON=${PYTHON_CMD} ${SH} ${.CURDIR}/tests/check-memstats.sh ${WRKSRC}
 
 .include <bsd.port.pre.mk>
 
