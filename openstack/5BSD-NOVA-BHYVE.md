@@ -18,6 +18,18 @@ Connection selection is not a privilege-separation design.
 
 Source: [libvirt bhyve driver](https://libvirt.org/drvbhyve.html#connections-to-the-bhyve-driver).
 
+## Libvirt memory reporting
+
+The libvirt port tolerates an absent legacy `vm.stats.vm.v_cache_count` by
+reporting zero cached memory; missing required counters and permission failures
+remain errors. Focused tests exercise both absent and present cache counters and
+error paths. An isolated build of the patched 12.9.0 source ran an unprivileged
+`virtbhyved` session with temporary XDG paths. A `nodememstats` request over
+`bhyve:///session` returned all four memory fields, with cached memory zero on
+this host. The daemon was stopped afterward; no package was installed.
+This does not establish behavior with the compatibility sysctl present, under
+capability confinement, or as part of a Nova service or running guest.
+
 ## Disk devices and naming
 
 The historical Xena fork places bhyve in Nova's KVM/QEMU disk-default path.
