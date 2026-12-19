@@ -23,8 +23,9 @@ notify_nova_on_port_data_changes = false
 transport_url = fake:/
 
 [database]
-# SQLite suits a single host; for production use PostgreSQL or MySQL.
-connection = sqlite:////var/db/neutron/neutron.sqlite
+# Neutron supports only MySQL or MariaDB (databases/mariadb*-server); its
+# migrations do not run on SQLite and PostgreSQL support was dropped.
+connection = mysql+pymysql://neutron:CHANGE_ME_DB@127.0.0.1/neutron
 
 [keystone_authtoken]
 # The Neutron service user and the Keystone endpoints.

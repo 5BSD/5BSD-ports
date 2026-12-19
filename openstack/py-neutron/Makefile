@@ -71,9 +71,12 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}neutron-lib>=5.0.0:openstack/py-neutron-lib@
 		${PYTHON_PKGNAMEPREFIX}os-vif>=3.1.0:devel/py-os-vif@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}futurist>=1.2.0:devel/py-futurist@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}tooz>=1.58.0:devel/py-tooz@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}gunicorn>=26.2.0:www/py-gunicorn@${PY_FLAVOR}
+		${PYTHON_PKGNAMEPREFIX}gunicorn>=26.2.0:www/py-gunicorn@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}pymysql>=0.8.0:databases/py-pymysql@${PY_FLAVOR}
 
 # pyroute2 and other networking requirements need a 5BSD implementation.
+# Neutron supports only MySQL/MariaDB (PostgreSQL support was dropped and
+# its migrations do not run on SQLite); PyMySQL is the upstream driver.
 
 USES=		python:3.11+
 USE_PYTHON=	autoplist concurrent pep517

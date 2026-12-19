@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Guest runtime test of the packaged Neutron API server (API only).
 
-Run as root in a disposable guest after py312-keystone, py312-neutron,
-postgresql18-server and py312-pg8000 are installed.  Neutron's schema
-migrations do not support SQLite, so the test database is PostgreSQL (a
-test prerequisite, not a dependency of the Neutron package).  It follows
+Run as root in a disposable guest after py312-keystone, py312-neutron and
+mariadb118-server are installed.  Neutron supports only MySQL/MariaDB (its
+migrations do not run on SQLite and upstream dropped PostgreSQL), so the
+test database is MariaDB, a test prerequisite rather than a dependency of
+the Neutron package.  It follows
 the packages' pkg-message: Keystone on SQLite, Neutron configured from its
 samples with the ML2 plugin and no mechanism driver, schema created with
 neutron-db-manage as the neutron account, service started through rc.d
@@ -27,21 +28,25 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from osguest import (PREFIX, as_user, call, dump_logs, run,  # noqa: E402
-                     service_and_member, setup_keystone, token, wait_ready)
+                     service_and_member, setup_keystone, token, wait_log,
+                     wait_ready)
 
 NEUTRON = 'http://127.0.0.1:9696/v2.0'
 ETC = PREFIX + '/etc/neutron'
 
 
-def setup_postgresql(dbpw):
-    run('sysrc', 'postgresql_enable=YES')
-    run('service', 'postgresql', 'initdb')
-    # pg_ctl -w (used by the rc.d script) returns once the server accepts
-    # connections or has failed.
-    run('service', 'postgresql', 'start')
-    as_user('postgres', "psql -v ON_ERROR_STOP=1 -c \"CREATE ROLE neutron "
-            "LOGIN PASSWORD '%s'\"" % dbpw)
-    as_user('postgres', 'createdb -O neutron neutron')
+def setup_mariadb(dbpw):
+    run('sysrc', 'mysql_enable=YES')
+    run('service', 'mysql-server', 'start')
+    # The rc.d script does not wait for the server to accept connections;
+    # its error log says when it does (or that it aborted).
+    wait_log('/var/log/mysql/mysqld.err', '/var/run/mysql/mysqld.pid',
+             r'ready for connections', r'\[ERROR\] Aborting')
+    # root authenticates by unix_socket as the operating system's root.
+    run('mysql', '-e',
+        "CREATE DATABASE neutron CHARACTER SET utf8mb4; "
+        "CREATE USER 'neutron'@'127.0.0.1' IDENTIFIED BY '%s'; "
+        "GRANT ALL PRIVILEGES ON neutron.* TO 'neutron'@'127.0.0.1';" % dbpw)
 
 
 def main():
@@ -51,12 +56,12 @@ def main():
     service_pw, demo_pw = service_and_member(admin, 'neutron')
 
     dbpw = secrets.token_urlsafe(18)
-    setup_postgresql(dbpw)
+    setup_mariadb(dbpw)
 
     conf = open(ETC + '/neutron.conf.sample').read()
     for old, new in (
-            ('connection = sqlite:////var/db/neutron/neutron.sqlite',
-             'connection = postgresql+pg8000://neutron:%s@127.0.0.1/neutron' % dbpw),
+            ('connection = mysql+pymysql://neutron:CHANGE_ME_DB@127.0.0.1/neutron',
+             'connection = mysql+pymysql://neutron:%s@127.0.0.1/neutron' % dbpw),
             ('password = CHANGE_ME', 'password = ' + service_pw)):
         assert old in conf, old
         conf = conf.replace(old, new)
@@ -118,7 +123,7 @@ def main():
 
     run('service', 'neutron-server', 'stop')
     run('service', 'keystone', 'stop')
-    run('service', 'postgresql', 'stop')
+    run('service', 'mysql-server', 'stop')
     print('PASS neutron-server API guest runtime test', flush=True)
 
 

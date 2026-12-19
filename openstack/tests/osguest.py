@@ -173,3 +173,68 @@ def dump_logs(names):
         if os.path.exists(log):
             sys.stdout.write('--- %s ---\n' % log)
             sys.stdout.write(open(log, errors='replace').read())
+
+
+def wait_log(log, pidfile, ready, failed):
+    """Wait until the file log matches ready, with kqueue.
+
+    Fails when the log matches failed or when the process named by pidfile
+    (once it is written) exits first.  For daemons whose rc.d script
+    returns before they accept connections."""
+    ready_re, failed_re = re.compile(ready), re.compile(failed)
+    kq = select.kqueue()
+    dirfds = [os.open(d, os.O_RDONLY)
+              for d in sorted({os.path.dirname(log), os.path.dirname(pidfile)})]
+    changes = [select.kevent(fd, select.KQ_FILTER_VNODE,
+                             select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                             select.KQ_NOTE_WRITE) for fd in dirfds]
+    logf, pidf, pid, seen = None, None, None, ''
+    try:
+        while True:
+            if logf is None and os.path.exists(log):
+                logf = open(log, errors='replace')
+                changes.append(select.kevent(
+                    logf.fileno(), select.KQ_FILTER_VNODE,
+                    select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                    select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND))
+            if pidf is None and os.path.exists(pidfile):
+                pidf = open(pidfile)
+                changes.append(select.kevent(
+                    pidf.fileno(), select.KQ_FILTER_VNODE,
+                    select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                    select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND))
+            if pidf is not None and pid is None:
+                pidf.seek(0)
+                text = pidf.read().strip()
+                if text:
+                    pid = int(text)
+                    try:
+                        kq.control([select.kevent(pid, select.KQ_FILTER_PROC,
+                                                  select.KQ_EV_ADD,
+                                                  select.KQ_NOTE_EXIT)], 0, None)
+                    except ProcessLookupError:
+                        raise AssertionError('pid %d exited before it was ready:\n%s'
+                                             % (pid, seen))
+            if logf is not None:
+                seen += logf.read()
+                if failed_re.search(seen):
+                    raise AssertionError('%s reports failure:\n%s' % (log, seen))
+                if ready_re.search(seen):
+                    print('%s: ready' % log, flush=True)
+                    return
+            events = kq.control(changes, 8, None)
+            changes = []
+            if any(e.filter == select.KQ_FILTER_PROC for e in events):
+                if logf is not None:
+                    seen += logf.read()
+                if not ready_re.search(seen):
+                    raise AssertionError('pid %s exited before it was ready:\n%s'
+                                         % (pid, seen))
+                return
+    finally:
+        kq.close()
+        for fd in dirfds:
+            os.close(fd)
+        for f in (logf, pidf):
+            if f is not None:
+                f.close()

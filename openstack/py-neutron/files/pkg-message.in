@@ -10,13 +10,15 @@ To set up the API server on this host:
 
 1. In Keystone, create the neutron service user (role service in the
    service project) and the network service and endpoint.
-2. Copy the samples in %%PREFIX%%/etc/neutron (neutron.conf,
+2. Create a MySQL or MariaDB database and account for Neutron (it does
+   not support SQLite or PostgreSQL).
+3. Copy the samples in %%PREFIX%%/etc/neutron (neutron.conf,
    api-paste.ini, plugins/ml2/ml2_conf.ini) and set the
-   [keystone_authtoken] credentials and the database.
-3. As root, create the schema:
+   [keystone_authtoken] credentials and the database connection.
+4. As root, create the schema:
      su -m neutron -c 'neutron-db-manage --config-file %%PREFIX%%/etc/neutron/neutron.conf \
        --config-file %%PREFIX%%/etc/neutron/plugins/ml2/ml2_conf.ini upgrade heads'
-4. Enable and start the service:
+5. Enable and start the service:
      sysrc neutron_server_enable=YES
      service neutron-server start
 
