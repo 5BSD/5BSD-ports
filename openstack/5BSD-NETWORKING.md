@@ -149,3 +149,47 @@ operation and choose a sufficiently constrained design; do not describe an
 ambient-authority broker as capability-confined merely because it accepts a
 capability channel. Review any required base changes with the normal 5BSD
 build and test integration.
+
+## Decisions for the owner (2026-12-19)
+
+Neutron stays BROKEN until these are decided; the finish plan (README.5BSD)
+packages and tests everything that does not depend on them.
+
+### N1. Network backend
+
+* **A. Native ML2 mechanism driver and agent (recommended).**  An
+  out-of-tree, versioned 5BSD driver: if_bridge per network, tap per port
+  (bhyve's tap backend), pf anchors for security groups and anti-spoofing,
+  a host agent that reports capabilities only after the policy backend is
+  verified (the "Candidate architecture" above).  Smallest attack surface
+  and the only option that uses 5BSD's own networking; most new code.
+* **B. Open vSwitch with the stock ML2/OVS agent.**  Needs net/openvswitch
+  3.x (the tree has 2.17.12) and devel/py-ovs >3.3 (tree 2.9.0).  The stock
+  agent's firewall (iptables hybrid) and the DHCP/L3 agents assume Linux
+  network namespaces and iptables; each would need a 5BSD rewrite, and
+  OVS's FreeBSD datapath is userspace only.
+* **C. OVN.**  Same OVS 3.x requirement plus ovn-northd/ovn-controller,
+  which have no FreeBSD support upstream.
+* **D. API server only (interim, recommended in addition to A).**  Package
+  neutron-server with ML2 and no mechanism driver that binds ports, so the
+  API, database, policy and Keystone integration can be tested and used by
+  Nova's control plane while A is built.  Ports stay unbound; nothing claims
+  connectivity.
+
+### N2. Privilege separation for network changes
+
+* **A. A narrow typed broker (recommended).**  A small privileged service
+  per host with fixed operations (create/destroy bridge, attach/detach tap,
+  load a pf anchor for one port), reached over a SwitchBoard/libservice
+  channel and authorizing callers by audit token; Neutron's agent runs
+  unprivileged.  Needs an interface-configuration authority on the base
+  side (the ifnet descriptor work, network-interface-descriptors.md, is the
+  natural carrier) - a base design item, not a ports change.
+* **B. oslo.privsep as is.**  Its daemon drops Linux capabilities with
+  capset(2); FreeBSD has none, so the daemon would keep full root.  Not
+  acceptable as the privilege boundary.
+* **C. oslo.rootwrap with 5BSD filters.**  Command filters over a root
+  helper (sudo); coarse, string-matched, historically bypassable.  Not
+  recommended.
+
+Recommendation: N1 = A, with D as the first package; N2 = A.

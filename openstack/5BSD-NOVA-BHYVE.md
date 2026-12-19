@@ -251,3 +251,43 @@ Before enabling the driver, obtain and record:
 
 No package installation, guest boot or service deployment was performed
 in this investigation.
+
+## Decisions for the owner (2026-12-19)
+
+py-nova stays BROKEN until these are decided.  The control-plane services
+(nova-api, nova-conductor, nova-scheduler) need none of them and can be
+packaged and tested against Keystone, Placement and a message bus first.
+
+### C1. Compute driver shape
+
+* **A. Nova's libvirt driver with virt_type=bhyve (recommended).**  Uses
+  the tree's devel/libvirt 12.9.0 bhyve driver; Nova changes are the
+  guards already in the port (refuse hotplug, migration, volume extension
+  before side effects) plus the disk/bus, firmware, console and CPU-map
+  work recorded above.  Upstream-shaped, smallest Nova delta; inherits
+  libvirt's bhyve limits (no live attach, no migration).
+* **B. A separate out-of-tree Nova bhyve driver** driving bhyve(8),
+  bhyvectl(8) and vmm(4) directly.  Full control of the lifecycle, no
+  libvirtd; much more code to write, review and keep current with Nova.
+
+### C2. Privilege model of nova-compute
+
+* **A. libvirtd is the only privileged component (recommended with C1 A).**
+  nova-compute runs as the nova account and talks to virtbhyved over its
+  socket; image and instance directories are owned by nova; VIF plugging
+  goes through the network broker of 5BSD-NETWORKING.md N2.  Nova's few
+  privsep calls (file ownership, disk image resize, mounts for file
+  injection) are either disabled for bhyve (file injection) or served by
+  a narrow broker operation.
+* **B. oslo.privsep as is** keeps full root on FreeBSD (no capabilities);
+  not acceptable.
+
+### C3. VIF contract
+
+Depends on 5BSD-NETWORKING.md N1.  With N1 A: a new 5BSD VIF type (not
+re-enabling the Linux "bridge" type that Nova 34 rejects) with an os-vif
+plugin that asks the network broker to create and attach the tap, and a
+Neutron plug event for bhyve so the guest starts only after its policy is
+in place.
+
+Recommendation: C1 = A, C2 = A, C3 as above once N1 is decided.
