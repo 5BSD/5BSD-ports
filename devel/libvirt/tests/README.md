@@ -30,3 +30,17 @@ https://github.com/freebsd/freebsd-src/blob/main/sys/vm/vm_meter.c
 The libvirt change concerns the FreeBSD implementation; it makes no claim about
 NetBSD or OpenBSD sysctl interfaces. Existing nonzero cache values, if present,
 are retained and tested with an injected value.
+
+## Public API through an isolated daemon
+
+On a 5BSD/FreeBSD host, after building the patched source with the bhyve and
+remote drivers enabled, run:
+
+    ./check-daemon-memstats.sh /path/to/libvirt-build
+
+This starts the built `virtbhyved` under temporary XDG paths, checks all four
+fields from `virsh -c bhyve:///session nodememstats`, stops the daemon and
+prints the location of its logs. The operator may remove that directory after
+inspection. This does not install a daemon, run a guest, exercise capability
+confinement, or prove Nova integration. Run on systems with and without the
+compatibility sysctl and under the intended service confinement separately.
