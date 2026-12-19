@@ -1,5 +1,6 @@
 PORTNAME=	dnspython
 DISTVERSION=	2.9.2
+PORTREVISION=	1
 PORTEPOCH=	1
 CATEGORIES=	dns python
 MASTER_SITES=	PYPI
@@ -27,7 +28,12 @@ PORTEXAMPLES=	async_dns.py ddns_client.py* ddns_server.py ddr.py \
 		server.py tsig.py wire_read_tcp.py* xfr.py* zonediff.py*
 
 OPTIONS_DEFINE=		DNSSEC DOH DOQ EXAMPLES IDNA TRIO
-OPTIONS_DEFAULT=	DNSSEC DOH DOQ IDNA TRIO
+# TRIO is not a default (upstream installs trio only with the "trio" extra):
+# with trio present, eventlet's green DNS (imported by OpenStack services
+# through oslo.service) imports dns.query -> dns.quic -> trio under its
+# monkey-patched socket module, and trio's import fails, so every eventlet
+# program fails to start.
+OPTIONS_DEFAULT=	DNSSEC DOH DOQ IDNA
 
 DNSSEC_DESC=		DNSSEC Support
 DOH_DESC=		DNS over HTTPS Support
