@@ -70,7 +70,8 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}neutron-lib>=5.0.0:openstack/py-neutron-lib@
 		${PYTHON_PKGNAMEPREFIX}python-designateclient>=2.7.0:net/py-python-designateclient@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}os-vif>=3.1.0:devel/py-os-vif@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}futurist>=1.2.0:devel/py-futurist@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}tooz>=1.58.0:devel/py-tooz@${PY_FLAVOR}
+		${PYTHON_PKGNAMEPREFIX}tooz>=1.58.0:devel/py-tooz@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}gunicorn>=26.2.0:www/py-gunicorn@${PY_FLAVOR}
 
 # pyroute2 and other networking requirements need a 5BSD implementation.
 
@@ -81,6 +82,31 @@ NO_ARCH=	yes
 # Use the private build backend; the system setuptools remains unchanged.
 OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
 MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
+
+CONFLICTS_INSTALL=	py??-neutron-*
+NEUTRON_ETCDIR=	${PREFIX}/etc/neutron
+PLIST_FILES=	"@sample etc/neutron/neutron.conf.sample" \
+		"@sample etc/neutron/api-paste.ini.sample" \
+		"@sample etc/neutron/plugins/ml2/ml2_conf.ini.sample" \
+		"@dir(neutron,neutron,0750) /var/db/neutron" \
+		"@dir(neutron,neutron,0750) /var/db/neutron/lock" \
+		"@dir(neutron,neutron,0750) /var/log/neutron"
+SUB_FILES=	neutron.conf.sample pkg-message
+SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
+USE_RC_SUBR=	neutron-server
+USERS=		neutron
+GROUPS=		neutron
+
+post-patch:
+	@${REINPLACE_CMD} "s|NEUTRON_CONF_DIR = '/etc/neutron/'|NEUTRON_CONF_DIR = '${NEUTRON_ETCDIR}/'|" \
+		${WRKSRC}/neutron/server/__init__.py
+
+post-install:
+	${MKDIR} ${STAGEDIR}${NEUTRON_ETCDIR}/plugins/ml2 ${STAGEDIR}/var/db/neutron/lock \
+		${STAGEDIR}/var/log/neutron
+	${INSTALL_DATA} ${WRKDIR}/neutron.conf.sample ${STAGEDIR}${NEUTRON_ETCDIR}/neutron.conf.sample
+	${INSTALL_DATA} ${WRKSRC}/etc/neutron/api-paste.ini ${STAGEDIR}${NEUTRON_ETCDIR}/api-paste.ini.sample
+	${INSTALL_DATA} ${FILESDIR}/ml2_conf.ini.sample ${STAGEDIR}${NEUTRON_ETCDIR}/plugins/ml2/ml2_conf.ini.sample
 
 # Examples must never overwrite an administrator's configuration.
 post-stage:

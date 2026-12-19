@@ -1,0 +1,12 @@
+# ML2 for the 5BSD Neutron API server: tenant networks are VXLAN segments
+# allocated in the database only, and no mechanism driver is loaded, so
+# ports stay unbound (binding:vif_type "unbound").
+
+[ml2]
+type_drivers = flat,vlan,vxlan
+tenant_network_types = vxlan
+mechanism_drivers =
+extension_drivers = port_security
+
+[ml2_type_vxlan]
+vni_ranges = 1:1000

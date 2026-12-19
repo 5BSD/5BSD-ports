@@ -352,7 +352,7 @@ spectrumknx:*:401:401::0:0:SpectrumKNX Daemon:/var/db/spectrumknx:/usr/sbin/nolo
 # free: 403
 svn:*:404:404::0:0:Subversion daemon:/var/db/svn:/usr/sbin/nologin
 placement:*:405:405::0:0:OpenStack Placement pseudo-user:/var/db/placement:/usr/sbin/nologin
-# free: 406
+neutron:*:406:406::0:0:OpenStack Neutron pseudo-user:/var/db/neutron:/usr/sbin/nologin
 # free: 407
 # free: 408
 # free: 409

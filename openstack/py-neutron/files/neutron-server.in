@@ -1,0 +1,60 @@
+#!/bin/sh
+#
+# PROVIDE: neutron_server
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+#
+# Add the following lines to /etc/rc.conf to run the Neutron API server:
+#
+# neutron_server_enable (bool):	Set to "YES" to enable Neutron.  Default: "NO".
+# neutron_server_bind (str):		Listen address (gunicorn --bind).
+#				Default: "127.0.0.1:9696".
+# neutron_server_workers (int):	Gunicorn worker processes.  Default: "1"; the
+#				SQLite sample takes one writer at a time, so
+#				raise it only with a server database.
+# neutron_server_user (str):		Default: "%%USERS%%".
+# neutron_server_group (str):		Default: "%%GROUPS%%".
+# neutron_server_logdir (str):	Default: "/var/log/neutron".
+# neutron_server_gunicorn_args (str):	More gunicorn arguments.  Default: "".
+#
+# The API reads %%PREFIX%%/etc/neutron/neutron.conf,
+# plugins/ml2/ml2_conf.ini and api-paste.ini.  The schema is created with
+# neutron-db-manage upgrade heads before the first start (see pkg-message).
+
+. /etc/rc.subr
+
+name=neutron_server
+rcvar=neutron_server_enable
+
+load_rc_config $name
+
+: ${neutron_server_enable:=NO}
+: ${neutron_server_bind:=127.0.0.1:9696}
+: ${neutron_server_workers:=1}
+: ${neutron_server_user:=%%USERS%%}
+: ${neutron_server_group:=%%GROUPS%%}
+: ${neutron_server_logdir:=/var/log/neutron}
+: ${neutron_server_gunicorn_args:=}
+
+pidfile=/var/run/neutron/${name}.pid
+command=/usr/sbin/daemon
+command_args="-P ${pidfile} -f -S -T ${name} \
+    %%PYTHON_CMD%% -m gunicorn --bind ${neutron_server_bind} \
+    --workers ${neutron_server_workers} \
+    --control-socket /var/run/neutron/gunicorn.ctl \
+    --error-logfile ${neutron_server_logdir}/gunicorn.log \
+    --access-logfile ${neutron_server_logdir}/access.log \
+    ${neutron_server_gunicorn_args} neutron.wsgi.api:application"
+required_files="%%PREFIX%%/etc/neutron/neutron.conf"
+start_precmd="neutron_server_precmd"
+# rc.subr runs the command as ${neutron_server_user} (su -m), so daemon(8) and its
+# pidfile directory belong to that account; precmd runs as root.
+
+neutron_server_precmd()
+{
+	install -d -o ${neutron_server_user} -g ${neutron_server_group} -m 0755 /var/run/neutron
+	install -d -o ${neutron_server_user} -g ${neutron_server_group} -m 0750 \
+	    ${neutron_server_logdir}
+}
+
+run_rc_command "$1"

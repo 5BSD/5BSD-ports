@@ -347,7 +347,7 @@ lid_switchd:*:402:
 airplane_radiosd:*:403:
 svn:*:404:
 placement:*:405:
-# free: 406
+neutron:*:406:
 # free: 407
 # free: 408
 # free: 409

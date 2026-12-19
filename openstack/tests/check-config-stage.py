@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify upstream configuration ships only as examples in a staged service."""
+"""Verify a staged service ships upstream configuration only as examples or samples."""
 import csv
 import pathlib
 import sys
@@ -10,8 +10,12 @@ def main():
         raise SystemExit('usage: check-config-stage.py nova|neutron STAGED_PREFIX SITE_PACKAGES')
     name = sys.argv[1]
     prefix, site = (pathlib.Path(p).resolve() for p in sys.argv[2:])
-    if (prefix / 'etc' / name).exists():
-        raise SystemExit(f'{name}: staged live configuration would overwrite administrator files')
+    # Only @sample files (*.sample) may be staged under etc/<name>: the
+    # package installs a copy of each, never over an administrator's file.
+    etc = prefix / 'etc' / name
+    live = [p for p in etc.rglob('*') if p.is_file() and p.suffix != '.sample'] if etc.exists() else []
+    if live:
+        raise SystemExit(f'{name}: staged live configuration would overwrite administrator files: {live[0]}')
     examples = prefix / 'share' / 'examples' / name
     expected = [examples / 'api-paste.ini', examples / 'rootwrap.conf']
     expected += list((examples / 'rootwrap.d').glob('*.filters'))

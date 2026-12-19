@@ -1,0 +1,27 @@
+[
+{ type: install
+  message: <<EOM
+This package runs the Neutron API server only: the ML2 plugin with no
+mechanism driver, so networks, subnets and ports are stored and their
+addresses allocated, but ports stay unbound and nothing is plumbed on any
+host.  5BSD has no Neutron agent yet.
+
+To set up the API server on this host:
+
+1. In Keystone, create the neutron service user (role service in the
+   service project) and the network service and endpoint.
+2. Copy the samples in %%PREFIX%%/etc/neutron (neutron.conf,
+   api-paste.ini, plugins/ml2/ml2_conf.ini) and set the
+   [keystone_authtoken] credentials and the database.
+3. As root, create the schema:
+     su -m neutron -c 'neutron-db-manage --config-file %%PREFIX%%/etc/neutron/neutron.conf \
+       --config-file %%PREFIX%%/etc/neutron/plugins/ml2/ml2_conf.ini upgrade heads'
+4. Enable and start the service:
+     sysrc neutron_server_enable=YES
+     service neutron-server start
+
+The API listens on 127.0.0.1:9696 (neutron_server_bind in rc.conf) through
+the gunicorn WSGI server.
+EOM
+}
+]
