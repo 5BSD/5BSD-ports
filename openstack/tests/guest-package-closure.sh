@@ -1,0 +1,75 @@
+#!/bin/sh
+#
+# guest-package-closure.sh -- package a staged port closure in a guest with
+# the ports framework's own dependency resolution, then install it.
+#
+# Runs as root in a disposable 5BSD guest (vm-provider.sh EXTRA_SCRIPT),
+# with the input tree from stage-closure.py mounted read-only at $IN:
+#
+#   $IN/ports            the ports tree (git archive of the branch)
+#   $IN/pkg-static       pkg(8) from the 5BSD base
+#   $IN/base-pkgs/       the guest test stage packages (TEST_PKGDIR), which
+#                        the image carries unregistered
+#   $IN/order.txt        "origin[@flavor] work-tarball" in dependency order
+#   $IN/work/            one tarball per port: its staged WRKDIR
+#
+# For each port, in order: unpack its staged WRKDIR where the guest's ports
+# framework expects it, check its RUN_DEPENDS and LIB_DEPENDS against the
+# installed packages with the framework's run-depends/lib-depends targets
+# (a missing or too old dependency makes make(1) try to build it with
+# DEPENDS_TARGET=missing-dependency, which does not exist, so the check
+# fails), make the package (the framework registers the dependencies from
+# the installed packages), and pkg add it.  Ends with pkg check -d -a.
+# Packages and the logs go to $OUT.
+
+set -eu
+IN=${IN:-/usr/src}
+OUT=${OUT:-/tmp/kyua-results/openstack}
+P=$IN/ports
+PKG=$IN/pkg-static
+WRK=/tmp/openstack-wrk
+PACKAGES=/tmp/openstack-packages
+mkdir -p "$OUT" "$WRK" "$PACKAGES" /usr/local/sbin
+ln -sf "$PKG" /usr/local/sbin/pkg-static
+ln -sf "$PKG" /usr/local/sbin/pkg
+
+MK="make PORTSDIR=$P WRKDIRPREFIX=$WRK PACKAGES=$PACKAGES BATCH=yes \
+    PKG_BIN=$PKG TRYBROKEN=${TRYBROKEN:-no} OPTIONS_UNSET=DOCS \
+    DISABLE_VULNERABILITIES=yes DEPENDS_TARGET=missing-dependency"
+
+# Register the test-stage packages the image already carries as files.
+for f in "$IN"/base-pkgs/*.pkg; do
+	"$PKG" add -q "$f"
+done
+
+n=0
+while read -r origin tarball; do
+	n=$((n + 1))
+	dir=${origin%@*}
+	flavor=
+	case $origin in *@*) flavor="FLAVOR=${origin#*@}";; esac
+	wrkdir=$($MK -C "$P/$dir" $flavor -V WRKDIR)
+	pkgname=$($MK -C "$P/$dir" $flavor -V PKGNAME)
+	mkdir -p "$wrkdir"
+	tar -xf "$IN/work/$tarball" -C "$wrkdir"
+	log=$OUT/logs/$(echo "$origin" | tr '/@' '__').log
+	mkdir -p "$OUT/logs"
+	echo "PACKAGE_BEGIN $n $origin $pkgname"
+	if ! $MK -C "$P/$dir" $flavor run-depends lib-depends package \
+	    > "$log" 2>&1; then
+		tail -40 "$log"
+		echo "PACKAGE_FAIL $origin"
+		exit 1
+	fi
+	"$PKG" add "$PACKAGES/All/$pkgname.pkg" >> "$log" 2>&1 || {
+		tail -40 "$log"
+		echo "PKG_ADD_FAIL $origin"
+		exit 1
+	}
+	echo "PACKAGE_OK $origin $pkgname"
+done < "$IN/order.txt"
+
+"$PKG" check -d -a
+"$PKG" query -a '%n-%v %o' | sort > "$OUT/installed.txt"
+(cd "$PACKAGES/All" && sha256 -r *.pkg) > "$OUT/packages.sha256"
+echo "PACKAGE_CLOSURE_PASS $n"
