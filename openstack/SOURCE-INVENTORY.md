@@ -104,6 +104,9 @@ Keystone 30.0.0 uses OpenStack 2026.2 source and remains BROKEN. Its
 isolated stage, package-list and package creation checks bypassed dependencies.
 The federation template uses package sample semantics; installation, upgrade,
 configuration, WSGI, database, authentication and keys remain untested.
+The release removed `keystone-wsgi-admin` and `keystone-wsgi-public`; its
+staged WSGI entry point is `keystone.wsgi.api:application`. A server that
+requires a script needs a deployment-provided wrapper.
 
 Pecan 1.8.0 stages with temporary build dependencies; 542 upstream tests
 passed and one skipped with a temporary dependency overlay on Python 3.12.
@@ -114,6 +117,9 @@ Glance 33.0.0 uses OpenStack 2026.2 source and remains BROKEN. Its
 isolated stage, package-list and package creation checks bypassed dependencies.
 The port selects the Keystone authentication pipeline by default and tests
 configuration parsing, but has not run a service or authenticated request.
+Glance 33 removed the standalone API server: `glance-api` now exits with an
+error, while the staged WSGI entry point is `glance.wsgi.api:application`.
+The deployment needs a WSGI server and, where required, its own script wrapper.
 Its configuration and metadata examples use package sample semantics;
 installation and upgrade behavior remain unverified.
 
