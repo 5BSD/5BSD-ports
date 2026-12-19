@@ -124,11 +124,23 @@ the tree cannot satisfy a declared bound.
 
 Keystone 30.0.0 uses OpenStack 2026.2 source and remains BROKEN. Its
 isolated stage, package-list and package creation checks bypassed dependencies.
-The federation template uses package sample semantics; installation, upgrade,
-configuration, WSGI, database, authentication and keys remain untested.
-The release removed `keystone-wsgi-admin` and `keystone-wsgi-public`; its
-staged WSGI entry point is `keystone.wsgi.api:application`. A server that
-requires a script needs a deployment-provided wrapper.
+The federation template uses package sample semantics; installation and
+upgrade remain untested. The release removed `keystone-wsgi-admin` and
+`keystone-wsgi-public`; its staged WSGI entry point is
+`keystone.wsgi.api:application`. A server that requires a script needs a
+deployment-provided wrapper. A port patch prevents the WSGI initializer from
+parsing its hosting server's command-line arguments; Keystone's management
+commands retain their normal argument handling.
+
+An isolated loopback test of the staged port under Gunicorn 27 migrated a
+temporary SQLite database, generated temporary keys, bootstrapped an identity,
+rejected a wrong password, and issued and validated a token. The opt-in
+`tests/test-keystone-runtime.py` repeats this with a staged site, SQLite binding
+and required Python dependencies. The test used a temporary Python environment
+with PyPI dependencies, including bcrypt 3.2.2 and jsonschema 4.17.3 rather than
+the selected tree versions; no dependency packages were registered or installed.
+This does not establish packaged startup, production database or key handling,
+service confinement, integration with other services, or upgrade behavior.
 
 Pecan 1.8.0 stages with temporary build dependencies; 542 upstream tests
 passed and one skipped with a temporary dependency overlay on Python 3.12.
@@ -155,7 +167,8 @@ but no existing-install upgrade or key migration has been tested.
 The maintained oslo.config port discovers the prefixed Keystone configuration
 in an isolated parser test; a configuration left only under /etc/keystone is
 not discovered by that default search. Move it or specify it explicitly.
-Full WSGI startup and authentication were not tested.
+The temporary WSGI and token test described above does not establish
+packaged startup or authentication integration with other services.
 
 Nova now declines several unsupported bhyve capabilities and rejects device
 hotplug and volume extension before side effects. Focused extracted-method

@@ -1,0 +1,30 @@
+--- keystone/server/__init__.py.orig
++++ keystone/server/__init__.py
+@@ -23,5 +23,5 @@
+-
++
+ def configure(
+-    version=None, config_files=None, pre_setup_logging_fn=lambda: None
++    version=None, config_files=None, pre_setup_logging_fn=lambda: None, args=None
+ ):
+     keystone.conf.configure()
+@@ -30,5 +30,5 @@
+-
++
+     CONF(
+-        project='keystone', version=version, default_config_files=config_files
++        args=args, project='keystone', version=version, default_config_files=config_files
+     )
+-
++
+--- keystone/server/flask/core.py.orig
++++ keystone/server/flask/core.py
+@@ -162,5 +162,5 @@
+             config_files = [dev_conf]
+-
++
+-    keystone.server.configure(config_files=config_files)
++    keystone.server.configure(config_files=config_files, args=[])
+-
++
+     # Log the options used when starting if we're in debug mode...
