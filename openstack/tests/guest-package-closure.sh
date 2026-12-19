@@ -10,7 +10,8 @@
 #   $IN/pkg-static       pkg(8) from the 5BSD base
 #   $IN/base-pkgs/       the guest test stage packages (TEST_PKGDIR), which
 #                        the image carries unregistered
-#   $IN/order.txt        "origin[@flavor] work-tarball" in dependency order
+#   $IN/order.txt        "origin[@flavor] work-tarball [wrkdir pkgname]" in
+#                        dependency order
 #   $IN/work/            one tarball per port: its staged WRKDIR
 #
 # For each port, in order: unpack its staged WRKDIR where the guest's ports
@@ -43,13 +44,15 @@ for f in "$IN"/base-pkgs/*.pkg; do
 done
 
 n=0
-while read -r origin tarball; do
+while read -r origin tarball wrkdir pkgname; do
 	n=$((n + 1))
 	dir=${origin%@*}
 	flavor=
 	case $origin in *@*) flavor="FLAVOR=${origin#*@}";; esac
-	wrkdir=$($MK -C "$P/$dir" $flavor -V WRKDIR)
-	pkgname=$($MK -C "$P/$dir" $flavor -V PKGNAME)
+	# order.txt may carry WRKDIR and PKGNAME as computed by the exporter
+	# for this tree's paths, which saves two make(1) runs per port.
+	[ -n "$wrkdir" ] || wrkdir=$($MK -C "$P/$dir" $flavor -V WRKDIR)
+	[ -n "$pkgname" ] || pkgname=$($MK -C "$P/$dir" $flavor -V PKGNAME)
 	mkdir -p "$wrkdir"
 	tar -xf "$IN/work/$tarball" -C "$wrkdir"
 	log=$OUT/logs/$(echo "$origin" | tr '/@' '__').log
