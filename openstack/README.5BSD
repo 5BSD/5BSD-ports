@@ -70,3 +70,112 @@ Glance 33.0.0 stages and packages with dependency resolution bypassed. Its
 staged configuration test checks the Keystone flavor using oslo.config and
 the Paste pipeline; service authentication and package upgrades remain
 untested.
+
+Finish plan (2026-12-19)
+========================
+
+Goal: turn the category from development recipes into working, tested
+ports, in dependency order, removing BROKEN from a port only after its
+evidence below exists and is recorded here.  Work happens on branch
+openstack/finish (worktree /usr/obj/5BSD-ports-openstack); nothing is
+published, added to a hardware profile or installed on the host.
+
+Evidence bar for removing BROKEN from a port
+--------------------------------------------
+
+1. Dependency registration: every runtime requirement of the release is a
+   RUN_DEPENDS on a port of this tree whose version satisfies the release's
+   bound; tests/check-service-deps.py and tests/check-port-versions.py pass
+   for it.
+2. Build: the port and its whole runtime closure are built from this tree.
+   Ports are staged on the host with NO_DEPENDS (the host has no build
+   tools installed, and nothing may be installed there); build-time Python
+   modules come only from an overlay of ports staged earlier in the same
+   run, never from a PyPI environment.  check-plist must pass on the host.
+3. Packaging with real dependency resolution: in a QEMU guest, the closure
+   is packaged in dependency order with `make install package` (no
+   NO_DEPENDS): the framework checks each RUN_DEPENDS pattern, including its
+   version bound, against packages installed in the guest, registers the
+   dependencies in the package, and installs it.  `pkg check -d -a` must be
+   clean afterwards.  The only packages not built this way are those the
+   guest test stage already carries (python312, its libraries, pytest; see
+   vm-provider.sh TEST_PKGDIR), which are built from the 5BSD ports tree.
+4. Tests: upstream unit tests where feasible (in the build work directory
+   or the guest), and for a service a guest runtime test: install the
+   packages, start the service through its packaged rc.d script under the
+   packaged WSGI server against a local database, and exercise its API with
+   tokens issued and validated by a packaged Keystone (keystonemiddleware
+   auth_token), including an unauthenticated and a wrongly-authorized
+   request that must be refused.  The test waits only on events (the
+   listener is created before the server, so requests queue in the backlog;
+   server exit closes it), never on sleeps or guessed timeouts.
+
+Order and per-port blockers
+---------------------------
+
+Phase 0 - build pipeline (no port changes):
+  * host staging driver and guest packaging script under openstack/tests
+    (stage-closure, guest-package-closure);
+  * a Rust toolchain built from this tree (lang/rust, with devel/cmake-core
+    and devel/ninja staged first): needed by security/py-cryptography,
+    security/py-bcrypt (Keystone) and devel/py-rpds-py (jsonschema, used
+    by every service).  The host has no Rust; using a binary package from
+    pkg.FreeBSD.org instead is not done (fix at the source).
+
+Phase 1 - libraries (dependencies of Keystone and Placement):
+  * py-openstack-setuptools: not BROKEN; needs the registered build.
+  * py-os-resource-classes, py-os-traits: not BROKEN; registered build and
+    their unit tests in the guest.
+  * py-cotyledon (BROKEN, "lifecycle needs broader validation"): registered
+    build, upstream unit tests and the lifecycle test in the guest.  It is a
+    dependency of oslo.service[threading] for Glance, Nova and Neutron, not
+    of Keystone or Placement.
+  * the ~150 general ports of the Keystone/Placement closure: none is
+    BROKEN; each must stage, pass check-plist and package in the guest.
+    Failures are fixed in the port at the source.
+
+Phase 2 - Keystone and Placement:
+  * runtime integration missing today: rc.d scripts running the WSGI entry
+    points under www/py-gunicorn (an RUN_DEPENDS), live configuration as
+    @sample files, service accounts (keystone 190 is in UIDs/GIDs;
+    placement needs a new id), database directory and permissions, key
+    repositories for Keystone (fernet, credential) created by the
+    administrator with keystone-manage, not by the package.
+  * a combined guest test: Keystone bootstrapped on SQLite, Placement
+    configured with keystonemiddleware against it, a service user, and the
+    Placement API exercised with a Keystone token (refused without a token
+    and with a non-admin token for admin-only calls).
+  * Keystone's key-path upgrade note (above) stays; upgrade of an existing
+    installation is not tested.
+
+Phase 3 - Glance:
+  * dependency ports glance-store, castellan, cursive, wsme, taskflow,
+    oslo.limit, oslo.reports exist and are not BROKEN; closure to build.
+  * oslo.service[threading] needs py-cotyledon (Phase 1).
+  * rc.d script (WSGI under gunicorn; the standalone glance-api server was
+    removed in 33.0), file-store directory, glance account (191 reserved);
+    guest test: image create/upload/download with a Keystone token.
+
+Phase 4 - Neutron (with py-neutron-lib, py-os-ken):
+  * devel/py-ovs is 2.9.0; Neutron 29 requires ovs>3.3.0.  The Python
+    package is built from the Open vSwitch sources, and net/openvswitch is
+    2.17.12 (below the 3.3 baseline).  Updating net/openvswitch to 3.x and
+    building py-ovs from it is a dependency task.
+  * os-ken carries Linux-only VRRP code paths; neutron-lib needs its closure.
+  * Native networking backend, privilege separation (privsep/rootwrap) and
+    agent shape are design decisions for the owner: see 5BSD-NETWORKING.md.
+    The Neutron API server alone (ML2 with no agent, or a noop backend) can
+    be packaged and tested against Keystone without those decisions; ports
+    that need an agent stay BROKEN.
+
+Phase 5 - Nova:
+  * Nova's libvirt driver rejects non-Linux hosts and bhyve virt_type; the
+    compute driver shape, privilege separation and VIF contract are owner
+    decisions: see 5BSD-NOVA-BHYVE.md.
+  * The control-plane services (nova-api, conductor, scheduler) do not need
+    a compute driver and can be packaged and tested against Keystone,
+    Placement and a message bus once their closure builds (needs a
+    messaging transport: net/rabbitmq or oslo.messaging's in-process fake
+    driver for a single-node test, to be decided by evidence).
+
+Progress against this plan is recorded in "Finish progress" below.
