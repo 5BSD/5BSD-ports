@@ -60,7 +60,8 @@ NO_ARCH=	yes
 KEYSTONE_ETCDIR=	${PREFIX}/etc/keystone
 PLIST_FILES=	"@sample etc/keystone/sso_callback_template.html.sample" \
 		"@sample etc/keystone/keystone.conf.sample" \
-		"@dir(keystone,keystone,0750) /var/db/keystone"
+		"@dir(keystone,keystone,0750) /var/db/keystone" \
+		"@dir(keystone,keystone,0750) /var/log/keystone"
 CONFLICTS_INSTALL=	py??-keystone-*
 SUB_FILES=	keystone.conf.sample pkg-message
 SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
@@ -87,7 +88,8 @@ post-patch:
 		${WRKSRC}/keystone/conf/constants.py
 
 post-install:
-	${MKDIR} ${STAGEDIR}${KEYSTONE_ETCDIR} ${STAGEDIR}/var/db/keystone
+	${MKDIR} ${STAGEDIR}${KEYSTONE_ETCDIR} ${STAGEDIR}/var/db/keystone \
+		${STAGEDIR}/var/log/keystone
 	${INSTALL_DATA} ${WRKSRC}/etc/sso_callback_template.html ${STAGEDIR}${KEYSTONE_ETCDIR}/sso_callback_template.html.sample
 	${INSTALL_DATA} ${WRKDIR}/keystone.conf.sample ${STAGEDIR}${KEYSTONE_ETCDIR}/keystone.conf.sample
 

@@ -47,7 +47,8 @@ CONFLICTS_INSTALL=	py??-openstack-placement-*
 
 PLACEMENT_ETCDIR=	${PREFIX}/etc/placement
 PLIST_FILES=	"@sample etc/placement/placement.conf.sample" \
-		"@dir(placement,placement,0750) /var/db/placement"
+		"@dir(placement,placement,0750) /var/db/placement" \
+		"@dir(placement,placement,0750) /var/log/placement"
 SUB_FILES=	placement.conf.sample pkg-message
 SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
 USE_RC_SUBR=	placement
@@ -58,7 +59,8 @@ OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/pyth
 MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
 
 post-install:
-	${MKDIR} ${STAGEDIR}${PLACEMENT_ETCDIR} ${STAGEDIR}/var/db/placement
+	${MKDIR} ${STAGEDIR}${PLACEMENT_ETCDIR} ${STAGEDIR}/var/db/placement \
+		${STAGEDIR}/var/log/placement
 	${INSTALL_DATA} ${WRKDIR}/placement.conf.sample ${STAGEDIR}${PLACEMENT_ETCDIR}/placement.conf.sample
 
 .include <bsd.port.mk>
