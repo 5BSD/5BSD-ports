@@ -1,0 +1,4 @@
+# neutron_lib.tests.unit expected failures on 5BSD (run-unit-expected.py).
+# The style checks import the hacking linter, a development tool that is
+# not packaged.
+unittest.loader._FailedTest.neutron_lib.tests.unit.hacking.test_checks

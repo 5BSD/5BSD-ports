@@ -13,6 +13,8 @@
 #   $IN/order.txt        "origin[@flavor] work-tarball [wrkdir pkgname]" in
 #                        dependency order
 #   $IN/work/            one tarball per port: its staged WRKDIR
+#   $IN/options.conf     optional: per-port options (make.conf syntax) the
+#                        host staging used
 #   $IN/prebuilt/        optional: packages an earlier run built from this
 #                        tree, installed first and not rebuilt
 #
@@ -39,6 +41,8 @@ ln -sf "$PKG" /usr/local/sbin/pkg
 MK="make PORTSDIR=$P WRKDIRPREFIX=$WRK PACKAGES=$PACKAGES BATCH=yes \
     PKG_BIN=$PKG TRYBROKEN=${TRYBROKEN:-no} OPTIONS_UNSET=DOCS \
     DISABLE_VULNERABILITIES=yes DEPENDS_TARGET=missing-dependency"
+# Per-port option choices the host staging used, if any.
+[ ! -f "$IN/options.conf" ] || MK="$MK __MAKE_CONF=$IN/options.conf"
 
 # Register the test-stage packages the image already carries as files.
 for f in "$IN"/base-pkgs/*.pkg; do

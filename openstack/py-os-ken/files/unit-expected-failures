@@ -1,0 +1,10 @@
+# os_ken.tests.unit expected failures on 5BSD (run-unit-expected.py).
+# The Zebra (Quagga/FRR) wire protocol carries the host's address family
+# numbers; these cases replay Linux captures (AF_INET6 = 10), while 5BSD,
+# like FreeBSD, has AF_INET6 = 28, so the parser rightly rejects family 10.
+os_ken.tests.unit.packet.test_zebra.TestZebraBfdDestinationDeregisterMultiHopEnabledIPv6.test_parser
+os_ken.tests.unit.packet.test_zebra.TestZebraBfdDestinationRegisterMultiHopEnabledIPv6.test_parser
+os_ken.tests.unit.packet.test_zebra.TestZebraMplsLabelsAddIPv6.test_parser
+os_ken.tests.unit.packet.test_zebra.TestZebraNexthopUpdateIPv6.test_parser
+os_ken.tests.unit.packet.test_zebra.Test_zebra.test_pcap_frr_v2
+os_ken.tests.unit.packet.test_zebra.Test_zebra.test_pcap_quagga
