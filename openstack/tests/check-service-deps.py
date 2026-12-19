@@ -12,7 +12,8 @@ import subprocess
 import sys
 import tarfile
 
-SERIES = {'keystone': ('keystone', '30.0.0', set()),
+SERIES = {'glance': ('glance', '33.0.0', set()),
+          'keystone': ('keystone', '30.0.0', set()),
           'nova': ('nova', '34.1.0', set()),
           'neutron': ('neutron', '29.0.0', set()),
           'placement': ('openstack_placement', '16.0.0', set())}
@@ -65,7 +66,7 @@ def main():
             match = re.match(r'py\d+-(.+?)(?:[<>=]|$)', package)
             if match:
                 present.add(canonical(match.group(1)))
-        if name in ('nova', 'neutron') and 'cotyledon' not in present:
+        if name in ('glance', 'nova', 'neutron') and 'cotyledon' not in present:
             raise SystemExit(f'{name}: oslo.service threading extra missing cotyledon')
         if 'sqlalchemy20' in present:
             present.add('sqlalchemy')

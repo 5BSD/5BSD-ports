@@ -1,38 +1,37 @@
 PORTNAME=	glance
-DISTVERSION=	26.0.0
-CATEGORIES=	openstack www python
+DISTVERSION=	33.0.0
+CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 
-MAINTAINER=	chuck@tuffli.net
-COMMENT=	OpenStack Image Registry and Delivery Service
-WWW=		https://docs.openstack.org/glance/latest\
+MAINTAINER=	ports@5bsd.org
+COMMENT=	OpenStack image service
+WWW=		https://docs.openstack.org/glance/latest/
 
-BROKEN=		Historical import; requires reconciliation before use
+# Source and dependency integration only; this is not a deployable service.
+BROKEN=		5BSD service integration and dependencies are incomplete
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
-BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}setuptools>=62.6:devel/py-setuptools@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}wheel>=0.37.1:devel/py-wheel@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}pbr>=3.1.1:devel/py-pbr@${PY_FLAVOR}
+BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=6.1.1:devel/py-pbr@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}openstack-setuptools>=80.9.0:openstack/py-openstack-setuptools@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}wheel>=0:devel/py-wheel@${PY_FLAVOR}
+# oslo.service[threading] additionally requires cotyledon.
 RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=3.1.1:devel/py-pbr@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}defusedxml>=0.6.0:devel/py-defusedxml@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}sqlalchemy14>=1.3.14:databases/py-sqlalchemy14@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}eventlet>=0.25.1:net/py-eventlet@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}defusedxml>=0.7.1:devel/py-defusedxml@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}sqlalchemy20>=2.0.0:databases/py-sqlalchemy20@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pastedeploy>=1.5.0:www/py-pastedeploy@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}routes>=2.3.1:www/py-routes@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}webob>=1.8.1:www/py-webob@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}sqlparse>=0.2.2:databases/py-sqlparse@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}alembic>=0.9.6:databases/py-alembic@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}httplib2>=0.9.1:www/py-httplib2@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.config>=8.1.0:devel/py-oslo.config@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.concurrency>=4.5.1:devel/py-oslo.concurrency@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.context>=2.22.0:devel/py-oslo.context@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.upgradecheck>=1.3.0:devel/py-oslo.upgradecheck@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}oslo.utils>=4.7.0:devel/py-oslo.utils@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}oslo.utils>=7.4.0:devel/py-oslo.utils@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}stevedore>3.0.0:devel/py-stevedore@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}futurist>=1.2.0:devel/py-futurist@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}taskflow>=4.0.0:devel/py-taskflow@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}keystoneauth1>=3.4.0:devel/py-keystoneauth1@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}keystonemiddleware>=5.1.0:devel/py-keystonemiddleware@${PY_FLAVOR} \
@@ -41,76 +40,59 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=3.1.1:devel/py-pbr@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}Paste>=2.0.2:www/py-paste@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}jsonschema>=3.2.0:devel/py-jsonschema@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}python-keystoneclient>=3.8.0:net/py-python-keystoneclient@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}pyopenssl>=17.1.0:security/py-pyopenssl@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.db>=5.0.0:devel/py-oslo.db@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.i18n>=5.0.0:devel/py-oslo.i18n@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.limit>=1.6.0:devel/py-oslo.limit@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.log>=4.5.0:devel/py-oslo.log@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.messaging>9.0.0:devel/py-oslo.messaging@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.middleware>=3.31.0:devel/py-oslo.middleware@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}oslo.reports>=1.18.0:devel/py-oslo.reports@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}oslo.policy>=3.11.0:devel/py-oslo.policy@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}retrying>1.3.0:devel/py-retrying@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}oslo.reports>=3.2.0:devel/py-oslo.reports@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}oslo.policy>=6.0.0:devel/py-oslo.policy@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}osprofiler>=1.4.0:devel/py-osprofiler@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}debtcollector>=1.19.0:devel/py-debtcollector@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}cryptography>=2.6.1:security/py-cryptography@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}cursive>=0.2.1:devel/py-cursive@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}iso8601>=0.1.11:devel/py-iso8601@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}os-win>=4.0.1:devel/py-os-win@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}castellan>=0.17.0:devel/py-castellan@${PY_FLAVOR}
-# XXX
-#		${PYTHON_PKGNAMEPREFIX}glance-store>=2.3.0:devel/py-glance-store@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}castellan>=0.17.0:devel/py-castellan@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}requests>=2.18.0:www/py-requests@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}glance-store>=5.3.0:devel/py-glance-store@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}oslo.service>=4.2.0:devel/py-oslo.service@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}cotyledon>=2.2.0:openstack/py-cotyledon@${PY_FLAVOR}
 
-USES=		python:3.8+
-USE_PYTHON=	autoplist pep517
+TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}oslo.config>=8.1.0:devel/py-oslo.config@${PY_FLAVOR}
+
+USES=		python:3.11+
+USE_PYTHON=	autoplist concurrent pep517
 NO_ARCH=	yes
-
-USERS=		glance
-GROUPS=		glance
-
 CONFLICTS_INSTALL=	py??-glance-*
+GLANCE_ETCDIR=	${PREFIX}/etc/glance
+GLANCE_CONFS=	glance-api.conf glance-cache.conf glance-manage.conf glance-scrubber.conf glance-api-paste.ini
+GLANCE_METADEFS=	cim-processor-allocation-setting-data.json cim-resource-allocation-setting-data.json cim-storage-allocation-setting-data.json cim-virtual-system-setting-data.json compute-aggr-disk-filter.json compute-aggr-iops-filter.json compute-aggr-num-instances.json compute-cpu-pinning.json compute-guest-memory-backing.json compute-guest-shutdown.json compute-host-capabilities.json compute-hypervisor.json compute-instance-data.json compute-libvirt-image.json compute-libvirt.json compute-quota.json compute-randomgen.json compute-vcputopology.json compute-vmware-flavor.json compute-vmware-quota-flavor.json compute-vmware.json compute-vtpm-hw.json compute-vtpm.json compute-watchdog.json compute-xenapi.json glance-common-image-props.json image-signature-verification.json operating-system.json software-databases.json software-runtimes.json software-webservers.json storage-volume-type.json
+.for f in ${GLANCE_CONFS}
+PLIST_FILES+=	"@sample etc/glance/${f}.sample"
+.endfor
+.for f in ${GLANCE_METADEFS}
+PLIST_FILES+=	"@sample etc/glance/metadefs/${f}.sample"
+.endfor
 
-OPTIONS_GROUP=		MISC
-OPTIONS_GROUP_MISC=	MEMCACHED MONGODB
-OPTIONS_RADIO=		DB
-OPTIONS_RADIO_DB=	MYSQL PGSQL
-
-MEMCACHED_DESC=		memcached support
-MONGODB_DESC=		MongoDB support (used for messaging services)
-MYSQL_DESC=		MySQL/MariaDB support
-PGSQL_DESC=		PostgreSQL support
-
-MEMCACHED_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}python-memcached>=1.56:databases/py-python-memcached@${PY_FLAVOR}
-MONGODB_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pymongo>=3.0.2:databases/py-pymongo@${PY_FLAVOR}
-MYSQL_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pymysql>=0:databases/py-pymysql@${PY_FLAVOR}
-PGSQL_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}psycopg2>=0:databases/py-psycopg2@${PY_FLAVOR}
-
-MY_CONFFILES=	glance-api.conf glance-cache.conf glance-manage.conf \
-		glance-policy-generator.conf glance-scrubber.conf \
-		glance-api-paste.ini \
-		schema-image.json
-
-MY_REGEX=	(/etc/)(ceph|glance|nova|pki|ssl)
-
-post-extract:
-	@(cd ${WRKSRC}/etc && for f in ${MY_CONFFILES} ; do ${MV} $${f} $${f}.sample; done)
-	@(cd ${WRKSRC}/etc/metadefs && for f in *.json ; do ${MV} $${f} $${f}.sample; done)
+OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
+MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
 
 post-patch:
-	# Prevent the installation of files into ${ETCDIR} by distutils. We do it
-	# manually in the post-install target
-	@${REINPLACE_CMD} -e '/etc\//d' ${WRKSRC}/setup.cfg
-	# Replace (hardcoded) paths of config, documentation and Python files
-	@${GREP} -Rl -Ee '${MY_REGEX}' --null \
-		${WRKSRC}/etc ${WRKSRC}/doc ${WRKSRC}/glance | \
-			${XARGS} -0 ${REINPLACE_CMD} -i '' -Ee \
-				"s,${MY_REGEX},${PREFIX}\1\2,g"
+	@${REINPLACE_CMD} "s|sample_default='keystone'|default='keystone'|" ${WRKSRC}/glance/common/config.py
+	@${REINPLACE_CMD} "s|^#flavor = keystone$$|flavor = keystone|" ${WRKSRC}/etc/glance-api.conf
+	@${REINPLACE_CMD} "s|/etc/glance|${GLANCE_ETCDIR}|g" ${WRKSRC}/glance/common/wsgi_app.py ${WRKSRC}/glance/db/sqlalchemy/metadata.py
+	@${REINPLACE_CMD} "s|/etc/glance|${GLANCE_ETCDIR}|g" ${WRKSRC}/etc/glance-api.conf ${WRKSRC}/etc/glance-cache.conf ${WRKSRC}/etc/glance-scrubber.conf ${WRKSRC}/etc/glance-api-paste.ini
 
 post-install:
-	@${MKDIR} ${STAGEDIR}${ETCDIR}/metadefs
-.for f in ${MY_CONFFILES}
-	${INSTALL_DATA} ${WRKSRC}/etc/$f.sample ${STAGEDIR}${ETCDIR}
+	${MKDIR} ${STAGEDIR}${GLANCE_ETCDIR}/metadefs
+.for f in ${GLANCE_CONFS}
+	${INSTALL_DATA} ${WRKSRC}/etc/${f} ${STAGEDIR}${GLANCE_ETCDIR}/${f}.sample
 .endfor
-	${INSTALL_DATA} ${WRKSRC}/etc/metadefs/* ${STAGEDIR}${ETCDIR}/metadefs
+.for f in ${GLANCE_METADEFS}
+	${INSTALL_DATA} ${WRKSRC}/etc/metadefs/${f} ${STAGEDIR}${GLANCE_ETCDIR}/metadefs/${f}.sample
+.endfor
+
+do-test:
+	${PYTHON_CMD} ${FILESDIR}/test-safe-defaults.py ${STAGEDIR}${PREFIX} ${STAGEDIR}${PYTHON_SITELIBDIR} ${PREFIX}
 
 .include <bsd.port.mk>

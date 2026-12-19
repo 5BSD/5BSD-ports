@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 
-SERVICES = ('py-keystone', 'py-nova', 'py-neutron', 'py-placement')
+SERVICES = ('py-glance', 'py-keystone', 'py-nova', 'py-neutron', 'py-placement')
 DEPENDENCY = re.compile(r'([^:]+?)(>=|<=|>|<|=)([^:]+):([^@]+)(?:@(.*))?')
 
 

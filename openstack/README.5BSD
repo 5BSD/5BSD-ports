@@ -16,13 +16,13 @@ The os-traits wheel build is patched to accept the tree's setuptools 63.1,
 matching the tree's pbr compatibility policy; editable builds are not tested.
 Version alignment alone does not establish functional support.
 
-The imported Glance version is obsolete and its complete dependencies and
-runtime integration have not been validated. Glance still
-has its image-store dependency commented out. Placement now uses the 2026.2
-release, but needs configuration, an account, WSGI and database integration. Existing devel/py-oslo.rootwrap and
+Glance and Placement use 2026.2 sources, but need complete dependency builds,
+service configuration, accounts, WSGI, database and runtime integration.
+Glance enables the Keystone authentication pipeline by default; this is not
+a substitute for testing authentication with a configured identity service. Existing devel/py-oslo.rootwrap and
 devel/py-taskflow supersede the imported copies. Their historical recipes and
 rootwrap patches are retained under reference/legacy-ports for comparison;
-they are not package origins. Keystone, Nova, Neutron and Placement use 2026.2 source releases; they do not apply
+they are not package origins. Glance, Keystone, Nova, Neutron and Placement use 2026.2 source releases; they do not apply
 the historical FreeBSD fork patches. Nova carries nmdm XML and connection URI groundwork,
 but no bhyve driver or working console integration is enabled.
 See SOURCE-INVENTORY.md for exact source and dependency references.
@@ -64,3 +64,8 @@ with locally built lxml; the full Nova suite and a bhyve guest were not run.
 
 See 5BSD-NETWORKING.md and 5BSD-NOVA-BHYVE.md for network and compute
 integration findings and remaining policy, readiness and capability work.
+
+Glance 33.0.0 stages and packages with dependency resolution bypassed. Its
+staged configuration test checks the Keystone flavor using oslo.config and
+the Paste pipeline; service authentication and package upgrades remain
+untested.

@@ -26,8 +26,8 @@ commit IDs when comparing the old work to a maintained OpenStack release.
   not an approved replacement for privilege separation; design and test a
   5BSD-native security model before running the services.
 
-The Xena forks are not the sources named by the imported Glance port
-distfiles or the updated Keystone release. No claim is made that those ports carry the fork
+The Xena forks are not the sources named by the updated Glance and Keystone
+releases. No claim is made that those ports carry the fork
 changes. Compare source versions and patches before integrating any behavior.
 The Nova and Neutron recipes now select upstream OpenStack 2026.2 releases,
 not the old forks. Nova adds nmdm XML serialization and connection URI groundwork, but the
@@ -72,11 +72,12 @@ devel/py-oslo.rootwrap port.
   reference-only. No privilege bypass or unreviewed legacy patch is applied.
 
 To compare source requirements against declared direct dependencies, fetch the
-four exact service distfiles and run:
+five exact service distfiles and run:
 
     python3.12 tests/check-service-deps.py /usr/obj/5BSD-ports /path/to/distfiles
 
-The checker verifies Keystone, Nova, Neutron and Placement hashes, the BROKEN guard,
+The checker verifies Glance, Keystone, Nova, Neutron and Placement hashes,
+the BROKEN guard,
 named dependency coverage and
 origin existence, plus the cotyledon threading dependency. It does not check
 dependency versions, other extras, transitive dependencies or service behavior.
@@ -103,3 +104,10 @@ Pecan 1.8.0 stages with temporary build dependencies; 542 upstream tests
 passed and one skipped with a temporary dependency overlay on Python 3.12.
 The package was not installed and the py-falcon consumer suite was not run.
 See 5BSD-NOVA-BHYVE.md for the remaining compute-driver integration.
+
+Glance 33.0.0 uses OpenStack 2026.2 source and remains BROKEN. Its
+isolated stage, package-list and package creation checks bypassed dependencies.
+The port selects the Keystone authentication pipeline by default and tests
+configuration parsing, but has not run a service or authenticated request.
+Its configuration and metadata examples use package sample semantics;
+installation and upgrade behavior remain unverified.
