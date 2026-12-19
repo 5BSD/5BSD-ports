@@ -48,10 +48,11 @@ and used it with patched setuptools 63.1.0 to stage os-resource-classes. The
 previous report that the tree's pbr needs setuptools >=64 was incorrect: that
 result used an unpatched PyPI wheel. The isolated test bypassed package
 dependency registration; no package from that test should be published.
-Both libraries were staged with the patched pbr and setuptools ports. The four
-resource-classes and 13 traits upstream cases passed using a unittest shim for
-oslotest. These checks do not qualify full package installation, editable
-builds, other Python versions or any runtime service.
+Both libraries were staged with the patched pbr and setuptools ports. The staged resource-classes and traits packages passed four and 14 cases,
+respectively, with the real oslotest framework using a temporary dependency
+overlay. A traits test was repaired so its owner-trait assertion is executed.
+These checks do not qualify full package installation, editable builds, other
+Python versions or any runtime service.
 
 Cotyledon 2.2.0 stages and passes six upstream unit tests and a bounded
 worker startup, reload, replacement and shutdown test using temporary build

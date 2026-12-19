@@ -111,8 +111,11 @@ and [character-device XML](https://libvirt.org/formatdomain.html#nmdm-device).
 The libvirt 12.9.0 bhyve hypervisor callback table does not register domain
 attach/detach device or migration callbacks. This is source evidence for that
 version, not a runtime test or a claim about every future backend. Nova's
-libvirt capabilities are largely generic: audit them and reject unsupported
-operations before enabling the type. In particular, `attach_volume` connects
+libvirt capabilities are largely generic. A ports patch now declines several
+unsupported bhyve capabilities and rejects volume/interface attach and
+detach and volume extension before those paths have side effects. Focused
+extracted-method tests pass; the full Nova suite has not run. Audit the
+remaining capabilities before enabling the type. In particular, `attach_volume` connects
 the volume before `get_info_from_bdm` and starts its attach-failure cleanup
 only later. A new validation exception at that point can leave a connected
 volume; unsupported requests must be refused before side effects, or all

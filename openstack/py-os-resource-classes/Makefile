@@ -16,8 +16,13 @@ BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=2.0.0:devel/py-pbr@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}wheel>=0:devel/py-wheel@${PY_FLAVOR}
 RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=2.0.0:devel/py-pbr@${PY_FLAVOR}
 
+TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}oslotest>=0:devel/py-oslotest@${PY_FLAVOR}
+
 USES=		python:3.8+
 USE_PYTHON=	autoplist concurrent pep517
 NO_ARCH=	yes
+
+do-test:
+	@cd ${WRKDIR} && ${SETENV} PYTHONPATH=${STAGEDIR}${PYTHON_SITELIBDIR} ${PYTHON_CMD} -m unittest discover -s ${STAGEDIR}${PYTHON_SITELIBDIR}/os_resource_classes/tests -t ${STAGEDIR}${PYTHON_SITELIBDIR}
 
 .include <bsd.port.mk>

@@ -118,3 +118,17 @@ on implicit /etc/keystone paths, configure those old paths explicitly or
 securely migrate the key material; otherwise existing tokens or encrypted
 credentials can become inaccessible. A package upgrade warning is provided,
 but no existing-install upgrade or key migration has been tested.
+
+The maintained oslo.config port discovers the prefixed Keystone configuration
+in an isolated parser test; a configuration left only under /etc/keystone is
+not discovered by that default search. Move it or specify it explicitly.
+Full WSGI startup and authentication were not tested.
+
+Nova now declines several unsupported bhyve capabilities and rejects device
+hotplug and volume extension before side effects. Focused extracted-method
+tests passed; the platform/type guards remain and no bhyve guest was run.
+
+os-resource-classes and os-traits stage and pass their unittest port targets
+with real oslotest (4 and 14 cases) under Python 3.12 and temporary test
+dependencies. The traits port fixes an upstream test defined outside its
+test class. Full package installation and other Python versions are untested.

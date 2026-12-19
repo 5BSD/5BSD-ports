@@ -1,6 +1,6 @@
 --- nova/tests/unit/virt/libvirt/test_driver.py
 +++ nova/tests/unit/virt/libvirt/test_driver.py
-@@ -31404,0 +31405,24 @@
+@@ -31405,1 +31405,25 @@
 +class BhyveLibvirtUriTestCase(test.NoDBTestCase):
 +    @mock.patch.object(libvirt_driver, 'CONF')
 +    def test_bhyve_uri_default_and_override(self, conf):
@@ -25,8 +25,11 @@
 +                self.assertEqual(expected, libvirt_driver.LibvirtDriver._uri())
 +
 +
+ class LibvirtVolumeUsageTestCase(test.NoDBTestCase):
 --- nova/virt/libvirt/driver.py
 +++ nova/virt/libvirt/driver.py
-@@ -1560,0 +1561,2 @@
+@@ -1560,2 +1560,4 @@
+             uri = CONF.libvirt.connection_uri or 'parallels:///system'
 +        elif CONF.libvirt.virt_type == 'bhyve':
 +            uri = CONF.libvirt.connection_uri or 'bhyve:///system'
+         else:

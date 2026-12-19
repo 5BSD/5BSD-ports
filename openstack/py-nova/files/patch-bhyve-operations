@@ -1,0 +1,114 @@
+--- nova/tests/unit/virt/libvirt/test_driver.py
++++ nova/tests/unit/virt/libvirt/test_driver.py
+@@ -31405,1 +31405,69 @@
++class BhyveUnsupportedOperationTestCase(test.NoDBTestCase):
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_reject_before_device_or_network_side_effects(self, conf):
++        conf.libvirt.virt_type = 'bhyve'
++        obj = libvirt_driver.LibvirtDriver.__new__(
++            libvirt_driver.LibvirtDriver)
++        obj._host = mock.Mock()
++        obj._connect_volume = mock.Mock()
++        obj._disconnect_volume = mock.Mock()
++        obj.vif_driver = mock.Mock()
++        calls = (
++            ('attach_volume', (None, None, None, None)),
++            ('detach_volume', (None, None, None, None)),
++            ('extend_volume', (None, None, None, None)),
++            ('attach_interface', (None, None, None, None)),
++            ('detach_interface', (None, None, None)),
++        )
++        for name, args in calls:
++            with self.subTest(operation=name):
++                self.assertRaises(exception.NotSupported,
++                                  getattr(obj, name), *args)
++        obj._host.assert_not_called()
++        self.assertEqual([], obj._host.mock_calls)
++        obj._connect_volume.assert_not_called()
++        obj._disconnect_volume.assert_not_called()
++        self.assertEqual([], obj.vif_driver.mock_calls)
++
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_other_hypervisors_keep_existing_operation_path(self, conf):
++        conf.libvirt.virt_type = 'kvm'
++        libvirt_driver.LibvirtDriver._reject_unsupported_bhyve_operation()
++        obj = libvirt_driver.LibvirtDriver.__new__(
++            libvirt_driver.LibvirtDriver)
++        obj._host = mock.Mock()
++        obj._host.get_guest.side_effect = RuntimeError('reached guest lookup')
++        self.assertRaisesRegex(RuntimeError, 'reached guest lookup',
++                               obj.attach_volume, None, None, None, None)
++        obj._host.get_guest.assert_called_once()
++
++    @mock.patch.object(driver.ComputeDriver, '__init__', return_value=None)
++    @mock.patch.object(libvirt_driver, 'imagebackend')
++    @mock.patch.object(libvirt_driver, 'libvirt')
++    @mock.patch.object(libvirt_driver.sys, 'platform', 'freebsd16')
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_bhyve_does_not_advertise_unsupported_capabilities(
++            self, conf, libvirt, imagebackend, base_init):
++        conf.libvirt.virt_type = 'bhyve'
++        conf.libvirt.images_type = 'raw'
++        conf.libvirt.swtpm_enabled = False
++        conf.force_raw_images = True
++        imagebackend.Backend.return_value.backend.return_value.SUPPORTS_LUKS = (
++            False)
++        for virt_type, expected in (('bhyve', False), ('kvm', True)):
++            with self.subTest(virt_type=virt_type):
++                conf.libvirt.virt_type = virt_type
++                obj = libvirt_driver.LibvirtDriver.__new__(
++                    libvirt_driver.LibvirtDriver)
++                # The existing platform guard is intentionally kept intact.
++                self.assertRaises(exception.InternalError, obj.__init__,
++                                  mock.Mock())
++                for name in ('supports_attach_interface',
++                             'supports_tagged_attach_interface',
++                             'supports_tagged_attach_volume',
++                             'supports_extend_volume',
++                             'supports_multiattach'):
++                    self.assertEqual(expected, obj.capabilities[name])
++
++
+ class LibvirtVolumeUsageTestCase(test.NoDBTestCase):
+--- nova/virt/libvirt/driver.py
++++ nova/virt/libvirt/driver.py
+@@ -475,2 +475,12 @@
+         }
++        # libvirt's bhyve driver has no device attach/detach or block-resize
++        # callbacks. Do not advertise those operations without implementation.
++        if CONF.libvirt.virt_type == 'bhyve':
++            for name in ('supports_attach_interface',
++                         'supports_tagged_attach_interface',
++                         'supports_tagged_attach_volume',
++                         'supports_extend_volume',
++                         'supports_multiattach'):
++                self.capabilities[name] = False
++
+         super().__init__(virtapi)
+@@ -2449,3 +2459,10 @@
++    @staticmethod
++    def _reject_unsupported_bhyve_operation():
++        if CONF.libvirt.virt_type == 'bhyve':
++            raise exception.NotSupported(
++                _('Operation is not supported by the libvirt bhyve driver'))
++
+     def attach_volume(self, context, connection_info, instance, mountpoint,
+                       disk_bus=None, device_type=None, encryption=None):
++        self._reject_unsupported_bhyve_operation()
+         guest = self._host.get_guest(instance)
+@@ -3017,2 +3034,3 @@
+                       encryption=None):
++        self._reject_unsupported_bhyve_operation()
+         disk_dev = mountpoint.rpartition("/")[2]
+@@ -3122,2 +3140,3 @@
+                       requested_size):
++        self._reject_unsupported_bhyve_operation()
+         volume_id = driver_block_device.get_volume_id(connection_info)
+@@ -3181,2 +3200,3 @@
+     def attach_interface(self, context, instance, image_meta, vif):
++        self._reject_unsupported_bhyve_operation()
+         guest = self._host.get_guest(instance)
+@@ -3231,2 +3251,3 @@
+     def detach_interface(self, context, instance, vif):
++        self._reject_unsupported_bhyve_operation()
+         guest = self._host.get_guest(instance)

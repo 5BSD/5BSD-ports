@@ -1,6 +1,6 @@
 --- nova/tests/unit/virt/libvirt/test_config.py
 +++ nova/tests/unit/virt/libvirt/test_config.py
-@@ -2003,0 +2004,31 @@
+@@ -2004,1 +2004,32 @@
 +    def test_config_nmdm(self):
 +        obj = config.LibvirtConfigGuestSerial()
 +        obj.type = "nmdm"
@@ -32,7 +32,9 @@
 +                obj.source_slave = slave
 +                self.assertRaises(exception.InvalidInput, obj.to_xml)
 +
-@@ -2042,0 +2074,16 @@
+     def test_config_serial_port(self):
+@@ -2042,1 +2073,17 @@
+             <console type="pty"/>""")
 +
 +    def test_config_nmdm(self):
 +        obj = config.LibvirtConfigGuestConsole()
@@ -51,12 +53,16 @@
 +        self.assertXmlEqual(obj.to_xml(), '<console type="nmdm"/>')
 --- nova/virt/libvirt/config.py
 +++ nova/virt/libvirt/config.py
-@@ -25,0 +26 @@
+@@ -26,1 +26,2 @@
 +import os
-@@ -2490,0 +2492,2 @@
+ import time
+@@ -2490,2 +2491,4 @@
+         self.source_path = None
 +        self.source_master = None
 +        self.source_slave = None
-@@ -2508,0 +2512,9 @@
+         self.listen_port = None
+@@ -2508,1 +2511,10 @@
+                                      service=str(self.listen_port)))
 +        elif (self.type == "nmdm" and
 +              (self.source_master is not None or
 +               self.source_slave is not None)):
