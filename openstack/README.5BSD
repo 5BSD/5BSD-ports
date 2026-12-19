@@ -178,4 +178,12 @@ Phase 5 - Nova:
     messaging transport: net/rabbitmq or oslo.messaging's in-process fake
     driver for a single-node test, to be decided by evidence).
 
+Owner decisions (2026-12-19): network backend, broker, compute driver and
+VIF contract as recommended (see 5BSD-NETWORKING.md and 5BSD-NOVA-BHYVE.md),
+with bhyve live migration supported rather than refused.  Order after
+Glance: neutron-server API-only (no port binding) and the Nova control
+plane (api, conductor, scheduler); then the ML2 driver, agent and network
+broker (base design item); then nova-compute on libvirt/bhyve with
+migration.
+
 Progress against this plan is recorded in "Finish progress" below.

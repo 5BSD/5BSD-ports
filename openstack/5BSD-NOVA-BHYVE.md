@@ -291,3 +291,60 @@ Neutron plug event for bhyve so the guest starts only after its policy is
 in place.
 
 Recommendation: C1 = A, C2 = A, C3 as above once N1 is decided.
+
+## Owner decisions (2026-12-19)
+
+The owner accepted **C1 = A** (Nova's libvirt driver with virt_type=bhyve),
+**C2 = A** (only libvirtd is privileged; nova runs as its own account; VIF
+plugging goes through the 5BSD-NETWORKING.md N2 broker) and **C3** (a new
+5BSD VIF type with an os-vif plugin that uses the broker, and a Neutron
+plug event so a guest starts only after its policy is in place), with one
+change: **migration must be supported**, not refused, because 5BSD's bhyve
+has live migration.
+
+### Migration plan (replaces the "refuse migration" guard)
+
+What 5BSD bhyve provides (usr.sbin/bhyve/migration_*, bhyve(8) -R and the
+migrate control command, bhyvectl(8) --migrate-fd): a versioned source/
+destination session protocol over an already connected stream descriptor
+(handshake, capability/topology and device-eligibility checks, iterative
+pre-copy with dirty tracking, fenced stop-and-copy, challenge-bound commit
+and release, source rollback, recovery journal), with TLS credentials
+supplied by descriptor (--migrate-certificate-fd/-key-fd/-trust-fd,
+--migrate-peer-sha256).  The destination is a bhyve started with -R fd,
+configured like a fresh boot and held fenced until commit.  Guest memory
+and device state move; disk contents do not (the source storage root is
+checked, not copied), and passthru devices refuse migration.
+
+Pieces to build, in order:
+1. libvirt: register the bhyve driver's migration callbacks
+   (domainMigrateBegin3Params/Prepare3Params/Perform3Params/Finish3Params/
+   Confirm3Params) in src/bhyve: Prepare starts the destination bhyve with
+   -R on an accepted connection; Perform runs the source migrate command
+   (bhyvectl --migrate-fd with the host's credential descriptors); Finish/
+   Confirm map the protocol's commit/release and rollback to libvirt's
+   phases, and the recovery journal to libvirt's job recovery after a
+   daemon restart.  Peer authentication is the TLS credential set; the
+   plaintext Unix mode is for tests only.  Capabilities report migration
+   only when bhyve has snapshot support.
+2. Nova: keep virt_type=bhyve on the libvirt live-migration path
+   (live_migration, pre_live_migration, post_live_migration_at_destination,
+   rollback_live_migration_at_destination); report shared instance storage
+   as required (block migration refused until a storage transfer exists:
+   ZFS send of the instance dataset is the candidate); cold migrate/resize
+   use Nova's existing copy-and-boot path, which needs no hypervisor
+   support.  The migration flags Nova passes are checked against what the
+   bhyve driver implements.
+3. Networking: on the destination, pre_live_migration asks the network
+   broker to create and attach the port's tap with its policy before the
+   destination bhyve starts (-R), Neutron's port binding moves with the
+   migration (multiple port bindings), and the source port is unplugged
+   only after commit.  This is the VIF contract (C3) applied twice.
+4. Tests: libvirt's bhyve migration callbacks over the protocol's in-process
+   transport, then two-guest nested runs once nested bhyve is available in
+   the guest tier.
+
+Hotplug and volume extension stay refused: bhyve has no PCI device hotplug
+and libvirt's bhyve driver registers no attach/detach callbacks; the only
+hotplug present is virtio-scsi's LUN change event, which could later carry
+Cinder volume attach to a virtio-scsi controller.

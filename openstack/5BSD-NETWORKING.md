@@ -193,3 +193,16 @@ packages and tests everything that does not depend on them.
   recommended.
 
 Recommendation: N1 = A, with D as the first package; N2 = A.
+
+## Owner decisions (2026-12-19)
+
+The owner accepted the recommendations above: **N1 = A** (a native 5BSD
+ML2 mechanism driver and host agent), with **D** (neutron-server with ML2
+and no port-binding driver: API, database, policy and Keystone only) as the
+first Neutron package; **N2 = A** (a narrow typed network broker reached
+over a SwitchBoard/libservice channel, authorizing callers by audit token).
+The broker's base side builds on the network interface descriptor work and
+is a base design item, recorded in
+/home/koryheard/5bsd-issues/2026-12-19-openstack-network-broker-base-design.md.
+Order: neutron-server (D) after Keystone, Placement and Glance; the ML2
+driver, agent and broker follow.
