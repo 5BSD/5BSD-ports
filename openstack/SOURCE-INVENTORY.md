@@ -85,7 +85,12 @@ dependency versions, other extras, transitive dependencies or service behavior.
 Placement 16.0.0 uses OpenStack 2026.2 source and remains BROKEN. Its
 isolated stage and package-list checks bypassed dependencies. It still needs
 service configuration, account, WSGI, database and authentication integration.
-See 5BSD-NETWORKING.md for native L2 policy and readiness constraints.
+The 16.0.0 release removed the `placement-api` WSGI script; its release notes
+specify `placement.wsgi.api:application` for servers that accept a Python
+module, or a deployment-provided WSGI script for servers that require one.
+Some bundled installation documentation still refers to the removed script.
+The staged package contains the module, but no WSGI server or endpoint has been
+tested. See 5BSD-NETWORKING.md for native L2 policy and readiness constraints.
 
 Direct declared version bounds and port availability can be checked with:
 
