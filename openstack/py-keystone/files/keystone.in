@@ -9,7 +9,9 @@
 # keystone_enable (bool):	Set to "YES" to enable Keystone.  Default: "NO".
 # keystone_bind (str):		Listen address (gunicorn --bind).
 #				Default: "127.0.0.1:5000".
-# keystone_workers (int):	Gunicorn worker processes.  Default: "2".
+# keystone_workers (int):	Gunicorn worker processes.  Default: "1"; the
+#				SQLite sample takes one writer at a time, so
+#				raise it only with a server database.
 # keystone_user (str):		Default: "%%USERS%%".
 # keystone_group (str):		Default: "%%GROUPS%%".
 # keystone_logdir (str):	Default: "/var/log/keystone".
@@ -28,7 +30,7 @@ load_rc_config $name
 
 : ${keystone_enable:=NO}
 : ${keystone_bind:=127.0.0.1:5000}
-: ${keystone_workers:=2}
+: ${keystone_workers:=1}
 : ${keystone_user:=%%USERS%%}
 : ${keystone_group:=%%GROUPS%%}
 : ${keystone_logdir:=/var/log/keystone}

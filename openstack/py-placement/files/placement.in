@@ -9,7 +9,9 @@
 # placement_enable (bool):	Set to "YES" to enable Placement.  Default: "NO".
 # placement_bind (str):		Listen address (gunicorn --bind).
 #				Default: "127.0.0.1:8778".
-# placement_workers (int):	Gunicorn worker processes.  Default: "2".
+# placement_workers (int):	Gunicorn worker processes.  Default: "1"; the
+#				SQLite sample takes one writer at a time, so
+#				raise it only with a server database.
 # placement_user (str):		Default: "%%USERS%%".
 # placement_group (str):		Default: "%%GROUPS%%".
 # placement_logdir (str):	Default: "/var/log/placement".
@@ -28,7 +30,7 @@ load_rc_config $name
 
 : ${placement_enable:=NO}
 : ${placement_bind:=127.0.0.1:8778}
-: ${placement_workers:=2}
+: ${placement_workers:=1}
 : ${placement_user:=%%USERS%%}
 : ${placement_group:=%%GROUPS%%}
 : ${placement_logdir:=/var/log/placement}
