@@ -27,6 +27,9 @@ error paths. An isolated build of the patched 12.9.0 source ran an unprivileged
 `virtbhyved` session with temporary XDG paths. A `nodememstats` request over
 `bhyve:///session` returned all four memory fields, with cached memory zero on
 this host. The daemon was stopped afterward; no package was installed.
+Its startup log also reported `/dev/mem` permission denial while obtaining a
+kvm descriptor for reconnect, plus unsupported MSR/TSC probes. The memory
+RPC still succeeded, but guest reconnect and management are not established.
 This does not establish behavior with the compatibility sysctl present, under
 capability confinement, or as part of a Nova service or running guest.
 
@@ -70,8 +73,12 @@ Nova's `images_type=default` chooses Qcow2 when `use_cow_images` is true;
 that option defaults to true. The Flat backend can also preserve qcow2 when
 `force_raw_images` is disabled. The libvirt 12.9.0 bhyve AHCI and virtio-blk command paths accept file or
 storage-volume XML sources and pass the resolved source path to the
-hypervisor. They reject a direct block-type XML source, so do not assume
-that Nova volume or QEMU qcow2 overlay semantics are suitable for them. Establish and enforce a supported
+hypervisor. An isolated libvirt 12.9.0 `domxml-to-native` test accepted both
+raw and qcow2 XML and emitted the same `virtio-blk` source path without format
+translation. The 5BSD bhyve source uses direct file reads and writes, so a
+qcow2 container would be presented as disk bytes. No guest was started. The
+paths also reject a direct block-type XML source; do not assume Nova volume or
+QEMU qcow2 overlay semantics are suitable. Establish and enforce a supported
 image/backend matrix at both creation and use, including existing images and
 volumes. Preserve upstream untrusted-image inspection and validation; a
 conversion utility does not replace those controls.
@@ -89,6 +96,22 @@ Sources: Nova 34.1.0 `nova/conf/compute.py`, `nova/conf/libvirt.py`,
 `nova/virt/libvirt/imagebackend.py`, `nova/virt/images.py`, and
 `nova/virt/disk/api.py`; libvirt 12.9.0
 [`bhyve_command.c`](https://github.com/libvirt/libvirt/blob/v12.9.0/src/bhyve/bhyve_command.c).
+
+## UEFI firmware
+
+Nova 34 configures UEFI in its KVM/QEMU branch, so bhyve does not yet receive
+firmware selection from `hw_firmware_type`. In an isolated unprivileged libvirt
+session, a domain without a loader was rejected. XML conversion with an
+explicit installed BHYVE_UEFI.fd produced a bootrom argument; automatic EFI
+selection failed with an empty temporary firmware directory and succeeded after
+both firmware and variable-store templates were made available there. The
+production firmware directory has not been verified.
+
+Defining a test domain selected the firmware and a per-domain NVRAM path but did
+not create the variable-store file. With a temporary test file at that path,
+normal undefine refused, `--keep-nvram` preserved it, and `--nvram` removed it.
+No guest was started; firmware startup, variable-store creation and recovery,
+and authorization remain untested.
 
 ## Console allocation
 
