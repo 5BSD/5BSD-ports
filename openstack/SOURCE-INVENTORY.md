@@ -89,8 +89,14 @@ The 16.0.0 release removed the `placement-api` WSGI script; its release notes
 specify `placement.wsgi.api:application` for servers that accept a Python
 module, or a deployment-provided WSGI script for servers that require one.
 Some bundled installation documentation still refers to the removed script.
-The staged package contains the module, but no WSGI server or endpoint has been
-tested. See 5BSD-NETWORKING.md for native L2 policy and readiness constraints.
+The staged package contains the module, but Placement has not been tested with
+a WSGI server. An isolated source-tree Gunicorn 26.2.0 smoke test
+served a trivial WSGI response on an inherited TCP listener using `fd://`.
+This does not test SwitchBoard activation, process readiness, authentication,
+service startup, package installation, or capability confinement. SwitchBoard
+listeners are retrieved through `service_activation_socket` and remain owned by
+libservice; a service adapter must respect that ownership and be tested in a
+guest. See 5BSD-NETWORKING.md for native L2 policy and readiness constraints.
 
 Direct declared version bounds and port availability can be checked with:
 
