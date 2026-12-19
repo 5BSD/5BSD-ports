@@ -142,9 +142,42 @@ checking sparse IDs and the deployment's CPU-set/jail allocation scope. The
 historical fork makes the same all-contiguous assumption via `os.cpu_count()`
 and discards the map entirely; do not adopt it as a fix.
 
+5BSD kernel source initializes immutable system cpuset 0 from `all_cpus`;
+this is a candidate source of exact host CPU IDs. The lookup checks jail
+visibility, so a jailed caller cannot assume it can read that system set.
+Whether host-wide, jail-root, or service-effective CPUs should be advertised
+is an allocation-policy question and must be resolved before relying on it.
+
+A Nova-only reader candidate uses the system set 0 mask, sized using
+`kern.smp.maxcpus`, and fails when the set cannot be read. It has focused
+synthetic sparse-mask/error tests and a native C cross-check; it is not ready
+to integrate. In a native `cap_enter` child test, querying system set 0 and
+the caller's root set both failed with ECAPMODE; querying the caller's own
+effective mask succeeded. Kernel `cpuset_lookup` also hides ancestor sets
+from jailed callers. Do not remove these restrictions to make Nova start.
+
+Neither the system set nor Nova's own effective mask alone establishes the
+CPUs available to guest VCPUs. With no explicit shared or dedicated CPU
+sets, Nova's `_get_vcpu_available` uses online CPUs for VCPU inventory; it
+also validates configured sets against the reported IDs. Libvirt's bhyve
+process is launched by libvirtd, potentially in a different CPU set from Nova.
+Libvirt can pass vCPU pinning to bhyve, which applies it to vCPU threads. A
+system-wide mask can overstate what the guest can use; Nova's process mask can
+understate or otherwise misrepresent the hypervisor's allowance. Establish an
+authoritative, kernel-enforced allocation contract for the actual guest
+launch context, communicate it to the confined Nova service, and test it
+before using it for scheduler inventory. Avoid fabricating CPU identities or
+assuming the two services share the same set.
+
+Sources for this distinction include Nova 34.1.0
+`nova/virt/libvirt/driver.py` (`_get_vcpu_available` and `_get_pcpu_available`),
+libvirt 12.9.0 `src/bhyve/bhyve_process.c` and `bhyve_command.c`, and 5BSD
+`sys/kern/kern_cpuset.c` and `usr.sbin/bhyve/bhyverun.c`. Source reading is
+not a live proof of guest placement.
+
 A read-only C probe of `cpuset_getaffinity` and sysctls on this host returned
 `hw.ncpu=16`, `kern.smp.cpus=16`, `kern.smp.maxid=15`, and root, assigned,
-and process masks of CPUs 0–15. Running that probe as a child restricted to
+process masks and system cpuset 0 of CPUs 0–15. Running that probe as a child restricted to
 CPU 0 produced a process mask containing only 0 while root and assigned masks
 remained 0–15. This demonstrates that root and effective masks differ; it
 does not decide which mask Nova should report or establish behavior for sparse

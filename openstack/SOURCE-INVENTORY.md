@@ -111,3 +111,10 @@ The port selects the Keystone authentication pipeline by default and tests
 configuration parsing, but has not run a service or authenticated request.
 Its configuration and metadata examples use package sample semantics;
 installation and upgrade behavior remain unverified.
+
+Keystone defaults for token and credential keys, identity domains, SSO and
+SAML now use the ports prefix. Before upgrading any installation that relied
+on implicit /etc/keystone paths, configure those old paths explicitly or
+securely migrate the key material; otherwise existing tokens or encrypted
+credentials can become inaccessible. A package upgrade warning is provided,
+but no existing-install upgrade or key migration has been tested.

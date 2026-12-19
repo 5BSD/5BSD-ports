@@ -49,6 +49,8 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=2.0.0:devel/py-pbr@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}osprofiler>=1.4.0:devel/py-osprofiler@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}werkzeug>=0.15.0:www/py-werkzeug@${PY_FLAVOR}
 
+TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}oslo.config>=6.8.0:devel/py-oslo.config@${PY_FLAVOR}
+
 USES=		python:3.11+
 USE_PYTHON=	autoplist concurrent pep517
 NO_ARCH=	yes
@@ -56,6 +58,7 @@ NO_ARCH=	yes
 KEYSTONE_ETCDIR=	${PREFIX}/etc/keystone
 PLIST_FILES=	"@sample etc/keystone/sso_callback_template.html.sample"
 CONFLICTS_INSTALL=	py??-keystone-*
+SUB_FILES=	pkg-message
 
 OPTIONS_DEFINE=	LDAP
 LDAP_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}python-ldap>=3.0.0:net/py-python-ldap@${PY_FLAVOR} \
@@ -65,10 +68,21 @@ OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/pyth
 MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
 
 post-patch:
-	@${REINPLACE_CMD} "s|/etc/keystone/sso_callback_template.html|${KEYSTONE_ETCDIR}/sso_callback_template.html|" ${WRKSRC}/keystone/conf/federation.py
+	@${REINPLACE_CMD} "s|/etc/keystone|${KEYSTONE_ETCDIR}|g" \
+		${WRKSRC}/keystone/conf/jwt_tokens.py \
+		${WRKSRC}/keystone/conf/federation.py \
+		${WRKSRC}/keystone/conf/fernet_receipts.py \
+		${WRKSRC}/keystone/conf/identity.py \
+		${WRKSRC}/keystone/conf/fernet_tokens.py \
+		${WRKSRC}/keystone/conf/saml.py \
+		${WRKSRC}/keystone/conf/credential.py \
+		${WRKSRC}/keystone/conf/constants.py
 
 post-install:
 	${MKDIR} ${STAGEDIR}${KEYSTONE_ETCDIR}
 	${INSTALL_DATA} ${WRKSRC}/etc/sso_callback_template.html ${STAGEDIR}${KEYSTONE_ETCDIR}/sso_callback_template.html.sample
+
+do-test:
+	${PYTHON_CMD} ${FILESDIR}/test-config-paths.py ${STAGEDIR}${PREFIX} ${STAGEDIR}${PYTHON_SITELIBDIR} ${PREFIX}
 
 .include <bsd.port.mk>

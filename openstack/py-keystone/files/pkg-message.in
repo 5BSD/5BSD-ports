@@ -1,0 +1,11 @@
+[
+{ type: upgrade
+  message: <<EOM
+Keystone's default key and configuration paths now use
+%%PREFIX%%/etc/keystone instead of /etc/keystone. Before starting an
+existing installation, explicitly configure its previous paths or securely
+migrate its key repositories and review their ownership and permissions.
+Otherwise existing tokens or encrypted credentials may become inaccessible.
+EOM
+}
+]
