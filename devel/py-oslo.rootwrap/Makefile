@@ -1,5 +1,6 @@
 PORTNAME=	oslo.rootwrap
 PORTVERSION=	7.10.0
+PORTREVISION=	1
 CATEGORIES=	devel python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -23,5 +24,9 @@ USES=		python:3.11+
 USE_PYTHON=	autoplist concurrent pep517
 
 NO_ARCH=	yes
+
+do-test:
+	@${SETENV} PYTHONPATH=${STAGEDIR}${PYTHON_SITELIBDIR} ${PYTHON_CMD} \
+		${FILESDIR}/test-close-fds.py ${STAGEDIR}${PYTHON_SITELIBDIR}
 
 .include <bsd.port.mk>

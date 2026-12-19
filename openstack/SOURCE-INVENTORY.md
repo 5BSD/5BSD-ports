@@ -44,7 +44,15 @@ The older rootwrap recipe's local patches are under reference/legacy-ports.
 One replaces enumeration of /proc/self/fd with psutil.open_files(); its ability
 to close *all* descriptor types must be established before any reuse. The
 other assumes procfs executable links. Neither patch is applied to the current
-devel/py-oslo.rootwrap port.
+devel/py-oslo.rootwrap port. Its separate FreeBSD patch uses checked close_range
+before reducing RLIMIT_NOFILE; isolated child tests cover inherited pipe, socket,
+file and directory descriptors above an already-lowered soft limit, failure to
+close, and unprivileged allowed and denied commands. The port was staged with
+NO_DEPENDS and a temporary build backend. The normal tree setuptools/pbr
+backend emitted a dotted wheel name that the port install target did not find,
+and the existing setuptools dependency is currently rejected by the ports
+vulnerability audit. Privileged execution, KillFilter, complete dependency
+builds and native 5BSD authorization remain unverified.
 
 ## Nova and Neutron porting baseline
 
