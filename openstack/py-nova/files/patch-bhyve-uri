@@ -1,0 +1,32 @@
+--- nova/tests/unit/virt/libvirt/test_driver.py
++++ nova/tests/unit/virt/libvirt/test_driver.py
+@@ -31404,0 +31405,24 @@
++class BhyveLibvirtUriTestCase(test.NoDBTestCase):
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_bhyve_uri_default_and_override(self, conf):
++        conf.libvirt.virt_type = 'bhyve'
++        for configured, expected in (('', 'bhyve:///system'),
++                                     ('bhyve:///session', 'bhyve:///session'),
++                                     ('bhyve+ssh://host/system',
++                                      'bhyve+ssh://host/system')):
++            with self.subTest(configured=configured):
++                conf.libvirt.connection_uri = configured
++                self.assertEqual(expected, libvirt_driver.LibvirtDriver._uri())
++
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_existing_default_uris(self, conf):
++        conf.libvirt.connection_uri = ''
++        for virt_type, expected in (('kvm', 'qemu:///system'),
++                                    ('qemu', 'qemu:///system'),
++                                    ('lxc', 'lxc:///'),
++                                    ('parallels', 'parallels:///system')):
++            with self.subTest(virt_type=virt_type):
++                conf.libvirt.virt_type = virt_type
++                self.assertEqual(expected, libvirt_driver.LibvirtDriver._uri())
++
++
+--- nova/virt/libvirt/driver.py
++++ nova/virt/libvirt/driver.py
+@@ -1560,0 +1561,2 @@
++        elif CONF.libvirt.virt_type == 'bhyve':
++            uri = CONF.libvirt.connection_uri or 'bhyve:///system'

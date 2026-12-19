@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Nova/Neutron source requirements with their ports declarations.
+"""Compare OpenStack service source requirements with their ports declarations.
 
 Run with a Python 3 interpreter and a distdir containing the exact port
 archives: check-service-deps.py /usr/obj/5BSD-ports /path/to/distfiles.
@@ -12,8 +12,9 @@ import subprocess
 import sys
 import tarfile
 
-SERIES = {'nova': ('34.1.0', set()),
-          'neutron': ('29.0.0', set())}
+SERIES = {'nova': ('nova', '34.1.0', set()),
+          'neutron': ('neutron', '29.0.0', set()),
+          'placement': ('openstack_placement', '16.0.0', set())}
 
 
 def canonical(name):
@@ -28,16 +29,16 @@ def main():
     if len(sys.argv) != 3:
         raise SystemExit('usage: check-service-deps.py PORTSDIR DISTDIR')
     ports, distdir = map(pathlib.Path, sys.argv[1:])
-    for name, (version, expected_missing) in SERIES.items():
+    for name, (distname, version, expected_missing) in SERIES.items():
         port = ports / 'openstack' / ('py-' + name)
-        archive = distdir / f'{name}-{version}.tar.gz'
+        archive = distdir / f'{distname}-{version}.tar.gz'
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         expected = re.search(r'^SHA256 \([^\n]+\) = ([0-9a-f]{64})$',
                              (port / 'distinfo').read_text(), re.M)
         if not expected or digest != expected.group(1):
             raise SystemExit(f'{name}: distfile checksum mismatch')
         with tarfile.open(archive, 'r:gz') as src:
-            contents = src.extractfile(f'{name}-{version}/requirements.txt')
+            contents = src.extractfile(f'{distname}-{version}/requirements.txt')
             lines = contents.read().decode().splitlines()
         requirements = set()
         for line in lines:
@@ -63,7 +64,7 @@ def main():
             match = re.match(r'py\d+-(.+?)(?:[<>=]|$)', package)
             if match:
                 present.add(canonical(match.group(1)))
-        if 'cotyledon' not in present:
+        if name in ('nova', 'neutron') and 'cotyledon' not in present:
             raise SystemExit(f'{name}: oslo.service threading extra missing cotyledon')
         if 'sqlalchemy20' in present:
             present.add('sqlalchemy')

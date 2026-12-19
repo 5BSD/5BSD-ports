@@ -1,3 +1,3 @@
-TIMESTAMP = 1697120571
-SHA256 (openstack-placement-10.0.0.tar.gz) = 19724149c085da3cbd2a563c104859dd2b6af44c302805415ff4cedef7af2886
-SIZE (openstack-placement-10.0.0.tar.gz) = 564524
+TIMESTAMP = 1797648304
+SHA256 (openstack_placement-16.0.0.tar.gz) = ec95a0f74a2be1326f91c377b46cf930838722235e39f741137f80bc7e59fb9c
+SIZE (openstack_placement-16.0.0.tar.gz) = 573075

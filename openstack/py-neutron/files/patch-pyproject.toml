@@ -1,0 +1,8 @@
+--- pyproject.toml
++++ pyproject.toml
+@@ -347 +347 @@
+-"etc/neutron" = [
++"share/examples/neutron" = [
+@@ -351 +351 @@
+-"etc/neutron/rootwrap.d" = [
++"share/examples/neutron/rootwrap.d" = [

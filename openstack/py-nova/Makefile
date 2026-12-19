@@ -91,4 +91,8 @@ NO_ARCH=	yes
 OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
 MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
 
+# Examples must never overwrite an administrator's configuration.
+post-stage:
+	@${PYTHON_CMD} ${.CURDIR}/../tests/check-config-stage.py nova ${STAGEDIR}${PREFIX} ${STAGEDIR}${PYTHON_SITELIBDIR}
+
 .include <bsd.port.mk>

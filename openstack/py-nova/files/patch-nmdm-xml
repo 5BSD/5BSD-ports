@@ -1,6 +1,6 @@
 --- nova/tests/unit/virt/libvirt/test_config.py
 +++ nova/tests/unit/virt/libvirt/test_config.py
-@@ -2003,0 +2004,26 @@
+@@ -2003,0 +2004,31 @@
 +    def test_config_nmdm(self):
 +        obj = config.LibvirtConfigGuestSerial()
 +        obj.type = "nmdm"
@@ -14,8 +14,13 @@
 +              <target port="0"/>
 +            </serial>""")
 +
++    def test_config_nmdm_auto_paths(self):
++        obj = config.LibvirtConfigGuestSerial()
++        obj.type = "nmdm"
++        self.assertXmlEqual(obj.to_xml(), '<serial type="nmdm"/>')
++
 +    def test_config_nmdm_invalid_paths(self):
-+        for master, slave in ((None, None), ("/dev/nmdm0A", None),
++        for master, slave in (("/dev/nmdm0A", None),
 +                              (None, "/dev/nmdm0B"), ("", "/dev/nmdm0B"),
 +                              ("/dev/nmdm0A", ""),
 +                              ("relative", "/dev/nmdm0B"),
@@ -27,7 +32,7 @@
 +                obj.source_slave = slave
 +                self.assertRaises(exception.InvalidInput, obj.to_xml)
 +
-@@ -2042,0 +2069,11 @@
+@@ -2042,0 +2074,16 @@
 +
 +    def test_config_nmdm(self):
 +        obj = config.LibvirtConfigGuestConsole()
@@ -39,6 +44,11 @@
 +            <console type="nmdm">
 +              <source master="/dev/nmdm42A" slave="/dev/nmdm42B"/>
 +            </console>""")
++
++    def test_config_nmdm_auto_paths(self):
++        obj = config.LibvirtConfigGuestConsole()
++        obj.type = "nmdm"
++        self.assertXmlEqual(obj.to_xml(), '<console type="nmdm"/>')
 --- nova/virt/libvirt/config.py
 +++ nova/virt/libvirt/config.py
 @@ -25,0 +26 @@
@@ -46,8 +56,10 @@
 @@ -2490,0 +2492,2 @@
 +        self.source_master = None
 +        self.source_slave = None
-@@ -2508,0 +2512,7 @@
-+        elif self.type == "nmdm":
+@@ -2508,0 +2512,9 @@
++        elif (self.type == "nmdm" and
++              (self.source_master is not None or
++               self.source_slave is not None)):
 +            if not all(isinstance(path, str) and os.path.isabs(path)
 +                       for path in (self.source_master, self.source_slave)):
 +                raise exception.InvalidInput(

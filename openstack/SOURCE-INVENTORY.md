@@ -26,12 +26,12 @@ commit IDs when comparing the old work to a maintained OpenStack release.
   not an approved replacement for privilege separation; design and test a
   5BSD-native security model before running the services.
 
-The Xena forks are not the sources named by the imported Glance, Keystone and
-Placement port distfiles. No claim is made that those ports carry the fork
+The Xena forks are not the sources named by the imported Glance and Keystone
+port distfiles. No claim is made that those ports carry the fork
 changes. Compare source versions and patches before integrating any behavior.
 The Nova and Neutron recipes now select upstream OpenStack 2026.2 releases,
-not the old forks. Nova adds nmdm XML serialization, but the historic bhyve
-driver support and a functioning guest console are not implemented. They
+not the old forks. Nova adds nmdm XML serialization and connection URI groundwork, but the
+historic bhyve driver support and a functioning guest console are not implemented. They
 need complete dependency packaging, native integration, and runtime tests.
 The socat-manager and console work also needs review.
 
@@ -60,18 +60,26 @@ devel/py-oslo.rootwrap port.
   it, but installation and a complete dependency build remain unverified.
 * neutron-lib 5.0.1 and os-ken 4.2.2 are registered but BROKEN pending
   dependency and runtime validation. os-ken includes Linux-specific VRRP.
-* Current packages do not integrate service accounts, rc scripts, safe sample
-  configuration, a FreeBSD Neutron backend or bhyve domain management.
+* Nova and Neutron stage upstream configuration only as examples, not live
+  configuration. Their Linux-oriented rootwrap examples are not an approved
+  privilege mechanism. Service accounts, service startup, a native Neutron
+  backend and bhyve domain management still need integration.
   The source requires Linux-oriented networking and privilege APIs; existing
   pyroute2 and os-vif port origins do not establish 5BSD runtime support.
 * The old Neutron changes which disable database transaction checks remain
   reference-only. No privilege bypass or unreviewed legacy patch is applied.
 
 To compare source requirements against declared direct dependencies, fetch the
-two exact distfiles and run:
+three exact service distfiles and run:
 
     python3.12 tests/check-service-deps.py /usr/obj/5BSD-ports /path/to/distfiles
 
-The checker verifies hashes, the BROKEN guard, named dependency coverage and
+The checker verifies Nova, Neutron and Placement hashes, the BROKEN guard,
+named dependency coverage and
 origin existence, plus the cotyledon threading dependency. It does not check
 dependency versions, other extras, transitive dependencies or service behavior.
+
+Placement 16.0.0 uses OpenStack 2026.2 source and remains BROKEN. Its
+isolated stage and package-list checks bypassed dependencies. It still needs
+service configuration, account, WSGI, database and authentication integration.
+See 5BSD-NETWORKING.md for native L2 policy and readiness constraints.

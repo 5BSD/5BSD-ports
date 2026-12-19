@@ -1,24 +1,25 @@
 PORTNAME=	openstack-placement
-DISTVERSION=	10.0.0
-CATEGORIES=	openstack www python
+DISTVERSION=	16.0.0
+DISTNAME=	openstack_placement-${DISTVERSION}
+CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 
-MAINTAINER=	chuck@tuffli.net
-COMMENT=	OpenStack Resource Provider Inventory Allocation Service
-WWW=		https://docs.openstack.org/placement/latest\
+MAINTAINER=	ports@5bsd.org
+COMMENT=	OpenStack resource provider inventory and allocation service
+WWW=		https://docs.openstack.org/placement/latest/
 
-BROKEN=		Historical import; requires reconciliation before use
+# Source and dependency integration only; this is not a deployable service.
+BROKEN=		5BSD service integration and dependencies are incomplete
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
-BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}setuptools>=62.6:devel/py-setuptools@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}tox>=3.18.0:devel/py-tox@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}wheel>=0.37.1:devel/py-wheel@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}pbr>=3.1.1:devel/py-pbr@${PY_FLAVOR}
+BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=6.1.1:devel/py-pbr@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}openstack-setuptools>=80.9.0:openstack/py-openstack-setuptools@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}wheel>=0:devel/py-wheel@${PY_FLAVOR}
 RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=3.1.1:devel/py-pbr@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}sqlalchemy14>=1.4.0:databases/py-sqlalchemy14@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}sqlalchemy20>=2.0.0:databases/py-sqlalchemy20@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}keystonemiddleware>=4.18.0:devel/py-keystonemiddleware@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}routes>=2.3.1:www/py-routes@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}webob>=1.8.2:www/py-webob@${PY_FLAVOR} \
@@ -31,36 +32,18 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=3.1.1:devel/py-pbr@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.serialization>=2.25.0:devel/py-oslo.serialization@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.utils>=4.5.0:devel/py-oslo.utils@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.db>=8.6.0:devel/py-oslo.db@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}oslo.policy>=3.7.0:devel/py-oslo.policy@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}oslo.policy>=6.0.0:devel/py-oslo.policy@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.middleware>=3.31.0:devel/py-oslo.middleware@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.upgradecheck>=1.3.0:devel/py-oslo.upgradecheck@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}os-resource-classes>=1.1.0:openstack/py-os-resource-classes@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}os-traits>=3.0.0:openstack/py-os-traits@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}os-traits>=3.9.0:openstack/py-os-traits@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}microversion-parse>=0.2.1:devel/py-microversion-parse@${PY_FLAVOR}
 
-USES=		python:3.8+
-USE_PYTHON=	autoplist pep517
+USES=		python:3.11+
+USE_PYTHON=	autoplist concurrent pep517
 NO_ARCH=	yes
 
-USERS=		placement
-GROUPS=		placement
-
-CONFLICTS_INSTALL=	py??-openstack-placement-*
-
-ETCDIR=		${PREFIX}/etc/placement
-
-post-patch:
-	(cd ${WRKSRC} && \
-		tox -egenconfig; \
-		tox -egenpolicy; )
-	@${GREP} -Rl -e '/etc/placement/' --null \
-		${WRKSRC}/etc ${WRKSRC}/doc ${WRKSRC}/placement | \
-			${XARGS} -0 ${REINPLACE_CMD} -i '' -Ee \
-				"s|/etc/placement/|${ETCDIR}/|g"
-
-post-install:
-	@${MKDIR} ${STAGEDIR}${ETCDIR}
-	(cd ${WRKSRC}/etc/placement && \
-		${COPYTREE_SHARE} . ${STAGEDIR}${ETCDIR} "! -name README.rst -and ! -name \*-generator.conf")
+OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
+MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
 
 .include <bsd.port.mk>

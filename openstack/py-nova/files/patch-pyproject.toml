@@ -1,0 +1,8 @@
+--- pyproject.toml
++++ pyproject.toml
+@@ -97 +97 @@
+-"etc/nova" = [
++"share/examples/nova" = [
+@@ -101 +101 @@
+-"etc/nova/rootwrap.d" = [
++"share/examples/nova/rootwrap.d" = [

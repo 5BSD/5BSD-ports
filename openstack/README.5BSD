@@ -16,15 +16,14 @@ The os-traits wheel build is patched to accept the tree's setuptools 63.1,
 matching the tree's pbr compatibility policy; editable builds are not tested.
 Version alignment alone does not establish functional support.
 
-The imported Glance, Keystone and Placement versions are obsolete; their
-complete dependencies and runtime integration have not been validated. Glance
-still has its image-store dependency commented out; Placement needs a UID/GID.
-Compare and rebase their patches onto a maintained OpenStack release before
-using them. Existing devel/py-oslo.rootwrap and
+The imported Glance and Keystone versions are obsolete and their complete
+dependencies and runtime integration have not been validated. Glance still
+has its image-store dependency commented out. Placement now uses the 2026.2
+release, but needs configuration, an account, WSGI and database integration. Existing devel/py-oslo.rootwrap and
 devel/py-taskflow supersede the imported copies. Their historical recipes and
 rootwrap patches are retained under reference/legacy-ports for comparison;
-they are not package origins. The Nova and Neutron recipes use 2026.2 source releases; they do not apply
-the historical FreeBSD fork patches. Nova carries a narrow nmdm XML patch,
+they are not package origins. Nova, Neutron and Placement use 2026.2 source releases; they do not apply
+the historical FreeBSD fork patches. Nova carries nmdm XML and connection URI groundwork,
 but no bhyve driver or working console integration is enabled.
 See SOURCE-INVENTORY.md for exact source and dependency references.
 
@@ -36,9 +35,10 @@ Validation: category, origin and selected dependency-origin checks are
 metadata checks, not functional service tests. Nova and Neutron were built
 and staged from the release sources, with no package dependencies installed,
 using temporary setuptools 84 and the tree's patched pbr; their plist checks
-passed. They were not installed, executed, or security-tested. Their wheel
-installation currently places unprotected configuration files in etc and
-requires packaging changes before use. Both library ports also passed checksum
+passed. They were not installed, executed, or security-tested. Nova and Neutron now stage upstream configuration as examples, without
+installing live configuration; the rootwrap examples are Linux-oriented and
+are not approved 5BSD privilege separation. Placement also stages with
+temporary build dependencies, with no package dependencies installed. Both library ports also passed checksum
 verification, isolated stage builds, plist checks and staged API checks under
 Python 3.12 using temporary build dependencies. Follow-up testing built pbr
 7.1.2 through the tree's port, including its setuptools compatibility patches,
@@ -59,3 +59,6 @@ Python installation; complete package dependency builds have not been tested.
 
 The Nova nmdm XML patch passed focused serializer and libvirt schema tests
 with locally built lxml; the full Nova suite and a bhyve guest were not run.
+
+See 5BSD-NETWORKING.md for native network integration findings and the
+remaining policy and readiness requirements.
