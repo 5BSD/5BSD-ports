@@ -44,3 +44,27 @@ prints the location of its logs. The operator may remove that directory after
 inspection. This does not install a daemon, run a guest, exercise capability
 confinement, or prove Nova integration. Run on systems with and without the
 compatibility sysctl and under the intended service confinement separately.
+
+## bhyve firmware and domain capabilities
+
+With a patched, built libvirt configured with bhyve, run as an unprivileged
+user:
+
+    ./check-firmware.sh /path/to/libvirt-build
+    ./check-firmware-dirread.sh /path/to/libvirt-build
+    ./check-capabilities.sh /path/to/libvirt-build
+    ./check-capabilities-dirread.sh /path/to/libvirt-build
+
+These scripts start isolated session daemons with temporary XDG directories;
+they do not install libvirt, alter host configuration, or start guests. They
+check missing, empty, unreadable and mid-read-error directories; the known
+VARS template, hidden entries, default, custom, and symlinked loader names;
+and default loader priority. The mid-read tests compile an LD_PRELOAD
+interposer scoped to the daemon and check both that the fault was injected and
+that the operation failed. This synthetic fault does not reproduce libvirt's
+error-reporting internals, so these cases do not check a specific diagnostic.
+The scripts stop and wait for their daemons and remove their own temporary
+directories; set KEEP_TEST_ARTIFACTS=1 to retain logs and fixtures.
+
+These tests do not validate firmware contents, arbitrary custom template
+filenames, privileged system daemons, guest boot, or start-time NVRAM creation.

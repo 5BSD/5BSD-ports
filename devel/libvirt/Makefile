@@ -1,6 +1,6 @@
 PORTNAME=	libvirt
 DISTVERSION=	12.9.0
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	devel
 MASTER_SITES=	http://libvirt.org/sources/ \
 		ftp://libvirt.org/libvirt/
