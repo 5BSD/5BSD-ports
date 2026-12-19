@@ -97,14 +97,22 @@ The 16.0.0 release removed the `placement-api` WSGI script; its release notes
 specify `placement.wsgi.api:application` for servers that accept a Python
 module, or a deployment-provided WSGI script for servers that require one.
 Some bundled installation documentation still refers to the removed script.
-The staged package contains the module, but Placement has not been tested with
-a WSGI server. An isolated source-tree Gunicorn 26.2.0 smoke test
-served a trivial WSGI response on an inherited TCP listener using `fd://`.
-This does not test SwitchBoard activation, process readiness, authentication,
-service startup, package installation, or capability confinement. SwitchBoard
-listeners are retrieved through `service_activation_socket` and remain owned by
-libservice; a service adapter must respect that ownership and be tested in a
-guest. See 5BSD-NETWORKING.md for native L2 policy and readiness constraints.
+The staged package contains the WSGI module. An isolated loopback test ran it
+under Gunicorn 27 with `noauth2` test mode and a temporary SQLite database. It
+applied migrations, rejected a request without the test token, and created,
+read and deleted a resource provider. The test used temporary PyPI dependencies
+(including SQLAlchemy 2.1 and jsonschema 4.17.3, not the tree's versions) and a
+staged py-sqlite3 binding; no package dependencies were registered or installed.
+`noauth2` does not validate credentials, so this is not a Keystone or security
+integration test. The opt-in `tests/test-placement-runtime.py` repeats the test
+when supplied a staged site, a SQLite binding and the necessary Python packages.
+
+An earlier isolated Gunicorn 26.2.0 smoke test served a trivial WSGI response
+on an inherited TCP listener using `fd://`. Neither test exercises SwitchBoard
+activation, process readiness, capability confinement or service deployment.
+SwitchBoard listeners are retrieved through `service_activation_socket` and
+remain owned by libservice; a service adapter must respect that ownership and
+be tested in a guest. See 5BSD-NETWORKING.md for native L2 policy constraints.
 
 Direct declared version bounds and port availability can be checked with:
 
