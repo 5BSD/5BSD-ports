@@ -36,7 +36,9 @@ bad = 0
 for port in sys.argv[2:]:
     for token in make(port, 'BUILD_DEPENDS', 'RUN_DEPENDS', 'TEST_DEPENDS').split():
         pattern, _, origin = token.partition(':')
-        if pattern.startswith('/') or not origin:
+        # Absolute paths are files and names without a version bound are
+        # commands looked up in PATH; only versioned patterns name packages.
+        if pattern.startswith('/') or not origin or not re.search(r'[<>=]', pattern):
             continue
         name = re.split(r'[<>=]', pattern)[0]
         origin = origin.replace(portsdir.rstrip('/') + '/', '')
