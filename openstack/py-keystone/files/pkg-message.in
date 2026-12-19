@@ -11,7 +11,10 @@ To set up the Keystone identity API on this host:
      keystone-manage credential_setup --keystone-user keystone --keystone-group keystone
 3. Create the first administrator and the identity endpoint:
      su -m keystone -c 'keystone-manage bootstrap --bootstrap-password PASSWORD \
-       --bootstrap-public-url http://127.0.0.1:5000/v3/ --bootstrap-region-id RegionOne'
+       --bootstrap-public-url http://127.0.0.1:5000/v3/ \
+       --bootstrap-internal-url http://127.0.0.1:5000/v3/ \
+       --bootstrap-admin-url http://127.0.0.1:5000/v3/ --bootstrap-region-id RegionOne'
+   (keystonemiddleware in the other services uses the internal endpoint.)
 4. Enable and start the service:
      sysrc keystone_enable=YES
      service keystone start

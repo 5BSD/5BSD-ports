@@ -158,9 +158,12 @@ def main():
         '--keystone-group', 'keystone')
     run('keystone-manage', 'credential_setup', '--keystone-user', 'keystone',
         '--keystone-group', 'keystone')
+    # keystonemiddleware looks the identity endpoint up by its internal
+    # interface, so the catalog needs all three, as pkg-message says.
     as_user('keystone', 'keystone-manage bootstrap '
-            '--bootstrap-public-url %s/ --bootstrap-region-id RegionOne'
-            % KEYSTONE, env=dict(os.environ, OS_BOOTSTRAP_PASSWORD=password))
+            '--bootstrap-public-url {0}/ --bootstrap-internal-url {0}/ '
+            '--bootstrap-admin-url {0}/ --bootstrap-region-id RegionOne'
+            .format(KEYSTONE), env=dict(os.environ, OS_BOOTSTRAP_PASSWORD=password))
     run('sysrc', 'keystone_enable=YES')
     run('service', 'keystone', 'start')
     wait_ready('keystone')

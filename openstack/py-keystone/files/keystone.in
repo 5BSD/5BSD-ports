@@ -39,6 +39,7 @@ command=/usr/sbin/daemon
 command_args="-P ${pidfile} -f -S -T ${name} \
     %%PYTHON_CMD%% -m gunicorn --bind ${keystone_bind} \
     --workers ${keystone_workers} \
+    --control-socket /var/run/keystone/gunicorn.ctl \
     --error-logfile ${keystone_logdir}/gunicorn.log \
     --access-logfile ${keystone_logdir}/access.log \
     ${keystone_gunicorn_args} keystone.wsgi.api:application"

@@ -39,6 +39,7 @@ command=/usr/sbin/daemon
 command_args="-P ${pidfile} -f -S -T ${name} \
     %%PYTHON_CMD%% -m gunicorn --bind ${placement_bind} \
     --workers ${placement_workers} \
+    --control-socket /var/run/placement/gunicorn.ctl \
     --error-logfile ${placement_logdir}/gunicorn.log \
     --access-logfile ${placement_logdir}/access.log \
     ${placement_gunicorn_args} placement.wsgi.api:application"
