@@ -13,6 +13,8 @@
 #   $IN/order.txt        "origin[@flavor] work-tarball [wrkdir pkgname]" in
 #                        dependency order
 #   $IN/work/            one tarball per port: its staged WRKDIR
+#   $IN/prebuilt/        optional: packages an earlier run built from this
+#                        tree, installed first and not rebuilt
 #
 # For each port, in order: unpack its staged WRKDIR where the guest's ports
 # framework expects it, check its RUN_DEPENDS and LIB_DEPENDS against the
@@ -40,6 +42,13 @@ MK="make PORTSDIR=$P WRKDIRPREFIX=$WRK PACKAGES=$PACKAGES BATCH=yes \
 
 # Register the test-stage packages the image already carries as files.
 for f in "$IN"/base-pkgs/*.pkg; do
+	"$PKG" add -q "$f"
+done
+
+# Packages an earlier qualification run built from this tree, if any:
+# pkg add resolves their dependencies among themselves.
+for f in "$IN"/prebuilt/*.pkg; do
+	[ -e "$f" ] || continue
 	"$PKG" add -q "$f"
 done
 
