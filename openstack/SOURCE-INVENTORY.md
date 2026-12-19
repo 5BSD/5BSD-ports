@@ -29,8 +29,10 @@ commit IDs when comparing the old work to a maintained OpenStack release.
 The Xena forks are not the sources named by the imported Glance, Keystone and
 Placement port distfiles. No claim is made that those ports carry the fork
 changes. Compare source versions and patches before integrating any behavior.
-Nova and Neutron need real port recipes, dependency inventories, native
-integration, and tests. The socat-manager and console work also needs review.
+The Nova and Neutron recipes now select upstream OpenStack 2026.2 releases,
+not the old forks, and do not yet implement the historic bhyve support. They
+need complete dependency packaging, native integration, and runtime tests.
+The socat-manager and console work also needs review.
 
 The three diffs are also saved under `reference/` for review and migration.
 They are not in any port's `files/` directory and are not applied by the ports
@@ -42,3 +44,30 @@ One replaces enumeration of /proc/self/fd with psutil.open_files(); its ability
 to close *all* descriptor types must be established before any reuse. The
 other assumes procfs executable links. Neither patch is applied to the current
 devel/py-oslo.rootwrap port.
+
+## Nova and Neutron porting baseline
+
+* Nova 34.1.0 (OpenStack 2026.2) and Neutron 29.0.0 (2026.2) use verified
+  PyPI source archive checksums. Both remain BROKEN.
+* Direct requirements were mapped to current ports where available. Neutron
+  still needs ports for neutron-lib and os-ken; both services require the
+  oslo.service threading extra, including cotyledon, which is missing. The
+  tree's pecan 1.3.3 is below Neutron's >=1.4.0 requirement.
+* Both source trees use PEP 639 license metadata: the wheel stage succeeded
+  with temporary setuptools 84, while the tree's setuptools is 63.1.0. A
+  forced Nova build using the latter failed parsing the project.license field.
+* Current packages do not integrate service accounts, rc scripts, safe sample
+  configuration, a FreeBSD Neutron backend or bhyve domain management.
+  The source requires Linux-oriented networking and privilege APIs; existing
+  pyroute2 and os-vif port origins do not establish 5BSD runtime support.
+* The old Neutron changes which disable database transaction checks remain
+  reference-only. No privilege bypass or unreviewed legacy patch is applied.
+
+To compare source requirements against declared direct dependencies, fetch the
+two exact distfiles and run:
+
+    python3.12 tests/check-service-deps.py /usr/obj/5BSD-ports /path/to/distfiles
+
+The checker verifies hashes, the BROKEN guard, named dependency coverage and
+origin existence. It does not validate dependency versions, optional extras,
+transitive dependencies or service behavior.

@@ -8,8 +8,6 @@ MAINTAINER=	chuck@tuffli.net
 COMMENT=	OpenStack standardized resource classes
 WWW=		https://docs.openstack.org/os-resource-classes/latest/
 
-BROKEN=		pbr build requires setuptools 64 or newer; tree provides 63.1.0
-
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
