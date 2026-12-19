@@ -72,4 +72,8 @@ done < "$IN/order.txt"
 "$PKG" check -d -a
 "$PKG" query -a '%n-%v %o' | sort > "$OUT/installed.txt"
 (cd "$PACKAGES/All" && sha256 -r *.pkg) > "$OUT/packages.sha256"
+# Keep the packages with the results (the guest disk is a snapshot), so a
+# later guest can install exactly these.
+mkdir -p "$OUT/packages"
+cp "$PACKAGES"/All/*.pkg "$OUT/packages/"
 echo "PACKAGE_CLOSURE_PASS $n"

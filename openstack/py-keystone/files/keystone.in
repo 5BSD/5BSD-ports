@@ -36,7 +36,7 @@ load_rc_config $name
 
 pidfile=/var/run/keystone/${name}.pid
 command=/usr/sbin/daemon
-command_args="-P ${pidfile} -f -S -T ${name} -u ${keystone_user} \
+command_args="-P ${pidfile} -f -S -T ${name} \
     %%PYTHON_CMD%% -m gunicorn --bind ${keystone_bind} \
     --workers ${keystone_workers} \
     --error-logfile ${keystone_logdir}/gunicorn.log \
@@ -44,10 +44,12 @@ command_args="-P ${pidfile} -f -S -T ${name} -u ${keystone_user} \
     ${keystone_gunicorn_args} keystone.wsgi.api:application"
 required_files="%%PREFIX%%/etc/keystone/keystone.conf"
 start_precmd="keystone_precmd"
+# rc.subr runs the command as ${keystone_user} (su -m), so daemon(8) and its
+# pidfile directory belong to that account; precmd runs as root.
 
 keystone_precmd()
 {
-	install -d -o root -g wheel -m 0755 /var/run/keystone
+	install -d -o ${keystone_user} -g ${keystone_group} -m 0755 /var/run/keystone
 	install -d -o ${keystone_user} -g ${keystone_group} -m 0750 \
 	    ${keystone_logdir}
 }

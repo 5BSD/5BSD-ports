@@ -36,7 +36,7 @@ load_rc_config $name
 
 pidfile=/var/run/placement/${name}.pid
 command=/usr/sbin/daemon
-command_args="-P ${pidfile} -f -S -T ${name} -u ${placement_user} \
+command_args="-P ${pidfile} -f -S -T ${name} \
     %%PYTHON_CMD%% -m gunicorn --bind ${placement_bind} \
     --workers ${placement_workers} \
     --error-logfile ${placement_logdir}/gunicorn.log \
@@ -44,10 +44,12 @@ command_args="-P ${pidfile} -f -S -T ${name} -u ${placement_user} \
     ${placement_gunicorn_args} placement.wsgi.api:application"
 required_files="%%PREFIX%%/etc/placement/placement.conf"
 start_precmd="placement_precmd"
+# rc.subr runs the command as ${placement_user} (su -m), so daemon(8) and its
+# pidfile directory belong to that account; precmd runs as root.
 
 placement_precmd()
 {
-	install -d -o root -g wheel -m 0755 /var/run/placement
+	install -d -o ${placement_user} -g ${placement_group} -m 0755 /var/run/placement
 	install -d -o ${placement_user} -g ${placement_group} -m 0750 \
 	    ${placement_logdir}
 }
