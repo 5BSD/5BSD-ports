@@ -1,7 +1,7 @@
 PORTNAME=	openvswitch
-DISTVERSION=	2.17.12
+DISTVERSION=	3.7.2
 CATEGORIES=	net
-MASTER_SITES=	http://openvswitch.org/releases/
+MASTER_SITES=	https://www.openvswitch.org/releases/
 
 MAINTAINER=	nc@FreeBSD.org
 COMMENT=	Production quality, multilayer virtual switch
@@ -42,7 +42,7 @@ LDFLAGS+=	-lpthread
 INSTALL_TARGET=install-strip
 
 SHLIB_VER=	${DISTVERSION:C/\.[0-9]*$//}
-PLIST_SUB=	SHLIB_VER=${SHLIB_VER}
+PLIST_SUB=	SHLIB_VER=${SHLIB_VER} SHLIB_PATCH=${DISTVERSION:E}
 
 post-patch:
 	@${REINPLACE_CMD} -e 's|uuid_from_string(|uuid_from_string_ovs(|g' \
