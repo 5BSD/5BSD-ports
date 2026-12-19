@@ -9,8 +9,11 @@ services on an exposed system.
 
 The category registers Glance, Keystone, Nova, Neutron, Placement, cotyledon,
 neutron-lib, os-ken, os-resource-classes and os-traits, plus a private build
-backend. All five service recipes, cotyledon, neutron-lib and os-ken are
-marked BROKEN pending the work below. The library versions os-resource-classes 1.1.0 and os-traits
+backend. Keystone, Placement and cotyledon passed the guest qualification of
+2026-12-19 and are no longer BROKEN (see "Finish progress" at the end);
+Glance, Nova, Neutron, neutron-lib and os-ken remain BROKEN pending the work
+below. Paragraphs below that describe earlier isolated tests are kept as
+history. The library versions os-resource-classes 1.1.0 and os-traits
 3.9.0 match OpenStack 2026.2 upper constraints as checked 2026-12-19.
 The os-traits wheel build is patched to accept the tree's setuptools 63.1,
 matching the tree's pbr compatibility policy; editable builds are not tested.
@@ -187,3 +190,83 @@ broker (base design item); then nova-compute on libvirt/bhyve with
 migration.
 
 Progress against this plan is recorded in "Finish progress" below.
+
+Finish progress
+===============
+
+Pipeline (Phase 0, 2026-12-19)
+------------------------------
+
+Host staging: every port of the Keystone/Placement closure (195 origins,
+build-only tools included) is staged on the host with NO_DEPENDS and
+check-plist, in dependency order, by a driver outside the tree
+(/usr/obj/5BSD-openstack-work/tools/stage.py).  Build-time Python modules
+come from an overlay prefix of ports staged earlier in the same run (used
+as Python's user site, so nothing in the system site is touched); no PyPI
+download is used.  lang/rust (with devel/cmake-core and devel/ninja) was
+staged from this tree, using the port's own bootstrap compiler, to build
+the Rust-based Python ports (cryptography, bcrypt, rpds-py, maturin, uv).
+
+Guest packaging: tests/guest-package-closure.sh (see its header) in a QEMU
+guest, 4 vCPUs, 8 GB, GENERIC-TEST stage of dev (kernel
+261c5596ce49..., n288767-d500253a1d8f); the 163 runtime ports are
+packaged in dependency order after the framework's run-depends and
+lib-depends targets checked each dependency (version bound included)
+against installed packages, then pkg add; pkg check -d -a clean.  The
+only packages not built in this run are the guest test stage's own
+(python312 and its libraries, py-packaging, py-pluggy, py-pygments,
+py-pytest, py-iniconfig: TEST_PKGDIR, built from the 5BSD ports tree).
+
+Defects found and fixed at the source by this pipeline:
+  * openstack/py-keystone named py312-Flask, but www/py-flask builds
+    py312-flask: the dependency could never be satisfied (OS-P12-1).
+    tests/check-dep-names.py now checks every versioned dependency pattern.
+  * dns/py-dnspython pulled in net/py-trio by default; with trio
+    installed, eventlet's green DNS (imported by every OpenStack service
+    through oslo.service) fails at import, so keystone-manage could not
+    start (OS-P12-3).  TRIO is no longer a default option (upstream
+    installs trio only with dnspython's "trio" extra).
+  * devel/py-taskflow depended on py-jsonschema3, which conflicts with
+    py-jsonschema (Glance needs both taskflow and jsonschema 4).
+  * openstack/py-cotyledon's lifecycle test polled a file with sleeps and
+    guessed deadlines; it now waits on a pipe and the manager's exit.
+  * Keystone's rc.d start failed because rc.subr already runs the command
+    as keystone_user, so daemon(8) could not create its pidfile in a
+    root-owned directory (OS-P12-4); gunicorn's control socket defaulted
+    to $HOME/.gunicorn; Placement with two gunicorn workers on the SQLite
+    sample hit "database is locked" at startup (OS-Q1); keystonemiddleware
+    needs the internal identity endpoint, so bootstrap creates all three.
+
+Keystone 30.0.0, Placement 16.0.0, cotyledon 2.2.0 (2026-12-19)
+---------------------------------------------------------------
+
+Qualification run OS-P12-7 (ports commit 545c92a0d2d, packaging with
+TRYBROKEN=yes; the following commit removes only the BROKEN lines),
+/usr/obj/5BSD-openstack-work/runs/OS-P12-7, VM_CLEAN:
+  * PACKAGE_CLOSURE_PASS 158: every runtime port packaged with registered
+    dependencies (py312-keystone-30.0.0_2 records 33, including flask,
+    bcrypt, cryptography and gunicorn; Placement 22), pkg check -d -a clean;
+    packages and their SHA-256 in results/kyua-results/openstack.
+  * Unit tests from the packages: os-resource-classes 4, os-traits 14,
+    cotyledon 6 upstream cases plus the lifecycle test (startup, reload,
+    worker restart, graceful shutdown), Placement's upstream unit suite
+    203 cases, all passed.  Keystone's upstream unit suite was not run (it
+    needs WebTest, freezegun, ldap and oslo.db test fixtures not packaged
+    here).
+  * tests/guest-keystone-placement.py: Keystone set up as its pkg-message
+    says (SQLite, fernet and credential keys, bootstrap as the keystone
+    account), started by rc.d under gunicorn; wrong password 401, token
+    issued and validated.  Placement configured with keystonemiddleware
+    against it and a service user with the service role: no token 401,
+    member token 403, admin token listed, created, read and deleted a
+    resource provider (404 after delete); both services stopped by rc.d.
+  * tests/check-service-deps.py: checksums, BROKEN state (Keystone and
+    Placement must not be BROKEN, the others must) and all direct
+    requirements mapped for the five services.
+
+Not established: production databases (PostgreSQL/MySQL drivers are not
+dependencies), memcached token caching, TLS, upgrades of an existing
+installation, Keystone's upstream unit suite, other Python versions, and
+running under SwitchBoard confinement (the services run through /etc/rc
+like other rc.d services).  Debug run OS-Q2 repeated the runtime test on
+the OS-P12-5 packages before the final run.

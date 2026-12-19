@@ -17,6 +17,9 @@ SERIES = {'glance': ('glance', '33.0.0', set()),
           'nova': ('nova', '34.1.0', set()),
           'neutron': ('neutron', '29.0.0', set()),
           'placement': ('openstack_placement', '16.0.0', set())}
+# Services whose guest qualification passed (README.5BSD "Finish progress");
+# every other service must stay BROKEN.
+QUALIFIED = {'keystone', 'placement'}
 
 
 def canonical(name):
@@ -51,12 +54,15 @@ def main():
             if not match:
                 raise SystemExit(f'{name}: unrecognized requirement: {line}')
             requirements.add(canonical(match.group(1)))
-        values = run('make', '-C', str(port), 'PORTSDIR=' + str(ports),
-                     '-V', 'IGNORE', '-V', 'RUN_DEPENDS').splitlines()
-        if not values or 'broken' not in values[0].lower():
+        broken = run('make', '-C', str(port), 'PORTSDIR=' + str(ports), '-V', 'BROKEN')
+        if name in QUALIFIED and broken:
+            raise SystemExit(f'{name}: qualified service is still marked BROKEN')
+        if name not in QUALIFIED and not broken:
             raise SystemExit(f'{name}: service must remain marked BROKEN')
+        depends = run('make', '-C', str(port), 'PORTSDIR=' + str(ports),
+                      'TRYBROKEN=yes', '-V', 'RUN_DEPENDS')
         present = set()
-        for item in ' '.join(values[1:]).split():
+        for item in depends.split():
             if ':' not in item:
                 continue
             package, origin = item.split(':', 1)
@@ -74,7 +80,7 @@ def main():
         if missing != expected_missing:
             raise SystemExit(f'{name}: expected missing {sorted(expected_missing)}, '
                              f'found {sorted(missing)}')
-        print(f'{name}: checksum, BROKEN guard and {len(requirements) - len(missing)} '
+        print(f'{name}: checksum, BROKEN state and {len(requirements) - len(missing)} '
               f'of {len(requirements)} direct requirements verified; '
               f'unmapped: {", ".join(sorted(missing)) or "none"}')
 

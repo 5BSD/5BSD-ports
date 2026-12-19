@@ -9,8 +9,6 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack identity service
 WWW=		https://docs.openstack.org/keystone/latest/
 
-# Source and dependency integration only; this is not a deployable service.
-BROKEN=		5BSD service integration and dependencies are incomplete
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
