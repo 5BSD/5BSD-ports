@@ -26,8 +26,8 @@ commit IDs when comparing the old work to a maintained OpenStack release.
   not an approved replacement for privilege separation; design and test a
   5BSD-native security model before running the services.
 
-The Xena forks are not the sources named by the imported Glance and Keystone
-port distfiles. No claim is made that those ports carry the fork
+The Xena forks are not the sources named by the imported Glance port
+distfiles or the updated Keystone release. No claim is made that those ports carry the fork
 changes. Compare source versions and patches before integrating any behavior.
 The Nova and Neutron recipes now select upstream OpenStack 2026.2 releases,
 not the old forks. Nova adds nmdm XML serialization and connection URI groundwork, but the
@@ -53,7 +53,9 @@ devel/py-oslo.rootwrap port.
 * Direct requirements were mapped to current ports where available. Neutron
   now includes neutron-lib and os-ken; both services require the
   oslo.service threading extra, including the new BROKEN cotyledon port. The
-  tree's pecan 1.3.3 is below Neutron's >=1.4.0 requirement.
+  tree's Pecan port is updated to 1.8.0, while its Python ovs 2.9.0 remains
+  below the >3.3.0 requirement. The Open vSwitch binary
+  port is 2.17.12, also below the Neutron 2026.2 documented OVS 3.3 baseline.
 * The source trees need newer setuptools for PEP 639 license metadata. A
   private, versioned setuptools 80.9.0 build backend avoids replacing the
   tree's system setuptools 63.1.0. Isolated stage builds succeeded using
@@ -70,11 +72,11 @@ devel/py-oslo.rootwrap port.
   reference-only. No privilege bypass or unreviewed legacy patch is applied.
 
 To compare source requirements against declared direct dependencies, fetch the
-three exact service distfiles and run:
+four exact service distfiles and run:
 
     python3.12 tests/check-service-deps.py /usr/obj/5BSD-ports /path/to/distfiles
 
-The checker verifies Nova, Neutron and Placement hashes, the BROKEN guard,
+The checker verifies Keystone, Nova, Neutron and Placement hashes, the BROKEN guard,
 named dependency coverage and
 origin existence, plus the cotyledon threading dependency. It does not check
 dependency versions, other extras, transitive dependencies or service behavior.
@@ -83,3 +85,21 @@ Placement 16.0.0 uses OpenStack 2026.2 source and remains BROKEN. Its
 isolated stage and package-list checks bypassed dependencies. It still needs
 service configuration, account, WSGI, database and authentication integration.
 See 5BSD-NETWORKING.md for native L2 policy and readiness constraints.
+
+Direct declared version bounds and port availability can be checked with:
+
+    python3.12 tests/check-port-versions.py /usr/obj/5BSD-ports
+
+This is a metadata audit, not an installation, upper-constraints check or
+runtime compatibility test. It fails while required ports remain BROKEN or
+the tree cannot satisfy a declared bound.
+
+Keystone 30.0.0 uses OpenStack 2026.2 source and remains BROKEN. Its
+isolated stage, package-list and package creation checks bypassed dependencies.
+The federation template uses package sample semantics; installation, upgrade,
+configuration, WSGI, database, authentication and keys remain untested.
+
+Pecan 1.8.0 stages with temporary build dependencies; 542 upstream tests
+passed and one skipped with a temporary dependency overlay on Python 3.12.
+The package was not installed and the py-falcon consumer suite was not run.
+See 5BSD-NOVA-BHYVE.md for the remaining compute-driver integration.

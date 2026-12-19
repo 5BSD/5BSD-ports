@@ -12,7 +12,8 @@ import subprocess
 import sys
 import tarfile
 
-SERIES = {'nova': ('nova', '34.1.0', set()),
+SERIES = {'keystone': ('keystone', '30.0.0', set()),
+          'nova': ('nova', '34.1.0', set()),
           'neutron': ('neutron', '29.0.0', set()),
           'placement': ('openstack_placement', '16.0.0', set())}
 

@@ -1,0 +1,8 @@
+--- pyproject.toml
++++ pyproject.toml
+@@ -181,5 +180,0 @@
+-[tool.setuptools.data-files]
+-"etc/keystone" = [
+-    "etc/sso_callback_template.html",
+-]
+-

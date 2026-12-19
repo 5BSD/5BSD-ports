@@ -1,0 +1,182 @@
+# Nova on 5BSD: bhyve integration notes
+
+These notes describe the Nova 34.1.0 source and libvirt 12.9.0 selected by the
+ports tree. They are a porting inventory, not a claim that Nova, libvirt, a
+guest, networking, or console access works on 5BSD. Recheck the claims when
+either version changes. `py-nova` remains BROKEN; bhyve is not an enabled
+Nova virt type. Normal 5BSD build and publication rules continue to apply.
+
+## Current groundwork and guardrails
+
+The port carries small patches for nmdm character-device XML and the default
+bhyve connection URI. Nova's `nova/conf/libvirt.py` still excludes bhyve from
+`virt_type`, and `LibvirtDriver.__init__` in `nova/virt/libvirt/driver.py`
+still rejects non-Linux hosts. The URI branch does not authorize bypassing
+those guards. Libvirt documents `bhyve:///system` and, since 12.9.0,
+`bhyve:///session`; session mode has separate requirements and limits.
+Connection selection is not a privilege-separation design.
+
+Source: [libvirt bhyve driver](https://libvirt.org/drvbhyve.html#connections-to-the-bhyve-driver).
+
+## Disk devices and naming
+
+The historical Xena fork places bhyve in Nova's KVM/QEMU disk-default path.
+For x86 CD-ROM this selects IDE, whereas libvirt's bhyve AHCI path uses SATA.
+Its virtio-blk path accepts disks, not CD-ROMs. A proposed implementation must
+validate the combination of device type and bus, not merely membership in a
+hypervisor-wide bus list. Separate support for virtio-scsi/CTL, NVMe, network
+storage, encryption, snapshots, and hotplug must be demonstrated before those
+features are exposed.
+
+Nova's `nova/virt/libvirt/blockinfo.py` has independent selection paths for
+image metadata and osinfo, ISO roots, BDMs, config drives, and legacy and
+stable rescue. `get_rescue_bus` currently validates the bus for a hypervisor
+without validating it against the requested rescue device. Cover every path,
+including unsupported explicit values, and preserve existing hypervisor
+behavior. Handle unsupported disk types explicitly rather than silently
+coercing them into an ordinary disk.
+
+Nova's standard SATA target prefix is `sd`, whereas libvirt examples also
+use `hd`. In libvirt's bhyve domain post-parser the target name is parsed to
+an index used for the SATA controller/unit address. Thus `hda` and `sda` can
+map to the same address even though Nova's `has_disk_dev` compares different
+strings; partition-suffixed names can likewise parse to the same index. A
+port needs collision-aware allocation and validation against all other SATA
+targets, including preassigned names, plus explicit policy for target names,
+custom `disk_prefix`, and partition suffixes. Do not report success merely
+because XML is schema-valid; libvirt address assignment and behavior need
+coverage.
+
+Sources: Nova 34.1.0 `nova/virt/libvirt/blockinfo.py`; libvirt 12.9.0
+[`bhyve_domain.c`](https://github.com/libvirt/libvirt/blob/v12.9.0/src/bhyve/bhyve_domain.c)
+and [`virutil.c`](https://github.com/libvirt/libvirt/blob/v12.9.0/src/util/virutil.c);
+[libvirt bhyve examples](https://libvirt.org/drvbhyve.html#example-config).
+
+## Image format and growth
+
+Nova's `images_type=default` chooses Qcow2 when `use_cow_images` is true;
+that option defaults to true. The Flat backend can also preserve qcow2 when
+`force_raw_images` is disabled. The libvirt 12.9.0 bhyve AHCI and virtio-blk command paths accept file or
+storage-volume XML sources and pass the resolved source path to the
+hypervisor. They reject a direct block-type XML source, so do not assume
+that Nova volume or QEMU qcow2 overlay semantics are suitable for them. Establish and enforce a supported
+image/backend matrix at both creation and use, including existing images and
+volumes. Preserve upstream untrusted-image inspection and validation; a
+conversion utility does not replace those controls.
+
+The historical fork silently returns from `nova/virt/disk/api.py:extend` for
+bhyve. Do not carry this forward: it can leave the image smaller than the
+requested capacity. A local temporary raw image was grown from 1 MiB to
+2 MiB using `qemu-img resize -f raw` and verified by `qemu-img info`; a
+separate image with a nonzero marker survived raw-to-qcow2-to-raw conversion
+and `qemu-img compare`. These checks establish only local tool behavior, not
+Nova's inspection and execution, guest filesystem growth, privilege model,
+or bhyve boot.
+
+Sources: Nova 34.1.0 `nova/conf/compute.py`, `nova/conf/libvirt.py`,
+`nova/virt/libvirt/imagebackend.py`, `nova/virt/images.py`, and
+`nova/virt/disk/api.py`; libvirt 12.9.0
+[`bhyve_command.c`](https://github.com/libvirt/libvirt/blob/v12.9.0/src/bhyve/bhyve_command.c).
+
+## Console allocation
+
+Libvirt's nmdm XML supports an explicit master/slave pair. The libvirt 12.0
+bhyve test `bhyvexml2argv-console-master-slave-not-specified` also specifies
+neither endpoint and expects libvirt to generate paths from the domain UUID.
+The 12.9.0 bhyve domain post-parser still fills both paths when master is
+absent. The ports XML patch supports both absent or two absolute paths, while
+rejecting a partial pair. It does not verify that explicit paths identify the
+same nmdm pair or manage ownership or lifecycle.
+
+The auto-generated name in that post-parser uses the same domain UUID for each
+unspecified nmdm device; do not assume that multiple automatically named
+serial ports are distinct. Define and test allocation, uniqueness, cleanup,
+concurrent lifecycle, client access, permissions, and recovery before
+exposing consoles. The historical use of a numeric instance ID and auxiliary
+console service is not evidence of a safe lifecycle.
+
+Focused tests of extracted Nova serializer/test classes with real lxml passed
+for explicit and unspecified serial and console endpoints and malformed
+paths; generated minimal domains also passed the libvirt 12.0 RelaxNG schema.
+This was not the full Nova suite, libvirt execution, or a running guest.
+
+Sources: libvirt 12.9.0
+[`bhyve_domain.c`](https://github.com/libvirt/libvirt/blob/v12.9.0/src/bhyve/bhyve_domain.c),
+libvirt 12.0.0
+[`bhyvexml2argv-console-master-slave-not-specified.xml`](https://github.com/libvirt/libvirt/blob/v12.0.0/tests/bhyvexml2argvdata/x86_64/bhyvexml2argv-console-master-slave-not-specified.xml),
+and [character-device XML](https://libvirt.org/formatdomain.html#nmdm-device).
+
+## Capabilities, hotplug and networking
+
+The libvirt 12.9.0 bhyve hypervisor callback table does not register domain
+attach/detach device or migration callbacks. This is source evidence for that
+version, not a runtime test or a claim about every future backend. Nova's
+libvirt capabilities are largely generic: audit them and reject unsupported
+operations before enabling the type. In particular, `attach_volume` connects
+the volume before `get_info_from_bdm` and starts its attach-failure cleanup
+only later. A new validation exception at that point can leave a connected
+volume; unsupported requests must be refused before side effects, or all
+intermediate failures must be cleaned up. Do not assume cold attachment,
+volume expansion, snapshots, suspend, or migration works without separate
+backend evidence and tests.
+
+The old fork also globally changes Neutron's VIF creation delegation. Nova
+34 rejects `binding:vif_type=bridge` in both `nova/network/neutron.py` and
+`nova/network/os_vif_util.py`, and `_create_guest_with_network` only waits for
+Neutron plug events for KVM/QEMU. Rendering a libvirt bridge XML element alone
+does not provide Neutron networking. Design VIF lifecycle, event readiness,
+cleanup, and authorization together with the Neutron agent and 5BSD service
+model; do not disable transaction checks or privilege separation.
+
+Sources: Nova 34.1.0 `nova/virt/libvirt/driver.py`,
+`nova/network/neutron.py`, and `nova/network/os_vif_util.py`; libvirt 12.9.0
+[`bhyve_driver.c`](https://github.com/libvirt/libvirt/blob/v12.9.0/src/bhyve/bhyve_driver.c).
+
+## Host CPU map
+
+Nova's `Host.get_online_cpus` uses libvirt's `getCPUMap`. Libvirt 12.9.0
+registers this callback for bhyve; on FreeBSD its `virHostCPUGetOnlineBitmap`
+constructs a contiguous all-set bitmap of `hw.ncpu` bits, assuming all CPUs
+are online. Do not equate a CPU count with the set of CPU IDs without
+checking sparse IDs and the deployment's CPU-set/jail allocation scope. The
+historical fork makes the same all-contiguous assumption via `os.cpu_count()`
+and discards the map entirely; do not adopt it as a fix.
+
+A read-only C probe of `cpuset_getaffinity` and sysctls on this host returned
+`hw.ncpu=16`, `kern.smp.cpus=16`, `kern.smp.maxid=15`, and root, assigned,
+and process masks of CPUs 0–15. Running that probe as a child restricted to
+CPU 0 produced a process mask containing only 0 while root and assigned masks
+remained 0–15. This demonstrates that root and effective masks differ; it
+does not decide which mask Nova should report or establish behavior for sparse
+IDs, named cpusets, jails, or changing CPU state. Creating a named child set
+for a further probe failed with EPERM, so that case was not tested. An
+adequate solution must choose semantics with the deployment model, handle
+mask sizing/ERANGE and errors, and verify IDs and topology in guests or other
+suitable isolated environments. Avoid replacing unknown topology with a
+fabricated 'no hyperthreading' result.
+
+Sources: Nova 34.1.0 `nova/virt/libvirt/host.py`; libvirt 12.9.0
+[`virhostcpu.c`](https://github.com/libvirt/libvirt/blob/v12.9.0/src/util/virhostcpu.c)
+and [`bhyve_driver.c`](https://github.com/libvirt/libvirt/blob/v12.9.0/src/bhyve/bhyve_driver.c);
+5BSD `sys/kern/kern_cpuset.c` and `cpuset_getaffinity(2)`.
+
+## Outstanding evidence
+
+Before enabling the driver, obtain and record:
+
+* Full Nova unit and integration results on the selected dependency versions,
+  including regressions for existing hypervisors, failure cleanup, malformed
+  input and truthful capability reporting.
+* Actual libvirt parsing and command generation for representative raw disk,
+  SATA CD-ROM, config-drive, ISO-root, naming collision and invalid request
+  cases, plus policy tests for unsupported operations.
+* An isolated 5BSD test environment for guest create, boot, network readiness,
+  console access, shutdown and deletion, including failures and concurrency;
+  separately test any supported volume and image lifecycle operations.
+* Verified host CPU, memory, topology and hypervisor reporting; native
+  privilege separation, service accounts and lifecycle; the full image and
+  storage security model; and interoperability with the chosen Neutron
+  backend. Keep package, kernel and hardware identity checks intact.
+
+No package installation, guest boot or service deployment was performed
+in this investigation.
