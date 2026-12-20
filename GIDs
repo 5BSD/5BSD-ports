@@ -751,7 +751,7 @@ _dnscrypt-proxy:*:804:
 act_runner:*:806:
 bosun:*:807:
 clixon:*:808:
-# free: 809
+spire:*:809:
 # free: 810
 calibreweb:*:811:
 foreman_proxy:*:812:

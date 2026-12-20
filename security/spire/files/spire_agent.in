@@ -1,0 +1,58 @@
+#!/bin/sh
+
+# PROVIDE: spire_agent
+# REQUIRE: LOGIN NETWORKING spire_server
+# KEYWORD: shutdown
+#
+# Add to /etc/rc.conf to enable the SPIRE agent:
+#
+# spire_agent_enable (bool):	Default "NO".
+# spire_agent_config (path):	Default "%%ETCDIR%%/agent.conf".
+# spire_agent_user (user):	Default "root".
+# spire_agent_group (group):	Default "wheel".
+# spire_agent_flags (str):	Extra "spire-agent run" arguments.
+# spire_agent_logfile (path):	Default "" (output goes to syslog).
+
+. /etc/rc.subr
+
+name=spire_agent
+rcvar=spire_agent_enable
+desc="SPIRE agent"
+
+load_rc_config $name
+
+: ${spire_agent_enable:="NO"}
+: ${spire_agent_config:="%%ETCDIR%%/agent.conf"}
+: ${spire_agent_user:="root"}
+: ${spire_agent_group:="wheel"}
+: ${spire_agent_logfile:=""}
+
+pidfile=/var/run/spire/${name}.pid
+procname=%%PREFIX%%/bin/spire-agent
+command=/usr/sbin/daemon
+required_files="${spire_agent_config}"
+start_precmd=spire_agent_precmd
+
+# daemon(8) starts as root (it writes the pid file and the log) and runs
+# spire-agent as the user, so rc.subr itself must not switch users.
+_runas=${spire_agent_user}
+_rungroup=${spire_agent_group}
+unset spire_agent_user spire_agent_group
+
+if [ -n "${spire_agent_logfile}" ]; then
+	_output="-o ${spire_agent_logfile}"
+else
+	_output="-S -T ${name}"
+fi
+command_args="-f -u ${_runas} -p ${pidfile} ${_output} ${procname} run -config ${spire_agent_config} ${spire_agent_flags}"
+
+spire_agent_precmd()
+{
+	install -d -o root -g wheel -m 0755 /var/run/spire /var/db/spire
+	# Every local user may connect to the Workload API socket in public/.
+	install -d -o "${_runas}" -g "${_rungroup}" -m 0755 \
+	    /var/run/spire/agent /var/run/spire/agent/public
+	install -d -o "${_runas}" -g "${_rungroup}" -m 0700 /var/db/spire/agent
+}
+
+run_rc_command "$1"

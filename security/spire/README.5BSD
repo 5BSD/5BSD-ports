@@ -1,0 +1,138 @@
+security/spire on 5BSD
+======================
+
+SPIRE 1.15.4 (server and agent) with the unix workload attestor at the
+security level of upstream SPIRE on Linux ("level 1 parity", owner decision
+2026-12-20).  No kernel change is involved.
+
+How the agent identifies a Workload API caller
+----------------------------------------------
+
+Upstream's BSD peer code asks for socket option 0x002 as LOCAL_PEERPID.  On
+FreeBSD and 5BSD that number is LOCAL_CREDS, a boolean, so the earlier port
+could not identify callers.  This port reads LOCAL_PEERCRED instead:
+
+1. When the agent accepts a Workload API connection, getsockopt(SOL_LOCAL,
+   LOCAL_PEERCRED) returns the struct xucred the kernel recorded when the
+   caller connected: cr_uid (effective UID), cr_groups (effective GID first,
+   then supplementary groups, at most XU_NGROUPS = 16 in all) and cr_pid.
+   A version other than XUCRED_VERSION, a group count outside 1..16 or a PID
+   of 0 refuses the connection.  This is the counterpart of SO_PEERCRED on
+   Linux (pkg/common/peertracker/uds_freebsd.go).
+2. The peer tracker registers a kqueue NOTE_EXIT filter for the PID
+   (upstream's BSD tracker) and records the process's start time from
+   kinfo_proc (sysctl kern.proc.pid), as the Linux tracker records the
+   starttime from /proc/<pid>/stat.
+3. The unix attestor reads the process for that PID through sysctl
+   kern.proc: uid (effective UID), gid (effective GID), the supplementary
+   groups, and with discover_workload_path the path from KERN_PROC_PATHNAME;
+   sha256 hashes the file at that path (as upstream does on every non-Linux
+   system).  Anything that cannot be read fails the attestation.
+4. After attestation, IsAlive (called by the Workload API before answering)
+   refuses the caller if kqueue reported its exit, if the process holding
+   the PID has another start time or is a zombie, or if its effective UID or
+   its group list (effective GID first) differ from the LOCAL_PEERCRED
+   record.  Linux compares the start time and the owner of /proc/<pid>; the
+   group comparison is an addition.  So the uid, gid and group selectors a
+   caller receives are the ones the kernel recorded at connect time.
+
+The gopsutil library reported the group count as the effective GID on
+FreeBSD (Gids() returned ki_ngroups); the port patches the vendored copy to
+return ki_groups[0].  That also fixes caller_gid in the server's audit log.
+
+Selectors
+---------
+
+unix:uid, unix:user, unix:gid, unix:group, unix:supplementary_gid and
+unix:supplementary_group, and with discover_workload_path = true, unix:path
+and unix:sha256.  The supplementary selectors list at most the first 15
+supplementary groups: xucred and kinfo_proc hold 16 groups including the
+effective GID, and the kernel keeps supplementary groups sorted by GID.
+
+Unsupported on 5BSD, and refused rather than ignored:
+
+- HOST_PROC (upstream's /proc redirection for containerized agents): the
+  unix attestor's configuration fails with "HOST_PROC is not supported on
+  FreeBSD".
+- The tpm_devid node attestor does not build on FreeBSD and is left out of
+  the agent; configuring it fails at startup as an unknown plugin.
+- The docker, k8s and systemd workload attestors are built as upstream but
+  read Linux interfaces; they are not qualified on 5BSD.
+
+Limits (the same as upstream SPIRE on Linux)
+--------------------------------------------
+
+- PID reuse.  A PID reused between the connection and the agent's accept is
+  detected only if the new process has other credentials than the caller;
+  one reused later is detected by the start time.  An attacker who wins the
+  PID race with the same credentials can obtain the winner's path and
+  sha256 selectors.
+- 16 groups, as above.  An entry naming a later supplementary group never
+  matches; that fails closed.
+- Any process that inherits or is passed a connected Workload API socket
+  receives the SVIDs issued for the connecting process, as upstream.
+- Jails.  The unix attestor has no jail selector, so a jailed uid N matches
+  host entries for uid N.  Run one agent per jail, with its own socket and
+  node identity, or register jail workloads with selectors no host process
+  can produce.
+- Running the agent as non-root: it then needs to see the workloads'
+  processes (security.bsd.see_other_uids, jails) and read their binaries for
+  sha256; otherwise path discovery fails closed.
+
+Files
+-----
+
+- files/src/...: new FreeBSD sources (peer credentials, the caller check,
+  the attestor's process info, the TPM catalog split) and their tests.
+- files/patch-*: the small upstream-shaped changes (build tags, the tracker
+  hook, the attestor's process hook and HOST_PROC refusal, the gopsutil GID
+  fix, the FreeBSD case of the exit-detection test).
+- files/spire_server.in, files/spire_agent.in: rc.d scripts (daemon(8),
+  syslog by default).  The server runs as user spire (809), the agent as
+  root.
+- files/*.conf.sample: join_token node attestation, sqlite datastore, disk
+  key managers, sockets under /var/run/spire, data under /var/db/spire.
+
+Qualification
+-------------
+
+Guest run SP-G2, 2026-12-20, 32 PASS and 0 FAIL: a 5BSD 16.0-CURRENT
+GENERIC-TEST guest (n288767-d500253a1d8f), plane on, 4 vCPUs under QEMU
+TCG.  The run directory is /usr/obj/5BSD-spire-parity-work/runs/SP-G2;
+results are in results/kyua-results/spire/results.txt.
+
+- Unit tests, built on the host from the patched source and run in the
+  guest: peertracker 17 passed (includes upstream's exit detection with the
+  FreeBSD case, LOCAL_PEERCRED on an accepted connection, ENOTCONN on an
+  unconnected socket, rejection of malformed xucreds, and the caller check
+  against start time, UID, groups and zombie state); unix attestor 21
+  passed (upstream's suite plus the FreeBSD process info and the HOST_PROC
+  refusal).
+- The package installs with pkg(8) and creates user spire (809).
+  spire_server and spire_agent start and stop from rc.d.  The server runs
+  as spire.
+- Join-token node attestation; the server lists the agent.
+- uid 1001 fetches an X.509 SVID (spiffe://example.org/uid-a) with a probe
+  client and with the upstream "spire-agent api fetch x509".  It fetches
+  and validates a JWT-SVID, with the probe and with "spire-agent api fetch
+  jwt".  On one Workload API stream it sees three serials with a 60 s TTL.
+- unix:supplementary_gid:2001 matches for a member of that group.
+- uid 1002 and root, which have no entry, are refused PermissionDenied for
+  X.509 and JWT.
+- unix:path: the registered path matches; a byte-identical copy at another
+  path, run by the same uid, is refused.
+- unix:sha256: the registered content matches at two paths; the same
+  binary with bytes appended, run by the same uid, is refused.
+
+The packages were built with TRYBROKEN for this run.  Removing BROKEN
+afterwards did not change the binaries (see the commit message).
+
+Test inputs that are not part of the package: the guest script
+(/usr/obj/5BSD-spire-parity-work/guest/guest-spire.sh), the svidprobe
+client (go-spiffe workloadapi), and a "go" shim that copies the
+peertracker test child, which was built on the host from upstream's
+peertracker_test_child_posix.go.  The guest has no Go toolchain.
+
+Note for Go programs on 5BSD: x/sys and syscall Getgroups use system call
+79 (FreeBSD 14 compat), which returns ENOSYS on kernels without
+COMPAT_FREEBSD14.  SPIRE does not call it.

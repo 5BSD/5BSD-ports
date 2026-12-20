@@ -1,4 +1,7 @@
-SPIRE is the SPIFFE Runtime Environment: it attests nodes and workloads and
-issues SPIFFE identities and credentials to authorized workloads.
+SPIRE is the SPIFFE Runtime Environment: a server that issues SPIFFE
+identities (X.509 and JWT SVIDs) and an agent that attests nodes and the
+workloads that call its Workload API, and delivers their identities.
 
-This port is under development; the 5BSD Workload API is not yet qualified.
+On 5BSD the agent's unix workload attestor reads the caller's credentials
+with LOCAL_PEERCRED and the binary path with KERN_PROC_PATHNAME, at the
+security level of upstream SPIRE on Linux. See README.5BSD.

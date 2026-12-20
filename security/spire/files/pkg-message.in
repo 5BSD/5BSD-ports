@@ -1,0 +1,45 @@
+[
+{ type: install
+  message: <<EOM
+SPIRE server and agent are installed.  Copy the samples in %%ETCDIR%%
+to server.conf and agent.conf, then enable them in /etc/rc.conf:
+
+  spire_server_enable="YES"
+  spire_agent_enable="YES"
+
+The server runs as %%SPIRE_USER%%; the agent runs as root so that its unix
+workload attestor can read other users' processes and binaries.  Both
+log to syslog unless spire_*_logfile is set.  The server's administrative
+socket is /var/run/spire/server/private/api.sock: pass it to the CLI with
+-socketPath.  Keys and the datastore live in /var/db/spire, which is kept
+when the package is removed.
+
+Workload attestation on 5BSD is at the level of upstream SPIRE on Linux,
+with the same limits:
+
+- The agent identifies a caller by the credentials (effective UID, effective
+  GID and groups) and the PID that the kernel recorded at connect time
+  (LOCAL_PEERCRED).  The path and sha256 selectors are read for that PID
+  (KERN_PROC_PATHNAME and the binary at that path).  As on Linux, a PID
+  reused between the connection and the agent's check is detected only if
+  the new process differs in start time or credentials, so an attacker who
+  can race the PID with the same credentials can obtain path or sha256
+  selectors that are not its own.  Entries that rely on unix:path or
+  unix:sha256 are only as strong as that race.
+- struct xucred holds at most 16 groups including the effective GID:
+  unix:supplementary_gid and unix:supplementary_group list at most the first
+  15 supplementary groups (the kernel keeps them sorted by GID).  Entries
+  that name a later group never match.
+- Any process that inherits or is passed a connected Workload API socket
+  receives the SVIDs issued to the process that connected, as upstream.
+- Jailed callers are matched by UID alone: the unix attestor has no jail
+  selector, so uid N inside a jail matches host entries for uid N.  Run a
+  separate agent per jail (with its own socket and node identity), or
+  register jail workloads with selectors no host process can produce.
+- Only the unix workload attestor is qualified on 5BSD; the TPM DevID node
+  attestor is not built.
+
+See %%DOCSDIR%%/README.5BSD.
+EOM
+}
+]
