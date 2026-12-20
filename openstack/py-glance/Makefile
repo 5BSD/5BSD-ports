@@ -8,8 +8,6 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack image service
 WWW=		https://docs.openstack.org/glance/latest/
 
-# Pending guest qualification (README.5BSD finish plan, Phase 3).
-BROKEN=		5BSD service integration and dependencies are incomplete
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE

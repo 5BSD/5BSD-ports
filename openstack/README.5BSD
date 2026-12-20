@@ -10,9 +10,9 @@ services on an exposed system.
 The category registers Glance, Keystone, Nova, Neutron, Placement, cotyledon,
 neutron-lib, os-ken, os-resource-classes and os-traits, plus a private build
 backend. Keystone, Placement and cotyledon passed the guest qualification of
-2026-12-19, and Neutron (as an API server only), neutron-lib and os-ken
-that of 2026-12-20; they are no longer BROKEN (see "Finish progress" at the
-end).  Glance and Nova remain BROKEN pending the work below. Paragraphs below that describe earlier isolated tests are kept as
+2026-12-19, and Glance, Neutron (as an API server only), neutron-lib and
+os-ken that of 2026-12-20; they are no longer BROKEN (see "Finish
+progress" at the end).  Nova remains BROKEN pending the work below. Paragraphs below that describe earlier isolated tests are kept as
 history. The library versions os-resource-classes 1.1.0 and os-traits
 3.9.0 match OpenStack 2026.2 upper constraints as checked 2026-12-19.
 The os-traits wheel build is patched to accept the tree's setuptools 63.1,
@@ -332,3 +332,30 @@ RPC with a message bus and agents, upgrades, a production MySQL setup.
 Also fixed on the way: devel/py-setproctitle's getproctitle() was empty on
 FreeBSD (neutron-lib's worker titles); devel/py-ovs 3.7.2 and
 net/openvswitch 3.7.2 updates.
+
+Glance 33.0.0 (2026-12-20)
+--------------------------
+
+Qualification run OS-G2 (ports commit 3b54667a3e0, TRYBROKEN=yes; a later
+commit removes only Glance's BROKEN line), rc 0, VM_CLEAN,
+/usr/obj/5BSD-openstack-work/runs/OS-G2:
+  * 150 OS-P12-7 packages installed, the other 45 runtime ports packaged
+    with the framework's dependency checks (PACKAGE_CLOSURE_PASS 45), pkg
+    check -d -a clean.  py312-glance records 41 dependencies; taskflow
+    depends on jsonschema 4, networkx 3.7_1 and pydot 4.0.1_1 (no
+    Graphviz, NumPy or SciPy in the closure, per the 2026-12-20 option
+    defaults).
+  * tests/guest-glance-api.py: Keystone as before, Glance configured as
+    its pkg-message says with the file store and SQLite, glance-manage
+    db_sync as the glance account, glance-api started by rc.d under
+    gunicorn.  No token 401; a member may not create a public image (403);
+    a member image is created, 1 MiB uploaded, shown active with the
+    upload's size and SHA-512 multihash, downloaded byte for byte, and
+    deleted together with its file-store data (404 after).
+  * OS-G1 (8438f80b048) passed the same checks but ended VM_NOT_CLEAN for
+    the runner/ledger mismatch recorded under Neutron.
+
+Not established: Glance's upstream unit suite (its test dependencies are
+not packaged), other stores (Cinder, S3, Swift and VMware backends are
+installed by glance-store's default options but untested), image import
+and conversion tasks, caching, MySQL deployments, upgrades.
