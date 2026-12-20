@@ -85,6 +85,7 @@ class ConsumerWatch:
         if isinstance(name, bytes):
             name = name.decode()
         message.ack()
+        print('rabbitmq: consumer.created on queue %s' % name, flush=True)
         if name in self.wanted and name not in self.seen:
             self.seen.add(name)
             print('rabbitmq: consumer on queue %s' % name, flush=True)
@@ -107,7 +108,7 @@ class ConsumerWatch:
 
             def watch(log=log, w=w):
                 try:
-                    wait_log(log, pidfiles[0], r' ERROR ', r'(?!)')
+                    wait_log(log, pidfiles[0], r' ERROR ', r'(?!)', echo=True)
                 except AssertionError:
                     pass
                 os.write(w, b'x')

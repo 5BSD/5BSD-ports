@@ -66,7 +66,12 @@ def wait_ready(service, rcname=None):
                     select.KQ_EV_ADD | select.KQ_EV_CLEAR,
                     select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND))
             if logf is not None:
-                seen += logf.read()
+                chunk = logf.read()
+                if echo and chunk:
+                    sys.stdout.write(''.join('%s: %s' % (os.path.basename(log), line)
+                                             for line in chunk.splitlines(True)))
+                    sys.stdout.flush()
+                seen += chunk
                 if pattern.search(seen):
                     print('%s: %s' % (service, pattern.search(seen).group(0)),
                           flush=True)
@@ -177,12 +182,13 @@ def dump_logs(names):
             sys.stdout.write(open(log, errors='replace').read())
 
 
-def wait_log(log, pidfile, ready, failed):
+def wait_log(log, pidfile, ready, failed, echo=False):
     """Wait until the file log matches ready, with kqueue.
 
     Fails when the log matches failed or when the process named by pidfile
     (once it is written) exits first.  For daemons whose rc.d script
-    returns before they accept connections."""
+    returns before they accept connections.  With echo, new log text is
+    copied to stdout as it is written."""
     ready_re, failed_re = re.compile(ready), re.compile(failed)
     kq = select.kqueue()
     dirfds = [os.open(d, os.O_RDONLY)
@@ -218,7 +224,12 @@ def wait_log(log, pidfile, ready, failed):
                         raise AssertionError('pid %d exited before it was ready:\n%s'
                                              % (pid, seen))
             if logf is not None:
-                seen += logf.read()
+                chunk = logf.read()
+                if echo and chunk:
+                    sys.stdout.write(''.join('%s: %s' % (os.path.basename(log), line)
+                                             for line in chunk.splitlines(True)))
+                    sys.stdout.flush()
+                seen += chunk
                 if failed_re.search(seen):
                     raise AssertionError('%s reports failure:\n%s' % (log, seen))
                 if ready_re.search(seen):
