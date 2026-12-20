@@ -1,5 +1,6 @@
 PORTNAME=	networkx
 DISTVERSION=	3.7
+PORTREVISION=	1
 PORTEPOCH=	2
 CATEGORIES=	math python
 MASTER_SITES=	PYPI
@@ -25,7 +26,10 @@ OPTIONS_DEFINE=		EXAMPLES GDAL LXML PANDAS PYDOT YAML
 OPTIONS_GROUP=		MATRIX RENDER
 OPTIONS_GROUP_MATRIX=	NUMPY SCIPY
 OPTIONS_GROUP_RENDER=	MPL GRAPHVIZ
-OPTIONS_DEFAULT=	NUMPY SCIPY MPL GDAL GRAPHVIZ LXML PANDAS PYDOT YAML
+# 5BSD: the heavy optional backends are off by default (owner decision
+# 2026-12-20; they may be turned back on later).  Upstream installs them
+# only as extras, and taskflow (OpenStack Glance) uses none of them.
+OPTIONS_DEFAULT=	LXML YAML
 
 NUMPY_DESC=		Matrix representation of graphs
 NUMPY_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}numpy>=1.20.0:math/py-numpy@${PY_FLAVOR}
