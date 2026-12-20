@@ -96,10 +96,15 @@ class ConsumerWatch:
         while True:
             self.conn.drain_events()
 
+    # An ERROR line, or a worker that cotyledon reports exited at startup
+    # (its traceback goes to stderr, which daemon(8) sends to syslog).
+    FAILED = r' ERROR |Child \d+ exited with status [1-9]'
+
     def wait(self, pidfiles, logs):
         """Return when every queue has a consumer.  Fail when a daemon(8)
         supervisor exits or a service logs an ERROR line first (for example
-        a broker it cannot reach, which oslo.messaging retries forever)."""
+        a broker it cannot reach, which oslo.messaging retries forever) or a
+        worker exits."""
         gone = {supervisor_gone(p): p for p in pidfiles}
         errors = {}
         for log in logs:
@@ -108,7 +113,7 @@ class ConsumerWatch:
 
             def watch(log=log, w=w):
                 try:
-                    wait_log(log, pidfiles[0], r' ERROR ', r'(?!)', echo=True)
+                    wait_log(log, pidfiles[0], self.FAILED, r'(?!)', echo=True)
                 except AssertionError:
                     pass
                 os.write(w, b'x')
@@ -338,7 +343,7 @@ if __name__ == '__main__':
     finally:
         dump_logs(('keystone', 'placement', 'glance', 'nova'))
         for log in ('/var/log/nova/nova-conductor.log',
-                    '/var/log/nova/nova-scheduler.log'):
+                    '/var/log/nova/nova-scheduler.log', '/var/log/messages'):
             if os.path.exists(log):
                 sys.stdout.write('--- %s ---\n' % log)
                 sys.stdout.write(open(log, errors='replace').read())

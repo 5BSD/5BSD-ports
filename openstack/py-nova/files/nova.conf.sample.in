@@ -61,8 +61,8 @@ lock_path = /var/db/nova/lock
 
 [oslo_messaging_rabbit]
 # RabbitMQ 4 deprecates transient non-exclusive and mirrored classic
-# queues; these are the queue settings OpenStack recommends for it.
+# queues: use quorum queues for every queue, with stable queue names.
+# (rabbit_stream_fanout would also need rabbit_qos_prefetch_count > 0.)
 rabbit_quorum_queue = true
 rabbit_transient_quorum_queue = true
-rabbit_stream_fanout = true
 use_queue_manager = true
