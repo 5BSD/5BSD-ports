@@ -66,12 +66,7 @@ def wait_ready(service, rcname=None):
                     select.KQ_EV_ADD | select.KQ_EV_CLEAR,
                     select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND))
             if logf is not None:
-                chunk = logf.read()
-                if echo and chunk:
-                    sys.stdout.write(''.join('%s: %s' % (os.path.basename(log), line)
-                                             for line in chunk.splitlines(True)))
-                    sys.stdout.flush()
-                seen += chunk
+                seen += logf.read()
                 if pattern.search(seen):
                     print('%s: %s' % (service, pattern.search(seen).group(0)),
                           flush=True)
