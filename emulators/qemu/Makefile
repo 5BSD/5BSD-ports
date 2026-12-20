@@ -120,9 +120,12 @@ CONFIGURE_ARGS+=	--disable-attr \
 			--disable-vnc
 .endif
 .if ${FLAVOR:U} == tools
-# qemu-keymap is not in the tools plist: do not build it when the build
-# host happens to have libxkbcommon.
-CONFIGURE_ARGS+=	--enable-tools --enable-zstd --disable-xkbcommon
+# Do not let libraries the build host happens to have change the package:
+# qemu-keymap (libxkbcommon) is not in the tools plist, and FUSE exports
+# (fusefs-libs3) and the ssh block driver (libssh) are not declared
+# dependencies of the tools flavor.
+CONFIGURE_ARGS+=	--enable-tools --enable-zstd --disable-xkbcommon \
+			--disable-fuse --disable-libssh
 .endif
 
 CFLAGS:=	${CFLAGS:C/-fno-tree-vrp//}

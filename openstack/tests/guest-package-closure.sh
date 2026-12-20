@@ -83,6 +83,10 @@ while read -r origin tarball wrkdir pkgname; do
 		echo "PKG_ADD_FAIL $origin"
 		exit 1
 	}
+	# Keep each package with the results as soon as it is installed, so a
+	# later port's failure does not lose the ones already built.
+	mkdir -p "$OUT/packages"
+	cp "$PACKAGES/All/$pkgname.pkg" "$OUT/packages/"
 	echo "PACKAGE_OK $origin $pkgname"
 done < "$IN/order.txt"
 
