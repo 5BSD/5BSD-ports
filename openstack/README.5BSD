@@ -390,3 +390,70 @@ qualified control-plane services do not reach them:
     loopback address, reached only when the host has no route.
   * os_brick (/proc/mounts, /proc/mdstat): volume attachment, compute only.
 These need fixing before nova-compute or any agent is supported.
+
+Nova 34.1.0 control plane (2026-12-20)
+--------------------------------------
+
+Qualification run OS-V11 (ports commit 1a39b7baecd, TRYBROKEN=yes; the
+following commit removes only Nova's BROKEN line), rc 0, VM_CLEAN,
+/usr/obj/5BSD-openstack-work/runs/OS-V11:
+  * Packages from earlier runs of this tree installed first (OS-P12-7,
+    OS-N4, OS-G2 and debug run OS-V6, which packaged the 15 ports the
+    Nova closure added: erlang-runtime28, rabbitmq, websockify, os-vif,
+    oslo.versionedobjects and others), as a prebuilt package is used only
+    if its exact name is what the tree builds now and every dependency it
+    records is also used; neutron-lib, neutron (now depending on
+    oslo.messaging 18.3.0_1) and py312-nova-34.1.0_2 packaged with the
+    framework's dependency checks (PACKAGE_CLOSURE_PASS 3), 251 packages
+    installed, pkg check -d -a clean.  py312-nova records 64 dependencies,
+    including PyMySQL, gunicorn, oslo.messaging and websockify (no NumPy).
+  * tests/guest-nova-api.py: Keystone, Placement and Glance as in their
+    runs (Glance with a public image), the Neutron API server (OS-N4
+    setup) and Nova's nova_api, nova and nova_cell0 databases on a MariaDB
+    11.8 test database, RabbitMQ 4.4 on Erlang 28 with an account for Nova
+    (the event exchange plugin enabled so consumer creation is observable).
+    nova-manage api_db sync, cell_v2 map_cell0 and create_cell, db sync as
+    the nova account; nova-conductor and nova-scheduler started by rc.d
+    (daemon(8)), the test waits until both consume their RabbitMQ queues,
+    then nova-api by rc.d under gunicorn.  No token 401; a member may not
+    create a flavor or change a quota (403); an admin flavor is visible to
+    the member; the member project's instance quota is set and read; a
+    member server create (microversion 2.37, networks none) is accepted
+    (202), the scheduler asks Placement for allocation candidates, the
+    conductor's build notification follows, the server is ERROR with a
+    "No valid host was found" fault, and it deletes (404 after); all
+    services stopped by rc.d.
+
+Found and fixed on the way (debug runs OS-V1 to OS-V10, OS-RD1/2, OS-ND1/2):
+  * devel/py-websockify: NumPy is an option, off by default (it pulled
+    gcc14 and OpenBLAS into Nova's closure; websockify runs without it),
+    following the owner's 2026-12-20 decision on heavy optional defaults.
+  * devel/py-oslo.messaging: the RabbitMQ queue manager read
+    /proc/<pgid>/stat and wrote /dev/shm (see "Linux /proc and /dev/shm
+    reads" above).
+  * The sample's [oslo_messaging_rabbit] selects quorum queues for durable
+    and transient queues and the queue manager; rabbit_stream_fanout is
+    left off because oslo.messaging refuses it without a positive
+    rabbit_qos_prefetch_count, which made every conductor and scheduler
+    worker exit at startup (cotyledon restarted them forever).
+  * Nova's API asks Neutron for every server's ports and security groups
+    (server show), so the Neutron API server is a prerequisite of the
+    control plane: the sample has a [neutron] section and pkg-message says
+    so; it is not a package dependency (an HTTP service, possibly on
+    another host).
+  * The rabbitmq account cannot read root's home: services start from /,
+    and rabbitmqctl needs HOME=/var/db/rabbitmq for the Erlang cookie
+    (the port's rc.d script sets both for itself).
+
+Scope: nova-api, nova-conductor and nova-scheduler only.  nova-compute and
+the console proxies (novncproxy, serialproxy, spicehtml5proxy) are in the
+package but unsupported: there is no 5BSD compute driver yet
+(5BSD-NOVA-BHYVE.md), and their /proc, /sys and rootwrap reads are listed
+above.  Not established: Nova's upstream unit suite (its test dependencies
+are not packaged), memcached caching (oslo.cache's memcache_pool backend
+needs python-memcached, not a dependency: stevedore logs the failed entry
+point as an ERROR when it enumerates backends, harmlessly), TLS, cells
+beyond cell1, upgrades, a production MySQL setup, and RabbitMQ clustering.
+nova-manage prints eventlet's monkey-patching AttributeError traceback on
+every run (eventlet with Python 3.12; the commands complete); the services
+run in native threading mode and are not affected.

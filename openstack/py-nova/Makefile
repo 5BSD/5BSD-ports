@@ -9,9 +9,9 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack compute service
 WWW=		https://docs.openstack.org/nova/latest/
 
-# Source and dependency integration only: 5BSD runtime, packaging and tests
-# remain incomplete; do not deploy even when forcing a build.
-BROKEN=		5BSD service integration and dependencies are incomplete
+# Qualified for the control plane only (nova-api, nova-conductor,
+# nova-scheduler; README.5BSD, guest run OS-V11).  nova-compute has no
+# 5BSD driver yet (5BSD-NOVA-BHYVE.md) and is not supported.
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
