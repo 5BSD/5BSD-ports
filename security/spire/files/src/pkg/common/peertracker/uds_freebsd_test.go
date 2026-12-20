@@ -10,6 +10,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/spiffe/spire/pkg/common/bsdproc/bsdproctest"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
@@ -83,30 +84,81 @@ func TestCallerCheck(t *testing.T) {
 
 	kp, err := kinfoProc(self.PID)
 	require.NoError(t, err)
-	require.NoError(t, matchCaller(kp, kp.Start, self))
+	snap := snapshotOf(kp)
+	require.NotZero(t, snap.uniqueid)
+	require.NoError(t, matchCaller(kp, snap, self))
 
-	otherStart := kp.Start
-	otherStart.Usec++
+	otherStart := snap
+	otherStart.start[1]++
 	require.ErrorContains(t, matchCaller(kp, otherStart, self), "start time")
+
+	otherProcess := snap
+	otherProcess.uniqueid++
+	require.ErrorContains(t, matchCaller(kp, otherProcess, self), "lifetime id")
+
+	execed := snap
+	execed.execgen++
+	require.ErrorContains(t, matchCaller(kp, execed, self), "executed another image")
+
+	jailed := snap
+	jailed.jid++
+	require.ErrorContains(t, matchCaller(kp, jailed, self), "jail")
 
 	otherUID := self
 	otherUID.UID++
-	require.ErrorContains(t, matchCaller(kp, kp.Start, otherUID), "uid")
+	require.ErrorContains(t, matchCaller(kp, snap, otherUID), "uid")
 
 	otherGroups := self
 	otherGroups.groups = append([]uint32{self.groups[0] + 1}, self.groups[1:]...)
-	require.ErrorContains(t, matchCaller(kp, kp.Start, otherGroups), "groups")
+	require.ErrorContains(t, matchCaller(kp, snap, otherGroups), "groups")
 
 	fewerGroups := self
 	fewerGroups.groups = append(self.groups[:len(self.groups):len(self.groups)], 4242)
-	require.ErrorContains(t, matchCaller(kp, kp.Start, fewerGroups), "groups")
+	require.ErrorContains(t, matchCaller(kp, snap, fewerGroups), "groups")
 
 	zombie := *kp
 	zombie.Stat = procZombie
-	require.ErrorContains(t, matchCaller(&zombie, kp.Start, self), "exited")
+	require.ErrorContains(t, matchCaller(&zombie, snap, self), "exited")
 
 	_, err = newCallerCheck(CallerInfo{PID: self.PID, UID: self.UID})
 	require.Error(t, err)
+}
+
+// A caller that execs another binary after the accept keeps its PID, start
+// time and credentials, and is refused (the fork-then-exec route to another
+// binary's path and sha256 selectors).
+func TestCallerCheckRefusesExec(t *testing.T) {
+	self, err := getSelfInfo(t)
+	require.NoError(t, err)
+
+	h := bsdproctest.StartExec(t)
+	info := self
+	info.PID = h.Pid()
+
+	check, err := newCallerCheck(info)
+	require.NoError(t, err)
+	require.NoError(t, check())
+
+	h.Act(t)
+	require.ErrorContains(t, check(), "executed another image")
+}
+
+// A caller moved into a jail after the accept is refused.
+func TestCallerCheckRefusesJailAttach(t *testing.T) {
+	self, err := getSelfInfo(t)
+	require.NoError(t, err)
+	jid := bsdproctest.Jail(t, "spire-peertracker-test")
+
+	h := bsdproctest.StartJailAttach(t, jid)
+	info := self
+	info.PID = h.Pid()
+
+	check, err := newCallerCheck(info)
+	require.NoError(t, err)
+	require.NoError(t, check())
+
+	h.Act(t)
+	require.ErrorContains(t, check(), "jail")
 }
 
 func TestCallerCheckExitedProcess(t *testing.T) {

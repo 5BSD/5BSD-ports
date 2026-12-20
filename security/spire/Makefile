@@ -1,6 +1,7 @@
 PORTNAME=	spire
 DISTVERSIONPREFIX=	v
 DISTVERSION=	1.15.4
+PORTREVISION=	1
 CATEGORIES=	security
 
 MAINTAINER=	kory@5bsd.org
@@ -18,10 +19,13 @@ GO_TARGET=	./cmd/spire-agent ./cmd/spire-server
 GO_LDFLAGS=	-w -X github.com/spiffe/spire/pkg/common/version.gittag=${DISTVERSION}
 
 SUB_FILES=	pkg-message
-SUB_LIST=	SPIRE_USER=${USERS} SPIRE_GROUP=${GROUPS}
+SUB_LIST=	SPIRE_USER=spire SPIRE_GROUP=spire \
+		SPIRE_AGENT_USER=spireagent SPIRE_AGENT_GROUP=spireagent
 
-USERS=		spire
-GROUPS=		spire
+# spire runs the server; spireagent runs the agent (never as spire, which
+# owns the server's keys).
+USERS=		spire spireagent
+GROUPS=		spire spireagent
 
 PORTDOCS=	README.5BSD
 

@@ -7,39 +7,58 @@ to server.conf and agent.conf, then enable them in /etc/rc.conf:
   spire_server_enable="YES"
   spire_agent_enable="YES"
 
-The server runs as %%SPIRE_USER%%; the agent runs as root so that its unix
-workload attestor can read other users' processes and binaries.  Both
-log to syslog unless spire_*_logfile is set.  The server's administrative
-socket is /var/run/spire/server/private/api.sock: pass it to the CLI with
--socketPath.  Keys and the datastore live in /var/db/spire, which is kept
-when the package is removed.
+The server runs as %%SPIRE_USER%%, the agent as %%SPIRE_AGENT_USER%%.  Never run the
+agent as %%SPIRE_USER%%: the agent parses requests from every local user, and as
+%%SPIRE_USER%% a compromised agent could read the server's keys in
+/var/db/spire/server.  The agent needs no privilege to attest callers on a
+default 5BSD host (security.bsd.see_other_uids=1); run it as root
+(spire_agent_user="root", spire_agent_group="wheel") only if it must hash
+binaries that are not world-readable.  An earlier root agent's
+/var/db/spire/agent is handed to %%SPIRE_AGENT_USER%% at the next start.
 
-Workload attestation on 5BSD is at the level of upstream SPIRE on Linux,
-with the same limits:
+Both daemons disable ptrace, ktrace and core dumps for every user but
+root at start (procctl PROC_TRACE_CTL), set no_new_privs, run with
+"limits -c 0", and are restarted by daemon(8) 5 seconds after they exit.
+SPIRE_5BSD_ALLOW_TRACE=1 in their environment turns the procctl part off
+for debugging.  Both log to syslog unless spire_*_logfile is set.  The
+server's administrative socket is /var/run/spire/server/private/api.sock:
+pass it to the CLI with -socketPath.  Keys and the datastore live in
+/var/db/spire, which is kept when the package is removed; KeyManager
+"memory" in server.conf keeps the server's keys off disk.
 
-- The agent identifies a caller by the credentials (effective UID, effective
-  GID and groups) and the PID that the kernel recorded at connect time
-  (LOCAL_PEERCRED).  The path and sha256 selectors are read for that PID
-  (KERN_PROC_PATHNAME and the binary at that path).  As on Linux, a PID
-  reused between the connection and the agent's check is detected only if
-  the new process differs in start time or credentials, so an attacker who
-  can race the PID with the same credentials can obtain path or sha256
-  selectors that are not its own.  Entries that rely on unix:path or
-  unix:sha256 are only as strong as that race.
-- struct xucred holds at most 16 groups including the effective GID:
-  unix:supplementary_gid and unix:supplementary_group list at most the first
-  15 supplementary groups (the kernel keeps them sorted by GID).  Entries
-  that name a later group never match.
+Workload attestation (unix attestor), what an entry is worth:
+
+- unix:path or unix:sha256 alone can be claimed by ANY user allowed to
+  execute that binary, with no race: a process connects to the Workload
+  API, forks, and execs the registered binary; its child reads the SVID
+  from the shared socket.  The agent refuses a caller that execs after
+  the agent accepted its connection, but an exec between connect and
+  accept is not seen.  Always pair a path or sha256 selector with a
+  unix:uid (or unix:gid) that only the service uses.
+- unix:uid N (with or without path/sha256) can be claimed by any process
+  running as uid N.
 - Any process that inherits or is passed a connected Workload API socket
   receives the SVIDs issued to the process that connected, as upstream.
-- Jailed callers are matched by UID alone: the unix attestor has no jail
-  selector, so uid N inside a jail matches host entries for uid N.  Run a
-  separate agent per jail (with its own socket and node identity), or
-  register jail workloads with selectors no host process can produce.
+- A caller in another jail than the agent is refused by default
+  (jailed_callers = "refuse").  With "qualify" it is attested only with
+  unix:jail:<name>, unix:jail_uid:<name>:<uid> and unix:jail_gid.
+  Prefer one agent per jail.
+- At most the first 15 supplementary groups are seen.
 - Only the unix workload attestor is qualified on 5BSD; the TPM DevID node
   attestor is not built.
 
 See %%DOCSDIR%%/README.5BSD.
+EOM
+}
+{ type: upgrade
+  maximum_version: "1.15.4"
+  message: <<EOM
+The SPIRE agent now runs as user %%SPIRE_AGENT_USER%%, not root, and refuses callers in
+other jails by default.  Its existing /var/db/spire/agent is handed to
+%%SPIRE_AGENT_USER%% at the next start.  To run it as root again, set spire_agent_user="root" and
+spire_agent_group="wheel".  Jailed workloads that used this agent need an
+agent in their jail, or jailed_callers = "qualify" and entries with jail
+selectors.  See %%DOCSDIR%%/README.5BSD.
 EOM
 }
 ]

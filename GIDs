@@ -752,7 +752,7 @@ act_runner:*:806:
 bosun:*:807:
 clixon:*:808:
 spire:*:809:
-# free: 810
+spireagent:*:810:
 calibreweb:*:811:
 foreman_proxy:*:812:
 hitch:*:813:

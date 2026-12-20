@@ -24,7 +24,12 @@ What 5BSD maintains beyond upstream FreeBSD
 -----------------------------------------
 SPIRE: security/spire (SPIRE 1.15.4 server and agent) has the unix workload
 attestor at upstream-on-Linux parity: callers by LOCAL_PEERCRED, path by
-KERN_PROC_PATHNAME; limits in its pkg-message and README.5BSD.
+KERN_PROC_PATHNAME.  Hardened with 5BSD mechanisms: the agent runs as its
+own user spireagent (810), both daemons disable trace and cores
+(procctl), the caller check refuses an exec after accept (kinfo_proc audit
+token fields), callers in other jails are refused by default
+(jailed_callers), listener rights and Boundary states are locked, and
+daemon(8) restarts both.  Limits in its pkg-message and README.5BSD.
 
 Inventory checked 2026-11-05 after merging FreeBSD ports main 30927e6a72.
 Upstream is the "freebsd" remote (https://git.freebsd.org/ports.git); later

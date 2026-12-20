@@ -12,6 +12,9 @@
 # spire_server_group (group):	Default "%%SPIRE_GROUP%%".
 # spire_server_flags (str):	Extra "spire-server run" arguments.
 # spire_server_logfile (path):	Default "" (output goes to syslog).
+# spire_server_limits (str):	Default "-c 0" (no core files; limits(1)).
+# spire_server_restart_delay (int): Default "5": daemon(8) restarts the
+#				server this many seconds after it exits.
 
 . /etc/rc.subr
 
@@ -26,14 +29,18 @@ load_rc_config $name
 : ${spire_server_user:="%%SPIRE_USER%%"}
 : ${spire_server_group:="%%SPIRE_GROUP%%"}
 : ${spire_server_logfile:=""}
+: ${spire_server_limits:="-c 0"}
+: ${spire_server_restart_delay:="5"}
 
+# The pid file names daemon(8), the supervisor that restarts the server;
+# rc.subr signals it, and it stops the server and does not restart it.
 pidfile=/var/run/spire/${name}.pid
-procname=%%PREFIX%%/bin/spire-server
+procname=/usr/sbin/daemon
 command=/usr/sbin/daemon
 required_files="${spire_server_config}"
 start_precmd=spire_server_precmd
 
-# daemon(8) starts as root (it writes the pid file and the log) and runs
+# daemon(8) starts as root (it writes the pid files and the log) and runs
 # spire-server as the user, so rc.subr itself must not switch users.
 _runas=${spire_server_user}
 _rungroup=${spire_server_group}
@@ -44,7 +51,13 @@ if [ -n "${spire_server_logfile}" ]; then
 else
 	_output="-S -T ${name}"
 fi
-command_args="-f -u ${_runas} -p ${pidfile} ${_output} ${procname} run -config ${spire_server_config} ${spire_server_flags}"
+# daemon(8) -u sets the user's login class limits, so limits(1) applies
+# spire_server_limits again after the switch, to spire-server itself.
+_limitcmd=
+if [ -n "${spire_server_limits}" ]; then
+	_limitcmd="/usr/bin/limits ${spire_server_limits}"
+fi
+command_args="-f -R ${spire_server_restart_delay} -u ${_runas} -P ${pidfile} -p /var/run/spire/${name}.child.pid ${_output} ${_limitcmd} %%PREFIX%%/bin/spire-server run -config ${spire_server_config} ${spire_server_flags}"
 
 spire_server_precmd()
 {

@@ -3,7 +3,93 @@ security/spire on 5BSD
 
 SPIRE 1.15.4 (server and agent) with the unix workload attestor at the
 security level of upstream SPIRE on Linux ("level 1 parity", owner decision
-2026-12-20).  No kernel change is involved.
+2026-12-20), hardened with 5BSD's own mechanisms where a port can do it
+alone (review spire-port-native-security-review.md, port-only plan steps
+1-8).  No kernel or base change is involved.
+
+Read "What an entry is worth" before registering workloads.
+
+What an entry is worth
+----------------------
+
+- unix:path or unix:sha256 alone can be claimed by ANY user who may
+  execute that binary.  No race is needed: a process P connects to the
+  Workload API, forks a child C (which inherits the connected socket),
+  and execs the registered binary B.  B is not set-id, so execve keeps
+  P's PID, start time, uid and groups, and the agent reads B's path and
+  sha256 for P's PID; C reads B's SVID from the shared socket.  This works
+  the same on upstream SPIRE on Linux.  On 5BSD the agent refuses a caller
+  that execs after the agent accepted its connection (see "Exec and PID
+  reuse"), but an exec between connect(2) and the agent's accept is not
+  seen, so the attack still succeeds when P execs at once.
+- So always pair a path or sha256 selector with a unix:uid (or unix:gid)
+  that only the service uses: such an entry can be claimed only by a
+  process running as that uid, which can read the service's memory and
+  files anyway.  unix:uid N alone can be claimed by any process running as
+  uid N.  A set-uid B changes the uid, so the attack does not cross uids.
+- Any process that inherits or is passed a connected Workload API socket
+  receives the SVIDs issued for the process that connected, as upstream.
+  The agent cannot prevent that: Boundary rights are a property of the
+  client's descriptor (see "Workload clients on 5BSD").
+- A caller in another jail than the agent is refused by default; see
+  "Jails".
+- At most the first 15 supplementary groups are seen (see "Selectors").
+
+Users: never run the agent as spire
+-----------------------------------
+
+The server runs as user spire (809), the agent as user spireagent (810),
+both created by the package.  Never run the agent as spire: the agent
+parses gRPC from every local user, and a compromise of the agent as spire
+reads the server's CA and JWT keys in /var/db/spire/server.  rc.d refuses
+spire_agent_user="spire".
+
+The agent needs no privilege on a default 5BSD host:
+
+- LOCAL_PEERCRED on its accepted sockets needs none;
+- sysctl kern.proc.pid.<pid>, KERN_PROC_PATHNAME and kqueue NOTE_EXIT need
+  p_cansee(), which security.bsd.see_other_uids=1 and see_other_gids=1
+  (the defaults) grant; the host sees processes in its jails;
+- unix:sha256 needs to read the binary: world-readable binaries hash, a
+  binary the agent cannot read fails the attestation (closed);
+- public/ and /var/db/spire/agent belong to the agent user.
+
+Run the agent as root (spire_agent_user="root", spire_agent_group="wheel")
+only if it must hash binaries that are not world-readable.  With
+see_other_uids=0 a non-root agent cannot attest other users' processes;
+that fails closed.  rc.d hands an earlier root agent's /var/db/spire/agent
+to the agent user at the next start, and only while that directory is
+still root-owned, so no link planted by another user redirects the chown.
+
+Debugging, cores and restart
+----------------------------
+
+- At start (Go init, before main) both binaries call procctl(2)
+  PROC_TRACE_CTL with PROC_TRACE_CTL_DISABLE: ptrace, ktrace, procstat
+  -e/-f/-k, truss and gcore are refused to every user but root (root keeps
+  PRIV_DEBUG_DENIED), and so are new DTrace pid-provider probes and hwpmc;
+  the kernel refuses every core dump of them (P2_NOTRACE), whatever
+  kern.sugid_coredump or RLIMIT_CORE say.  They also set
+  PROC_NO_NEW_PRIVS_CTL: nothing they exec gains set-id privilege.  A
+  failing procctl stops the program.  This applies to every subcommand,
+  the CLIs included.
+- SPIRE_5BSD_ALLOW_TRACE=1 in the environment skips both calls, for
+  debugging with truss or gcore.  It is read before the calls.  The Go
+  runtime ignores the environment of a set-id process, and then this
+  variable too.
+- Neither program ever opts in to a core with PROC_GRANTCORE_CTL: both
+  hold key material.
+- rc.d runs both under "limits -c 0" (spire_*_limits) as well.
+- rc.d starts daemon(8) with -R 5: a daemon that exits is restarted after
+  spire_*_restart_delay seconds (5).  /var/run/spire/spire_*.pid names
+  daemon(8), which rc.subr signals to stop (daemon then stops the SPIRE
+  process and does not restart it); spire_*.child.pid names the SPIRE
+  process.
+
+Root is not stopped.  Stopping root's ptrace needs a capprotect shield
+applied by the launcher (base work: a daemon(8) --protect option) or the
+exec-only application entry, which waits on base fix B1 (recorded as
+5bsd-issues/2026-12-20-switchboard-aborts-boot-on-invalid-exec-only-app-entry.md).
 
 How the agent identifies a Workload API caller
 ----------------------------------------------
@@ -20,34 +106,181 @@ could not identify callers.  This port reads LOCAL_PEERCRED instead:
    of 0 refuses the connection.  This is the counterpart of SO_PEERCRED on
    Linux (pkg/common/peertracker/uds_freebsd.go).
 2. The peer tracker registers a kqueue NOTE_EXIT filter for the PID
-   (upstream's BSD tracker) and records the process's start time from
-   kinfo_proc (sysctl kern.proc.pid), as the Linux tracker records the
-   starttime from /proc/<pid>/stat.
+   (upstream's BSD tracker) and records from kinfo_proc (sysctl
+   kern.proc.pid) the process's start time, as the Linux tracker records
+   the starttime from /proc/<pid>/stat, and 5BSD's audit token fields
+   ki_uniqueid (a lifetime id never reused while the system runs) and
+   ki_execgen (changed by every execve), and ki_jid.  kinfo_proc is
+   decoded with a port-local mirror of 5BSD's layout (pkg/common/bsdproc);
+   a kernel that reports no audit token fails every caller (closed).
 3. The unix attestor reads the process for that PID through sysctl
    kern.proc: uid (effective UID), gid (effective GID), the supplementary
    groups, and with discover_workload_path the path from KERN_PROC_PATHNAME;
    sha256 hashes the file at that path (as upstream does on every non-Linux
-   system).  Anything that cannot be read fails the attestation.
+   system).  The path is refused if the process made an exec since
+   attestation started.  Anything that cannot be read fails the
+   attestation.
 4. After attestation, IsAlive (called by the Workload API before answering)
    refuses the caller if kqueue reported its exit, if the process holding
-   the PID has another start time or is a zombie, or if its effective UID or
-   its group list (effective GID first) differ from the LOCAL_PEERCRED
-   record.  Linux compares the start time and the owner of /proc/<pid>; the
-   group comparison is an addition.  So the uid, gid and group selectors a
-   caller receives are the ones the kernel recorded at connect time.
+   the PID has another lifetime id or start time, made an exec, is in
+   another jail or is a zombie, or if its effective UID or its group list
+   (effective GID first) differ from the LOCAL_PEERCRED record.
 
-The gopsutil library reported the group count as the effective GID on
-FreeBSD (Gids() returned ki_ngroups); the port patches the vendored copy to
-return ki_groups[0].  That also fixes caller_gid in the server's audit log.
+Exec and PID reuse
+------------------
+
+Because of step 4, a caller that execs another binary after the agent
+accepted its connection is refused (Unauthenticated, "process executed
+another image after the connection was accepted"), whatever selectors its
+entries use, and a PID reused after the accept is refused exactly
+(ki_uniqueid) instead of by a microsecond start time.
+
+What remains: the kernel records no audit token at connect, so an exec, or
+a PID reuse by a process with the same credentials, between connect(2) and
+the agent's accept is not seen.  A process that connects and execs at once
+can win that window, so the F1 attack above still works, less reliably.
+Closing it needs the kernel to record the connector's audit token at
+connect (LOCAL_PEERTOKEN, base item B4).
+
+Jails
+-----
+
+The agent compares each caller's jail (ki_jid, recorded at accept) with
+its own.  A caller in the agent's own jail is attested as usual.  For any
+other caller the unix attestor option jailed_callers decides:
+
+- "refuse" (the default): the request is denied (PermissionDenied).
+  Before port revision 1, uid N inside a jail matched host entries for
+  uid N.
+- "qualify": the caller is attested only with unix:jail:<name>,
+  unix:jail_uid:<name>:<uid> and unix:jail_gid:<name>:<gid>, never with
+  the plain uid, gid, group, path or sha256 selectors that host entries
+  name.  <name> is the jail's name as the agent sees it (jail_get(2);
+  "parent.child" for a nested jail seen from the host).  These selectors
+  are 5BSD-only.
+
+A process can enter a jail but never leave one; a caller that enters a
+jail after the accept is refused.
+
+Deployment patterns:
+
+- One agent per jail (preferred for tenants).  Install the package in the
+  jail (pkg -j <jail> install spire), with its own join token, socket and
+  data directory, and run its agent there as spireagent.  A jailed agent
+  sees only its jail's processes (and its child jails'), so plain uid
+  selectors mean "in this jail".  It needs no root.
+- A host agent with its socket exposed to a jail.  Mount only the public/
+  directory read-only into the jail, never all of /var/run/spire:
+
+    mkdir -p <jailroot>/var/run/spire/agent
+    mount -t nullfs -o ro /var/run/spire/agent/public <jailroot>/var/run/spire/agent
+
+  connect(2) to a socket through a read-only nullfs works.  Use it with
+  jailed_callers = "qualify" and entries with jail selectors; with the
+  default the jail's callers are refused.
+- A jailed server.  The server is a network service whose value is its
+  keys: run it in its own jail (vnet or a dedicated address), with
+  /var/db/spire/server inside the jail, and reach its admin socket with
+  jexec, or by nullfs-exposing its private/ directory to the host CLI.  A
+  compromise of the server process is then contained to the jail; host
+  root can still read the keys.
+
+Keys
+----
+
+- The server's KeyManager "memory" (plugin_data {}) keeps no key on disk:
+  every restart makes a new X.509 CA and JWT signing key, and the
+  datastore keeps the earlier bundle entries, so SVIDs signed before the
+  restart stay valid until they expire.  It is upstream and supported, and
+  it is the no-keys-at-rest option; the cost is a CA rotation at each
+  restart.  The sample uses "disk" (/var/db/spire/server/keys.json).
+- Keep "disk" for the agent: with join_token attestation the agent must
+  keep its node SVID key across restarts.
+
+Workload clients on 5BSD (optional)
+-----------------------------------
+
+The agent cannot stop a workload from leaking its own Workload API
+connection to programs it forks or execs, or from passing it on: that is a
+property of the client's descriptor.  A cooperative Go workload can lock
+its own connection with 5BSD Boundary rights, through go-spiffe's gRPC
+dial options:
+
+    /*
+    #include <sys/types.h>
+    #include <sys/capsicum.h>
+    #include <errno.h>
+
+    static int
+    lock_fd(int fd)
+    {
+    	if (cap_xfer_limit(fd, CAP_XFER_NONE) != 0 ||
+    	    cap_clofork_limit(fd, CAP_CLOFORK_LOCKED) != 0 ||
+    	    cap_cloexec_limit(fd, CAP_CLOEXEC_LOCKED) != 0)
+    		return (errno);
+    	return (0);
+    }
+    */
+    import "C"
+
+    const socketPath = "/var/run/spire/agent/public/api.sock"
+
+    func lockedDialer(ctx context.Context, _ string) (net.Conn, error) {
+    	d := net.Dialer{Control: func(_, _ string, rc syscall.RawConn) error {
+    		var e C.int
+    		if err := rc.Control(func(fd uintptr) { e = C.lock_fd(C.int(fd)) }); err != nil {
+    			return err
+    		}
+    		if e != 0 {
+    			return syscall.Errno(e)
+    		}
+    		return nil
+    	}}
+    	return d.DialContext(ctx, "unix", socketPath)
+    }
+
+    client, err := workloadapi.New(ctx,
+    	workloadapi.WithAddr("unix://"+socketPath),
+    	workloadapi.WithDialOptions(grpc.WithContextDialer(lockedDialer)))
+
+The three states are monotonic (the process cannot undo them), allowed in
+capability mode, and shown by procstat -C.  The descriptor then cannot be
+sent with SCM_RIGHTS (ENOTCAPABLE) and is closed in every child at fork
+and at exec.  Limits: this protects a well-behaved workload from its own
+helpers, plugins and shells.  It is no boundary against another process of
+the workload's uid, which connects for itself (the F1 attack above), and
+clients that dial by path without such an option (Envoy, other SDKs) get
+nothing from it.
+
+The agent's own descriptors
+---------------------------
+
+The Workload API listener (and the server's API listener) has its
+capability rights limited with cap_rights_limit(2) to accept, event, read,
+write, shutdown, getsockopt, setsockopt, getpeername, getsockname and
+fcntl (F_GETFL and F_SETFL only); accepted sockets inherit these rights.
+The listener and every accepted connection are locked against transfer
+and closed at fork and at exec (Boundary rights, as above), so no future
+plugin or code change can inherit or receive them.  This is defense in
+depth only: outside capability mode the agent can open the socket path
+again.  Capability mode itself is not possible for either program (SPIRE
+opens files by absolute path, reads kern.proc and dials the server).
 
 Selectors
 ---------
 
 unix:uid, unix:user, unix:gid, unix:group, unix:supplementary_gid and
 unix:supplementary_group, and with discover_workload_path = true, unix:path
-and unix:sha256.  The supplementary selectors list at most the first 15
-supplementary groups: xucred and kinfo_proc hold 16 groups including the
-effective GID, and the kernel keeps supplementary groups sorted by GID.
+and unix:sha256; for callers in other jails with jailed_callers =
+"qualify", only unix:jail, unix:jail_uid and unix:jail_gid.  The
+supplementary selectors list at most the first 15 supplementary groups:
+xucred and kinfo_proc hold 16 groups including the effective GID, and the
+kernel keeps supplementary groups sorted by GID.  An entry naming a later
+group never matches (closed).
+
+The gopsutil library reported the group count as the effective GID on
+FreeBSD (Gids() returned ki_ngroups); the port patches the vendored copy to
+return ki_groups[0].  That also fixes caller_gid in the server's audit log.
 
 Unsupported on 5BSD, and refused rather than ignored:
 
@@ -57,81 +290,78 @@ Unsupported on 5BSD, and refused rather than ignored:
 - The tpm_devid node attestor does not build on FreeBSD and is left out of
   the agent; configuring it fails at startup as an unknown plugin.
 - The docker, k8s and systemd workload attestors are built as upstream but
-  read Linux interfaces; they are not qualified on 5BSD.
-
-Limits (the same as upstream SPIRE on Linux)
---------------------------------------------
-
-- PID reuse.  A PID reused between the connection and the agent's accept is
-  detected only if the new process has other credentials than the caller;
-  one reused later is detected by the start time.  An attacker who wins the
-  PID race with the same credentials can obtain the winner's path and
-  sha256 selectors.
-- 16 groups, as above.  An entry naming a later supplementary group never
-  matches; that fails closed.
-- Any process that inherits or is passed a connected Workload API socket
-  receives the SVIDs issued for the connecting process, as upstream.
-- Jails.  The unix attestor has no jail selector, so a jailed uid N matches
-  host entries for uid N.  Run one agent per jail, with its own socket and
-  node identity, or register jail workloads with selectors no host process
-  can produce.
-- Running the agent as non-root: it then needs to see the workloads'
-  processes (security.bsd.see_other_uids, jails) and read their binaries for
-  sha256; otherwise path discovery fails closed.
+  read Linux interfaces; they are not qualified on 5BSD, and may need more
+  than the agent's unprivileged user.
 
 Files
 -----
 
-- files/src/...: new FreeBSD sources (peer credentials, the caller check,
-  the attestor's process info, the TPM catalog split) and their tests.
+- files/src/...: new FreeBSD sources and their tests: peer credentials
+  and the caller check (pkg/common/peertracker), the 5BSD kinfo_proc
+  mirror and jail names (pkg/common/bsdproc, with bsdproctest helpers for
+  the tests), procctl hardening (pkg/common/bsdharden, called from
+  cmd/spire-agent and cmd/spire-server), listener rights and descriptor
+  states (peertracker/listener_limit_freebsd.go), the attestor's process
+  info and jail policy, the TPM catalog split.
 - files/patch-*: the small upstream-shaped changes (build tags, the tracker
-  hook, the attestor's process hook and HOST_PROC refusal, the gopsutil GID
-  fix, the FreeBSD case of the exit-detection test).
-- files/spire_server.in, files/spire_agent.in: rc.d scripts (daemon(8),
-  syslog by default).  The server runs as user spire (809), the agent as
-  root.
+  hook, the listener hooks, the attestor's process and platform hooks,
+  jailed_callers and the HOST_PROC refusal, the gopsutil GID fix, the
+  FreeBSD case of the exit-detection test).
+- files/spire_server.in, files/spire_agent.in: rc.d scripts (daemon(8) -R,
+  limits -c 0, syslog by default).
 - files/*.conf.sample: join_token node attestation, sqlite datastore, disk
   key managers, sockets under /var/run/spire, data under /var/db/spire.
 
 Qualification
 -------------
 
-Guest run SP-G2, 2026-12-20, 32 PASS and 0 FAIL: a 5BSD 16.0-CURRENT
-GENERIC-TEST guest (n288767-d500253a1d8f), plane on, 4 vCPUs under QEMU
-TCG.  The run directory is /usr/obj/5BSD-spire-parity-work/runs/SP-G2;
-results are in results/kyua-results/spire/results.txt.
+Guest run SP-G4, 2026-12-20, 51 PASS and 0 FAIL, VM_CLEAN: a 5BSD
+16.0-CURRENT GENERIC-TEST guest (n288767-d500253a1d8f), plane on, 4 vCPUs
+under QEMU TCG.  The run directory is
+/usr/obj/5BSD-spire-parity-work/runs/SP-G4; results are in
+results/kyua-results/spire/results.txt.  The 32 checks of the parity run
+SP-G2 all pass again, with the agent as spireagent; the new ones:
 
-- Unit tests, built on the host from the patched source and run in the
-  guest: peertracker 17 passed (includes upstream's exit detection with the
-  FreeBSD case, LOCAL_PEERCRED on an accepted connection, ENOTCONN on an
-  unconnected socket, rejection of malformed xucreds, and the caller check
-  against start time, UID, groups and zombie state); unix attestor 21
-  passed (upstream's suite plus the FreeBSD process info and the HOST_PROC
-  refusal).
-- The package installs with pkg(8) and creates user spire (809).
-  spire_server and spire_agent start and stop from rc.d.  The server runs
-  as spire.
-- Join-token node attestation; the server lists the agent.
-- uid 1001 fetches an X.509 SVID (spiffe://example.org/uid-a) with a probe
-  client and with the upstream "spire-agent api fetch x509".  It fetches
-  and validates a JWT-SVID, with the probe and with "spire-agent api fetch
-  jwt".  On one Workload API stream it sees three serials with a 60 s TTL.
-- unix:supplementary_gid:2001 matches for a member of that group.
-- uid 1002 and root, which have no entry, are refused PermissionDenied for
-  X.509 and JWT.
-- unix:path: the registered path matches; a byte-identical copy at another
-  path, run by the same uid, is refused.
-- unix:sha256: the registered content matches at two paths; the same
-  binary with bytes appended, run by the same uid, is refused.
-
-The packages were built with TRYBROKEN for this run.  Removing BROKEN
-afterwards did not change the binaries (see the commit message).
+- Unit tests built on the host from the patched source and run in the
+  guest as root: peertracker 20 passed (adds the audit-token caller check:
+  lifetime id, exec after accept, jail entered after accept; and the
+  listener rights and locked states), unix attestor 26 passed (adds the
+  path refused after an exec, jailed_callers refuse/qualify with a real
+  jail, configuration), bsdproc 5 passed (5BSD kinfo_proc fields, exec
+  changes ki_execgen only, jail names), bsdharden 4 passed (procctl status,
+  the escape hatch).
+- R1: user spireagent (810) created; the agent runs as spireagent under
+  daemon(8) and attests uid, path and sha256 of world-readable binaries;
+  a 0500 binary of another user fails closed; with see_other_uids=0 the
+  agent attests nothing (closed).
+- R2: agent and server report PROC_TRACE_CTL disabled and no_new_privs;
+  procstat -e, procstat -f and truss -p as the agent's own uid are
+  refused, as root they work; coredumpsize is 0; a spire-agent process
+  aborted with GOTRACEBACK=crash, kern.sugid_coredump=1 and an unlimited
+  core size leaves no core, and with SPIRE_5BSD_ALLOW_TRACE=1 the same
+  abort does.
+- Restart: the agent killed with SIGKILL is restarted by daemon(8).
+- F1 (R4): uid 1002 connects, forks and execs a binary registered only
+  by sha256 or only by path, after the agent accepted: refused 5/5; the
+  same with a matching uid entry is refused too; without exec the child
+  gets the parent's SVIDs (control).  Connecting and exec'ing at once (the
+  documented residual) won 0/20 tries in SP-G4 and 1/20 in the earlier run
+  SP-G3.
+- R5: a jailed uid 1001 connects through a read-only nullfs public/ and
+  is refused by default; with jailed_callers = "qualify" it gets only the
+  unix:jail_uid entry, not the host uid entry, and the host uid keeps its
+  own.
+- R-CAP-1/R-BR-2: procstat -f -C shows the listener with limited rights
+  and states "nll"; the README dialer fetches SVIDs over a locked
+  descriptor that SCM_RIGHTS refuses to send (ENOTCAPABLE).
 
 Test inputs that are not part of the package: the guest script
 (/usr/obj/5BSD-spire-parity-work/guest/guest-spire.sh), the svidprobe
-client (go-spiffe workloadapi), and a "go" shim that copies the
-peertracker test child, which was built on the host from upstream's
-peertracker_test_child_posix.go.  The guest has no Go toolchain.
+client (probe-src: go-spiffe workloadapi, the F1 probe, the locked dialer),
+and a "go" shim that copies the peertracker test child, built on the host
+from upstream's peertracker_test_child_posix.go.  The guest has no Go
+toolchain.
+
 
 Note for Go programs on 5BSD: x/sys and syscall Getgroups use system call
 79 (FreeBSD 14 compat), which returns ENOSYS on kernels without

@@ -26,6 +26,9 @@ plugins {
         }
     }
 
+    # Keys at rest in keys_path.  KeyManager "memory" (plugin_data {})
+    # keeps no keys on disk: every restart makes a new CA and JWT key
+    # (the datastore keeps the earlier bundle entries until they expire).
     KeyManager "disk" {
         plugin_data {
             keys_path = "/var/db/spire/server/keys.json"

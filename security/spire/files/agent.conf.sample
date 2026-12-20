@@ -1,6 +1,6 @@
 # SPIRE agent configuration for 5BSD.  See agent_full.conf in the SPIRE
-# source for every option.  Started by rc.d/spire_agent (as root by default:
-# the unix workload attestor reads other users' processes and binaries).
+# source for every option.  Started by rc.d/spire_agent as user "spireagent"
+# (never as "spire", the server's user).
 agent {
     data_dir = "/var/db/spire/agent"
     log_level = "INFO"
@@ -33,11 +33,18 @@ plugins {
     # Selectors: unix:uid, unix:user, unix:gid, unix:group,
     # unix:supplementary_gid, unix:supplementary_group (the first 15
     # supplementary groups), and with discover_workload_path, unix:path and
-    # unix:sha256.  See /usr/local/share/doc/spire/README.5BSD.
+    # unix:sha256.  A path or sha256 selector alone can be claimed by anyone
+    # who may execute that binary: pair it with a unix:uid that only the
+    # service uses.  See /usr/local/share/doc/spire/README.5BSD.
     WorkloadAttestor "unix" {
         plugin_data {
             # discover_workload_path = true
             # workload_size_limit = 0
+            # A caller in another jail than the agent: "refuse" (the
+            # default), or "qualify" to attest it with only
+            # unix:jail:<name>, unix:jail_uid:<name>:<uid> and
+            # unix:jail_gid:<name>:<gid>.
+            # jailed_callers = "refuse"
         }
     }
 }
