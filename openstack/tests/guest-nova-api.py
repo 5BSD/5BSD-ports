@@ -148,6 +148,10 @@ def write_conf(path, text, group):
 
 
 def main():
+    # Services start from /, as rc does at boot: Erlang's code server stops
+    # the VM when it cannot read its working directory (root's home is not
+    # readable by the rabbitmq account).
+    os.chdir('/')
     password = setup_keystone()
     status, admin, _ = token('admin', password, 'admin')
     assert status == 201 and admin
@@ -229,8 +233,11 @@ flavor = keystone
     run('sysrc', 'rabbitmq_enable=YES')
     # The rc.d script returns after "rabbitmqctl wait" on the broker's pidfile.
     run('service', 'rabbitmq', 'start')
-    as_user('rabbitmq', 'rabbitmqctl add_user nova %s' % rabbitpw)
-    as_user('rabbitmq', 'rabbitmqctl set_permissions -p / nova ".*" ".*" ".*"')
+    # rabbitmqctl reads the broker's Erlang cookie from the account's home.
+    rabbit_env = dict(os.environ, HOME='/var/db/rabbitmq')
+    as_user('rabbitmq', 'rabbitmqctl add_user nova %s' % rabbitpw, env=rabbit_env)
+    as_user('rabbitmq', 'rabbitmqctl set_permissions -p / nova ".*" ".*" ".*"',
+            env=rabbit_env)
     rabbit_url = 'amqp://nova:%s@127.0.0.1:5672//' % rabbitpw
 
     # Nova, as its pkg-message says.
