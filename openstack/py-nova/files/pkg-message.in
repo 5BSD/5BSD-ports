@@ -1,0 +1,32 @@
+[
+{ type: install
+  message: <<EOM
+This package runs the Nova control plane: nova-api, nova-conductor and
+nova-scheduler.  No compute driver is available on 5BSD yet, so servers
+are accepted and then fail to schedule ("No valid host was found").
+
+To set up the control plane on this host:
+
+1. Keystone, Placement and Glance running; in Keystone, the nova service
+   user (role service in the service project) and the compute service and
+   endpoint.
+2. RabbitMQ (net/rabbitmq) with an account for Nova, and MySQL or MariaDB
+   with the databases nova_api, nova and nova_cell0.
+3. Copy %%PREFIX%%/etc/nova/nova.conf.sample and api-paste.ini.sample and
+   set the credentials, transport_url and database connections.
+4. As root, create the databases and cells:
+     su -m nova -c 'nova-manage api_db sync'
+     su -m nova -c 'nova-manage cell_v2 map_cell0 --database_connection mysql+pymysql://.../nova_cell0'
+     su -m nova -c 'nova-manage cell_v2 create_cell --name cell1'
+     su -m nova -c 'nova-manage db sync'
+5. Enable and start the services:
+     sysrc nova_conductor_enable=YES nova_scheduler_enable=YES nova_api_enable=YES
+     service nova-conductor start
+     service nova-scheduler start
+     service nova-api start
+
+The API listens on 127.0.0.1:8774 (nova_api_bind in rc.conf) through the
+gunicorn WSGI server.
+EOM
+}
+]

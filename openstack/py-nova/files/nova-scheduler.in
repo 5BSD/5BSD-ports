@@ -1,0 +1,41 @@
+#!/bin/sh
+#
+# PROVIDE: nova_scheduler
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+#
+# Add the following lines to /etc/rc.conf to run the Nova scheduler:
+#
+# nova_scheduler_enable (bool):	Set to "YES" to enable it.  Default: "NO".
+# nova_scheduler_user (str):	Default: "%%USERS%%".
+# nova_scheduler_group (str):	Default: "%%GROUPS%%".
+#
+# nova-scheduler reads %%PREFIX%%/etc/nova/nova.conf and logs to its
+# log_dir (the sample sets /var/log/nova).
+
+. /etc/rc.subr
+
+name=nova_scheduler
+rcvar=nova_scheduler_enable
+
+load_rc_config $name
+
+: ${nova_scheduler_enable:=NO}
+: ${nova_scheduler_user:=%%USERS%%}
+: ${nova_scheduler_group:=%%GROUPS%%}
+
+pidfile=/var/run/nova/${name}.pid
+command=/usr/sbin/daemon
+command_args="-P ${pidfile} -f -S -T ${name} %%PREFIX%%/bin/nova-scheduler"
+required_files="%%PREFIX%%/etc/nova/nova.conf"
+start_precmd="nova_scheduler_precmd"
+# rc.subr runs the command as ${nova_scheduler_user} (su -m), so daemon(8) and its
+# pidfile directory belong to that account; precmd runs as root.
+
+nova_scheduler_precmd()
+{
+	install -d -o ${nova_scheduler_user} -g ${nova_scheduler_group} -m 0755 /var/run/nova
+	install -d -o ${nova_scheduler_user} -g ${nova_scheduler_group} -m 0750 /var/log/nova
+}
+
+run_rc_command "$1"

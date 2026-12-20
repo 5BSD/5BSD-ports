@@ -85,8 +85,10 @@ def wait_ready(service, rcname=None):
             logf.close()
 
 
-def call(method, url, token=None, body=None, expect=None):
+def call(method, url, token=None, body=None, expect=None, nova_version=None):
     headers = {'Accept': 'application/json'}
+    if nova_version:
+        headers['OpenStack-API-Version'] = 'compute ' + nova_version
     data = None
     if body is not None:
         data = json.dumps(body).encode()

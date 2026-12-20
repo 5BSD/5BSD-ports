@@ -79,7 +79,9 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}cotyledon>=2.2.0:openstack/py-cotyledon@${PY
 		${PYTHON_PKGNAMEPREFIX}python-dateutil>=2.7.0:devel/py-python-dateutil@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}futurist>=3.2.1:devel/py-futurist@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}openstacksdk>=4.4.0:devel/py-openstacksdk@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}pyyaml>=5.1:devel/py-pyyaml@${PY_FLAVOR}
+		${PYTHON_PKGNAMEPREFIX}pyyaml>=5.1:devel/py-pyyaml@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}gunicorn>=26.2.0:www/py-gunicorn@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}pymysql>=0.8.0:databases/py-pymysql@${PY_FLAVOR}
 
 # Missing direct dependencies: none mapped by name
 
@@ -90,6 +92,28 @@ NO_ARCH=	yes
 # Use the private build backend; the system setuptools remains unchanged.
 OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
 MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
+
+CONFLICTS_INSTALL=	py??-nova-*
+NOVA_ETCDIR=	${PREFIX}/etc/nova
+PLIST_FILES=	"@sample etc/nova/nova.conf.sample" \
+		"@sample etc/nova/api-paste.ini.sample" \
+		"@dir(nova,nova,0750) /var/db/nova" \
+		"@dir(nova,nova,0750) /var/db/nova/lock" \
+		"@dir(nova,nova,0750) /var/log/nova"
+SUB_FILES=	nova.conf.sample pkg-message
+SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
+USE_RC_SUBR=	nova-api nova-conductor nova-scheduler
+USERS=		nova
+GROUPS=		nova
+
+post-patch:
+	@${REINPLACE_CMD} "s|'OS_NOVA_CONFIG_DIR', '/etc/nova'|'OS_NOVA_CONFIG_DIR', '${NOVA_ETCDIR}'|" \
+		${WRKSRC}/nova/api/openstack/wsgi_app.py
+
+post-install:
+	${MKDIR} ${STAGEDIR}${NOVA_ETCDIR} ${STAGEDIR}/var/db/nova/lock ${STAGEDIR}/var/log/nova
+	${INSTALL_DATA} ${WRKDIR}/nova.conf.sample ${STAGEDIR}${NOVA_ETCDIR}/nova.conf.sample
+	${INSTALL_DATA} ${WRKSRC}/etc/nova/api-paste.ini ${STAGEDIR}${NOVA_ETCDIR}/api-paste.ini.sample
 
 # Examples must never overwrite an administrator's configuration.
 post-stage:

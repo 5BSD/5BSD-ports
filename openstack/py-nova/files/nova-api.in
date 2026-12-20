@@ -1,0 +1,60 @@
+#!/bin/sh
+#
+# PROVIDE: nova_api
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+#
+# Add the following lines to /etc/rc.conf to run the Nova compute API (control plane):
+#
+# nova_api_enable (bool):	Set to "YES" to enable Nova.  Default: "NO".
+# nova_api_bind (str):		Listen address (gunicorn --bind).
+#				Default: "127.0.0.1:8774".
+# nova_api_workers (int):	Gunicorn worker processes.  Default: "1"; the
+#				SQLite sample takes one writer at a time, so
+#				raise it only with a server database.
+# nova_api_user (str):		Default: "%%USERS%%".
+# nova_api_group (str):		Default: "%%GROUPS%%".
+# nova_api_logdir (str):	Default: "/var/log/nova".
+# nova_api_gunicorn_args (str):	More gunicorn arguments.  Default: "".
+#
+# The API reads %%PREFIX%%/etc/nova/nova.conf and api-paste.ini.  The
+# databases and cells are set up with nova-manage before the first start
+# (see pkg-message).
+
+. /etc/rc.subr
+
+name=nova_api
+rcvar=nova_api_enable
+
+load_rc_config $name
+
+: ${nova_api_enable:=NO}
+: ${nova_api_bind:=127.0.0.1:8774}
+: ${nova_api_workers:=1}
+: ${nova_api_user:=%%USERS%%}
+: ${nova_api_group:=%%GROUPS%%}
+: ${nova_api_logdir:=/var/log/nova}
+: ${nova_api_gunicorn_args:=}
+
+pidfile=/var/run/nova/${name}.pid
+command=/usr/sbin/daemon
+command_args="-P ${pidfile} -f -S -T ${name} \
+    %%PYTHON_CMD%% -m gunicorn --bind ${nova_api_bind} \
+    --workers ${nova_api_workers} \
+    --control-socket /var/run/nova/nova-api-gunicorn.ctl \
+    --error-logfile ${nova_api_logdir}/gunicorn.log \
+    --access-logfile ${nova_api_logdir}/access.log \
+    ${nova_api_gunicorn_args} nova.wsgi.osapi_compute:application"
+required_files="%%PREFIX%%/etc/nova/nova.conf"
+start_precmd="nova_api_precmd"
+# rc.subr runs the command as ${nova_api_user} (su -m), so daemon(8) and its
+# pidfile directory belong to that account; precmd runs as root.
+
+nova_api_precmd()
+{
+	install -d -o ${nova_api_user} -g ${nova_api_group} -m 0755 /var/run/nova
+	install -d -o ${nova_api_user} -g ${nova_api_group} -m 0750 \
+	    ${nova_api_logdir}
+}
+
+run_rc_command "$1"
