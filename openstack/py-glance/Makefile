@@ -8,7 +8,7 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack image service
 WWW=		https://docs.openstack.org/glance/latest/
 
-# Source and dependency integration only; this is not a deployable service.
+# Pending guest qualification (README.5BSD finish plan, Phase 3).
 BROKEN=		5BSD service integration and dependencies are incomplete
 
 LICENSE=	APACHE20
@@ -56,7 +56,8 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}pbr>=3.1.1:devel/py-pbr@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}requests>=2.18.0:www/py-requests@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}glance-store>=5.3.0:devel/py-glance-store@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.service>=4.2.0:devel/py-oslo.service@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}cotyledon>=2.2.0:openstack/py-cotyledon@${PY_FLAVOR}
+		${PYTHON_PKGNAMEPREFIX}cotyledon>=2.2.0:openstack/py-cotyledon@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}gunicorn>=26.2.0:www/py-gunicorn@${PY_FLAVOR}
 
 TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}oslo.config>=8.1.0:devel/py-oslo.config@${PY_FLAVOR}
 
@@ -64,6 +65,16 @@ USES=		python:3.11+
 USE_PYTHON=	autoplist concurrent pep517
 NO_ARCH=	yes
 CONFLICTS_INSTALL=	py??-glance-*
+USE_RC_SUBR=	glance-api
+USERS=		glance
+GROUPS=		glance
+SUB_FILES=	pkg-message
+SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
+PLIST_FILES+=	"@dir(glance,glance,0750) /var/db/glance" \
+		"@dir(glance,glance,0750) /var/db/glance/images" \
+		"@dir(glance,glance,0750) /var/db/glance/staging" \
+		"@dir(glance,glance,0750) /var/db/glance/tasks" \
+		"@dir(glance,glance,0750) /var/log/glance"
 GLANCE_ETCDIR=	${PREFIX}/etc/glance
 GLANCE_CONFS=	glance-api.conf glance-cache.conf glance-manage.conf glance-scrubber.conf glance-api-paste.ini
 GLANCE_METADEFS=	cim-processor-allocation-setting-data.json cim-resource-allocation-setting-data.json cim-storage-allocation-setting-data.json cim-virtual-system-setting-data.json compute-aggr-disk-filter.json compute-aggr-iops-filter.json compute-aggr-num-instances.json compute-cpu-pinning.json compute-guest-memory-backing.json compute-guest-shutdown.json compute-host-capabilities.json compute-hypervisor.json compute-instance-data.json compute-libvirt-image.json compute-libvirt.json compute-quota.json compute-randomgen.json compute-vcputopology.json compute-vmware-flavor.json compute-vmware-quota-flavor.json compute-vmware.json compute-vtpm-hw.json compute-vtpm.json compute-watchdog.json compute-xenapi.json glance-common-image-props.json image-signature-verification.json operating-system.json software-databases.json software-runtimes.json software-webservers.json storage-volume-type.json
@@ -84,7 +95,9 @@ post-patch:
 	@${REINPLACE_CMD} "s|/etc/glance|${GLANCE_ETCDIR}|g" ${WRKSRC}/etc/glance-api.conf ${WRKSRC}/etc/glance-cache.conf ${WRKSRC}/etc/glance-scrubber.conf ${WRKSRC}/etc/glance-api-paste.ini
 
 post-install:
-	${MKDIR} ${STAGEDIR}${GLANCE_ETCDIR}/metadefs
+	${MKDIR} ${STAGEDIR}${GLANCE_ETCDIR}/metadefs ${STAGEDIR}/var/log/glance \
+		${STAGEDIR}/var/db/glance/images ${STAGEDIR}/var/db/glance/staging \
+		${STAGEDIR}/var/db/glance/tasks
 .for f in ${GLANCE_CONFS}
 	${INSTALL_DATA} ${WRKSRC}/etc/${f} ${STAGEDIR}${GLANCE_ETCDIR}/${f}.sample
 .endfor

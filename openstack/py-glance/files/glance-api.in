@@ -1,0 +1,60 @@
+#!/bin/sh
+#
+# PROVIDE: glance_api
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+#
+# Add the following lines to /etc/rc.conf to run the Glance image API:
+#
+# glance_api_enable (bool):	Set to "YES" to enable Glance.  Default: "NO".
+# glance_api_bind (str):		Listen address (gunicorn --bind).
+#				Default: "127.0.0.1:9292".
+# glance_api_workers (int):	Gunicorn worker processes.  Default: "1"; the
+#				SQLite sample takes one writer at a time, so
+#				raise it only with a server database.
+# glance_api_user (str):		Default: "%%USERS%%".
+# glance_api_group (str):		Default: "%%GROUPS%%".
+# glance_api_logdir (str):	Default: "/var/log/glance".
+# glance_api_gunicorn_args (str):	More gunicorn arguments.  Default: "".
+#
+# The API reads %%PREFIX%%/etc/glance/glance-api.conf and
+# glance-api-paste.ini.  The schema is created with glance-manage db_sync
+# before the first start (see pkg-message).
+
+. /etc/rc.subr
+
+name=glance_api
+rcvar=glance_api_enable
+
+load_rc_config $name
+
+: ${glance_api_enable:=NO}
+: ${glance_api_bind:=127.0.0.1:9292}
+: ${glance_api_workers:=1}
+: ${glance_api_user:=%%USERS%%}
+: ${glance_api_group:=%%GROUPS%%}
+: ${glance_api_logdir:=/var/log/glance}
+: ${glance_api_gunicorn_args:=}
+
+pidfile=/var/run/glance/${name}.pid
+command=/usr/sbin/daemon
+command_args="-P ${pidfile} -f -S -T ${name} \
+    %%PYTHON_CMD%% -m gunicorn --bind ${glance_api_bind} \
+    --workers ${glance_api_workers} \
+    --control-socket /var/run/glance/gunicorn.ctl \
+    --error-logfile ${glance_api_logdir}/gunicorn.log \
+    --access-logfile ${glance_api_logdir}/access.log \
+    ${glance_api_gunicorn_args} glance.wsgi.api:application"
+required_files="%%PREFIX%%/etc/glance/glance-api.conf"
+start_precmd="glance_api_precmd"
+# rc.subr runs the command as ${glance_api_user} (su -m), so daemon(8) and its
+# pidfile directory belong to that account; precmd runs as root.
+
+glance_api_precmd()
+{
+	install -d -o ${glance_api_user} -g ${glance_api_group} -m 0755 /var/run/glance
+	install -d -o ${glance_api_user} -g ${glance_api_group} -m 0750 \
+	    ${glance_api_logdir}
+}
+
+run_rc_command "$1"

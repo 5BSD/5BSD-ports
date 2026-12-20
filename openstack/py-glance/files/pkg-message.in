@@ -1,0 +1,29 @@
+[
+{ type: install
+  message: <<EOM
+To set up the Glance image API on this host:
+
+1. In Keystone, create the glance service user (role service in the
+   service project) and the image service and endpoint.
+2. Copy %%PREFIX%%/etc/glance/glance-api-paste.ini.sample to
+   glance-api-paste.ini and write glance-api.conf (the sample
+   glance-api.conf.sample lists every option) with at least:
+     [DEFAULT] enabled_backends = fs:file
+     [glance_store] default_backend = fs
+     [fs] filesystem_store_datadir = /var/db/glance/images/
+     [os_glance_staging_store] filesystem_store_datadir = /var/db/glance/staging/
+     [os_glance_tasks_store] filesystem_store_datadir = /var/db/glance/tasks/
+     [database] connection = ...
+     [keystone_authtoken] (the glance service user's credentials)
+     [paste_deploy] flavor = keystone
+3. As root, create the schema:
+     su -m glance -c 'glance-manage db_sync'
+4. Enable and start the service:
+     sysrc glance_api_enable=YES
+     service glance-api start
+
+The API listens on 127.0.0.1:9292 (glance_api_bind in rc.conf) through the
+gunicorn WSGI server.
+EOM
+}
+]
