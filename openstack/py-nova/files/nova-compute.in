@@ -1,0 +1,41 @@
+#!/bin/sh
+#
+# PROVIDE: nova_compute
+# REQUIRE: LOGIN libvirtd
+# KEYWORD: shutdown
+#
+# Add the following lines to /etc/rc.conf to run the Nova compute service:
+#
+# nova_compute_enable (bool):	Set to "YES" to enable it.  Default: "NO".
+# nova_compute_user (str):	Default: "%%USERS%%".
+# nova_compute_group (str):	Default: "%%GROUPS%%".
+#
+# nova-compute reads %%PREFIX%%/etc/nova/nova.conf and logs to its
+# log_dir (the sample sets /var/log/nova).
+
+. /etc/rc.subr
+
+name=nova_compute
+rcvar=nova_compute_enable
+
+load_rc_config $name
+
+: ${nova_compute_enable:=NO}
+: ${nova_compute_user:=%%USERS%%}
+: ${nova_compute_group:=%%GROUPS%%}
+
+pidfile=/var/run/nova/${name}.pid
+command=/usr/sbin/daemon
+command_args="-P ${pidfile} -f -S -T ${name} %%PREFIX%%/bin/nova-compute"
+required_files="%%PREFIX%%/etc/nova/nova.conf"
+start_precmd="nova_compute_precmd"
+# rc.subr runs the command as ${nova_compute_user} (su -m), so daemon(8) and its
+# pidfile directory belong to that account; precmd runs as root.
+
+nova_compute_precmd()
+{
+	install -d -o ${nova_compute_user} -g ${nova_compute_group} -m 0755 /var/run/nova
+	install -d -o ${nova_compute_user} -g ${nova_compute_group} -m 0750 /var/log/nova
+}
+
+run_rc_command "$1"

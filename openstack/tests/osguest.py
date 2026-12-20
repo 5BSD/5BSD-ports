@@ -246,3 +246,52 @@ def wait_log(log, pidfile, ready, failed, echo=False):
         for f in (logf, pidf):
             if f is not None:
                 f.close()
+
+
+def wait_path(path, pidfile):
+    """Wait until path exists (a daemon's socket, for example), with kqueue
+    on its nearest existing ancestor directory.  Fails when the process named
+    by pidfile, once that is written, exits first."""
+    kq = select.kqueue()
+    watched, pid = {}, None
+    try:
+        while True:
+            # Register the directory watches before looking, so a change
+            # between the look and the wait is not missed.
+            changes = []
+            for target in (path, pidfile):
+                d = os.path.dirname(target)
+                while not os.path.isdir(d):
+                    d = os.path.dirname(d)
+                if d not in watched:
+                    watched[d] = os.open(d, os.O_RDONLY)
+                    changes.append(select.kevent(
+                        watched[d], select.KQ_FILTER_VNODE,
+                        select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                        select.KQ_NOTE_WRITE))
+            if changes:
+                kq.control(changes, 0, None)
+            if os.path.exists(path):
+                print('%s: present' % path, flush=True)
+                return
+            if pid is None and os.path.exists(pidfile):
+                with open(pidfile) as f:
+                    text = f.read().strip()
+                if text:
+                    pid = int(text)
+                    try:
+                        kq.control([select.kevent(pid, select.KQ_FILTER_PROC,
+                                                  select.KQ_EV_ADD,
+                                                  select.KQ_NOTE_EXIT)], 0, None)
+                    except ProcessLookupError:
+                        raise AssertionError('pid %d exited before %s appeared'
+                                             % (pid, path))
+                    continue
+            events = kq.control(None, 8, None)
+            if any(e.filter == select.KQ_FILTER_PROC for e in events) and \
+                    not os.path.exists(path):
+                raise AssertionError('pid %s exited before %s appeared' % (pid, path))
+    finally:
+        kq.close()
+        for fd in watched.values():
+            os.close(fd)

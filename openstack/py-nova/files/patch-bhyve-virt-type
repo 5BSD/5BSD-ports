@@ -1,0 +1,97 @@
+--- nova/conf/libvirt.py.orig
++++ nova/conf/libvirt.py
+@@ -104,7 +104,7 @@
+ """),
+     cfg.StrOpt('virt_type',
+                default='kvm',
+-               choices=('kvm', 'lxc', 'qemu', 'parallels'),
++               choices=('kvm', 'lxc', 'qemu', 'parallels', 'bhyve'),
+                help="""
+ Describes the virtualization type (or so called domain type) libvirt should
+ use.
+--- nova/virt/libvirt/blockinfo.py.orig
++++ nova/virt/libvirt/blockinfo.py
+@@ -98,6 +98,9 @@
+     'kvm': ['virtio', 'scsi', 'ide', 'usb', 'fdc', 'sata'],
+     'lxc': ['lxc'],
+     'parallels': ['ide', 'scsi'],
++    # libvirt's bhyve driver: virtio-blk disks and AHCI (SATA) disks and
++    # CD-ROMs.
++    'bhyve': ['virtio', 'sata'],
+     # we no longer support UML or Xen, but we keep track of their bus types so
+     # we can reject them for other virt types
+     'xen': ['xen', 'ide'],
+@@ -242,6 +245,11 @@
+         if not is_disk_bus_valid_for_virt(virt_type, disk_bus):
+             raise exception.UnsupportedHardware(model=disk_bus,
+                                                 virt=virt_type)
++        # bhyve's virtio-blk carries disks only; CD-ROMs need AHCI.
++        if (virt_type == 'bhyve' and device_type == 'cdrom' and
++                disk_bus != 'sata'):
++            raise exception.UnsupportedHardware(model=disk_bus,
++                                                virt=virt_type)
+         return disk_bus
+ 
+     # Otherwise pick a hypervisor default disk bus
+@@ -271,6 +279,11 @@
+             return "virtio"
+         elif device_type == "floppy":
+             return "fdc"
++    elif virt_type == "bhyve":
++        if device_type == "cdrom":
++            return "sata"
++        elif device_type == "disk":
++            return "virtio"
+     elif virt_type == "lxc":
+         return "lxc"
+     elif virt_type == "parallels":
+--- nova/virt/libvirt/driver.py.orig
++++ nova/virt/libvirt/driver.py
+@@ -485,9 +485,13 @@
+ 
+         super().__init__(virtapi)
+ 
+-        if not sys.platform.startswith('linux'):
++        # bhyve is FreeBSD's hypervisor; every other virt type needs Linux.
++        if not (sys.platform.startswith('linux') or
++                (CONF.libvirt.virt_type == 'bhyve' and
++                 sys.platform.startswith('freebsd'))):
+             raise exception.InternalError(
+-                _('The libvirt driver only works on Linux'))
++                _('The libvirt driver only works on Linux, or on FreeBSD '
++                  'with virt_type bhyve'))
+ 
+         self._host = host.Host(self._uri(), read_only,
+                                lifecycle_event_handler=self.emit_event,
+@@ -1580,6 +1584,7 @@
+             'kvm': 'qemu+%(scheme)s://%(dest)s/system',
+             'qemu': 'qemu+%(scheme)s://%(dest)s/system',
+             'parallels': 'parallels+tcp://%(dest)s/system',
++            'bhyve': 'bhyve+%(scheme)s://%(dest)s/system',
+         }
+         dest = oslo_netutils.escape_ipv6(dest)
+ 
+--- nova/virt/libvirt/host.py.orig
++++ nova/virt/libvirt/host.py
+@@ -34,6 +34,7 @@
+ import operator
+ import os
+ import queue
++import sys
+ import threading
+ import typing as ty
+ 
+@@ -1319,6 +1320,13 @@
+             # For file_backed_memory, report the total usage of guests,
+             # ignoring host memory
+             return self._sum_domain_memory_mb()
++        elif not sys.platform.startswith('linux'):
++            # No /proc/meminfo (FreeBSD): libvirt's node memory statistics
++            # carry the same free, buffers and cached counters, in KiB.
++            stats = self.get_connection().getMemoryStats(
++                libvirt.VIR_NODE_MEMORY_STATS_ALL_CELLS, 0)
++            avail = stats['free'] + stats['buffers'] + stats['cached']
++            return self.get_memory_mb_total() - (avail // units.Ki)
+         else:
+             return (self.get_memory_mb_total() -
+                    (self._get_avail_memory_kb() // units.Ki))

@@ -1,6 +1,6 @@
 PORTNAME=	nova
 DISTVERSION=	34.1.0
-PORTREVISION=	2
+PORTREVISION=	3
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -90,6 +90,15 @@ USES=		python:3.11+
 USE_PYTHON=	autoplist concurrent pep517
 NO_ARCH=	yes
 
+# nova-compute uses libvirt's bhyve driver through the Python binding and
+# qemu-img for image inspection and conversion; turn LIBVIRT off for a
+# control-plane-only host.
+OPTIONS_DEFINE=		LIBVIRT
+OPTIONS_DEFAULT=	LIBVIRT
+LIBVIRT_DESC=		nova-compute with libvirt's bhyve driver
+LIBVIRT_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}libvirt>=0:devel/py-libvirt@${PY_FLAVOR} \
+			qemu-img:emulators/qemu@tools
+
 # Use the private build backend; the system setuptools remains unchanged.
 OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
 MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
@@ -100,10 +109,11 @@ PLIST_FILES=	"@sample etc/nova/nova.conf.sample" \
 		"@sample etc/nova/api-paste.ini.sample" \
 		"@dir(nova,nova,0750) /var/db/nova" \
 		"@dir(nova,nova,0750) /var/db/nova/lock" \
+		"@dir(nova,nova,0755) /var/db/nova/instances" \
 		"@dir(nova,nova,0750) /var/log/nova"
 SUB_FILES=	nova.conf.sample pkg-message
 SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
-USE_RC_SUBR=	nova-api nova-conductor nova-scheduler
+USE_RC_SUBR=	nova-api nova-compute nova-conductor nova-scheduler
 USERS=		nova
 GROUPS=		nova
 
@@ -112,7 +122,7 @@ post-patch:
 		${WRKSRC}/nova/api/openstack/wsgi_app.py
 
 post-install:
-	${MKDIR} ${STAGEDIR}${NOVA_ETCDIR} ${STAGEDIR}/var/db/nova/lock ${STAGEDIR}/var/log/nova
+	${MKDIR} ${STAGEDIR}${NOVA_ETCDIR} ${STAGEDIR}/var/db/nova/lock ${STAGEDIR}/var/db/nova/instances ${STAGEDIR}/var/log/nova
 	${INSTALL_DATA} ${WRKDIR}/nova.conf.sample ${STAGEDIR}${NOVA_ETCDIR}/nova.conf.sample
 	${INSTALL_DATA} ${WRKSRC}/etc/nova/api-paste.ini ${STAGEDIR}${NOVA_ETCDIR}/api-paste.ini.sample
 

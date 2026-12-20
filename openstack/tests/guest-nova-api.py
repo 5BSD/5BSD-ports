@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Guest runtime test of the packaged Nova control plane (no compute).
+"""Guest runtime test of the packaged Nova control plane, and with
+--compute of nova-compute on libvirt's bhyve driver.
 
 Run as root in a disposable guest after py312-keystone, py312-openstack-
 placement, py312-glance, py312-neutron, py312-nova, rabbitmq and
@@ -20,6 +21,20 @@ checks that:
     compute service), and the server ends in ERROR with a "No valid host"
     fault; it then deletes cleanly (404).
 
+With --compute, libvirtd (the only privileged daemon) is started by rc.d
+with its read-write socket open to the nova group, and nova-compute by
+rc.d as the nova account over bhyve:///system.  Then:
+
+  * the compute service sets its resource provider's inventory in
+    Placement (the test waits for that PUT in Placement's access log),
+    nova-manage cell_v2 discover_hosts maps the host, the hypervisor is
+    listed as bhyve, up and enabled, and its resource provider has VCPU,
+    MEMORY_MB and DISK_GB inventory;
+  * a second server create is scheduled to that host (Placement records
+    its allocation) and its build ends on the host, in ERROR with a fault
+    other than "No valid host" (no guest networking or, in a guest without
+    hardware virtualization, no bhyve) or ACTIVE.
+
 Waits are on events only: gunicorn and MariaDB logs through kqueue
 (osguest), RabbitMQ consumer creation through its event exchange (so the
 API is not used before conductor and scheduler consume their queues), and
@@ -39,7 +54,7 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from osguest import (PREFIX, KEYSTONE, as_user, call, dump_logs,  # noqa: E402
                      ensure, grant, run, setup_keystone, token, wait_log,
-                     wait_ready)
+                     wait_path, wait_ready)
 
 import kombu  # noqa: E402  (a dependency of oslo.messaging)
 
@@ -50,6 +65,9 @@ NEUTRON = 'http://127.0.0.1:9696'
 NEUTRON_ETC = PREFIX + '/etc/neutron'
 NOVA_ETC = PREFIX + '/etc/nova'
 RABBIT_ETC = PREFIX + '/etc/rabbitmq'
+LIBVIRT_ETC = PREFIX + '/etc/libvirt'
+# --compute: also run libvirtd and nova-compute (virt_type bhyve).
+COMPUTE = '--compute' in sys.argv[1:]
 
 
 def supervisor_gone(pidfile):
@@ -298,6 +316,13 @@ flavor = keystone
     # The log notification driver writes the conductor's scheduling-failure
     # notification to its log, which the test waits for.
     conf += '\n[oslo_messaging_notifications]\ndriver = log\n'
+    if COMPUTE:
+        # One scheduling attempt, so a build failure on the only host is the
+        # server's fault (not "exceeded maximum retries"), and an
+        # instance.update notification when vm_state changes, which the test
+        # waits for.
+        conf += ('\n[scheduler]\nmax_attempts = 1\n'
+                 '\n[notifications]\nnotify_on_state_change = vm_state\n')
     write_conf(NOVA_ETC + '/nova.conf', conf, 'nova')
     shutil.copy(NOVA_ETC + '/api-paste.ini.sample', NOVA_ETC + '/api-paste.ini')
     as_user('nova', 'nova-manage api_db sync')
@@ -356,10 +381,84 @@ flavor = keystone
     print('PASS nova: server accepted, Placement asked for allocation '
           'candidates, ERROR with "No valid host", deleted', flush=True)
 
-    for name in ('nova-api', 'nova-scheduler', 'nova-conductor', 'neutron-server', 'glance-api',
-                 'placement', 'keystone', 'rabbitmq', 'mysql-server'):
+    if COMPUTE:
+        compute(admin, demo, image, flavor_id)
+
+    for name in ((['nova-compute', 'libvirtd'] if COMPUTE else []) +
+                 ['nova-api', 'nova-scheduler', 'nova-conductor', 'neutron-server',
+                  'glance-api', 'placement', 'keystone', 'rabbitmq', 'mysql-server']):
         run('service', name, 'stop')
-    print('PASS nova control plane guest runtime test', flush=True)
+    print('PASS nova %s guest runtime test'
+          % ('compute' if COMPUTE else 'control plane'), flush=True)
+
+
+def compute(admin, demo, image, flavor_id):
+    """libvirtd (the only privileged daemon) and nova-compute as the nova
+    account, over bhyve:///system."""
+    conf = open(LIBVIRT_ETC + '/libvirtd.conf.sample').read()
+    conf += ('\n# Test: the nova group may use the read-write socket.\n'
+             'unix_sock_group = "nova"\nunix_sock_rw_perms = "0770"\n'
+             'auth_unix_rw = "none"\n'
+             'log_outputs = "3:file:/var/log/libvirt/libvirtd.log"\n')
+    with open(LIBVIRT_ETC + '/libvirtd.conf', 'w') as f:
+        f.write(conf)
+    os.makedirs('/var/log/libvirt', exist_ok=True)
+    run('sysrc', 'libvirtd_enable=YES', 'nova_compute_enable=YES')
+    run('service', 'libvirtd', 'start')
+    wait_path('/var/run/libvirt/libvirt-sock', '/var/run/libvirtd.pid')
+    as_user('nova', 'virsh -c bhyve:///system capabilities')
+    as_user('nova', 'virsh -c bhyve:///system nodeinfo')
+
+    run('service', 'nova-compute', 'start')
+    # The resource tracker has created the compute node and its resource
+    # provider, and set the provider's inventory, when Placement logs the
+    # inventory PUT.
+    wait_log('/var/log/placement/access.log', '/var/run/nova/nova_compute.pid',
+             r'"PUT /resource_providers/[0-9a-f-]+/inventories HTTP/1\.1" 200',
+             r'(?!)')
+    as_user('nova', 'nova-manage cell_v2 discover_hosts --verbose')
+
+    _, _, data = call('GET', NOVA + '/os-hypervisors/detail', admin, expect=200)
+    hyps = data['hypervisors']
+    assert len(hyps) == 1, data
+    hyp = hyps[0]
+    assert hyp['hypervisor_type'].lower() == 'bhyve', hyp
+    assert hyp['state'] == 'up' and hyp['status'] == 'enabled', hyp
+    _, _, data = call('GET', PLACEMENT + '/resource_providers', admin, expect=200)
+    rps = data['resource_providers']
+    assert [rp['name'] for rp in rps] == [hyp['hypervisor_hostname']], data
+    _, _, inv = call('GET', PLACEMENT + '/resource_providers/%s/inventories'
+                     % rps[0]['uuid'], admin, expect=200)
+    for rc in ('VCPU', 'MEMORY_MB', 'DISK_GB'):
+        assert inv['inventories'].get(rc, {}).get('total', 0) > 0, inv
+    print('PASS nova-compute: bhyve hypervisor %s up, resource provider with '
+          'VCPU %d, MEMORY_MB %d, DISK_GB %d' % (
+              hyp['hypervisor_hostname'], inv['inventories']['VCPU']['total'],
+              inv['inventories']['MEMORY_MB']['total'],
+              inv['inventories']['DISK_GB']['total']), flush=True)
+
+    status, _, data = call('POST', NOVA + '/servers', demo, {'server': {
+        'name': 'guest-server-2', 'imageRef': image['id'], 'flavorRef': flavor_id,
+        'networks': 'none'}}, nova_version='2.37')
+    assert status == 202, (status, data)
+    server = data['server']['id']
+    # nova-compute sends instance.update when the server's vm_state changes;
+    # the build ends on this host either active or in error.
+    wait_log('/var/log/nova/nova-compute.log', '/var/run/nova/nova_compute.pid',
+             r'compute\.instance\.update(?=.*%s)(?=.*"state": "(error|active)")'
+             % server, r'(?!)')
+    _, _, data = call('GET', NOVA + '/servers/' + server, admin, expect=200)
+    srv = data['server']
+    print('server after the build: status %s host %s fault %s' % (
+        srv['status'], srv.get('OS-EXT-SRV-ATTR:host'), srv.get('fault')), flush=True)
+    assert srv['status'] in ('ERROR', 'ACTIVE'), srv
+    if srv['status'] == 'ERROR':
+        assert 'No valid host' not in srv['fault']['message'], srv
+    access = open('/var/log/placement/access.log').read()
+    assert 'PUT /allocations/' + server in access, 'no allocation for the server'
+    call('DELETE', NOVA + '/servers/' + server, demo, expect=204)
+    print('PASS nova-compute: server scheduled to the bhyve host (allocation '
+          'claimed), build ended %s' % srv['status'], flush=True)
 
 
 if __name__ == '__main__':
@@ -371,7 +470,7 @@ if __name__ == '__main__':
                           for f in (os.listdir('/var/log/nova')
                                     if os.path.isdir('/var/log/nova') else ())
                           if f != 'gunicorn.log')
-        for log in novalogs + ['/var/log/messages']:
+        for log in novalogs + ['/var/log/libvirt/libvirtd.log', '/var/log/messages']:
             if os.path.exists(log):
                 sys.stdout.write('--- %s ---\n' % log)
                 sys.stdout.write(open(log, errors='replace').read())
