@@ -359,3 +359,34 @@ Not established: Glance's upstream unit suite (its test dependencies are
 not packaged), other stores (Cinder, S3, Swift and VMware backends are
 installed by glance-store's default options but untested), image import
 and conversion tasks, caching, MySQL deployments, upgrades.
+
+Linux /proc and /dev/shm reads (2026-12-20)
+-------------------------------------------
+
+5BSD has no native procfs (linprocfs only, not mounted for these
+services), and /dev/shm is not a writable tmpfs.  Guest run OS-V3 failed
+in oslo.messaging's RabbitMQ queue manager (use_queue_manager, as the
+Nova sample selects for RabbitMQ 4), which read /proc/<pgid>/stat for
+the process start time and kept its counter in /dev/shm.
+devel/py-oslo.messaging now takes the start time from psutil (kern.proc)
+and keeps the counter in oslo.concurrency's lock_path on non-Linux
+systems; Linux keeps the upstream code.
+
+A grep of the installed Nova, Neutron, neutron-lib, os-ken, Glance,
+glance-store, Keystone, Placement, keystonemiddleware, os-brick, os-vif
+and oslo.* trees found these other reads, left unfixed because the
+qualified control-plane services do not reach them:
+  * nova/virt (disk API, libvirt driver /proc/mounts, /proc/meminfo) and
+    nova/pci (/sys/class/net): nova-compute only.
+  * neutron/agent and neutron/privileged (/proc/<pid>/cmdline, /proc/*/ns),
+    and is_ipv6_enabled() callers: the Linux agents only.
+  * glance/cmd/control.py (/proc/<pid>): the glance-control tool; the
+    rc.d script runs gunicorn instead.
+  * oslo_rootwrap (/proc/<pid>/exe, /proc/self/fd): rootwrap, used by
+    compute and agents only.
+  * oslo_utils.netutils: is_ipv6_enabled() answers False without
+    /proc/sys (its callers are the Neutron agents); the get_my_ipv4/ipv6
+    fallbacks catch the missing /proc/net route tables and answer the
+    loopback address, reached only when the host has no route.
+  * os_brick (/proc/mounts, /proc/mdstat): volume attachment, compute only.
+These need fixing before nova-compute or any agent is supported.
