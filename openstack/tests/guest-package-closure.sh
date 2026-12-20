@@ -58,6 +58,7 @@ done
 
 n=0
 while read -r origin tarball wrkdir pkgname; do
+	[ -n "$origin" ] || continue	# every port prebuilt: an empty list
 	n=$((n + 1))
 	dir=${origin%@*}
 	flavor=
@@ -87,9 +88,13 @@ done < "$IN/order.txt"
 
 "$PKG" check -d -a
 "$PKG" query -a '%n-%v %o' | sort > "$OUT/installed.txt"
-(cd "$PACKAGES/All" && sha256 -r *.pkg) > "$OUT/packages.sha256"
-# Keep the packages with the results (the guest disk is a snapshot), so a
-# later guest can install exactly these.
 mkdir -p "$OUT/packages"
-cp "$PACKAGES"/All/*.pkg "$OUT/packages/"
+if [ "$n" -gt 0 ]; then
+	(cd "$PACKAGES/All" && sha256 -r *.pkg) > "$OUT/packages.sha256"
+	# Keep the packages with the results (the guest disk is a snapshot), so
+	# a later guest can install exactly these.
+	cp "$PACKAGES"/All/*.pkg "$OUT/packages/"
+else
+	: > "$OUT/packages.sha256"
+fi
 echo "PACKAGE_CLOSURE_PASS $n"
