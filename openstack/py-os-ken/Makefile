@@ -9,8 +9,9 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	Software defined networking framework for OpenStack
 WWW=		https://docs.openstack.org/os-ken/latest/
 
-# Includes Linux-only VRRP and other platform-specific paths.
-BROKEN=		Dependencies and 5BSD runtime compatibility need validation
+
+# The VRRP service and the Zebra client assume Linux; os-ken's packet and
+# OpenFlow libraries, which neutron-lib and Neutron import, are tested.
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE

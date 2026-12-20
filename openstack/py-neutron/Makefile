@@ -8,9 +8,9 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack networking service
 WWW=		https://docs.openstack.org/neutron/latest/
 
-# Source and dependency integration only: 5BSD runtime, packaging and tests
-# remain incomplete; do not deploy even when forcing a build.
-BROKEN=		5BSD service integration and dependencies are incomplete
+# Qualified as an API server only (ML2 without a mechanism driver; see
+# pkg-message and openstack/README.5BSD).  The agents in this package are
+# Linux-oriented and are not supported on 5BSD.
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE

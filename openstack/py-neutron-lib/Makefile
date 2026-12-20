@@ -9,7 +9,6 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	Shared routines for OpenStack Neutron
 WWW=		https://docs.openstack.org/neutron-lib/latest/
 
-BROKEN=		Dependencies and 5BSD runtime compatibility need validation
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE

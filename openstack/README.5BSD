@@ -10,9 +10,9 @@ services on an exposed system.
 The category registers Glance, Keystone, Nova, Neutron, Placement, cotyledon,
 neutron-lib, os-ken, os-resource-classes and os-traits, plus a private build
 backend. Keystone, Placement and cotyledon passed the guest qualification of
-2026-12-19 and are no longer BROKEN (see "Finish progress" at the end);
-Glance, Nova, Neutron, neutron-lib and os-ken remain BROKEN pending the work
-below. Paragraphs below that describe earlier isolated tests are kept as
+2026-12-19, and Neutron (as an API server only), neutron-lib and os-ken
+that of 2026-12-20; they are no longer BROKEN (see "Finish progress" at the
+end).  Glance and Nova remain BROKEN pending the work below. Paragraphs below that describe earlier isolated tests are kept as
 history. The library versions os-resource-classes 1.1.0 and os-traits
 3.9.0 match OpenStack 2026.2 upper constraints as checked 2026-12-19.
 The os-traits wheel build is patched to accept the tree's setuptools 63.1,
@@ -292,3 +292,41 @@ guest run OS-N1).  py-neutron depends on PyMySQL; the guest test uses a
 MariaDB 11.8 test database built from this tree without the cluster,
 key-management, CONNECT and federated engines (a test prerequisite, not a
 dependency of the package).
+
+Neutron 29.0.0 API server, neutron-lib 5.0.1, os-ken 4.2.2 (2026-12-20)
+-----------------------------------------------------------------------
+
+Qualification run OS-N3 (ports commit 8438f80b048, TRYBROKEN=yes; the
+following commit removes only the BROKEN lines and records this),
+/usr/obj/5BSD-openstack-work/runs/OS-N3:
+  * The 152 OS-P12-7 packages still built from this tree were installed
+    first (tests/guest-package-closure.sh $IN/prebuilt; a prebuilt package
+    is used only if its exact name is what the tree builds now and every
+    dependency it records is also used); the other 50 runtime ports were
+    packaged with the framework's dependency checks (PACKAGE_CLOSURE_PASS
+    50), pkg check -d -a clean.  py312-neutron records 55 dependencies,
+    including neutron-lib, os-ken, ovs 3.7.2, ovsdbapp, PyMySQL, gunicorn.
+  * tests/run-unit-expected.py from the packages: neutron_lib 2329 cases,
+    only the expected hacking-linter import failing; os_ken 121168 cases,
+    only the six expected Zebra cases (Linux AF_INET6 captures) failing.
+  * tests/guest-neutron-api.py: Keystone as before, a MariaDB 11.8 test
+    database, neutron-db-manage upgrade heads as the neutron account,
+    neutron-server started by rc.d under gunicorn.  No token 401; a member
+    is refused a provider network and a port binding host (403) and creates
+    and deletes its own network; an admin creates a network (VXLAN
+    segment), subnet and port, the port has an address from the subnet and
+    binding:vif_type "unbound", and all three delete (404 after).
+  * The run is VM_NOT_CLEAN for a harness reason only: TEST_KERNEL=
+    inconsistent, because /usr/src's test-options ledger now lists
+    debug.ifdesc.* knobs that the guest stage's GENERIC-TEST kernel (built
+    2026-12-18, before ID2) does not have.  extra.exit is 0 and every check
+    above passed; the earlier runs on the same stage (OS-P12-7) were clean.
+
+Scope: the API server only.  No mechanism driver binds ports and nothing is
+plumbed on any host; the DHCP, L3, metadata, OVS and other agents in the
+package are Linux-oriented and unsupported (5BSD-NETWORKING.md N1/N2).
+os-ken's VRRP service and Zebra client assume Linux.  Not established:
+RPC with a message bus and agents, upgrades, a production MySQL setup.
+Also fixed on the way: devel/py-setproctitle's getproctitle() was empty on
+FreeBSD (neutron-lib's worker titles); devel/py-ovs 3.7.2 and
+net/openvswitch 3.7.2 updates.

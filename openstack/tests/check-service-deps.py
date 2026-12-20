@@ -19,7 +19,7 @@ SERIES = {'glance': ('glance', '33.0.0', set()),
           'placement': ('openstack_placement', '16.0.0', set())}
 # Services whose guest qualification passed (README.5BSD "Finish progress");
 # every other service must stay BROKEN.
-QUALIFIED = {'keystone', 'placement'}
+QUALIFIED = {'keystone', 'placement', 'neutron'}
 
 
 def canonical(name):
