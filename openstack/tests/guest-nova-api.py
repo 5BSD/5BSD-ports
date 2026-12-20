@@ -2,11 +2,13 @@
 """Guest runtime test of the packaged Nova control plane (no compute).
 
 Run as root in a disposable guest after py312-keystone, py312-openstack-
-placement, py312-glance, py312-nova, rabbitmq and mariadb118-server are
-installed.  Following the packages' pkg-message: Keystone, Placement and
-Glance on SQLite, Nova's three databases on a MariaDB test database (Nova
-supports only MySQL/MariaDB), RabbitMQ as the message bus, and
-nova-conductor, nova-scheduler and nova-api started through rc.d.  It then
+placement, py312-glance, py312-neutron, py312-nova, rabbitmq and
+mariadb118-server are installed.  Following the packages' pkg-message:
+Keystone, Placement and Glance on SQLite, the Neutron API server (Nova's
+API reads every server's ports and security groups from it) and Nova's
+three databases on a MariaDB test database (both support only
+MySQL/MariaDB), RabbitMQ as the message bus, and nova-conductor,
+nova-scheduler and nova-api started through rc.d.  It then
 checks that:
 
   * the compute API refuses a request without a token (401) and a member's
@@ -44,6 +46,8 @@ import kombu  # noqa: E402  (a dependency of oslo.messaging)
 NOVA = 'http://127.0.0.1:8774/v2.1'
 GLANCE = 'http://127.0.0.1:9292/v2'
 PLACEMENT = 'http://127.0.0.1:8778'
+NEUTRON = 'http://127.0.0.1:9696'
+NEUTRON_ETC = PREFIX + '/etc/neutron'
 NOVA_ETC = PREFIX + '/etc/nova'
 RABBIT_ETC = PREFIX + '/etc/rabbitmq'
 
@@ -188,6 +192,7 @@ def main():
     placement_pw = service_user(admin, 'placement', service_project, service_role)
     glance_pw = service_user(admin, 'glance', service_project, service_role)
     nova_pw = service_user(admin, 'nova', service_project, service_role)
+    neutron_pw = service_user(admin, 'neutron', service_project, service_role)
     demo_pw = secrets.token_urlsafe(24)
     demo_user = ensure(admin, 'users', 'demo', {'user': {
         'name': 'demo', 'domain_id': 'default', 'password': demo_pw}})
@@ -195,6 +200,7 @@ def main():
     catalog(admin, 'placement', 'placement', PLACEMENT)
     catalog(admin, 'image', 'glance', 'http://127.0.0.1:9292')
     catalog(admin, 'compute', 'nova', NOVA)
+    catalog(admin, 'network', 'neutron', NEUTRON)
 
     # Placement (SQLite), as in guest-keystone-placement.py.
     conf = open(PREFIX + '/etc/placement/placement.conf.sample').read()
@@ -238,7 +244,7 @@ flavor = keystone
     with urlopen(req) as r:
         assert r.status == 204
 
-    # MariaDB for Nova's API, cell0 and cell1 databases.
+    # MariaDB for Neutron and for Nova's API, cell0 and cell1 databases.
     dbpw = secrets.token_urlsafe(18)
     run('sysrc', 'mysql_enable=YES')
     run('service', 'mysql-server', 'start')
@@ -248,7 +254,26 @@ flavor = keystone
         "CREATE DATABASE nova_api; CREATE DATABASE nova; CREATE DATABASE nova_cell0; "
         "GRANT ALL PRIVILEGES ON nova_api.* TO 'nova'@'127.0.0.1'; "
         "GRANT ALL PRIVILEGES ON nova.* TO 'nova'@'127.0.0.1'; "
-        "GRANT ALL PRIVILEGES ON nova_cell0.* TO 'nova'@'127.0.0.1';" % dbpw)
+        "GRANT ALL PRIVILEGES ON nova_cell0.* TO 'nova'@'127.0.0.1'; "
+        "CREATE DATABASE neutron CHARACTER SET utf8mb4; "
+        "CREATE USER 'neutron'@'127.0.0.1' IDENTIFIED BY '%s'; "
+        "GRANT ALL PRIVILEGES ON neutron.* TO 'neutron'@'127.0.0.1';" % (dbpw, dbpw))
+
+    # Neutron API server, as in guest-neutron-api.py.
+    conf = open(NEUTRON_ETC + '/neutron.conf.sample').read()
+    for old, new in (('CHANGE_ME_DB', dbpw), ('password = CHANGE_ME', 'password = ' + neutron_pw)):
+        assert old in conf, old
+        conf = conf.replace(old, new)
+    write_conf(NEUTRON_ETC + '/neutron.conf', conf, 'neutron')
+    shutil.copy(NEUTRON_ETC + '/api-paste.ini.sample', NEUTRON_ETC + '/api-paste.ini')
+    shutil.copy(NEUTRON_ETC + '/plugins/ml2/ml2_conf.ini.sample',
+                NEUTRON_ETC + '/plugins/ml2/ml2_conf.ini')
+    as_user('neutron', 'neutron-db-manage --config-file %s/neutron.conf '
+            '--config-file %s/plugins/ml2/ml2_conf.ini upgrade heads'
+            % (NEUTRON_ETC, NEUTRON_ETC))
+    run('sysrc', 'neutron_server_enable=YES')
+    run('service', 'neutron-server', 'start')
+    wait_ready('neutron', 'neutron_server')
 
     # RabbitMQ, with the event exchange so consumer creation is observable.
     rabbitpw = secrets.token_urlsafe(18)
@@ -331,7 +356,7 @@ flavor = keystone
     print('PASS nova: server accepted, Placement asked for allocation '
           'candidates, ERROR with "No valid host", deleted', flush=True)
 
-    for name in ('nova-api', 'nova-scheduler', 'nova-conductor', 'glance-api',
+    for name in ('nova-api', 'nova-scheduler', 'nova-conductor', 'neutron-server', 'glance-api',
                  'placement', 'keystone', 'rabbitmq', 'mysql-server'):
         run('service', name, 'stop')
     print('PASS nova control plane guest runtime test', flush=True)
@@ -341,9 +366,12 @@ if __name__ == '__main__':
     try:
         main()
     finally:
-        dump_logs(('keystone', 'placement', 'glance', 'nova'))
-        for log in ('/var/log/nova/nova-conductor.log',
-                    '/var/log/nova/nova-scheduler.log', '/var/log/messages'):
+        dump_logs(('keystone', 'placement', 'glance', 'neutron', 'nova'))
+        novalogs = sorted(os.path.join('/var/log/nova', f)
+                          for f in (os.listdir('/var/log/nova')
+                                    if os.path.isdir('/var/log/nova') else ())
+                          if f != 'gunicorn.log')
+        for log in novalogs + ['/var/log/messages']:
             if os.path.exists(log):
                 sys.stdout.write('--- %s ---\n' % log)
                 sys.stdout.write(open(log, errors='replace').read())
