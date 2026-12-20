@@ -296,9 +296,9 @@ dependency of the package).
 Neutron 29.0.0 API server, neutron-lib 5.0.1, os-ken 4.2.2 (2026-12-20)
 -----------------------------------------------------------------------
 
-Qualification run OS-N3 (ports commit 8438f80b048, TRYBROKEN=yes; the
-following commit removes only the BROKEN lines and records this),
-/usr/obj/5BSD-openstack-work/runs/OS-N3:
+Qualification run OS-N4 (ports commit 3b54667a3e0, rc 0, VM_CLEAN),
+/usr/obj/5BSD-openstack-work/runs/OS-N4; OS-N3 at 8438f80b048 passed the
+same checks but ended VM_NOT_CLEAN for the harness reason below:
   * The 152 OS-P12-7 packages still built from this tree were installed
     first (tests/guest-package-closure.sh $IN/prebuilt; a prebuilt package
     is used only if its exact name is what the tree builds now and every
@@ -316,11 +316,13 @@ following commit removes only the BROKEN lines and records this),
     and deletes its own network; an admin creates a network (VXLAN
     segment), subnet and port, the port has an address from the subnet and
     binding:vif_type "unbound", and all three delete (404 after).
-  * The run is VM_NOT_CLEAN for a harness reason only: TEST_KERNEL=
-    inconsistent, because /usr/src's test-options ledger now lists
-    debug.ifdesc.* knobs that the guest stage's GENERIC-TEST kernel (built
-    2026-12-18, before ID2) does not have.  extra.exit is 0 and every check
-    above passed; the earlier runs on the same stage (OS-P12-7) were clean.
+  * OS-N3 and the first Glance run (OS-G1) ended TEST_KERNEL_PROOF_FAIL:
+    the runner from /usr/src reads a test-kernel ledger that now lists
+    debug.ifdesc.* knobs, newer than the stage's GENERIC-TEST kernel
+    (d500253a1d8f, 2026-12-18).  The runs since use vm-provider, its
+    release/scripts and sys/conf archived from d500253a1d8f, the checkout
+    that built the stage kernel (TEST_KERNEL=yes); recorded in
+    5bsd-issues/2026-12-20-vm-provider-test-kernel-proof-stage-older-than-ledger.md.
 
 Scope: the API server only.  No mechanism driver binds ports and nothing is
 plumbed on any host; the DHCP, L3, metadata, OVS and other agents in the
