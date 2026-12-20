@@ -120,7 +120,9 @@ CONFIGURE_ARGS+=	--disable-attr \
 			--disable-vnc
 .endif
 .if ${FLAVOR:U} == tools
-CONFIGURE_ARGS+=	--enable-tools --enable-zstd
+# qemu-keymap is not in the tools plist: do not build it when the build
+# host happens to have libxkbcommon.
+CONFIGURE_ARGS+=	--enable-tools --enable-zstd --disable-xkbcommon
 .endif
 
 CFLAGS:=	${CFLAGS:C/-fno-tree-vrp//}
