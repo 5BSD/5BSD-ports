@@ -270,3 +270,25 @@ installation, Keystone's upstream unit suite, other Python versions, and
 running under SwitchBoard confinement (the services run through /etc/rc
 like other rc.d services).  Debug run OS-Q2 repeated the runtime test on
 the OS-P12-5 packages before the final run.
+
+Owner decisions on option defaults (2026-12-20)
+-----------------------------------------------
+
+"Turn them off. We may do them later."  math/py-networkx no longer enables
+GDAL, GRAPHVIZ, MPL, NUMPY, PANDAS, PYDOT and SCIPY by default, and
+graphics/py-pydot has Graphviz as an option, off by default (upstream pip
+installs neither).  Both remain available as options and may be turned
+back on later.  This removes gcc14, SciPy, GDAL, pandas, Matplotlib and
+the Graphviz/cairo/pango/X11 stack from Glance's closure (taskflow
+requires networkx and pydot).
+
+Neutron database (2026-12-19)
+-----------------------------
+
+Neutron 29 supports only MySQL/MariaDB: its migrations do not run on
+SQLite, and upstream dropped PostgreSQL (release note
+drop-postgresql-support; migration d553edeb540f is MySQL-only, found by
+guest run OS-N1).  py-neutron depends on PyMySQL; the guest test uses a
+MariaDB 11.8 test database built from this tree without the cluster,
+key-management, CONNECT and federated engines (a test prerequisite, not a
+dependency of the package).
