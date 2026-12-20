@@ -95,17 +95,35 @@ class ConsumerWatch:
         while True:
             self.conn.drain_events()
 
-    def wait(self, pidfiles):
+    def wait(self, pidfiles, logs):
+        """Return when every queue has a consumer.  Fail when a daemon(8)
+        supervisor exits or a service logs an ERROR line first (for example
+        a broker it cannot reach, which oslo.messaging retries forever)."""
         gone = {supervisor_gone(p): p for p in pidfiles}
+        errors = {}
+        for log in logs:
+            r, w = os.pipe()
+            errors[r] = log
+
+            def watch(log=log, w=w):
+                try:
+                    wait_log(log, pidfiles[0], r' ERROR ', r'(?!)')
+                except AssertionError:
+                    pass
+                os.write(w, b'x')
+
+            threading.Thread(target=watch, daemon=True).start()
         kq = select.kqueue()
         changes = [select.kevent(fd, select.KQ_FILTER_READ, select.KQ_EV_ADD)
-                   for fd in [self.r] + list(gone)]
+                   for fd in [self.r] + list(gone) + list(errors)]
         events = kq.control(changes, len(changes), None)
         kq.close()
+        if any(e.ident == self.r for e in events):
+            return
         dead = [gone[e.ident] for e in events if e.ident in gone]
-        if dead:
-            raise AssertionError('%s exited before consuming (seen %s)'
-                                 % (dead, sorted(self.seen)))
+        failed = [errors[e.ident] for e in events if e.ident in errors]
+        raise AssertionError('before consuming (seen %s): exited %s, ERROR in %s'
+                             % (sorted(self.seen), dead, failed))
 
 
 def catalog(admin, stype, name, url):
@@ -262,7 +280,8 @@ flavor = keystone
         'nova_api_enable=YES')
     run('service', 'nova-conductor', 'start')
     run('service', 'nova-scheduler', 'start')
-    watch.wait(['/var/run/nova/nova_conductor.pid', '/var/run/nova/nova_scheduler.pid'])
+    watch.wait(['/var/run/nova/nova_conductor.pid', '/var/run/nova/nova_scheduler.pid'],
+               ['/var/log/nova/nova-conductor.log', '/var/log/nova/nova-scheduler.log'])
     run('service', 'nova-api', 'start')
     wait_ready('nova', 'nova_api')
 
