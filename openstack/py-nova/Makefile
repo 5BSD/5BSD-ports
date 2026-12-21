@@ -9,9 +9,11 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack compute service
 WWW=		https://docs.openstack.org/nova/latest/
 
-# Qualified for the control plane only (nova-api, nova-conductor,
-# nova-scheduler; README.5BSD, guest run OS-V11).  nova-compute has no
-# 5BSD driver yet (5BSD-NOVA-BHYVE.md) and is not supported.
+# The control plane (nova-api, nova-conductor, nova-scheduler) is qualified
+# in README.5BSD, guest run OS-V11.  A libvirt bhyve compute path is packaged,
+# but nova-compute is not qualified: OS-C5 reached server creation and its
+# nova-api worker timed out before compute inventory or scheduling checks.
+# See 5BSD-NOVA-BHYVE.md; do not claim VM boot or migration support from OS-C5.
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE

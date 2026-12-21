@@ -447,9 +447,14 @@ Found and fixed on the way (debug runs OS-V1 to OS-V10, OS-RD1/2, OS-ND1/2):
 
 Scope: nova-api, nova-conductor and nova-scheduler only.  nova-compute and
 the console proxies (novncproxy, serialproxy, spicehtml5proxy) are in the
-package but unsupported: there is no 5BSD compute driver yet
-(5BSD-NOVA-BHYVE.md), and their /proc, /sys and rootwrap reads are listed
-above.  Not established: Nova's upstream unit suite (its test dependencies
+package but unsupported.  A libvirt bhyve path is packaged, but compute is
+not qualified: OS-C5 passed package closure and Nova API authentication,
+authorization, flavor and quota checks, then the API worker timed out during
+server creation (see below).  The TCG guest also cannot load vmm.ko because
+NRIP save is unavailable, so it cannot establish VM boot or live migration.
+The remaining compute-node /proc, /sys and rootwrap reads are listed above.
+See 5BSD-NOVA-BHYVE.md for the driver work and open items.  Not established:
+Nova's upstream unit suite (its test dependencies
 are not packaged), memcached caching (oslo.cache's memcache_pool backend
 needs python-memcached, not a dependency: stevedore logs the failed entry
 point as an ERROR when it enumerates backends, harmlessly), TLS, cells
@@ -457,3 +462,22 @@ beyond cell1, upgrades, a production MySQL setup, and RabbitMQ clustering.
 nova-manage prints eventlet's monkey-patching AttributeError traceback on
 every run (eventlet with Python 3.12; the commands complete); the services
 run in native threading mode and are not affected.
+
+Nova compute follow-up (OS-C5, 2026-12-21)
+-----------------------------------------
+
+OS-C5 used ports commit f50832cccbf, including the configurable Keystone
+Gunicorn timeout.  The py-keystone package closure passed; the guest's
+installed package inventory contains 272 entries.  Keystone, Placement, Glance,
+Neutron, MariaDB, RabbitMQ, Nova conductor, scheduler and API started.  Nova
+API checks passed for unauthenticated 401, member 403 on flavor/quota writes,
+admin flavor visibility and member quota readback.  The test then failed on
+POST /servers: nova-api's Gunicorn worker timed out at 03:42:46 UTC and the
+client got RemoteDisconnected.  The check did not establish nova-compute
+inventory, scheduling allocation, VM boot or migration.  The boot log again
+showed “SVM: NRIP Save feature not available” and vmm.ko MOD_LOAD error 6.
+The run ended rc 1 / VM_NOT_CLEAN after the extra script left service
+processes; QEMU did power the guest off normally, and the provider's final
+Kyua control case passed.  Do not interpret this as a Nova compute driver
+failure: the request did not reach the compute assertions, and a TCG guest
+cannot run bhyve here.
