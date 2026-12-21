@@ -1,10 +1,12 @@
 # Nova on 5BSD: bhyve integration notes
 
 These notes describe the Nova 34.1.0 source and libvirt 12.9.0 selected by the
-ports tree. They are a porting inventory, not a claim that Nova, libvirt, a
-guest, networking, or console access works on 5BSD. Recheck the claims when
-either version changes. `py-nova` remains BROKEN; bhyve is not an enabled
-Nova virt type. Normal 5BSD build and publication rules continue to apply.
+ports tree. Nova's bhyve type and libvirt integration changes are packaged,
+but nova-compute remains unqualified: OS-C5 timed out in nova-api before
+compute inventory checks, and the QEMU/TCG guest could not load vmm(4). This
+is a porting inventory, not a claim that VM launch, networking, migration, or
+console access works on 5BSD. Recheck the claims when either version changes.
+Normal 5BSD build and publication rules continue to apply.
 
 ## Current groundwork and guardrails
 
@@ -254,18 +256,19 @@ in this investigation.
 
 ## Decisions for the owner (2026-12-19)
 
-py-nova stays BROKEN until these are decided.  The control-plane services
-(nova-api, nova-conductor, nova-scheduler) need none of them and can be
-packaged and tested against Keystone, Placement and a message bus first.
+This section records the initial choices considered for nova-compute. The
+owner's accepted decisions below supersede the earlier refusal of migration.
+The control-plane services (nova-api, nova-conductor, nova-scheduler) do not
+depend on these compute choices and are qualified separately in README.5BSD.
 
 ### C1. Compute driver shape
 
-* **A. Nova's libvirt driver with virt_type=bhyve (recommended).**  Uses
+* **A. Nova's libvirt driver with virt_type=bhyve (selected).** Uses
   the tree's devel/libvirt 12.9.0 bhyve driver; Nova changes are the
-  guards already in the port (refuse hotplug, migration, volume extension
+  guards already in the port (refuse hotplug and volume extension
   before side effects) plus the disk/bus, firmware, console and CPU-map
-  work recorded above.  Upstream-shaped, smallest Nova delta; inherits
-  libvirt's bhyve limits (no live attach, no migration).
+  work recorded above. Live migration is required by the owner, so the
+  current libvirt migration gap still needs implementation and qualification.
 * **B. A separate out-of-tree Nova bhyve driver** driving bhyve(8),
   bhyvectl(8) and vmm(4) directly.  Full control of the lifecycle, no
   libvirtd; much more code to write, review and keep current with Nova.
