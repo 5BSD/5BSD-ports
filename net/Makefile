@@ -10,6 +10,7 @@
     SUBDIR += activemq
     SUBDIR += addrwatch
     SUBDIR += afpfs-ng
+    SUBDIR += agent-router
     SUBDIR += aget
     SUBDIR += akhq
     SUBDIR += akonadi-calendar

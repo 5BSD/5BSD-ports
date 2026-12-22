@@ -1,0 +1,29 @@
+#!/bin/sh
+# PROVIDE: agent_router
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+# agent_router_enable="YES" enables the standalone Agent Router service.
+. /etc/rc.subr
+name=agent_router
+rcvar=agent_router_enable
+desc="Agent Router standalone AI and MCP gateway"
+load_rc_config "$name"
+: ${agent_router_enable:="NO"}
+: ${agent_router_user:="%%AGENT_ROUTER_USER%%"}
+: ${agent_router_config:="%%ETCDIR%%/config.yaml"}
+: ${agent_router_env_file:="%%ETCDIR%%/environment"}
+: ${agent_router_flags:=""}
+_agent_router_runas=${agent_router_user}
+_agent_router_options=${flags:-${agent_router_flags}}
+unset agent_router_user agent_router_flags flags
+pidfile=/var/run/agent_router.pid
+command=/usr/sbin/daemon
+command_args="-S -T agent-router -P ${pidfile} -u ${_agent_router_runas} %%PREFIX%%/libexec/agent-router-service ${agent_router_config} ${agent_router_env_file} ${_agent_router_options}"
+required_files="${agent_router_config} ${agent_router_env_file}"
+start_precmd="${name}_prestart"
+agent_router_prestart()
+{
+    install -d -o "${_agent_router_runas}" -m 0750 /var/db/agent-router
+    install -d -o "${_agent_router_runas}" -m 0750 /var/run/agent-router
+}
+run_rc_command "$1"

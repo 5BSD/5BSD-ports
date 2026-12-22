@@ -1,0 +1,26 @@
+#!/bin/sh
+# Invoked by daemon after dropping to the configured service account.
+set -eu
+config=${1:?configuration file required}
+environment=${2:?environment file required}
+shift 2
+export HOME=/var/db/agent-router
+export XDG_CONFIG_HOME=$HOME/config XDG_DATA_HOME=$HOME/data
+export XDG_STATE_HOME=$HOME/state XDG_RUNTIME_DIR=/var/run/agent-router
+export AIGW_CONFIG_HOME=$HOME/aigw-config AIGW_DATA_HOME=$HOME/aigw-data
+export AIGW_STATE_HOME=$HOME/aigw-state AIGW_RUNTIME_DIR=/var/run/agent-router/aigw
+# This file is sourced only as the unprivileged service user, never as root.
+set -a
+. "$environment"
+set +a
+: "${AIGW_MCP_SESSION_ENCRYPTION_SEED:?set a private MCP session seed in the environment file}"
+: "${AIGW_FILE_ID_ENCRYPTION_SEED:?set a private file ID seed in the environment file}"
+if [ "$AIGW_MCP_SESSION_ENCRYPTION_SEED" = default-insecure-seed ] ||
+   [ "$AIGW_FILE_ID_ENCRYPTION_SEED" = default-insecure-seed ]; then
+    echo "agent-router: replace the upstream default encryption seeds" >&2
+    exit 1
+fi
+umask 077
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" \
+    "$AIGW_CONFIG_HOME" "$AIGW_DATA_HOME" "$AIGW_STATE_HOME" "$AIGW_RUNTIME_DIR"
+exec %%PREFIX%%/bin/aigw run "$@" "$config"

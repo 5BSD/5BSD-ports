@@ -1,0 +1,30 @@
+Agent Router %%DISTVERSION%% on 5BSD
+
+For `aigw run`, set unique, high-entropy AIGW_MCP_SESSION_ENCRYPTION_SEED and
+AIGW_FILE_ID_ENCRYPTION_SEED values in its environment before exposing the
+listener to untrusted or multi-tenant clients. The standalone CLI otherwise
+uses the published "default-insecure-seed" defaults. Keep production seeds
+out of command-line arguments and protect the environment or secret store
+used to provide them.
+
+Upstream documents `aigw run` for Linux and macOS. Its 5BSD runtime behavior
+is not qualified yet. For a local OpenAI-compatible backend, set OPENAI_API_KEY
+and OPENAI_BASE_URL in the environment before running `aigw run`.
+
+The port uses the matching Envoy binary from www/envoy, so startup does not
+need to download Envoy. The upstream `aigw download-envoy` helper can still
+download a binary when explicitly invoked.
+
+For an rc service, configure %%ETCDIR%%/config.yaml and environment. Set two
+independent private seeds in environment (generate each with openssl rand -hex
+32), keep it root:agent_router mode 0640, then enable agent_router_enable=YES.
+The service runs as agent_router and keeps state in /var/db/agent-router.
+The sample routes the local-test model to 127.0.0.1:8080; edit it for your backend.
+
+Native global token limiting is available through --rate-limit-redis-url or
+AIGW_RATELIMIT_REDIS_URL together with BackendTrafficPolicy token-cost rules.
+It requires an existing Redis server and remains pending guest qualification.
+The distinct QuotaPolicy extension retains its Kubernetes service default.
+
+Kubernetes mode and the upstream workload-specific integrations have not
+been qualified on 5BSD.

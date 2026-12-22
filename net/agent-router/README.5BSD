@@ -1,0 +1,85 @@
+Agent Router on 5BSD
+====================
+
+This port builds the upstream Agent Router 1.3.0 `aigw` program. The CLI
+supports standalone routing and Kubernetes integration. Kubernetes mode is
+not qualified on 5BSD. Upstream's `aigw run` documentation lists Linux and
+macOS support; the 5BSD standalone path still needs guest qualification.
+
+Standalone mode uses the matching Envoy executable from www/envoy. The port
+patches the func-e launcher to use that binary instead of downloading Envoy
+on startup. The separate `aigw download-envoy` command remains an upstream
+download helper. Do not put API keys in command lines or world-readable
+configuration files.
+
+For an interactive run, set `OPENAI_API_KEY` in the environment and run
+`aigw run`. Upstream's default listener is local-only. Kubernetes mode has not
+been qualified on 5BSD.
+
+For `aigw run`, set unique, high-entropy `AIGW_MCP_SESSION_ENCRYPTION_SEED`
+and `AIGW_FILE_ID_ENCRYPTION_SEED` environment variables before exposing the
+listener to untrusted or multi-tenant clients. The standalone CLI otherwise
+uses the published `default-insecure-seed` defaults. Keep the seeds out of
+command-line arguments and protect the environment used to provide them.
+
+Native global rate limiting (pending guest qualification)
+---------------------------------------------------------
+The port adds a managed envoy-ratelimit child under the same unprivileged
+account. Enable it with `aigw run --rate-limit-redis-url 127.0.0.1:6379` or
+AIGW_RATELIMIT_REDIS_URL, and supply BackendTrafficPolicy global rate-limit
+rules with the AI Gateway token-cost metadata. Redis must already be running;
+the port does not install or start Redis automatically. This path uses fail
+closed and a 1-second rate-limit RPC timeout. With no Redis option, global
+rate limiting remains disabled. The Redis option accepts the upstream Redis
+host:port syntax, not an HTTP URL.
+
+The managed service binds only to loopback: 18080 (health), 18081 (gRPC),
+18082 (debug), with its configuration supplied over local xDS on 18001.
+Envoy and the rate-limit service use the controller's generated local mTLS
+credentials. The CLI option does not enable the distinct QuotaPolicy
+extension, which still refers to its upstream Kubernetes service.
+
+Native token accounting, enforcement, failure handling, and shutdown still
+require guest qualification. Do not treat a successful package build as
+proof of token-limit operation.
+
+The host bootstrap connects to the local xDS server at 127.0.0.1. The
+upstream wildcard destination 0.0.0.0 is not routable on 5BSD.
+
+The vendored Sonic loader uses fd -1 for anonymous mmap, as required by
+5BSD. The original fd 0 call caused an initialization panic before CLI startup.
+
+Standalone rc service
+---------------------
+The package creates agent_router (UID/GID 415), installs agent_router rc.d,
+and provides config.yaml and environment samples under /usr/local/etc/agent-router.
+Edit the local-model sample for your backend. Generate two independent seeds
+with `openssl rand -hex 32`, place them in the environment file, and keep that
+file root:agent_router mode 0640. The file is sourced after dropping privileges.
+Enable agent_router_enable=YES and start with `service agent_router start`.
+The service refuses missing or upstream-default seeds. Provider credentials and
+AIGW_RATELIMIT_REDIS_URL can be set in the same protected environment file.
+State and generated credentials live below /var/db/agent-router; runtime files
+live below /var/run/agent-router. agent_router_config, agent_router_env_file,
+agent_router_flags and agent_router_user are rc.conf overrides. Overrides must
+be readable by the selected account. The rc service still needs guest proof.
+
+Managed rate-limit shutdown
+---------------------------
+The host manager stops its managed Envoy processes before requesting rate-limit
+service termination. The RLS child is owned until that explicit shutdown, so
+cancelling the controller's runner context does not terminate it prematurely.
+It receives SIGTERM and is allowed up to 300 seconds to exit, matching the
+upstream Gateway rate-limit deployment's termination grace; a child that does
+not exit is killed and reaped. This limit is separate from request timeouts.
+
+Host credentials and instance scope
+-----------------------------------
+Host xDS validates the DNS identity localhost. The offline resource provider
+loads its TLS secrets from the same private certificate files used by the
+local servers; missing files cause startup to fail. Keep the full generated
+certificate set together when provisioning or replacing it.
+
+The host infrastructure uses fixed local control-plane ports. Run one Gateway
+or Agent Router controller per host network namespace; separate Unix accounts
+or HTTP listener ports do not isolate these control-plane listeners.

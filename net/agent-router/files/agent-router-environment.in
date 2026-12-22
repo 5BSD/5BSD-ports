@@ -1,0 +1,8 @@
+# Shell assignments, read only after dropping to the agent_router account.
+# Generate each seed separately with: openssl rand -hex 32
+AIGW_MCP_SESSION_ENCRYPTION_SEED=''
+AIGW_FILE_ID_ENCRYPTION_SEED=''
+# Provider credentials may be placed here if the configuration needs them.
+# OPENAI_API_KEY=''
+# Optional: enable native global rate limiting with an existing Redis server.
+# AIGW_RATELIMIT_REDIS_URL='127.0.0.1:6379'

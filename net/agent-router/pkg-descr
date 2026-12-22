@@ -1,0 +1,5 @@
+Agent Router is an OpenAI-compatible gateway for hosted model providers and
+MCP servers. Its aigw command supports standalone mode as well as Kubernetes
+integration. Standalone mode launches the matching packaged Envoy and the
+extension process through func-e. The port keeps the upstream download-envoy
+command available as an explicit helper.

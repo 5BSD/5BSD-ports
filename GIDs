@@ -356,7 +356,7 @@ uhub:*:411:
 paseo-relay:*:412:
 paseo-hub:*:413:
 # free: 414
-# free: 415
+agent_router:*:415:
 # free: 416
 # free: 417
 # free: 418

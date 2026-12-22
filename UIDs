@@ -361,7 +361,7 @@ uhub:*:411:411::0:0:uHub ADC Daemon:/nonexistent:/usr/sbin/nologin
 paseo-relay:*:412:412::0:0:Paseo relay:/nonexistent:/usr/sbin/nologin
 paseo-hub:*:413:413::0:0:Paseo Hub:/nonexistent:/usr/sbin/nologin
 # free: 414
-# free: 415
+agent_router:*:415:415::0:0:Agent Router:/var/db/agent-router:/usr/sbin/nologin
 # free: 416
 # free: 417
 # free: 418
