@@ -747,7 +747,7 @@ rauthy:*:801:
 languagetool:*:802:
 minetest:*:803:
 _dnscrypt-proxy:*:804:
-# free: 805
+envoy_gateway:*:805:
 act_runner:*:806:
 bosun:*:807:
 clixon:*:808:

@@ -752,7 +752,7 @@ rauthy:*:801:801::0:0:Rauthy IdP Daemon:/var/db/rauthy:/usr/sbin/nologin
 languagetool:*:802:802::0:0:LanguageTool HTTP server:/nonexistent:/usr/sbin/nologin
 minetest:*:803:803::0:0:& server:/nonexistent:/usr/sbin/nologin
 _dnscrypt-proxy:*:804:804::0:0:dnscrypt-proxy user:/var/empty:/usr/sbin/nologin
-# free: 805
+envoy_gateway:*:805:805::0:0:Envoy Gateway daemon:/var/db/envoy-gateway:/usr/sbin/nologin
 act_runner:*:806:806::0:0:Act Runner User:/var/db/act_runner:/usr/sbin/nologin
 bosun:*:807:807::0:0:Bosun Daemon:/nonexistent:/usr/sbin/nologin
 clixon:*:808:808::0:0:Clixon Daemon:/nonexistent:/usr/sbin/nologin

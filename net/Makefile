@@ -154,6 +154,7 @@
     SUBDIR += empty
     SUBDIR += endlessh
     SUBDIR += enet
+    SUBDIR += envoy-gateway
     SUBDIR += envoy-ratelimit
     SUBDIR += eternalterminal
     SUBDIR += eturnal

@@ -1,0 +1,50 @@
+#!/bin/sh
+
+# PROVIDE: envoy_gateway
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Add the following line to /etc/rc.conf to enable standalone Envoy Gateway:
+# envoy_gateway_enable="YES"
+#
+# envoy_gateway_config (path): Standalone configuration file.
+#     Default: %%ETCDIR%%/standalone.yaml
+# envoy_gateway_flags (str): Additional server options.
+#     Default: empty
+# envoy_gateway_user (user): User for Envoy Gateway and managed Envoy.
+#     Default: %%ENVOY_GATEWAY_USER%%
+
+. /etc/rc.subr
+
+name=envoy_gateway
+rcvar=envoy_gateway_enable
+desc="Envoy Gateway standalone controller"
+
+load_rc_config "$name"
+
+: ${envoy_gateway_enable:="NO"}
+: ${envoy_gateway_config:="%%ETCDIR%%/standalone.yaml"}
+: ${envoy_gateway_user:="%%ENVOY_GATEWAY_USER%%"}
+: ${envoy_gateway_flags:=""}
+
+# Keep the supervisor privileged while daemon starts the controller as the
+# service account. Application flags belong after the controller executable.
+_envoy_gateway_runas=${envoy_gateway_user}
+_envoy_gateway_options=${flags:-${envoy_gateway_flags}}
+unset envoy_gateway_user envoy_gateway_flags flags
+
+pidfile="/var/run/envoy_gateway.pid"
+command="/usr/sbin/daemon"
+command_args="-S -T envoy-gateway -P ${pidfile} -u ${_envoy_gateway_runas} \
+	%%PREFIX%%/bin/envoy-gateway server --config-path ${envoy_gateway_config} \
+	${_envoy_gateway_options}"
+required_files="${envoy_gateway_config}"
+start_precmd="${name}_prestart"
+
+envoy_gateway_prestart()
+{
+	install -d -o "${_envoy_gateway_runas}" -m 0750 /var/db/envoy-gateway
+	install -d -o "${_envoy_gateway_runas}" -m 0750 /var/run/envoy-gateway
+}
+
+run_rc_command "$1"

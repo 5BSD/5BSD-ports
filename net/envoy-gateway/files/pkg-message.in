@@ -1,0 +1,14 @@
+Envoy Gateway %%DISTVERSION%% on 5BSD
+
+Standalone mode is experimental upstream. To try the local file provider:
+
+  1. Copy %%ETCDIR%%/standalone.yaml.sample to %%ETCDIR%%/standalone.yaml.
+  2. Run `su -m %%ENVOY_GATEWAY_USER%% -c 'envoy-gateway certgen --local --config-home /var/db/envoy-gateway/config'`.
+  3. Set `envoy_gateway_enable=YES` in /etc/rc.conf and run
+     `service envoy_gateway start`.
+  4. Place Gateway API resources under %%ETCDIR%%/resources.
+
+The host provider runs Envoy from the matching www/envoy package. Kubernetes
+mode is not qualified on 5BSD. Standalone service operation still needs guest
+qualification. Generated local certificate files are restricted to the
+service account.

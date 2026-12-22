@@ -1,0 +1,63 @@
+Envoy Gateway on 5BSD
+====================
+
+This port builds the upstream Envoy Gateway 1.10.1 Go programs. The
+standalone file-provider mode is experimental upstream and is not qualified
+for production on 5BSD. Kubernetes mode has not been qualified on 5BSD.
+
+Standalone mode uses the matching Envoy Proxy binary from www/envoy. The port
+patches the host runner to use that local binary rather than downloading Envoy
+on startup. The package provides an rc.d service that runs the controller and
+managed Envoy process as the unprivileged `envoy_gateway` account; that service
+is not guest-qualified yet.
+
+Copy `standalone.yaml.sample` to `standalone.yaml`, then generate the local
+certificates into the service account's private config directory:
+
+    su -m envoy_gateway -c 'envoy-gateway certgen --local --config-home /var/db/envoy-gateway/config'
+
+Enable the service with `envoy_gateway_enable=YES`. Put Gateway API resource
+files in `/usr/local/etc/envoy-gateway/resources`. The sample directs
+certificates, managed Envoy data, state, and runtime sockets into dedicated
+service-owned paths. The package installs the upstream `quickstart.yaml` as an
+example. Standalone mode remains experimental upstream.
+
+The host bootstrap connects to the local xDS server at 127.0.0.1. The
+upstream wildcard destination 0.0.0.0 is not routable on 5BSD.
+
+Native global rate limiting (pending guest qualification)
+---------------------------------------------------------
+The host backend can manage the packaged envoy-ratelimit executable as a
+child of the controller's unprivileged account. Configure `rateLimit.backend`
+with type Redis and an explicit `redis.url` (host:port); supply global
+BackendTrafficPolicy rules separately. Redis is an external dependency and
+is not started by this port. Set `rateLimit.failClosed: true` to reject
+requests when the service cannot be reached, and choose an appropriate
+`rateLimit.timeout` for the deployment.
+
+The local service uses ports 18080 (health), 18081 (gRPC), and 18082 (debug),
+and receives configuration over local xDS on 18001. All four bind loopback.
+Generated local credentials secure the gRPC connections with mTLS.
+Kubernetes Redis secret references, client-certificate references, and
+rate-limit telemetry settings are rejected in host mode. Runtime and token
+limit qualification remain pending.
+
+Managed rate-limit shutdown
+---------------------------
+The host manager stops its managed Envoy processes before requesting rate-limit
+service termination. The RLS child is owned until that explicit shutdown, so
+cancelling the controller's runner context does not terminate it prematurely.
+It receives SIGTERM and is allowed up to 300 seconds to exit, matching the
+upstream Gateway rate-limit deployment's termination grace; a child that does
+not exit is killed and reaped. This limit is separate from request timeouts.
+
+Host credentials and instance scope
+-----------------------------------
+Host xDS validates the DNS identity localhost. The offline resource provider
+loads its TLS secrets from the same private certificate files used by the
+local servers; missing files cause startup to fail. Keep the full generated
+certificate set together when provisioning or replacing it.
+
+The host infrastructure uses fixed local control-plane ports. Run one Gateway
+or Agent Router controller per host network namespace; separate Unix accounts
+or HTTP listener ports do not isolate these control-plane listeners.

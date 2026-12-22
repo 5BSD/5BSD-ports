@@ -1,0 +1,26 @@
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyGateway
+gateway:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+provider:
+  type: Custom
+  custom:
+    resource:
+      type: File
+      file:
+        paths: ["%%PREFIX%%/etc/envoy-gateway/resources"]
+    infrastructure:
+      type: Host
+      # Keep generated secrets and managed Envoy state under the service
+      # account's private database directory. Runtime sockets go under
+      # /var/run, which the rc service creates for this account.
+      host:
+        configHome: /var/db/envoy-gateway/config
+        dataHome: /var/db/envoy-gateway/data
+        stateHome: /var/db/envoy-gateway/state
+        runtimeDir: /var/run/envoy-gateway
+logging:
+  level:
+    default: info
+extensionApis:
+  enableBackend: true

@@ -26,6 +26,15 @@ SPIRE: security/spire (SPIRE 1.15.4 server and agent) has the unix workload
 attestor at upstream-on-Linux parity: callers by LOCAL_PEERCRED, path by
 KERN_PROC_PATHNAME; limits in its pkg-message and README.5BSD.
 
+Envoy stack (work in progress): www/envoy is being updated to Envoy 1.40.2;
+net/envoy-gateway packages the Envoy Gateway control plane, whose standalone
+file-provider mode is explicitly experimental upstream; net/agent-router
+packages the aigw standalone CLI and Kubernetes integration. The dependent
+ports are not qualified yet. Both standalone launchers are patched to use the
+matching packaged Envoy binary at startup; Agent Router's explicit upstream
+download-envoy helper remains available. See the per-port README.5BSD files
+for supported modes and remaining limits.
+
 Inventory checked 2026-11-05 after merging FreeBSD ports main 30927e6a72.
 Upstream is the "freebsd" remote (https://git.freebsd.org/ports.git); later
 syncs merge freebsd/main, without rewriting history. Run
