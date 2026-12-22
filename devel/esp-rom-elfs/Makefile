@@ -7,6 +7,8 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	RISC-V ROM symbols for Espressif debugging
 WWW=		https://github.com/espressif/esp-rom-elfs
 
+BROKEN=		unfinished 5BSD port: see devel/esp-idf/STATUS.5BSD
+
 LICENSE=	APACHE20
 
 TEST_DEPENDS=	${LOCALBASE}/bin/riscv32-esp-elf-gdb:devel/riscv32-esp-elf-gdb

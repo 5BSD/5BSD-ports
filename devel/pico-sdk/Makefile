@@ -8,6 +8,8 @@ COMMENT=	Raspberry Pi Pico C/C++ SDK
 WWW=		https://github.com/raspberrypi/pico-sdk
 
 # Root license only; bundled component terms still need a full review.
+BROKEN=		unfinished 5BSD port: see devel/esp-idf/STATUS.5BSD
+
 LICENSE=	BSD3CLAUSE
 LICENSE_FILE=	${WRKSRC}/LICENSE.TXT
 

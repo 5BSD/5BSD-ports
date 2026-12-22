@@ -6,6 +6,8 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	Espressif OpenOCD with native USB JTAG support
 WWW=		https://github.com/espressif/openocd-esp32
 
+BROKEN=		unfinished 5BSD port: see devel/esp-idf/STATUS.5BSD
+
 LICENSE=	GPLv2
 LICENSE_FILE=	${WRKSRC}/COPYING
 

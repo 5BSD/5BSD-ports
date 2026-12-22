@@ -8,6 +8,8 @@ COMMENT=	Pico firmware and device management tool
 WWW=		https://github.com/raspberrypi/picotool
 
 # Root license only; bundled code and firmware licenses need full review.
+BROKEN=		unfinished 5BSD port: see devel/esp-idf/STATUS.5BSD
+
 LICENSE=	BSD3CLAUSE
 LICENSE_FILE=	${WRKSRC}/LICENSE.TXT
 

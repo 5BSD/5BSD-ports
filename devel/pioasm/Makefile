@@ -6,6 +6,8 @@ MAINTAINER=	kory@5bsd.org
 COMMENT=	PIO assembler for Raspberry Pi Pico microcontrollers
 WWW=		https://github.com/raspberrypi/pico-sdk
 
+BROKEN=		unfinished 5BSD port: see devel/esp-idf/STATUS.5BSD
+
 LICENSE=	BSD3CLAUSE
 LICENSE_FILE=	${WRKSRC}/../../LICENSE.TXT
 

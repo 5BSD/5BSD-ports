@@ -10,7 +10,7 @@ WWW=		https://github.com/raspberrypi/pico-sdk
 LICENSE=	BSD3CLAUSE
 
 .if !defined(PICO_SDK_DEVELOPMENT)
-IGNORE=		port under development: target toolchains and package tests are incomplete
+IGNORE=		port under development: target toolchains and package tests are incomplete; see devel/esp-idf/STATUS.5BSD
 .endif
 
 RUN_DEPENDS=	cmake:devel/cmake-core \

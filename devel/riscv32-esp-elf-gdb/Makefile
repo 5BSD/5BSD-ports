@@ -7,6 +7,8 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	Espressif GDB for RISC-V microcontrollers
 WWW=		https://github.com/espressif/binutils-gdb
 
+BROKEN=		unfinished 5BSD port: see devel/esp-idf/STATUS.5BSD
+
 LICENSE=	GPLv3
 LICENSE_FILE=	${WRKSRC}/COPYING3
 

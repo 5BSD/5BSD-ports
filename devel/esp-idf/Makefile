@@ -9,6 +9,8 @@ COMMENT=	Espressif IoT Development Framework
 WWW=		https://github.com/espressif/esp-idf
 
 # Root license; bundled component metadata still needs a full review.
+BROKEN=		unfinished 5BSD port: see devel/esp-idf/STATUS.5BSD
+
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
