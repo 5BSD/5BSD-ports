@@ -1,0 +1,30 @@
+# Envoy on 5BSD
+
+This port builds Envoy 1.40.2 with the bundled BoringSSL and Bazel 9. It does
+not link against base OpenSSL. Bazel runs in batch mode so each ports command
+owns the Java process through completion, without a persistent build daemon.
+The FreeBSD build disables the Hickory Rust DNS resolver extension; the other
+compiled DNS resolver options remain available.
+WebAssembly execution is disabled in this build.
+
+The current build recipe uses the pinned Linux x86-64 cargo-bazel generator
+from rules_rust during dependency setup. Building therefore requires an amd64
+host with Linuxulator and compatible Linux userspace. This is a build-time
+requirement; the packaged Envoy executable is built for FreeBSD. The recipe
+declares emulators/linux_base-rl9 as a fetch/build dependency and currently
+limits builds to amd64. Linux execution support must be enabled on the build
+host; installing the userspace dependency alone does not enable kernel support.
+The recipe does not load host kernel modules. A clean ports environment still
+needs qualification with these declared dependencies.
+
+The rc.d service runs Envoy as the unprivileged `envoy` user. It reads
+`/usr/local/etc/envoy/envoy.yaml`; the package installs a sample at
+`/usr/local/etc/envoy/envoy.yaml.sample`. Copy and edit the sample before
+enabling the service. See Envoy's upstream documentation for listener,
+cluster, TLS and health checking configuration.
+
+This package does not configure SPIRE SDS, firewall rules, privilege
+confinement, or a deployment-specific configuration. Envoy hot restart is
+disabled at build time on 5BSD and is not supported by this port. The guest
+proxy check exercises graceful listener drain; it does not validate hot
+restart handoff.

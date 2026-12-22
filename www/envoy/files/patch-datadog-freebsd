@@ -1,0 +1,155 @@
+--- MODULE.bazel.orig
++++ MODULE.bazel
+@@ -591,3 +591,10 @@
+     patch_strip = 1,
+     patches = ["//bazel/freebsd:libevent-freebsd-config.patch"],
+ )
++
++# FreeBSD uses the Unix tracer backend with native process metadata.
++single_version_override(
++    module_name = "dd-trace-cpp",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:datadog-freebsd.patch"],
++)
+--- /dev/null
++++ bazel/freebsd/datadog-freebsd.patch
+@@ -0,0 +1,139 @@
++diff --git a/BUILD.bazel b/BUILD.bazel
++--- a/BUILD.bazel
+++++ b/BUILD.bazel
++@@ -90,6 +90,9 @@
++         "@platforms//os:windows": [
++             "src/datadog/platform_util_windows.cpp",
++         ],
+++        "@platforms//os:freebsd": [
+++            "src/datadog/platform_util_unix.cpp",
+++        ],
++         "@platforms//os:linux": [
++             "src/datadog/platform_util_unix.cpp",
++         ],
++diff --git a/src/datadog/platform_util_unix.cpp b/src/datadog/platform_util_unix.cpp
++--- a/src/datadog/platform_util_unix.cpp
+++++ b/src/datadog/platform_util_unix.cpp
++@@ -3,10 +3,17 @@
++ #include <pthread.h>
++ #include <sys/mman.h>
++ #include <sys/stat.h>
+++#if !defined(__FreeBSD__)
++ #include <sys/statfs.h>
+++#endif
++ #include <sys/types.h>
++ #include <sys/utsname.h>
++ #include <unistd.h>
+++#if defined(__FreeBSD__)
+++#include <limits.h>
+++#include <stdlib.h>
+++#include <sys/sysctl.h>
+++#endif
++ 
++ #include <cassert>
++ #include <cstdint>
++@@ -26,6 +33,7 @@
++ namespace tracing {
++ namespace {
++ 
+++#if !defined(__FreeBSD__)
++ std::string get_os_version() {
++   std::ifstream os_release_file("/etc/os-release");
++   if (!os_release_file.is_open()) {
++@@ -51,6 +59,8 @@
++   return "";
++ }
++ 
+++#endif
+++
++ HostInfo _get_host_info() {
++   HostInfo res;
++ 
++@@ -59,11 +69,20 @@
++     return res;
++   }
++ 
+++#if defined(__FreeBSD__)
+++  res.os = buffer.sysname;
+++  res.os_version = buffer.release;
+++#else
++   res.os = DD_SDK_OS;
++   res.os_version = get_os_version();
+++#endif
++   res.hostname = buffer.nodename;
++   res.cpu_architecture = DD_SDK_CPU_ARCH;
+++#if defined(__FreeBSD__)
+++  res.kernel_name = buffer.sysname;
+++#else
++   res.kernel_name = DD_SDK_KERNEL;
+++#endif
++   res.kernel_version = buffer.version;
++   res.kernel_release = buffer.release;
++ 
++@@ -82,10 +101,28 @@
++ int get_process_id() { return ::getpid(); }
++ 
++ Optional<std::filesystem::path> get_process_path() {
+++#if defined(__FreeBSD__)
+++  int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+++  char path[PATH_MAX] = {};
+++  size_t len = sizeof(path);
+++  if (sysctl(mib, 4, path, &len, nullptr, 0) != 0 || len == 0 ||
+++      len > sizeof(path) || path[0] == '\0' || path[len - 1] != '\0') {
+++    return nullopt;
+++  }
+++  return fs::path(path);
+++#else
++   return fs::path(program_invocation_name);
++-}
++-
++-std::string get_process_name() { return program_invocation_short_name; }
+++#endif
+++}
+++
+++std::string get_process_name() {
+++#if defined(__FreeBSD__)
+++  const char* name = getprogname();
+++  return name ? name : "unknown-service";
+++#else
+++  return program_invocation_short_name;
+++#endif
+++}
++ 
++ int at_fork_in_child(void (*on_fork)()) {
++   // https://pubs.opengroup.org/onlinepubs/9699919799/functions/pthread_atfork.html
++@@ -137,6 +174,7 @@
++ }
++ 
++ namespace container {
+++#if !defined(__FreeBSD__)
++ namespace {
++ /// Magic numbers from linux/magic.h:
++ /// <https://github.com/torvalds/linux/blob/ca91b9500108d4cf083a635c2e11c884d5dd20ea/include/uapi/linux/magic.h#L71>
++@@ -195,6 +233,7 @@
++   return find_container_id(cgroup_fd);
++ }
++ }  // namespace
+++#endif
++ 
++ Optional<std::string> find_container_id(std::istream& source) {
++   std::string line;
++@@ -249,6 +288,10 @@
++ }
++ 
++ Optional<ContainerID> get_id() {
+++#if defined(__FreeBSD__)
+++  // Datadog's container identifiers describe Linux cgroups, not BSD jails.
+++  return nullopt;
+++#else
++   auto maybe_cgroup = get_cgroup_version();
++   if (!maybe_cgroup) return nullopt;
++ 
++@@ -276,6 +319,7 @@
++   }
++ 
++   return id;
+++#endif
++ }
++ 
++ }  // namespace container

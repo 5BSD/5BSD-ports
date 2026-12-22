@@ -1,0 +1,47 @@
+#!/bin/sh
+
+# PROVIDE: envoy
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Add the following line to /etc/rc.conf to enable Envoy:
+# envoy_enable="YES"
+#
+# envoy_config (path): Configuration file.
+#     Default: %%ETCDIR%%/envoy.yaml
+# envoy_flags (str): Additional command-line options.
+#     Default: empty
+# envoy_user (user): User Envoy runs as. Default: %%ENVOY_USER%%
+
+. /etc/rc.subr
+
+name=envoy
+rcvar=envoy_enable
+desc="Edge and service proxy"
+
+load_rc_config "$name"
+
+: ${envoy_enable:="NO"}
+: ${envoy_config:="%%ETCDIR%%/envoy.yaml"}
+: ${envoy_user:="%%ENVOY_USER%%"}
+: ${envoy_flags:=""}
+
+# daemon owns the supervisor pid file; only its child changes user. Keep the
+# application's options out of rc.subr's flags for the daemon command itself.
+_envoy_runas=${envoy_user}
+_envoy_options=${flags:-${envoy_flags}}
+unset envoy_user envoy_flags flags
+
+pidfile="/var/run/${name}/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-S -T envoy -P ${pidfile} -u ${_envoy_runas} \
+	%%PREFIX%%/bin/envoy --config-path ${envoy_config} ${_envoy_options}"
+required_files="${envoy_config}"
+start_precmd="${name}_prestart"
+
+envoy_prestart()
+{
+	install -d -o root -g wheel -m 0755 "${pidfile%/*}"
+}
+
+run_rc_command "$1"

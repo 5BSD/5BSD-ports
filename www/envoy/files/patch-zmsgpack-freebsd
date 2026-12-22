@@ -1,0 +1,37 @@
+--- MODULE.bazel.orig
++++ MODULE.bazel
+@@ -605,3 +605,10 @@
+     patch_strip = 1,
+     patches = ["//bazel/freebsd:protoc-gen-validate-freebsd.patch"],
+ )
++
++# Use native FreeBSD byte swaps without foreign header macro collisions.
++single_version_override(
++    module_name = "msgpack-c",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:msgpack-freebsd.patch"],
++)
+--- /dev/null
++++ bazel/freebsd/msgpack-freebsd.patch
+@@ -0,0 +1,21 @@
++diff --git a/include/msgpack/sysdep.hpp b/include/msgpack/sysdep.hpp
++--- a/include/msgpack/sysdep.hpp
+++++ b/include/msgpack/sysdep.hpp
++@@ -90,6 +90,8 @@
++ #include <arpa/inet.h>  /* __BYTE_ORDER */
++ #   if defined(linux) || defined(__linux__)
++ #       include <byteswap.h>
+++#   elif defined(__FreeBSD__)
+++#       include <sys/endian.h>
++ #   endif
++ 
++ #endif
++@@ -142,6 +144,8 @@
++ 
++ #   if defined(_byteswap_uint64) || (defined(_MSC_VER) && _MSC_VER >= 1400)
++ #        define _msgpack_be64(x) (_byteswap_uint64(x))
+++#   elif defined(__FreeBSD__)
+++#        define _msgpack_be64(x) bswap64(x)
++ #   elif defined(bswap_64)
++ #        define _msgpack_be64(x) bswap_64(x)
++ #   elif defined(__DARWIN_OSSwapInt64)

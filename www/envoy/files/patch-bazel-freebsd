@@ -1,0 +1,774 @@
+--- .bazelrc.orig
++++ .bazelrc
+@@ -26,7 +26,7 @@
+ common --legacy_external_runfiles
+ 
+ common --registry=https://bcr.bazel.build/
+-common --registry=https://raw.githubusercontent.com/envoyproxy/bazel-registry/8ef390e133ec41491e397681c91c30e9cda1395a
++common --registry=https://raw.githubusercontent.com/envoyproxy/bazel-registry/748821cc28a6c105d906fe893ba05bb4b7063e91
+ # common --registry=file:///bazel-registry
+ # this can be useful for dev
+ # common --lockfile_mode=off
+@@ -40,7 +40,6 @@
+ build --experimental_repository_downloader_retries=2
+ build --experimental_cc_static_library
+ build --enable_platform_specific_config
+-build --incompatible_merge_fixed_and_default_shell_env
+ # A workaround for slow ICU download.
+ build --http_timeout_scaling=6.0
+ 
+@@ -85,6 +84,8 @@
+ build --per_file_copt=external/librdkafka.*@-Wno-unused-variable,-Wno-unused-but-set-variable,-Wno-sometimes-uninitialized,-Wno-uninitialized,-Wno-implicit-enum-enum-cast
+ build --per_file_copt=external/re2.*@-Wno-deprecated-declarations
+ 
++build --features=system_include_paths --host_features=system_include_paths
++
+ 
+ #############################################################################
+ # global: deps
+--- .bazelversion.orig
++++ .bazelversion
+@@ -1 +1 @@
+-8.8.1
++9.3.1
+--- MODULE.bazel.orig
++++ MODULE.bazel
+@@ -16,33 +16,32 @@
+ bazel_dep(name = "bazel_features", version = "1.51.0")
+ bazel_dep(name = "bazel_skylib", version = "1.9.2")
+ bazel_dep(name = "boringssl", version = "0.20260929.0")
+-bazel_dep(name = "boringssl-fips", version = "0.20260929.0.envoy")
++bazel_dep(name = "boringssl-fips", version = "0.20260929.0.envoy.1")
+ bazel_dep(name = "boringssl-source", version = "0.20260929.0.envoy")
+-bazel_dep(name = "boost.headers", version = "1.89.0.envoy")
++bazel_dep(name = "boost.headers", version = "1.89.0.envoy.1")
+ bazel_dep(name = "brotli", version = "1.2.0-260930-42a2ed4.envoy")
+ bazel_dep(name = "buildifier_prebuilt", version = "10.1.0", repo_name = "buildifier")
+-bazel_dep(name = "c-ares", version = "1.34.6.bcr.1")
++bazel_dep(name = "c-ares", version = "1.34.6.bcr.3")
+ bazel_dep(name = "cel-cpp", version = "0.16.1.envoy")
+ bazel_dep(name = "colm", version = "0.14.7-211228-2d8ba76.envoy")
+ bazel_dep(name = "cpp2sky", version = "0.6.0.envoy")
+ bazel_dep(name = "dd-trace-cpp", version = "2.1.1.envoy")
+-bazel_dep(name = "emsdk", version = "4.0.23.envoy")
+ bazel_dep(name = "envoy_api", version = "1.40.2")
+-bazel_dep(name = "envoy_toolshed", version = "0.5.3.envoy")
+-bazel_dep(name = "envoy_toolshed_jq", version = "0.5.3.envoy")
+-bazel_dep(name = "flatbuffers", version = "25.12.19")
++bazel_dep(name = "envoy_toolshed", version = "0.5.4.envoy")
++bazel_dep(name = "envoy_toolshed_jq", version = "0.5.4.envoy")
++bazel_dep(name = "flatbuffers", version = "25.12.19.bcr.1")
+ bazel_dep(name = "fmt", version = "12.2.0")
+ bazel_dep(name = "gazelle", version = "0.54.0")
+ bazel_dep(name = "googleapis", version = "0.0.0-20251003-2193a2bf")
+ bazel_dep(name = "googleapis-cc", version = "1.0.0")
+ bazel_dep(name = "googleapis-python", version = "1.0.0")
+ bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+-bazel_dep(name = "googleurl", version = "0.0.0-221103-dd4080f.envoy")
++bazel_dep(name = "googleurl", version = "0.0.0-221103-dd4080f.envoy.1")
+ bazel_dep(name = "gperftools", version = "2.18.1")
+ bazel_dep(name = "grpc", version = "1.83.0.envoy")
+-bazel_dep(name = "grpc-httpjson-transcoding", version = "0.0.0-20250507-a6e226f.envoy")
+-bazel_dep(name = "hessian2-codec", version = "0.0.0-250114-6f5a647.envoy")
+-bazel_dep(name = "hyperscan", version = "5.4.2.envoy")
++bazel_dep(name = "grpc-httpjson-transcoding", version = "0.0.0-20250507-a6e226f.envoy.1")
++bazel_dep(name = "hessian2-codec", version = "0.0.0-250114-6f5a647.envoy.1")
++bazel_dep(name = "hyperscan", version = "5.4.2.envoy.1")
+ bazel_dep(name = "icu", version = "78.2.envoy")
+ bazel_dep(name = "ipp-crypto", version = "2.2.0.envoy")
+ bazel_dep(name = "jemalloc", version = "5.3.0-bcr.4")
+@@ -54,15 +53,15 @@
+ bazel_dep(name = "libevent", version = "2.2.2-alpha.envoy")
+ bazel_dep(name = "libbpf", version = "1.7.0.envoy")
+ bazel_dep(name = "libsxg", version = "0.0.0-210708-beaa393.envoy")
+-bazel_dep(name = "liburing", version = "2.15.envoy")
++bazel_dep(name = "liburing", version = "2.15.envoy.1")
+ bazel_dep(name = "toolchains_llvm", version = "1.9.1.envoy")
+-bazel_dep(name = "lz4", version = "1.10.0.bcr.2.envoy")
++bazel_dep(name = "lz4", version = "1.10.0.bcr.2.envoy.1")
+ bazel_dep(name = "luajit", version = "0.0.0-260126-871db2c.envoy")
+ bazel_dep(name = "msgpack-c", version = "7.0.0", repo_name = "msgpack-cxx")
+-bazel_dep(name = "nghttp2", version = "1.66.0.envoy")
++bazel_dep(name = "nghttp2", version = "1.66.0.envoy.1")
+ bazel_dep(name = "numactl", version = "2.0.19")
+ bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.2")
+-bazel_dep(name = "ocp-diag-core", version = "0.0.0-230505-e965ac0.envoy")
++bazel_dep(name = "ocp-diag-core", version = "0.0.0-230505-e965ac0.envoy.1")
+ bazel_dep(name = "openssl", version = "3.5.9.envoy")
+ bazel_dep(name = "opentelemetry-cpp", version = "1.29.0")
+ bazel_dep(name = "opentelemetry-proto", version = "1.8.0")
+@@ -72,10 +71,10 @@
+ bazel_dep(name = "protobuf", version = "35.1.bcr.envoy")
+ bazel_dep(name = "protoc-gen-validate", version = "1.3.3.envoy")
+ bazel_dep(name = "proto-converter", version = "0.0.0-20260912-3850764.envoy")
+-bazel_dep(name = "proto-field-extraction", version = "0.0.0-240710-d5d39f0.envoy")
+-bazel_dep(name = "proto-processing", version = "0.0.0-250110-279353c.envoy")
+-bazel_dep(name = "proxy-wasm-cpp-host", version = "0.0.0-260704-f2db56a.envoy")
+-bazel_dep(name = "proxy-wasm-cpp-sdk", version = "0.0.0-250925-e5256b0.envoy")
++bazel_dep(name = "proto-field-extraction", version = "0.0.0-240710-d5d39f0.envoy.1")
++bazel_dep(name = "proto-processing", version = "0.0.0-250110-279353c.envoy.1")
++bazel_dep(name = "proxy-wasm-cpp-host", version = "0.0.0-260704-f2db56a.envoy.1")
++bazel_dep(name = "proxy-wasm-cpp-sdk", version = "0.0.0-250925-e5256b0.envoy.1")
+ bazel_dep(name = "proxy-wasm-rust-sdk", version = "0.2.5")
+ bazel_dep(name = "qat-zstd", version = "1.0.0.envoy")
+ bazel_dep(name = "qatlib", version = "26.02.0.envoy")
+@@ -85,7 +84,7 @@
+ bazel_dep(name = "re2", version = "2025-11-05.bcr.1")
+ bazel_dep(name = "rules_apple", version = "5.1.0")
+ bazel_dep(name = "rules_buf", version = "0.5.4")
+-bazel_dep(name = "rules_cc", version = "0.2.25")
++bazel_dep(name = "rules_cc", version = "0.2.26")
+ bazel_dep(name = "rules_foreign_cc", version = "0.16.0")
+ bazel_dep(name = "rules_go", version = "0.63.0")
+ bazel_dep(name = "rules_java", version = "9.9.0")
+@@ -94,21 +93,18 @@
+ bazel_dep(name = "rules_proto", version = "7.1.0")
+ bazel_dep(name = "rules_proto_grpc", version = "5.8.0")
+ bazel_dep(name = "rules_proto_grpc_cpp", version = "5.8.0")
+-bazel_dep(name = "rules_python", version = "2.3.3")
++bazel_dep(name = "rules_python", version = "2.4.3")
+ bazel_dep(name = "rules_rust", version = "0.74.0.envoy")
+ bazel_dep(name = "rules_shell", version = "0.8.0")
+ bazel_dep(name = "rules_swift", version = "4.0.1")
+ bazel_dep(name = "spdlog", version = "1.17.0")
+ bazel_dep(name = "sql-parser", version = "0.0.0-260715-52e5ad1.envoy")
+-bazel_dep(name = "su-exec", version = "0.3")
++bazel_dep(name = "su-exec", version = "0.3.envoy")
+ bazel_dep(name = "tclap", version = "1.2.5.bcr.1")
+ bazel_dep(name = "tcmalloc", version = "0.0.0-250926-12f2552.envoy")
+ bazel_dep(name = "thrift", version = "0.24.0.envoy")
+ bazel_dep(name = "uadk", version = "2.9.envoy")
+-bazel_dep(name = "v8", version = "14.6.202.10.envoy")
+ bazel_dep(name = "vectorscan", version = "5.4.11.envoy")
+-bazel_dep(name = "wamr", version = "2.4.5.envoy")
+-bazel_dep(name = "wasmtime", version = "45.0.2.envoy")
+ bazel_dep(name = "xds", version = "0.0.0-20251210-ee656c7")
+ bazel_dep(name = "vpp-vcl", version = "26.02-260111-85abefb.envoy")
+ bazel_dep(name = "wuffs", version = "0.4.0-alpha.9.envoy")
+@@ -143,7 +139,7 @@
+ 
+ single_version_override(
+     module_name = "proxy-wasm-cpp-sdk",
+-    version = "0.0.0-250925-e5256b0.envoy",
++    version = "0.0.0-250925-e5256b0.envoy.1",
+ )
+ 
+ single_version_override(
+@@ -369,6 +365,8 @@
+         "linux_arm64": ("go1.27.3.linux-arm64.tar.gz", "a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49"),
+         "darwin_arm64": ("go1.27.3.darwin-arm64.tar.gz", "dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2"),
+         "darwin_amd64": ("go1.27.3.darwin-amd64.tar.gz", "b6f8e931e4ab497fcde6da8ae4499a58f9d258e55c8a80824a516eae5950a750"),
++        "freebsd_amd64": ("go1.27.3.freebsd-amd64.tar.gz", "c15c88d07d6b2d2db5df7b65d9b9c73d631ac4e787da04e2bef2a5b6952c2cbb"),
++        "freebsd_arm64": ("go1.27.3.freebsd-arm64.tar.gz", "cca2dd0aa1cf6df18df55762ee9fe6ee31c77ebcfc51e8c635d333e14aa9e2c1"),
+         "windows_amd64": ("go1.27.3.windows-amd64.zip", "f26081f438319757f8a1b46d7d0b2c5ec7583d4038e485e0aa725cfde7885fff"),
+     },
+     version = "1.27.3",
+@@ -525,3 +523,71 @@
+ 
+ envoy_module_graph_ext = use_extension("//bazel:extensions.bzl", "envoy_module_graph_extension")
+ use_repo(envoy_module_graph_ext, "envoy_mod_graph")
++
++####################################################################################
++# FreeBSD
++####################################################################################
++
++# rules_python has no hermetic interpreter for FreeBSD; let its python_X_Y_host
++# repositories use the host interpreter (PYTHON_BIN_PATH).
++single_version_override(
++    module_name = "rules_python",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:rules_python-host-interpreter.patch"],
++)
++
++# buf has no FreeBSD binaries; it only lints the API protos.
++single_version_override(
++    module_name = "rules_buf",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:rules_buf-no-freebsd-binaries.patch"],
++)
++
++# Recognise a FreeBSD host, so the Linux-only LLVM toolchains are configured as
++# remote ones (unused) instead of failing; FreeBSD builds use the base clang.
++single_version_override(
++    module_name = "toolchains_llvm",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:toolchains_llvm-freebsd-host.patch"],
++)
++
++# LuaJIT's Bazel build knows Linux, macOS and Windows; FreeBSD is an ELF target
++# like Linux.
++single_version_override(
++    module_name = "luajit",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:luajit-freebsd.patch"],
++)
++
++# rules_rust's extensions use the Rust host triple, which has native FreeBSD
++# distributions but is missing from this release's host OS mapping.
++single_version_override(
++    module_name = "rules_rust",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:rules-rust-freebsd-host.patch"],
++)
++
++# The pinned yq release has no FreeBSD binary. Build yq with go-yq and expose
++# the staged executable to the Bazel repository rule.
++single_version_override(
++    module_name = "aspect_bazel_lib",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:aspect-bazel-lib-freebsd-yq.patch"],
++)
++
++# aspect_rules_js imports its yq repository explicitly from the toolchain
++# extension; add the FreeBSD host repository to that module's visibility map.
++single_version_override(
++    module_name = "aspect_rules_js",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:aspect-rules-js-freebsd-yq.patch"],
++    version = "2.3.8",
++)
++
++# libevent's Bazel config ships Linux, Apple and Android headers, but not
++# FreeBSD. Use the close BSD Apple config with Mach-only features disabled.
++single_version_override(
++    module_name = "libevent",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:libevent-freebsd-config.patch"],
++)
+--- api/bazel/BUILD.orig
++++ api/bazel/BUILD
+@@ -26,8 +26,7 @@
+ # build graph exposes Java artifacts independently of the main @envoy module.
+ default_java_toolchain(
+     name = "envoy_api_java_toolchain",
+-    java_runtime = "@rules_java//toolchains:remotejdk_25",
+-    javabuilder_jvm_opts = ["--sun-misc-unsafe-memory-access=allow"],
++    java_runtime = "//bazel/freebsd:local_jdk_runtime",
+     # protobuf-java's UnsafeUtil uses sun.misc.Unsafe memory accessors that JDK 23+ marks
+     # forRemoval (JEP 471). Compile-time counterpart of
+     # --sun-misc-unsafe-memory-access=allow above; remove once protobuf migrates off Unsafe.
+--- bazel/BUILD.orig
++++ bazel/BUILD
+@@ -18,8 +18,7 @@
+ # bzlmod consumers get the same hermetic Java setup without copying .bazelrc flags.
+ default_java_toolchain(
+     name = "envoy_java_toolchain",
+-    java_runtime = "@rules_java//toolchains:remotejdk_25",
+-    javabuilder_jvm_opts = ["--sun-misc-unsafe-memory-access=allow"],
++    java_runtime = "//bazel/freebsd:local_jdk_runtime",
+     # protobuf-java's UnsafeUtil uses sun.misc.Unsafe memory accessors that JDK 23+ marks
+     # forRemoval (JEP 471). Compile-time counterpart of
+     # --sun-misc-unsafe-memory-access=allow above; remove once protobuf migrates off Unsafe.
+--- envoy/common/platform.h.orig
++++ envoy/common/platform.h
+@@ -302,18 +302,20 @@
+ // Therefore, we decided to remove the Android check introduced here in
+ // https://github.com/envoyproxy/envoy/pull/10120. If someone out there encounters problems with
+ // this please bring up in Envoy's slack channel #envoy-udp-quic-dev.
+-#if defined(__linux__) || defined(__EMSCRIPTEN__)
++#if defined(__linux__) || defined(__EMSCRIPTEN__) || defined(__FreeBSD__)
+ #define ENVOY_MMSG_MORE 1
+ #else
+ #define ENVOY_MMSG_MORE 0
+ #define MSG_WAITFORONE 0x10000 // recvmmsg(): block until 1+ packets avail.
+ // Posix structure for describing messages sent by 'sendmmsg` and received by
+ // 'recvmmsg'
++#if !defined(__FreeBSD__)
+ struct mmsghdr {
+   struct msghdr msg_hdr;
+   unsigned int msg_len;
+ };
+ #endif
++#endif
+ 
+ // TODO: Remove once bazel supports NDKs > 21
+ #define SUPPORTS_CPP_17_CONTIGUOUS_ITERATOR
+@@ -331,7 +333,7 @@
+ #undef SUPPORTS_PTHREAD_NAMING
+ #define SUPPORTS_PTHREAD_NAMING 1
+ #endif // __ANDROID_API__ >= 26
+-#elif defined(__linux__)
++#elif defined(__linux__) || defined(__FreeBSD__)
+ #undef SUPPORTS_PTHREAD_NAMING
+ #define SUPPORTS_PTHREAD_NAMING 1
+ #endif // defined(__ANDROID_API__)
+--- source/common/common/posix/thread_impl.cc.orig
++++ source/common/common/posix/thread_impl.cc
+@@ -14,6 +14,8 @@
+ #elif defined(__APPLE__)
+ #include <objc/message.h>
+ #include <objc/runtime.h>
++#elif defined(__FreeBSD__)
++#include <pthread_np.h>
+ #endif
+ 
+ namespace Envoy {
+@@ -28,6 +30,8 @@
+   uint64_t tid;
+   pthread_threadid_np(nullptr, &tid);
+   return tid;
++#elif defined(__FreeBSD__)
++  return pthread_getthreadid_np();
+ #elif defined(__EMSCRIPTEN__) || defined(__wasm__)
+   return static_cast<int64_t>(pthread_self());
+ #else
+@@ -56,6 +60,9 @@
+ #elif defined(__EMSCRIPTEN__) || defined(__wasm__)
+   UNREFERENCED_PARAMETER(tid);
+   UNREFERENCED_PARAMETER(priority);
++#elif defined(__FreeBSD__)
++  UNREFERENCED_PARAMETER(tid);
++  UNREFERENCED_PARAMETER(priority);
+ #else
+ #error "Enable and test pthread id retrieval code for you arch in pthread/thread_impl.cc"
+ #endif
+@@ -168,6 +175,8 @@
+   ASSERT(!joined_);
+ #if defined(__linux__) || defined(__EMSCRIPTEN__) || defined(__wasm__)
+   return ThreadId(static_cast<int64_t>(thread_handle_->handle()));
++#elif defined(__FreeBSD__)
++  return ThreadId(static_cast<int64_t>(reinterpret_cast<intptr_t>(thread_handle_->handle())));
+ #elif defined(__APPLE__)
+   uint64_t tid;
+   pthread_threadid_np(thread_handle_->handle(), &tid);
+@@ -243,6 +252,8 @@
+   return static_cast<int>(std::round(thread_priority * 100.0));
+ #elif defined(__EMSCRIPTEN__) || defined(__wasm__)
+   return 0;
++#elif defined(__FreeBSD__)
++  return 0;
+ #else
+ #error "Enable and test pthread id retrieval code for you arch in pthread/thread_impl.cc"
+ #endif
+@@ -255,6 +266,8 @@
+   uint64_t tid;
+   pthread_threadid_np(pthread_self(), &tid);
+   return ThreadId(tid);
++#elif defined(__FreeBSD__)
++  return ThreadId(static_cast<int64_t>(reinterpret_cast<intptr_t>(pthread_self())));
+ #else
+ #error "Enable and test pthread id retrieval code for you arch in pthread/thread_impl.cc"
+ #endif
+--- source/extensions/extensions_build_config.bzl.orig
++++ source/extensions/extensions_build_config.bzl
+@@ -575,7 +575,8 @@
+     # getaddrinfo DNS resolver extension can be used when the system resolver is desired (e.g., Android)
+     "envoy.network.dns_resolver.getaddrinfo":          "//source/extensions/network/dns_resolver/getaddrinfo:config",
+     # Hickory DNS resolver extension uses a Rust-based DNS library with support for DoT, DoH, and `DNSSEC`.
+-    "envoy.network.dns_resolver.hickory":              "//source/extensions/network/dns_resolver/hickory:config",
++    # 5BSD: not built; it needs a Rust toolchain and crate_universe, which have no FreeBSD host support in rules_rust.
++    # "envoy.network.dns_resolver.hickory":            "//source/extensions/network/dns_resolver/hickory:config",
+ 
+     #
+     # Socket interfaces
+--- /dev/null
++++ bazel/freebsd/BUILD
+@@ -0,0 +1,48 @@
++# FreeBSD build support: patches for external modules and toolchains for the
++# tools Envoy's build runs on the host.
++load("@rules_java//toolchains:default_java_toolchain.bzl", "default_java_toolchain")
++load("@rules_java//toolchains:java_toolchain_alias.bzl", "java_runtime_version_alias")
++load("@rules_python//python:py_runtime.bzl", "py_runtime")
++load("@rules_python//python:py_runtime_pair.bzl", "py_runtime_pair")
++
++licenses(["notice"])  # Apache 2
++
++exports_files(glob(["*.patch"]))
++
++# Python: there is no hermetic CPython for FreeBSD, so the host interpreter
++# runs the build's Python tools.  The path is set by the port.
++py_runtime(
++    name = "host_python3_runtime",
++    interpreter_path = "/usr/local/bin/python3.12",
++    python_version = "PY3",
++)
++
++py_runtime_pair(
++    name = "host_python_runtimes",
++    py3_runtime = ":host_python3_runtime",
++)
++
++toolchain(
++    name = "host_python_toolchain",
++    exec_compatible_with = ["@platforms//os:freebsd"],
++    target_compatible_with = ["@platforms//os:freebsd"],
++    toolchain = ":host_python_runtimes",
++    toolchain_type = "@rules_python//python:toolchain_type",
++)
++
++# Java: //bazel:envoy_java_toolchain runs on the hermetic remotejdk_25, which
++# has no FreeBSD build.  This is the same compile toolchain on the host JDK
++# (local_jdk, OpenJDK 21: no --sun-misc-unsafe-memory-access, a JDK 23 flag).
++java_runtime_version_alias(
++    name = "local_jdk_runtime",
++    runtime_version = "local_jdk",
++    visibility = ["//visibility:public"],
++)
++
++default_java_toolchain(
++    name = "local_java_toolchain",
++    java_runtime = ":local_jdk_runtime",
++    misc = ["-Xlint:-removal"],
++    source_version = "11",
++    target_version = "11",
++)
+--- /dev/null
++++ bazel/freebsd/luajit-freebsd.patch
+@@ -0,0 +1,160 @@
++diff -ruN a/BUILD.bazel b/BUILD.bazel
++--- a/BUILD.bazel
+++++ b/BUILD.bazel
++@@ -21,6 +21,22 @@
++ )
++ 
++ config_setting(
+++    name = "freebsd_x86_64",
+++    constraint_values = [
+++        "@platforms//cpu:x86_64",
+++        "@platforms//os:freebsd",
+++    ],
+++)
+++
+++config_setting(
+++    name = "freebsd_arm64",
+++    constraint_values = [
+++        "@platforms//cpu:aarch64",
+++        "@platforms//os:freebsd",
+++    ],
+++)
+++
+++config_setting(
++     name = "macos_x86_64",
++     constraint_values = [
++         "@platforms//cpu:x86_64",
++@@ -180,13 +196,17 @@
++     outs = ["lj_vm.S"],
++     cmd = select({
++         ":linux_x86_64": "$(location :buildvm_x64) -m elfasm -o $@",
+++        ":freebsd_x86_64": "$(location :buildvm_x64) -m elfasm -o $@",
++         ":linux_arm64": "$(location :buildvm_arm64) -m elfasm -o $@",
+++        ":freebsd_arm64": "$(location :buildvm_arm64) -m elfasm -o $@",
++         ":macos_x86_64": "$(location :buildvm_x64) -m machasm -o $@",
++         ":macos_arm64": "$(location :buildvm_arm64) -m machasm -o $@",
++     }),
++     tools = select({
++         ":linux_x86_64": [":buildvm_x64"],
+++        ":freebsd_x86_64": [":buildvm_x64"],
++         ":linux_arm64": [":buildvm_arm64"],
+++        ":freebsd_arm64": [":buildvm_arm64"],
++         ":macos_x86_64": [":buildvm_x64"],
++         ":macos_arm64": [":buildvm_arm64"],
++     }),
++@@ -209,14 +229,18 @@
++     outs = ["lj_bcdef.h"],
++     cmd = select({
++         ":linux_x86_64": "$(location :buildvm_x64) -m bcdef -o $@ $(SRCS)",
+++        ":freebsd_x86_64": "$(location :buildvm_x64) -m bcdef -o $@ $(SRCS)",
++         ":linux_arm64": "$(location :buildvm_arm64) -m bcdef -o $@ $(SRCS)",
+++        ":freebsd_arm64": "$(location :buildvm_arm64) -m bcdef -o $@ $(SRCS)",
++         ":macos_x86_64": "$(location :buildvm_x64) -m bcdef -o $@ $(SRCS)",
++         ":macos_arm64": "$(location :buildvm_arm64) -m bcdef -o $@ $(SRCS)",
++         ":windows_x86_64": "$(location :buildvm_x64) -m bcdef -o $@ $(SRCS)",
++     }),
++     tools = select({
++         ":linux_x86_64": [":buildvm_x64"],
+++        ":freebsd_x86_64": [":buildvm_x64"],
++         ":linux_arm64": [":buildvm_arm64"],
+++        ":freebsd_arm64": [":buildvm_arm64"],
++         ":macos_x86_64": [":buildvm_x64"],
++         ":macos_arm64": [":buildvm_arm64"],
++         ":windows_x86_64": [":buildvm_x64"],
++@@ -229,14 +253,18 @@
++     outs = ["lj_ffdef.h"],
++     cmd = select({
++         ":linux_x86_64": "$(location :buildvm_x64) -m ffdef -o $@ $(SRCS)",
+++        ":freebsd_x86_64": "$(location :buildvm_x64) -m ffdef -o $@ $(SRCS)",
++         ":linux_arm64": "$(location :buildvm_arm64) -m ffdef -o $@ $(SRCS)",
+++        ":freebsd_arm64": "$(location :buildvm_arm64) -m ffdef -o $@ $(SRCS)",
++         ":macos_x86_64": "$(location :buildvm_x64) -m ffdef -o $@ $(SRCS)",
++         ":macos_arm64": "$(location :buildvm_arm64) -m ffdef -o $@ $(SRCS)",
++         ":windows_x86_64": "$(location :buildvm_x64) -m ffdef -o $@ $(SRCS)",
++     }),
++     tools = select({
++         ":linux_x86_64": [":buildvm_x64"],
+++        ":freebsd_x86_64": [":buildvm_x64"],
++         ":linux_arm64": [":buildvm_arm64"],
+++        ":freebsd_arm64": [":buildvm_arm64"],
++         ":macos_x86_64": [":buildvm_x64"],
++         ":macos_arm64": [":buildvm_arm64"],
++         ":windows_x86_64": [":buildvm_x64"],
++@@ -249,14 +277,18 @@
++     outs = ["lj_libdef.h"],
++     cmd = select({
++         ":linux_x86_64": "$(location :buildvm_x64) -m libdef -o $@ $(SRCS)",
+++        ":freebsd_x86_64": "$(location :buildvm_x64) -m libdef -o $@ $(SRCS)",
++         ":linux_arm64": "$(location :buildvm_arm64) -m libdef -o $@ $(SRCS)",
+++        ":freebsd_arm64": "$(location :buildvm_arm64) -m libdef -o $@ $(SRCS)",
++         ":macos_x86_64": "$(location :buildvm_x64) -m libdef -o $@ $(SRCS)",
++         ":macos_arm64": "$(location :buildvm_arm64) -m libdef -o $@ $(SRCS)",
++         ":windows_x86_64": "$(location :buildvm_x64) -m libdef -o $@ $(SRCS)",
++     }),
++     tools = select({
++         ":linux_x86_64": [":buildvm_x64"],
+++        ":freebsd_x86_64": [":buildvm_x64"],
++         ":linux_arm64": [":buildvm_arm64"],
+++        ":freebsd_arm64": [":buildvm_arm64"],
++         ":macos_x86_64": [":buildvm_x64"],
++         ":macos_arm64": [":buildvm_arm64"],
++         ":windows_x86_64": [":buildvm_x64"],
++@@ -269,14 +301,18 @@
++     outs = ["lj_recdef.h"],
++     cmd = select({
++         ":linux_x86_64": "$(location :buildvm_x64) -m recdef -o $@ $(SRCS)",
+++        ":freebsd_x86_64": "$(location :buildvm_x64) -m recdef -o $@ $(SRCS)",
++         ":linux_arm64": "$(location :buildvm_arm64) -m recdef -o $@ $(SRCS)",
+++        ":freebsd_arm64": "$(location :buildvm_arm64) -m recdef -o $@ $(SRCS)",
++         ":macos_x86_64": "$(location :buildvm_x64) -m recdef -o $@ $(SRCS)",
++         ":macos_arm64": "$(location :buildvm_arm64) -m recdef -o $@ $(SRCS)",
++         ":windows_x86_64": "$(location :buildvm_x64) -m recdef -o $@ $(SRCS)",
++     }),
++     tools = select({
++         ":linux_x86_64": [":buildvm_x64"],
+++        ":freebsd_x86_64": [":buildvm_x64"],
++         ":linux_arm64": [":buildvm_arm64"],
+++        ":freebsd_arm64": [":buildvm_arm64"],
++         ":macos_x86_64": [":buildvm_x64"],
++         ":macos_arm64": [":buildvm_arm64"],
++         ":windows_x86_64": [":buildvm_x64"],
++@@ -289,14 +325,18 @@
++     outs = ["lj_folddef.h"],
++     cmd = select({
++         ":linux_x86_64": "$(location :buildvm_x64) -m folddef -o $@ $(SRCS)",
+++        ":freebsd_x86_64": "$(location :buildvm_x64) -m folddef -o $@ $(SRCS)",
++         ":linux_arm64": "$(location :buildvm_arm64) -m folddef -o $@ $(SRCS)",
+++        ":freebsd_arm64": "$(location :buildvm_arm64) -m folddef -o $@ $(SRCS)",
++         ":macos_x86_64": "$(location :buildvm_x64) -m folddef -o $@ $(SRCS)",
++         ":macos_arm64": "$(location :buildvm_arm64) -m folddef -o $@ $(SRCS)",
++         ":windows_x86_64": "$(location :buildvm_x64) -m folddef -o $@ $(SRCS)",
++     }),
++     tools = select({
++         ":linux_x86_64": [":buildvm_x64"],
+++        ":freebsd_x86_64": [":buildvm_x64"],
++         ":linux_arm64": [":buildvm_arm64"],
+++        ":freebsd_arm64": [":buildvm_arm64"],
++         ":macos_x86_64": [":buildvm_x64"],
++         ":macos_arm64": [":buildvm_arm64"],
++         ":windows_x86_64": [":buildvm_x64"],
++diff -ruN a/src/lj_prng.c b/src/lj_prng.c
++--- a/src/lj_prng.c
+++++ b/src/lj_prng.c
++@@ -129,7 +129,7 @@
++ #define LJ_TARGET_HAS_GETENTROPY	1
++ #endif
++ 
++-#if LJ_TARGET_HAS_GETENTROPY
+++#if LJ_TARGET_HAS_GETENTROPY && !defined(__FreeBSD__)
++ extern int getentropy(void *buf, size_t len)
++ #ifdef __ELF__
++   __attribute__((weak))
++@@ -212,7 +212,7 @@
++ 
++ #elif LJ_TARGET_HAS_GETENTROPY
++ 
++-#ifdef __ELF__
+++#if defined(__ELF__) && !defined(__FreeBSD__)
++   if (&getentropy && getentropy(rs->u, sizeof(rs->u)) == 0)
++     goto ok;
++ #else
+--- /dev/null
++++ bazel/freebsd/rules_buf-no-freebsd-binaries.patch
+@@ -0,0 +1,17 @@
++diff -ruN a/buf/internal/toolchain.bzl b/buf/internal/toolchain.bzl
++--- a/buf/internal/toolchain.bzl
+++++ b/buf/internal/toolchain.bzl
++@@ -120,6 +120,13 @@
++     major_version = int(version_number[0])
++     minor_version = int(version_number[1])
++     os, cpu = _detect_host_platform(ctx)
+++    if os == "freebsd":
+++        # buf publishes no FreeBSD binaries.  Register no toolchain, so only a
+++        # target that really runs buf fails (with no matching toolchain).
+++        ctx.file("WORKSPACE", "workspace(name = \"{name}\")".format(name = ctx.name))
+++        ctx.file("toolchain.bzl", _TOOLCHAIN_FILE)
+++        ctx.file("BUILD", "")
+++        return
++     if os not in ["linux", "darwin", "windows"] or cpu not in ["arm64", "amd64", "ppc64le", "s390x"]:
++         fail("Unsupported operating system or cpu architecture ")
++     if os == "linux" and cpu == "arm64":
+--- /dev/null
++++ bazel/freebsd/rules_python-host-interpreter.patch
+@@ -0,0 +1,49 @@
++diff -ruN a/python/private/python.bzl b/python/private/python.bzl
++--- a/python/private/python.bzl	2026-12-20 18:01:49.238492000 +0000
+++++ b/python/private/python.bzl	2026-12-20 18:01:49.939416000 +0000
++@@ -27,6 +27,7 @@
++ load(
++     ":toolchains_repo.bzl",
++     "host_compatible_python_repo",
+++    "local_host_python_repo",
++     "multi_toolchain_aliases",
++     "sorted_host_platform_names",
++     "sorted_host_platforms",
++@@ -351,7 +352,12 @@
++     for host_repo_name, info in needed_host_repos.items():
++         choices = []
++         if info.compatible_version not in all_host_compatible_impls:
++-            logger.warn("No host compatible runtime found compatible with version {}".format(info.compatible_version))
+++            logger.warn("No host compatible runtime found compatible with version {}; using the host interpreter".format(info.compatible_version))
+++            all_host_compatible_repo_names.append(host_repo_name)
+++            local_host_python_repo(
+++                name = host_repo_name,
+++                python_version = info.full_python_version,
+++            )
++             continue
++ 
++         choices = all_host_compatible_impls[info.compatible_version]
++diff -ruN a/python/private/toolchains_repo.bzl b/python/private/toolchains_repo.bzl
++--- a/python/private/toolchains_repo.bzl	2026-12-20 18:01:49.238569000 +0000
+++++ b/python/private/toolchains_repo.bzl	2026-12-20 18:01:49.245169000 +0000
++@@ -615,3 +615,20 @@
++         cpu_name = cpu_name,
++         platforms = platforms,
++     ))
+++
+++def _local_host_python_repo_impl(rctx):
+++    # A python_X_Y_host repo for hosts that have no hermetic runtime (such as
+++    # FreeBSD): it exports the interpreter named by PYTHON_BIN_PATH, or the
+++    # first python3 on PATH.
+++    interpreter = rctx.getenv("PYTHON_BIN_PATH") or rctx.which("python3")
+++    if not interpreter:
+++        fail("No host interpreter for {}: set PYTHON_BIN_PATH".format(rctx.attr.name))
+++    rctx.symlink(interpreter, "python")
+++    rctx.file("BUILD.bazel", _HOST_TOOLCHAIN_BUILD_CONTENT)
+++
+++local_host_python_repo = repository_rule(
+++    _local_host_python_repo_impl,
+++    doc = "A python_X_Y_host repo backed by an interpreter installed on the host.",
+++    environ = ["PYTHON_BIN_PATH"],
+++    attrs = {"python_version": attr.string()},
+++)
+--- /dev/null
++++ bazel/freebsd/toolchains_llvm-freebsd-host.patch
+@@ -0,0 +1,18 @@
++diff -ruN a/toolchain/internal/common.bzl b/toolchain/internal/common.bzl
++--- a/toolchain/internal/common.bzl
+++++ b/toolchain/internal/common.bzl
++@@ -153,11 +153,13 @@
++         return "darwin"
++     elif name.startswith("windows"):
++         return "windows"
+++    elif name == "freebsd":
+++        return "freebsd"
++     fail("Unsupported OS: " + name)
++ 
++ def os_bzl(os):
++     # Return the OS string as used in bazel platform constraints.
++-    return {"darwin": "osx", "linux": "linux", "none": "none", "wasip1": "wasi"}[os]
+++    return {"darwin": "osx", "freebsd": "freebsd", "linux": "linux", "none": "none", "wasip1": "wasi"}[os]
++ 
++ def arch(rctx):
++     arch = rctx.attr.exec_arch
+--- /dev/null
++++ bazel/freebsd/rules-rust-freebsd-host.patch
+@@ -0,0 +1,20 @@
++diff -ruN a/rust/platform/triple.bzl b/rust/platform/triple.bzl
++--- a/rust/platform/triple.bzl
+++++ b/rust/platform/triple.bzl
++@@ -139,5 +139,6 @@
++     supported_architectures = {
++         "linux": ["aarch64", "x86_64", "s390x", "powerpc64le", "riscv64"],
+++        "freebsd": ["aarch64", "x86_64"],
++         "macos": ["aarch64", "x86_64"],
++         "windows": ["aarch64", "x86_64"],
++     }
++@@ -158,5 +158,9 @@
++             abi.get(prefix, "gnu"),
++         ))
++
+++    if "freebsd" in repository_ctx.os.name:
+++        _validate_cpu_architecture(arch, supported_architectures["freebsd"])
+++        return triple("{}-unknown-freebsd".format(arch))
+++
++     if "mac" in repository_ctx.os.name:
++         _validate_cpu_architecture(arch, supported_architectures["macos"])
+--- /dev/null
++++ bazel/freebsd/aspect-bazel-lib-freebsd-yq.patch
+@@ -0,0 +1,48 @@
++--- a/lib/private/yq_toolchain.bzl
+++++ b/lib/private/yq_toolchain.bzl
++@@ -14,6 +14,12 @@
++         compatible_with = [
++             "@platforms//os:macos",
++             "@platforms//cpu:aarch64",
+++        ],
+++    ),
+++    "freebsd_amd64": struct(
+++        compatible_with = [
+++            "@platforms//os:freebsd",
+++            "@platforms//cpu:x86_64",
++         ],
++     ),
++     "linux_amd64": struct(
++@@ -457,12 +463,18 @@
++         ".exe" if is_windows else "",
++     )
++ 
++-    rctx.download(
++-        url = url,
++-        output = "yq.exe" if is_windows else "yq",
++-        executable = True,
++-        integrity = YQ_VERSIONS[rctx.attr.version][release_platform],
++-    )
+++    if rctx.attr.platform.startswith("freebsd_"):
+++        yq_bin = rctx.getenv("YQ_BIN")
+++        if not yq_bin:
+++            fail("YQ_BIN must name the go-yq executable for FreeBSD hosts")
+++        rctx.symlink(yq_bin, "yq")
+++    else:
+++        rctx.download(
+++            url = url,
+++            output = "yq.exe" if is_windows else "yq",
+++            executable = True,
+++            integrity = YQ_VERSIONS[rctx.attr.version][release_platform],
+++        )
++     build_content = """# @generated by @aspect_bazel_lib//lib/private:yq_toolchain.bzl
++ load("@aspect_bazel_lib//lib/private:yq_toolchain.bzl", "yq_toolchain")
++ exports_files(["{0}"])
++@@ -475,6 +487,7 @@
++ yq_platform_repo = repository_rule(
++     implementation = _yq_platform_repo_impl,
++     doc = "Fetch external tools needed for yq toolchain",
+++    environ = ["YQ_BIN"],
++     attrs = {
++         "version": attr.string(mandatory = True, values = YQ_VERSIONS.keys()),
++         "platform": attr.string(mandatory = True, values = YQ_PLATFORMS.keys()),
+--- /dev/null
++++ bazel/freebsd/aspect-rules-js-freebsd-yq.patch
+@@ -0,0 +1,10 @@
++--- a/MODULE.bazel
+++++ b/MODULE.bazel
++@@ -30,6 +30,7 @@
++ bazel_lib_toolchains = use_extension("@aspect_bazel_lib//lib:extensions.bzl", "toolchains")
++ bazel_lib_toolchains.tar()
++ use_repo(bazel_lib_toolchains, "coreutils_toolchains")
+++use_repo(bazel_lib_toolchains, "yq_freebsd_amd64")
++ use_repo(bazel_lib_toolchains, "yq_darwin_amd64")
++ use_repo(bazel_lib_toolchains, "yq_darwin_arm64")
++ use_repo(bazel_lib_toolchains, "yq_linux_amd64")
+--- /dev/null
++++ bazel/freebsd/libevent-freebsd-config.patch
+@@ -0,0 +1,14 @@
++--- a/include/event2/event-config.h
+++++ b/include/event2/event-config.h
++@@ -8,6 +8,11 @@
++ #if defined(__ANDROID__)
++ #include "event2-config_android.h"
++ #elif defined(__linux__)
++ #include "event2-config_linux.h"
+++#elif defined(__FreeBSD__)
+++#include "event2-config_apple.h"
+++#undef EVENT__HAVE_MACH_ABSOLUTE_TIME
+++#undef EVENT__HAVE_MACH_MACH_TIME_H
+++#undef EVENT__HAVE_MACH_MACH_H
++ #elif defined(__APPLE__)
++ #include "event2-config_apple.h"

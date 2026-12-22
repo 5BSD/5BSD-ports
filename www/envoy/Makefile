@@ -1,115 +1,134 @@
 PORTNAME=	envoy
-PORTVERSION=	1.26.1
+DISTVERSION=	1.40.2
 DISTVERSIONPREFIX=	v
-PORTREVISION=	15
 CATEGORIES=	www
-MASTER_SITES=	https://storage.googleapis.com/quiche-envoy-integration/:gurl
-DISTFILES=	dd4080fec0b443296c0ed0036e1e776df8813aa7${EXTRACT_SUFX}:gurl
+
+# Git revision recorded in the release archive's pax comment. Envoy also
+# uses this hexadecimal revision for the ELF build ID.
+ENVOY_SOURCE_REVISION=	b2d89e0ae53916f28770771fbdd49c5c99c5c5a2
 
 MAINTAINER=	danfe@FreeBSD.org
 COMMENT=	Edge and service proxy for cloud-native applications
 WWW=		https://www.envoyproxy.io/
 
 LICENSE=	APACHE20
+LICENSE_FILE=	${WRKSRC}/LICENSE
 
-BROKEN_SSL=	base openssl libressl libressl-devel
-BROKEN_SSL_REASON=	requires BoringSSL
+ONLY_FOR_ARCHS=	amd64
+ONLY_FOR_ARCHS_REASON=	the pinned cargo-bazel build helper is Linux x86-64
 
-BUILD_DEPENDS=	${NONEXISTENT}:devel/grpc:patch \
-		${NONEXISTENT}:devel/protobuf:patch \
-		${LOCALBASE}/include/flatbuffers/reflection.h:devel/flatbuffers \
-		${LOCALBASE}/include/nlohmann/json.hpp:devel/nlohmann-json \
-		${LOCALBASE}/include/spdlog/spdlog.h:devel/spdlog \
-		${LOCALBASE}/include/tclap/CmdLine.h:devel/tclap12
-LIB_DEPENDS=	libabsl_base.so:devel/abseil \
-		libbrotlidec.so:archivers/brotli \
-		libcares.so:dns/c-ares \
-		libcircllhist.so:devel/libcircllhist \
-		libcurl.so:ftp/curl \
-		libevent.so:devel/libevent-devel \
-		libfmt.so:devel/libfmt \
-		libgpr.so:devel/grpc \
-		libicuuc.so:devel/icu \
-		libnghttp2.so:www/libnghttp2 \
-		libprotobuf.so:devel/protobuf \
-		libre2.so:devel/re2 \
-		libxxhash.so:devel/xxhash \
-		libyaml-cpp.so:devel/yaml-cpp \
-		libzstd.so:archivers/zstd
+# post-fetch runs Bazel's module extensions as well as downloading archives.
+FETCH_DEPENDS=	bazel9>=9.3.1:devel/bazel9 \
+		go-yq>=4.54.3:textproc/go-yq \
+		${PYTHON_CMD}:${PYTHON_PORTSDIR} \
+		${LINUXBASE}/lib64/ld-linux-x86-64.so.2:emulators/linux_base-rl9
+BUILD_DEPENDS=	${FETCH_DEPENDS}
 
-USES=		compiler:c++17-lang cpe gmake python:build shebangfix ssl
+BAZEL_YQ_BIN?=	${LOCALBASE}/bin/yq
+CARGO_BAZEL_GENERATOR_URL?=	https://github.com/bazelbuild/rules_rust/releases/download/0.74.0/cargo-bazel-x86_64-unknown-linux-gnu
+CARGO_BAZEL_GENERATOR_SHA256?=	352c66d53625f9193fee633ab98d92df73cb7ed820ebef839c84fb09a4213770
+
+USES=		compiler:c++20-lang cpe python:build
 CPE_VENDOR=	${PORTNAME}proxy
-SHEBANG_FILES=	examples/*/verify.sh examples/grpc-bridge/client/client.py \
-		examples/shared/postgres/docker-healthcheck.sh
 USE_GITHUB=	yes
-GH_ACCOUNT=	${PORTNAME}proxy bufbuild:pgv cncf:xds googleapis:gapis \
-		census-instrumentation:ocp prometheus:pcm google:quiche \
-		open-telemetry:otp google:cel
-GH_PROJECT=	protoc-gen-validate:pgv xds:xds googleapis:gapis \
-		opencensus-proto:ocp client_model:pcm quiche:quiche \
-		opentelemetry-proto:otp cel-cpp:cel
-GH_TAGNAME=	v0.10.1:pgv 46e39c7:xds 114a745:gapis v0.4.1:ocp 147c58e:pcm \
-		37de4f7:quiche v0.19.0:otp 11f9d66:cel
+GH_ACCOUNT=	envoyproxy
+USE_RC_SUBR=	envoy
 
-_GRPC_WRKSRC=		${MAKE} -C ${PORTSDIR}/devel/grpc -V WRKSRC
-_PROTOBUF_WRKSRC=	${MAKE} -C ${PORTSDIR}/devel/protobuf -V WRKSRC
+USERS=		envoy
+GROUPS=		envoy
 
-PLIST_FILES=	bin/envoy
-PORTEXAMPLES=	*
+SUB_FILES=	pkg-message
+SUB_LIST=	ENVOY_USER=${USERS} ENVOY_GROUP=${GROUPS} PREFIX=${PREFIX}
 
-OPTIONS_DEFINE=	EXAMPLES
+PLIST_FILES=	bin/envoy "@sample etc/envoy/envoy.yaml.sample"
+PORTDOCS=	README.5BSD
+OPTIONS_DEFINE=	DOCS
+
+# Bazel tree artifacts have read-only directories even in an unprivileged
+# build. Restore owner write access so the ports clean target can remove them.
+pre-clean:
+	@if [ -d ${WRKDIR} ]; then \
+		${FIND} ${WRKDIR} -type d -exec ${CHMOD} u+w {} +; \
+	fi
 
 post-extract:
-	${LN} -s \
-		 ../../client_model-147c58e/io \
-		 ../../googleapis-114a745/google \
-		 ../../opencensus-proto-0.4.1/src/opencensus \
-		 ../../opentelemetry-proto-0.19.0/opentelemetry \
-		 ../../protoc-gen-validate-0.10.1/validate \
-		 ../../xds-46e39c7/udpa ../../xds-46e39c7/xds \
-		 ${_GRPC_WRKSRC:sh}/src ${WRKSRC}/api
+	@${ECHO_CMD} ${ENVOY_SOURCE_REVISION} > ${WRKSRC}/SOURCE_VERSION
 
-post-patch:
-	@${REINPLACE_CMD} -e 's,__APPLE__,__${OPSYS}__,' \
-		${WRKSRC}/source/common/network/address_impl.cc
-	@${REINPLACE_CMD} -e 's,O_SYMLINK,O_NOFOLLOW,' \
-		${WRKSRC}/source/common/filesystem/kqueue/watcher_impl.cc
-	@${REINPLACE_CMD} -e '/opentracing::v/s,v2,v3,' \
-		${WRKSRC}/source/extensions/tracers/common/ot/opentracing_driver_impl.cc
-	@${REINPLACE_CMD} -e '23s,^,#include "absl/status/status.h",' \
-		${WRKDIR}/cel-cpp-11f9d66/eval/public/ast_traverse.cc
-	@${REINPLACE_CMD} -e '/^#include "eval\/testutil\/test_message/d' \
-		${WRKDIR}/cel-cpp-11f9d66/eval/public/structs/cel_proto_wrap_util.cc
-
-do-configure:
-	${ECHO_CMD} '#define BUILD_VERSION_NUMBER "${PORTVERSION}"' \
-		> ${WRKSRC}/source/common/version/version_number.h
-	cd ${WRKSRC} && PYTHONPATH=. ${PYTHON_CMD} \
-		tools/api_versioning/generate_api_version_header.py \
-		API_VERSION.txt > \
-		${WRKSRC}/source/common/version/api_version_number.h
-	${LN} -s kqueue/watcher_impl.h posix/filesystem_impl.h \
-		posix/directory_iterator_impl.h \
-		${WRKSRC}/source/common/filesystem
-	${LN} -s posix/os_sys_calls_impl.h ${WRKSRC}/source/common/api
-	${LN} -s posix/signal_impl.h ${WRKSRC}/source/common/event
-	${LN} -s posix/thread_impl.h ${WRKSRC}/source/common/common
-	${LN} -s standard/logger_impl.h ${WRKSRC}/source/common/common
-	${LN} -s ../../quiche-37de4f7/quiche ${WRKSRC}/source
-	${LN} -s source/common/quic/platform ${WRKSRC}/quiche_platform_impl
-	${LN} -s ${_PROTOBUF_WRKSRC:sh}/src/google ${WRKDIR}
+# Fetch Bazel's locked, integrity-checked dependencies during the ports fetch
+# phase. Keeping the repository cache in DISTDIR lets the later build run with
+# repository downloads disabled.
+post-fetch:
+	@${MKDIR} ${WRKDIR}/bazel-prefetch ${WRKDIR}/bazel-home \
+		${WRKDIR}/bazel-fetch-root
+	${TAR} -xf ${DISTDIR}/${DISTNAME}${EXTRACT_SUFX} \
+		-C ${WRKDIR}/bazel-prefetch
+	cd ${WRKDIR}/bazel-prefetch/envoy-${DISTVERSION} && \
+		for p in ${FILESDIR}/patch-*; do \
+			${PATCH} ${PATCH_ARGS} < $$p || exit 1; \
+		done
+	cd ${WRKDIR}/bazel-prefetch/envoy-${DISTVERSION} && \
+		${SETENV} HOME=${WRKDIR}/bazel-home \
+		JAVA_HOME=${LOCALBASE}/openjdk21 \
+		PYTHON_BIN_PATH=${PYTHON_CMD} \
+		${LOCALBASE}/bin/bazel --batch --nohome_rc --nosystem_rc \
+		--output_user_root=${WRKDIR}/bazel-fetch-root \
+		fetch --repository_cache=${DISTDIR}/bazel-repository-cache \
+		--jobs=${MAKE_JOBS_NUMBER} --lockfile_mode=error \
+		--force_pic \
+		--features=system_include_paths --host_features=system_include_paths \
+		--extra_toolchains=//bazel/freebsd:host_python_toolchain \
+		--repo_env=PYTHON_BIN_PATH=${PYTHON_CMD} \
+		--repo_env=JAVA_HOME=${LOCALBASE}/openjdk21 \
+		--repo_env=YQ_BIN=${BAZEL_YQ_BIN} \
+		--repo_env=CARGO_BAZEL_GENERATOR_URL=${CARGO_BAZEL_GENERATOR_URL} \
+		--repo_env=CARGO_BAZEL_GENERATOR_SHA256=${CARGO_BAZEL_GENERATOR_SHA256} \
+		--java_runtime_version=local_jdk \
+		--tool_java_runtime_version=local_jdk \
+		--define=tcmalloc=disabled --define=hot_restart=disabled \
+		--@proxy-wasm-cpp-host//bazel:engine=disabled \
+		--cxxopt=-std=c++20 --host_cxxopt=-std=c++20 \
+		--shell_executable=${LOCALBASE}/bin/bash \
+		--action_env=PATH=${LOCALBASE}/bin:/bin:/usr/bin \
+		--host_action_env=PATH=${LOCALBASE}/bin:/bin:/usr/bin \
+		//source/exe:envoy-static
 
 do-build:
-	${MAKE_CMD} -C ${WRKSRC} -f ${FILESDIR}/makefile-genproto
-	${MAKE_CMD} ${_MAKE_JOBS} -C ${WRKSRC}/source \
-		-f ${FILESDIR}/makefile-main all
+	@${MKDIR} ${WRKDIR}/bazel-home ${WRKDIR}/bazel-root
+	cd ${WRKSRC} && ${SETENV} HOME=${WRKDIR}/bazel-home \
+		JAVA_HOME=${LOCALBASE}/openjdk21 \
+		PYTHON_BIN_PATH=${PYTHON_CMD} \
+		${LOCALBASE}/bin/bazel --batch --nohome_rc --nosystem_rc \
+		--output_user_root=${WRKDIR}/bazel-root \
+		build --repository_cache=${DISTDIR}/bazel-repository-cache \
+		--jobs=${MAKE_JOBS_NUMBER} --compilation_mode=opt \
+		--lockfile_mode=error --repository_disable_download \
+		--force_pic \
+		--features=system_include_paths --host_features=system_include_paths \
+		--extra_toolchains=//bazel/freebsd:host_python_toolchain \
+		--repo_env=PYTHON_BIN_PATH=${PYTHON_CMD} \
+		--repo_env=JAVA_HOME=${LOCALBASE}/openjdk21 \
+		--repo_env=YQ_BIN=${BAZEL_YQ_BIN} \
+		--repo_env=CARGO_BAZEL_GENERATOR_URL=${CARGO_BAZEL_GENERATOR_URL} \
+		--repo_env=CARGO_BAZEL_GENERATOR_SHA256=${CARGO_BAZEL_GENERATOR_SHA256} \
+		--java_runtime_version=local_jdk \
+		--tool_java_runtime_version=local_jdk \
+		--define=tcmalloc=disabled --define=hot_restart=disabled \
+		--@proxy-wasm-cpp-host//bazel:engine=disabled \
+		--cxxopt=-std=c++20 --host_cxxopt=-std=c++20 \
+		--shell_executable=${LOCALBASE}/bin/bash \
+		--action_env=PATH=${LOCALBASE}/bin:/bin:/usr/bin \
+		--host_action_env=PATH=${LOCALBASE}/bin:/bin:/usr/bin \
+		//source/exe:envoy-static
 
 do-install:
-	${INSTALL_PROGRAM} ${WRKSRC}/source/${PORTNAME} \
-		${STAGEDIR}${PREFIX}/bin
+	${INSTALL_PROGRAM} ${WRKSRC}/bazel-bin/source/exe/envoy-static \
+		${STAGEDIR}${PREFIX}/bin/envoy
+	@${MKDIR} ${STAGEDIR}${ETCDIR}
+	${INSTALL_DATA} ${FILESDIR}/envoy.yaml.sample \
+		${STAGEDIR}${ETCDIR}/envoy.yaml.sample
 
-do-install-EXAMPLES-on:
-	@${MKDIR} ${STAGEDIR}${EXAMPLESDIR}
-	${CP} -a ${WRKSRC}/examples/ ${STAGEDIR}${EXAMPLESDIR}
+post-install-DOCS-on:
+	@${MKDIR} ${STAGEDIR}${DOCSDIR}
+	${INSTALL_DATA} ${.CURDIR}/README.5BSD ${STAGEDIR}${DOCSDIR}
 
 .include <bsd.port.mk>

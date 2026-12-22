@@ -1,0 +1,18 @@
+Envoy is installed as a standalone proxy and runs as the unprivileged
+%%ENVOY_USER%% account when enabled through rc.conf.
+
+Copy %%ETCDIR%%/envoy.yaml.sample to %%ETCDIR%%/envoy.yaml, edit the listener
+and backend for your deployment, then enable the service:
+
+    sysrc envoy_enable=YES
+    service envoy start
+
+The sample listens on TCP port 10000 and forwards to 127.0.0.1:8080. The
+administration interface listens on 127.0.0.1:9901. Review Envoy's security
+guidance before exposing either listener to an untrusted network.
+
+This package uses Envoy's bundled BoringSSL for TLS. It does not configure
+SPIRE, certificates, listeners, or firewall policy for your deployment.
+Hot restart is not qualified on 5BSD and is not claimed as supported by this
+port; the basic proxy guest check exercises graceful listener drain but not
+hot restart handoff.
