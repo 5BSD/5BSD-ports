@@ -1,0 +1,25 @@
+Envoy rate-limit service on 5BSD
+===============================
+
+This package tracks commit a7a61514108a0059b82df70d452f468195f39c54,
+the rate-limit server revision pinned by Envoy Gateway 1.10.1. The Go
+configuration-library dependency in Gateway uses a different revision.
+
+Programs:
+  envoy-ratelimit               gRPC rate-limit server
+  envoy-ratelimit-config-check  upstream configuration checker
+
+The server uses upstream environment-variable configuration. Redis must be
+provided separately. Run the server under an unprivileged service account;
+installing this package does not start a service. Restrict its listeners to
+the intended local or authenticated clients and preserve the controller's
+TLS identity checks when consuming xDS configuration.
+
+The exact server revision has built and passed package/plist checks on 5BSD.
+Gateway and Agent Router host backends manage it as a child process when global
+rate limiting is configured. End-to-end runtime qualification is pending;
+this package alone does not enable token rate limiting.
+
+The port emits the existing gRPC listening message only after binding the
+listener successfully. It confirms socket availability, not policy loading
+or successful request processing; those require separate runtime checks.
