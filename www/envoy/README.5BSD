@@ -111,6 +111,11 @@ GitHub-generated archives:
 - The `rules_rust` 0.74.0 release archive contains ten prebuilt `cargo-bazel`
   programs for Linux, macOS and Windows. Repository setup does not run any of
   them. They are used only when the lock file is regenerated (below).
+- Prebuilt Java programs: Bazel's `java_tools-v21.0.zip` (20 jars), the
+  ANTLR tool `antlr-4.13.2-complete.jar`, and nine jars in the
+  `rules_kotlin` 2.3.20 release archive (Kotlin workers and helpers). Which
+  of them the Envoy build runs is not recorded; the Java runtime is the
+  host's OpenJDK 21.
 - The other prebuilt objects are test data inside source archives.
 
 Some modules are fetched although the FreeBSD build does not use them (v8,
@@ -175,8 +180,10 @@ by a configure-style probe of each one.
 
 ## Changing a dependency
 
-The lock patch and the distfile list are generated. After any change to
-`files/patch-bazel-freebsd`, regenerate both. Both steps need the network, and
+The lock patch and the distfile list are generated. After any change to a
+patch that edits `MODULE.bazel` or a file under `bazel/freebsd/`
+(`files/patch-bazel-freebsd` and the others), and after any update of
+devel/bazel9, regenerate both or at least rerun the offline fetch. Both steps need the network, and
 the first needs an amd64 host that can run Linux programs, because Bazel runs
 the Linux `cargo-bazel` program to resolve crates.
 
