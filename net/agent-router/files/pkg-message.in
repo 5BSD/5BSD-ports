@@ -1,3 +1,6 @@
+[
+{ type: install
+  message: <<EOM
 Agent Router %%DISTVERSION%% on 5BSD
 
 For `aigw run`, set unique, high-entropy AIGW_MCP_SESSION_ENCRYPTION_SEED and
@@ -16,10 +19,11 @@ need to download Envoy. The upstream `aigw download-envoy` helper can still
 download a binary when explicitly invoked.
 
 For an rc service, configure %%ETCDIR%%/config.yaml and environment. Set two
-independent private seeds in environment (generate each with openssl rand -hex
-32), keep it root:agent_router mode 0640, then enable agent_router_enable=YES.
+independent private seeds in environment (generate each with openssl rand
+-hex 32), keep it root:agent_router mode 0640, then enable agent_router_enable=YES.
 The service runs as agent_router and keeps state in /var/db/agent-router.
-The sample routes the local-test model to 127.0.0.1:8080; edit it for your backend.
+The sample routes the local-test model to 127.0.0.1:8080; edit it for your
+backend. Its HTTP listener, port 1975, accepts connections on every address.
 
 Native global token limiting is available through --rate-limit-redis-url or
 AIGW_RATELIMIT_REDIS_URL together with BackendTrafficPolicy token-cost rules.
@@ -28,3 +32,6 @@ The distinct QuotaPolicy extension retains its Kubernetes service default.
 
 Kubernetes mode and the upstream workload-specific integrations have not
 been qualified on 5BSD.
+EOM
+}
+]

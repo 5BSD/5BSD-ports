@@ -1,7 +1,5 @@
 TIMESTAMP = 1797813977
-SHA256 (go/net_envoy-gateway/envoyproxy-gateway-v1.10.1_GH0/v1.10.1.mod) = 17b46a28a068ecaa212f97175f06396585dd24a9275d703efbeba7b77fe69eb2
-SIZE (go/net_envoy-gateway/envoyproxy-gateway-v1.10.1_GH0/v1.10.1.mod) = 14842
-SHA256 (go/net_envoy-gateway/envoyproxy-gateway-v1.10.1_GH0/v1.10.1.zip) = 08a35f38d247f2d0b16f36590cbb5ca5a650a2c951bbedac44a421472cc73c7a
-SIZE (go/net_envoy-gateway/envoyproxy-gateway-v1.10.1_GH0/v1.10.1.zip) = 8663598
-SHA256 (go/net_envoy-gateway/envoyproxy-gateway-v1.10.1_GH0/envoyproxy-gateway-v1.10.1_GH0.tar.gz) = d06aa7e5fc7bbffd6489b4e7570bcee829c9daafded787ba7156f9dbc95f2c1c
-SIZE (go/net_envoy-gateway/envoyproxy-gateway-v1.10.1_GH0/envoyproxy-gateway-v1.10.1_GH0.tar.gz) = 26376892
+SHA256 (go/net_envoy-gateway/envoy-gateway-v1.10.1/v1.10.1.mod) = 17b46a28a068ecaa212f97175f06396585dd24a9275d703efbeba7b77fe69eb2
+SIZE (go/net_envoy-gateway/envoy-gateway-v1.10.1/v1.10.1.mod) = 14842
+SHA256 (go/net_envoy-gateway/envoy-gateway-v1.10.1/v1.10.1.zip) = 08a35f38d247f2d0b16f36590cbb5ca5a650a2c951bbedac44a421472cc73c7a
+SIZE (go/net_envoy-gateway/envoy-gateway-v1.10.1/v1.10.1.zip) = 8663598

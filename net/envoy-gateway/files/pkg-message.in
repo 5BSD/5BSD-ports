@@ -1,3 +1,6 @@
+[
+{ type: install
+  message: <<EOM
 Envoy Gateway %%DISTVERSION%% on 5BSD
 
 Standalone mode is experimental upstream. To try the local file provider:
@@ -10,5 +13,8 @@ Standalone mode is experimental upstream. To try the local file provider:
 
 The host provider runs Envoy from the matching www/envoy package. Kubernetes
 mode is not qualified on 5BSD. Standalone service operation still needs guest
-qualification. Generated local certificate files are restricted to the
-service account.
+qualification. README.5BSD lists every listener, its address and the settings
+that change it.
+EOM
+}
+]

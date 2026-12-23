@@ -12,9 +12,6 @@ LICENSE_FILE=	${WRKSRC}/LICENSE
 
 USES=		go:1.27,modules
 USE_RC_SUBR=	envoy_gateway
-USE_GITHUB=	yes
-GH_ACCOUNT=	envoyproxy
-GH_PROJECT=	gateway
 GO_MODULE=	github.com/envoyproxy/gateway
 GO_TARGET=	./cmd/envoy-gateway ./cmd/egctl
 GO_LDFLAGS=	-X github.com/envoyproxy/gateway/internal/cmd/version.envoyGatewayVersion=${DISTVERSION} \

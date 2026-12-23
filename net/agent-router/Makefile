@@ -12,9 +12,6 @@ LICENSE_FILE=	${WRKSRC}/LICENSE
 
 USES=		go:1.27,modules
 USE_RC_SUBR=	agent_router
-USE_GITHUB=	yes
-GH_ACCOUNT=	theagentrouter
-GH_PROJECT=	agent-router
 GO_MODULE=	github.com/envoyproxy/ai-gateway
 GO_TARGET=	./cmd/aigw
 GO_LDFLAGS=	-X github.com/envoyproxy/ai-gateway/internal/version.version=${DISTVERSIONPREFIX}${DISTVERSION}-0-g5bsd \
@@ -31,6 +28,8 @@ GROUPS=		agent_router
 PORTDOCS=	README.5BSD
 OPTIONS_DEFINE=	DOCS
 
+PLIST_FILES=	bin/aigw libexec/agent-router-service
+
 post-install:
 	@${MKDIR} ${STAGEDIR}${ETCDIR} ${STAGEDIR}${PREFIX}/libexec
 	@${MKDIR} ${STAGEDIR}/var/db/agent-router
@@ -41,7 +40,5 @@ post-install:
 post-install-DOCS-on:
 	@${MKDIR} ${STAGEDIR}${DOCSDIR}
 	${INSTALL_DATA} ${.CURDIR}/README.5BSD ${STAGEDIR}${DOCSDIR}
-
-PLIST_FILES=	bin/aigw libexec/agent-router-service
 
 .include <bsd.port.mk>

@@ -1,7 +1,5 @@
 TIMESTAMP = 1797815915
-SHA256 (go/net_agent-router/theagentrouter-agent-router-v1.3.0_GH0/v1.3.0.mod) = add9bfccd181d74da02ec7446207bd8156fb92034fc74f5bb4208af161790c5b
-SIZE (go/net_agent-router/theagentrouter-agent-router-v1.3.0_GH0/v1.3.0.mod) = 14412
-SHA256 (go/net_agent-router/theagentrouter-agent-router-v1.3.0_GH0/v1.3.0.zip) = b7c42d44a3d50e834bd890b1b521b25e9423bb018165d4950510c5f34e3f23f2
-SIZE (go/net_agent-router/theagentrouter-agent-router-v1.3.0_GH0/v1.3.0.zip) = 15625211
-SHA256 (go/net_agent-router/theagentrouter-agent-router-v1.3.0_GH0/theagentrouter-agent-router-v1.3.0_GH0.tar.gz) = 802d428e171d594e059a933db9db20a7316e4579ea8c7c487e14e4b656ddb800
-SIZE (go/net_agent-router/theagentrouter-agent-router-v1.3.0_GH0/theagentrouter-agent-router-v1.3.0_GH0.tar.gz) = 13997853
+SHA256 (go/net_agent-router/agent-router-v1.3.0/v1.3.0.mod) = add9bfccd181d74da02ec7446207bd8156fb92034fc74f5bb4208af161790c5b
+SIZE (go/net_agent-router/agent-router-v1.3.0/v1.3.0.mod) = 14412
+SHA256 (go/net_agent-router/agent-router-v1.3.0/v1.3.0.zip) = b7c42d44a3d50e834bd890b1b521b25e9423bb018165d4950510c5f34e3f23f2
+SIZE (go/net_agent-router/agent-router-v1.3.0/v1.3.0.zip) = 15625211
