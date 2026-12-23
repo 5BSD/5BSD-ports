@@ -25,39 +25,117 @@ example. Standalone mode remains experimental upstream.
 The host bootstrap connects to the local xDS server at 127.0.0.1. The
 upstream wildcard destination 0.0.0.0 is not routable on 5BSD.
 
+Listeners in standalone mode
+----------------------------
+    Address:port              Listener                     Changed by
+    127.0.0.1:18000           xDS, mutual TLS              ENVOY_GATEWAY_HOST_XDS_ADDRESS
+    127.0.0.1:18001           rate-limit xDS, mutual TLS   ENVOY_GATEWAY_HOST_RATELIMIT_XDS_PORT
+    127.0.0.1:18002           Wasm module server, TLS      -
+    127.0.0.1:19000           controller admin             admin.address in the configuration file
+    127.0.0.1:19001           controller metrics           ENVOY_GATEWAY_HOST_METRICS_ADDRESS
+    127.0.0.1:18080           rate-limit service, HTTP     ENVOY_GATEWAY_HOST_RATELIMIT_HTTP_PORT
+    127.0.0.1:18081           rate-limit service, gRPC     ENVOY_GATEWAY_HOST_RATELIMIT_GRPC_PORT
+    none                      rate-limit service, debug    ENVOY_GATEWAY_HOST_RATELIMIT_DEBUG_PORT
+    127.0.0.1:<any free>      Envoy admin                  -
+    every address:19003       Envoy readiness              -
+    every address:<port>      the listeners of each Gateway resource
+
+18001, 18080 and 18081 exist only when rate limiting is configured. Upstream
+binds 18000, 18002 and 19001 to every address; this port does so only in
+Kubernetes mode, where the pod network separates them. The Envoy readiness listener is upstream's: it
+answers health checks only and is not restricted to loopback, so filter it if
+the host is reachable from an untrusted network.
+
+The ENVOY_GATEWAY_HOST_* variables are read once, from the environment of the
+controller, and only in standalone mode. With the rc.d service:
+
+    envoy_gateway_env="ENVOY_GATEWAY_HOST_METRICS_ADDRESS=192.0.2.10"
+
+  ENVOY_GATEWAY_HOST_XDS_ADDRESS             127.0.0.1 (default) or 0.0.0.0
+  ENVOY_GATEWAY_HOST_METRICS_ADDRESS         any IP address; 127.0.0.1
+  ENVOY_GATEWAY_HOST_RATELIMIT_XDS_PORT      18001
+  ENVOY_GATEWAY_HOST_RATELIMIT_HTTP_PORT     18080
+  ENVOY_GATEWAY_HOST_RATELIMIT_GRPC_PORT     18081
+  ENVOY_GATEWAY_HOST_RATELIMIT_DEBUG_PORT    unset: no debug listener
+  ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE    unset: no limit; the rc.d service
+                                             sets it, see below
+
+An invalid value, or one port used twice, stops the controller at start. The
+xDS address has only two choices because the managed Envoy always connects to
+127.0.0.1.
+
+The rate-limit service's debug listener serves profiles, statistics and the
+loaded rate-limit configuration without authentication to every local user.
+The package therefore leaves it closed. Set a port only while debugging.
+
+The remaining ports are fixed, so one host network stack (or vnet jail) can
+run one Gateway or Agent Router controller. Separate accounts or HTTP listener
+ports do not change that. A controller that cannot bind an xDS listener, and
+a rate-limit service that cannot bind one of its ports, exit with an error
+that names the address. A failed bind of the admin, metrics or Wasm listener
+is only logged, as upstream does.
+
 Native global rate limiting (pending guest qualification)
 ---------------------------------------------------------
 The host backend can manage the packaged envoy-ratelimit executable as a
 child of the controller's unprivileged account. Configure `rateLimit.backend`
 with type Redis and an explicit `redis.url` (host:port); supply global
 BackendTrafficPolicy rules separately. Redis is an external dependency and
-is not started by this port. Set `rateLimit.failClosed: true` to reject
-requests when the service cannot be reached, and choose an appropriate
-`rateLimit.timeout` for the deployment.
+is not started by this port. Upstream's defaults are a 20 ms timeout and
+letting requests through when the service cannot be reached. Set
+`rateLimit.failClosed: true` to reject requests in that case, and choose an
+appropriate `rateLimit.timeout` for the deployment.
 
-The local service uses ports 18080 (health), 18081 (gRPC), and 18082 (debug),
-and receives configuration over local xDS on 18001. All four bind loopback.
 Generated local credentials secure the gRPC connections with mTLS.
 Kubernetes Redis secret references, client-certificate references, and
 rate-limit telemetry settings are rejected in host mode. Runtime and token
 limit qualification remain pending.
 
+The service does not inherit the controller's environment. It receives the
+settings the controller decides and nothing else, not even TZ. To give it one
+more of its own settings, set ENVOY_RATELIMIT_<NAME> for the controller; the
+service sees <NAME>. For example, ENVOY_RATELIMIT_LOG_LEVEL=debug sets
+LOG_LEVEL. A setting the controller decides cannot be replaced this way: the
+controller refuses to start the service and says which one.
+
+If the rate-limit service cannot be started, or exits while the controller
+runs, the controller stops its Envoy processes and exits with a non-zero
+status. It does not restart the service, and neither does the rc.d script:
+the cause is in the log, under the tag envoy-gateway.
+
 Managed rate-limit shutdown
 ---------------------------
-The host manager stops its managed Envoy processes before requesting rate-limit
-service termination. The RLS child is owned until that explicit shutdown, so
-cancelling the controller's runner context does not terminate it prematurely.
-It receives SIGTERM and is allowed up to 300 seconds to exit, matching the
-upstream Gateway rate-limit deployment's termination grace; a child that does
-not exit is killed and reaped. This limit is separate from request timeouts.
+On an orderly stop the controller first stops its managed Envoy processes,
+then sends the rate-limit service SIGTERM and waits for it to finish. The
+rc.conf setting `envoy_gateway_ratelimit_stop_grace` is the number of seconds
+it may take before it is killed. The default is the value of
+`rcshutdown_timeout` (90 in the installed /etc/defaults/rc.conf), and the
+rc.d script refuses to start with a larger one. rcshutdown_timeout bounds the
+shutdown of all services together, so set a smaller grace if other services
+stop after this one. If rcshutdown_timeout is empty, nothing bounds the
+shutdown and the service is waited for without a limit. This limit is
+separate from request timeouts.
+
+If the controller is killed or crashes, the kernel kills the rate-limit
+service with it (procctl(2) PROC_PDEATHSIG_CTL). The managed Envoy is not
+covered: the func-e library that starts it arranges this on Linux only, so
+an Envoy left by a killed controller must be stopped by hand before the
+service is started again.
 
 Host credentials and instance scope
 -----------------------------------
+`certgen --local` and the managed proxies' credential files are created with
+mode 0600 in directories of mode 0700, both for private keys and for
+certificates. A directory or file left by an earlier version is brought to
+these modes when it is written again; run certgen again once after updating
+from a package that created them group- or world-readable, and replace keys
+that other users could read.
+
 Host xDS validates the DNS identity localhost. The offline resource provider
 loads its TLS secrets from the same private certificate files used by the
 local servers; missing files cause startup to fail. Keep the full generated
-certificate set together when provisioning or replacing it.
+certificate set together when provisioning or replacing it. The provider
+reads the files once, at start: restart the service after replacing them.
 
-The host infrastructure uses fixed local control-plane ports. Run one Gateway
-or Agent Router controller per host network namespace; separate Unix accounts
-or HTTP listener ports do not isolate these control-plane listeners.
+The rc.d script sets HOME to /var/db/envoy-gateway. The Wasm module cache is
+in .eg/wasm below it.

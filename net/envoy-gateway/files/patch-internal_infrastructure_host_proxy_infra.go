@@ -1,14 +1,14 @@
 --- internal/infrastructure/host/proxy_infra.go.orig
 +++ internal/infrastructure/host/proxy_infra.go
-@@ -22,6 +22,8 @@
- 	"github.com/envoyproxy/gateway/internal/utils"
+@@ -23,6 +23,8 @@
  	"github.com/envoyproxy/gateway/internal/xds/bootstrap"
  )
-+
-+var envoyBinaryPath = "envoy"
  
++var envoyBinaryPath = "envoy"
++
  // proxyContext corresponds to the context of the Envoy process.
  type proxyContext struct {
+ 	// cancel is the function to cancel the context passed to the Envoy process.
 @@ -46,7 +48,7 @@
  	})
  

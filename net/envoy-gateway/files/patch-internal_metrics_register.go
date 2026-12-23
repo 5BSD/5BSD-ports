@@ -1,0 +1,15 @@
+--- internal/metrics/register.go.orig
++++ internal/metrics/register.go
+@@ -107,7 +107,11 @@
+ 
+ func (r *Runner) newOptions() (registerOptions, error) {
+ 	newOpts := registerOptions{}
+-	newOpts.address = net.JoinHostPort(egv1a1.GatewayMetricsHost, fmt.Sprint(egv1a1.GatewayMetricsPort))
++	metricsHost := egv1a1.GatewayMetricsHost
++	if r.cfg.EnvoyGateway.GetEnvoyGatewayProvider().IsRunningOnHost() {
++		metricsHost = r.cfg.HostSettings().MetricsAddress
++	}
++	newOpts.address = net.JoinHostPort(metricsHost, fmt.Sprint(egv1a1.GatewayMetricsPort))
+ 
+ 	if r.cfg.EnvoyGateway.DisablePrometheus() {
+ 		newOpts.pullOptions.disable = true

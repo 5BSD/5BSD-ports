@@ -1,8 +1,10 @@
---- internal/infrastructure/host/sds_identity_test.go.orig
+--- /dev/null
 +++ internal/infrastructure/host/sds_identity_test.go
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,96 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
++// The full text of the Apache license is available in the LICENSE file at
++// the root of the repo.
 +
 +package host
 +

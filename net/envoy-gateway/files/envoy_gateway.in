@@ -13,6 +13,14 @@
 #     Default: empty
 # envoy_gateway_user (user): User for Envoy Gateway and managed Envoy.
 #     Default: %%ENVOY_GATEWAY_USER%%
+# envoy_gateway_ratelimit_stop_grace (int): Seconds the managed rate-limit
+#     service may take to finish after SIGTERM before it is killed.  It may
+#     not exceed rcshutdown_timeout, which bounds the whole system shutdown.
+#     Default: the value of rcshutdown_timeout; if that is empty, the service
+#     is given as long as it needs.
+# envoy_gateway_env (str): Additional environment, for example the
+#     ENVOY_GATEWAY_HOST_* listener settings described in README.5BSD.
+#     Default: empty
 
 . /etc/rc.subr
 
@@ -26,6 +34,7 @@ load_rc_config "$name"
 : ${envoy_gateway_config:="%%ETCDIR%%/standalone.yaml"}
 : ${envoy_gateway_user:="%%ENVOY_GATEWAY_USER%%"}
 : ${envoy_gateway_flags:=""}
+: ${envoy_gateway_ratelimit_stop_grace:="${rcshutdown_timeout}"}
 
 # Keep the supervisor privileged while daemon starts the controller as the
 # service account. Application flags belong after the controller executable.
@@ -41,10 +50,39 @@ command_args="-S -T envoy-gateway -P ${pidfile} -u ${_envoy_gateway_runas} \
 required_files="${envoy_gateway_config}"
 start_precmd="${name}_prestart"
 
+envoy_gateway_stop_grace()
+{
+	local grace
+
+	grace=${envoy_gateway_ratelimit_stop_grace}
+	[ -n "${grace}" ] || return 0
+	case ${grace} in
+	*[!0-9]*)
+		err 1 "envoy_gateway_ratelimit_stop_grace (default rcshutdown_timeout) is not a number of seconds: ${grace}"
+		;;
+	esac
+	if [ "${grace}" -eq 0 ]; then
+		err 1 "envoy_gateway_ratelimit_stop_grace (default rcshutdown_timeout) must be greater than 0"
+	fi
+	if [ -n "${rcshutdown_timeout}" ] &&
+	    [ "${grace}" -gt "${rcshutdown_timeout}" ]; then
+		err 1 "envoy_gateway_ratelimit_stop_grace (${grace}) exceeds rcshutdown_timeout (${rcshutdown_timeout})"
+	fi
+	export ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE="${grace}s"
+}
+
 envoy_gateway_prestart()
 {
-	install -d -o "${_envoy_gateway_runas}" -m 0750 /var/db/envoy-gateway
-	install -d -o "${_envoy_gateway_runas}" -m 0750 /var/run/envoy-gateway
+	local group
+
+	group=$(id -gn "${_envoy_gateway_runas}") || return 1
+	envoy_gateway_stop_grace
+	install -d -o "${_envoy_gateway_runas}" -g "${group}" -m 0750 \
+	    /var/db/envoy-gateway /var/run/envoy-gateway || return 1
+
+	# daemon(8) keeps the caller's HOME, which is not the service account's.
+	# The controller keeps its Wasm module cache below HOME.
+	export HOME=/var/db/envoy-gateway
 }
 
 run_rc_command "$1"
