@@ -20,6 +20,14 @@ Gateway and Agent Router host backends manage it as a child process when global
 rate limiting is configured. End-to-end runtime qualification is pending;
 this package alone does not enable token rate limiting.
 
-The port emits the existing gRPC listening message only after binding the
-listener successfully. It confirms socket availability, not policy loading
-or successful request processing; those require separate runtime checks.
+The port logs the HTTP, gRPC and debug listening messages only after each
+listener is bound. They confirm socket availability, not policy loading or
+successful request processing; those require separate runtime checks. A
+listener that cannot be bound ends the program; upstream only logs a debug
+listener that fails.
+
+The debug listener (DEBUG_HOST, DEBUG_PORT; every address and port 6070 by
+default) serves profiles, statistics and the loaded configuration without
+authentication. The port adds the setting DEBUG_ENABLED: set it to false to
+leave the listener closed. The default is true, as upstream behaves. Gateway
+and Agent Router set it to false unless a debug port is configured there.
