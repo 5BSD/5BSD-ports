@@ -7,24 +7,223 @@ The FreeBSD build disables the Hickory Rust DNS resolver extension; the other
 compiled DNS resolver options remain available.
 WebAssembly execution is disabled in this build.
 
-The current build recipe uses the pinned Linux x86-64 cargo-bazel generator
-from rules_rust during dependency setup. Building therefore requires an amd64
-host with Linuxulator and compatible Linux userspace. This is a build-time
-requirement; the packaged Envoy executable is built for FreeBSD. The recipe
-declares emulators/linux_base-rl9 as a fetch/build dependency and currently
-limits builds to amd64. Linux execution support must be enabled on the build
-host; installing the userspace dependency alone does not enable kernel support.
-The recipe does not load host kernel modules. A clean ports environment still
-needs qualification with these declared dependencies.
+## Service
 
 The rc.d service runs Envoy as the unprivileged `envoy` user. It reads
 `/usr/local/etc/envoy/envoy.yaml`; the package installs a sample at
 `/usr/local/etc/envoy/envoy.yaml.sample`. Copy and edit the sample before
-enabling the service. See Envoy's upstream documentation for listener,
-cluster, TLS and health checking configuration.
+enabling the service. The sample listens on loopback only.
+
+The service runs `envoy --mode validate` as the service user before it starts
+and refuses to start on an invalid configuration (`envoy_validate="NO"` turns
+that off). `service envoy configtest` runs the check alone. Envoy chooses its
+configuration parser from the file name: the sample validates only after it is
+copied to a name ending in `.yaml`.
 
 This package does not configure SPIRE SDS, firewall rules, privilege
 confinement, or a deployment-specific configuration. Envoy hot restart is
 disabled at build time on 5BSD and is not supported by this port. The guest
 proxy check exercises graceful listener drain; it does not validate hot
 restart handoff.
+
+## Dependency closure
+
+Every file Bazel's repository rules read for `//source/exe:envoy-static` is a
+distfile with a size and SHA256 in `distinfo`: 1075 files for Bazel's
+repository cache and 18 files for nine Go modules, 471 MB. `Makefile.bazeldeps`
+lists one upstream URL group per file and `files/bazel-inputs.manifest` says
+where each file goes. Nothing from a distfile runs before `make checksum`:
+
+- `make fetch` only downloads. It can be repeated.
+- `post-extract` runs `files/bazel-seed.sh`, which checks each SHA256 again and
+  copies the files into a repository cache and a Go module proxy in the work
+  directory. Bazel never gets `DISTDIR`.
+- `do-build` runs with `--repository_disable_download`,
+  `--lockfile_mode=error`, `GOPROXY=file://...` and `DO_NOT_TRACK=1`.
+
+The last two matter because two repository rules bypass Bazel's downloader:
+gazelle fetches Go modules with `go mod download`, and
+`aspect_tools_telemetry`, a dependency of the Aspect rule sets, posts a usage
+report to `telemetry2.aspect.build` with curl unless `DO_NOT_TRACK` is set.
+
+The files come from these places:
+
+- `bcr.bazel.build` (785 files): Bazel Central Registry metadata, patches and
+  overlays. The registry is served from a moving branch, but a published
+  module version is not meant to change.
+- `raw.githubusercontent.com` (225 files): Envoy's Bazel registry at a pinned
+  commit.
+- GitHub release assets (55), `proxy.golang.org` (18), `dl.google.com` (1),
+  `mirror.bazel.build` (1) and `www.antlr.org` (1).
+- GitHub's generated `/archive/` tarballs and zip files (40, listed below).
+  GitHub makes these on request and does not promise that their bytes stay the
+  same. This is the same class of file as an ordinary `USE_GITHUB` distfile. A
+  changed file fails `make checksum`; it is never used silently.
+
+GitHub-generated archives:
+
+    Cyan4973/xxHash/archive/refs/tags/v0.8.3.tar.gz
+    DataDog/dd-trace-cpp/archive/v2.1.1.tar.gz
+    LuaJIT/LuaJIT/archive/871db2c.tar.gz
+    SkyAPM/cpp2sky/archive/v0.6.0.tar.gz
+    abseil/gloop/archive/refs/tags/20260708.rc1.tar.gz
+    alibaba/hessian2-codec/archive/6f5a64770f0374a761eece13c8863b80dc5adcd8.tar.gz
+    antlr/antlr4/archive/refs/tags/4.13.2.tar.gz
+    apache/skywalking-data-collect-protocol/archive/v10.4.0.tar.gz
+    bats-core/bats-core/archive/v1.10.0.tar.gz
+    bufbuild/protoc-gen-validate/archive/refs/tags/v1.3.3.tar.gz
+    cel-expr/cel-cpp/archive/refs/tags/v0.16.1.tar.gz
+    cncf/xds/archive/ee656c7534f5d7dc23d44dd611689568f72017a6.tar.gz
+    confluentinc/librdkafka/archive/refs/tags/v2.15.0.tar.gz
+    emscripten-core/emsdk/archive/c0bb220cb6e6f4e0fabb6f6db9efd53390ef5e56.tar.gz
+    gabime/spdlog/archive/refs/tags/v1.17.0.tar.gz
+    google/brotli/archive/42a2ed4355bc6287da6bb6319f090b499cba4550.tar.gz
+    google/cel-spec/archive/refs/tags/v0.25.1.tar.gz
+    google/flatbuffers/archive/refs/tags/v25.12.19.tar.gz
+    google/gurl/archive/dd4080fec0b443296c0ed0036e1e776df8813aa7.tar.gz
+    google/quiche/archive/9e60ac2b905a435555e071f403e9418ce11c773f.tar.gz
+    google/wuffs-mirror-release-c/archive/refs/tags/v0.4.0-alpha.9.tar.gz
+    googleapis/googleapis/archive/1d5522ad1056f16a6d593b8f3038d831e64daeea.tar.gz
+    googleapis/googleapis/archive/2193a2bfcecb92b92aad7a4d81baa428cafd7dfd.zip
+    grpc-ecosystem/grpc-httpjson-transcoding/archive/a6e226f9a2e656a973df3ad48f0ee5efacce1a28.tar.gz
+    grpc-ecosystem/proto-converter/archive/385076472517e4e006cfb7a2c5401b918c233d7d.zip
+    grpc-ecosystem/proto-field-extraction/archive/d5d39f0373e9b6691c32c85929838b1006bcb3fb.zip
+    grpc-ecosystem/proto_processing_lib/archive/279353cfab372ac7f268ae529df29c4d546ca18d.zip
+    grpc/grpc/archive/v1.83.0.tar.gz
+    libevent/libevent/archive/release-2.2.2-alpha.tar.gz
+    mirror/tclap/archive/refs/tags/v1.2.5.tar.gz
+    open-telemetry/opentelemetry-cpp/archive/refs/tags/v1.29.0.tar.gz
+    open-telemetry/opentelemetry-proto/archive/refs/tags/v1.8.0.tar.gz
+    opencomputeproject/ocp-diag-core/archive/e965ac0ac6db6686169678e2a6c77ede904fa82c.zip
+    openhistogram/libcircllhist/archive/refs/tags/py-0.3.2.tar.gz
+    openzipkin/zipkin-api/archive/refs/tags/1.0.0.tar.gz
+    prometheus/client_model/archive/v0.6.2.tar.gz
+    proxy-wasm/proxy-wasm-cpp-host/archive/f2db56af443571e92a31c0b877106d9ea96e19ef.tar.gz
+    proxy-wasm/proxy-wasm-cpp-sdk/archive/e5256b0c5463ea9961965ad5de3e379e00486640.tar.gz
+    v8/v8/archive/refs/tags/14.6.202.10.tar.gz
+    zlib-ng/zlib-ng/archive/refs/tags/2.3.3.tar.gz
+
+### Prebuilt programs in the closure
+
+- The Go toolchain is the upstream binary release for FreeBSD/amd64
+  (`go1.27.3.freebsd-amd64.tar.gz`). The build runs it: gazelle's tools are
+  compiled with it during repository setup.
+- The `rules_rust` 0.74.0 release archive contains ten prebuilt `cargo-bazel`
+  programs for Linux, macOS and Windows. Repository setup does not run any of
+  them. They are used only when the lock file is regenerated (below).
+- The other prebuilt objects are test data inside source archives.
+
+Some modules are fetched although the FreeBSD build does not use them (v8,
+emsdk, wasmtime metadata, `toolchains_llvm`, `rules_nodejs`, and the Swift,
+Apple, Kotlin and Android rules). Module resolution reads them.
+
+## Differences from the 1.40.2 dependency set
+
+Envoy 1.40.2 pins Bazel 8.8.1. This port uses Bazel 9.3.1, because that is the
+Bazel in the ports tree. Upstream moved its main branch to Bazel 9.3.1 in
+commit 4f5e668583bd7430181e29893b9578519245c44d (2026-10-23). The port takes
+`MODULE.bazel` from upstream main at that commit, not only the lines that
+commit changed. The package is therefore the Envoy 1.40.2 source with
+dependency versions that upstream did not test together with that source.
+
+Module versions that differ from the 1.40.2 release:
+
+| Module | 1.40.2 | This port |
+|---|---|---|
+| boost.headers | 1.89.0.envoy | 1.89.0.envoy.1 |
+| boringssl-fips | 0.20260929.0.envoy | 0.20260929.0.envoy.1 |
+| c-ares | 1.34.6.bcr.1 | 1.34.6.bcr.3 |
+| envoy_toolshed, envoy_toolshed_jq | 0.5.3.envoy | 0.5.4.envoy |
+| flatbuffers | 25.12.19 | 25.12.19.bcr.1 |
+| googleurl | 0.0.0-221103-dd4080f.envoy | ...envoy.1 |
+| grpc-httpjson-transcoding | 0.0.0-20250507-a6e226f.envoy | ...envoy.1 |
+| hessian2-codec | 0.0.0-250114-6f5a647.envoy | ...envoy.1 |
+| hyperscan | 5.4.2.envoy | 5.4.2.envoy.1 |
+| liburing | 2.15.envoy | 2.15.envoy.1 |
+| lz4 | 1.10.0.bcr.2.envoy | 1.10.0.bcr.2.envoy.1 |
+| nghttp2 | 1.66.0.envoy | 1.66.0.envoy.1 |
+| ocp-diag-core | 0.0.0-230505-e965ac0.envoy | ...envoy.1 |
+| proto-field-extraction | 0.0.0-240710-d5d39f0.envoy | ...envoy.1 |
+| proto-processing | 0.0.0-250110-279353c.envoy | ...envoy.1 |
+| proxy-wasm-cpp-host | 0.0.0-260704-f2db56a.envoy | ...envoy.1 |
+| proxy-wasm-cpp-sdk | 0.0.0-250925-e5256b0.envoy | ...envoy.1 |
+| rules_cc | 0.2.25 | 0.2.26 |
+| rules_python | 2.3.3 | 2.4.3 |
+| su-exec | 0.3 | 0.3.envoy |
+| emsdk, v8, wamr, wasmtime | direct dependencies | no direct dependency |
+
+All of these except c-ares are upstream main's values. Which of them Bazel 9
+strictly needs has not been worked out one by one. The c-ares version is this
+port's own change and its original reason was not recorded; the visible
+difference is that `1.34.6.bcr.1` downloads the c-ares 1.34.5 source and
+`1.34.6.bcr.3` downloads 1.34.6.
+
+Kept at the 1.40.2 release value although main had moved: quiche, the
+sysroot labels and the rustfmt version.
+
+Added for FreeBSD hosts: checksums for the FreeBSD Go toolchains, and eleven
+`single_version_override` patches under `bazel/freebsd/` (rules_python,
+rules_buf, toolchains_llvm, luajit, rules_rust, aspect_bazel_lib,
+aspect_rules_js, libevent, dd-trace-cpp, protoc-gen-validate, msgpack-c).
+
+The libevent patch reuses the module's Apple `event-config.h` on FreeBSD
+without the Mach clock macros. Every header that configuration claims exists
+in 5BSD, and its type sizes come from the compiler. Interfaces it does not
+claim (`accept4`, `pipe2`, `getrandom` and others) select libevent's portable
+fallbacks. The function macros were checked by reading and by the build, not
+by a configure-style probe of each one.
+
+## Changing a dependency
+
+The lock patch and the distfile list are generated. After any change to
+`files/patch-bazel-freebsd`, regenerate both. Both steps need the network, and
+the first needs an amd64 host that can run Linux programs, because Bazel runs
+the Linux `cargo-bazel` program to resolve crates.
+
+Set `P` to this port's directory, `S` to a clean extracted source tree, `T` to
+an empty scratch directory, and `PY` to the ports Python
+(`make -V PYTHON_CMD`). Use these environment variables for both Bazel runs:
+
+    export LANG=C.UTF-8 LC_ALL=C.UTF-8 DO_NOT_TRACK=1 HOME=$T/home
+    export JAVA_HOME=/usr/local/openjdk21 PYTHON_BIN_PATH=$PY
+    export YQ_BIN=/usr/local/bin/yq
+
+1. In `S`, save `MODULE.bazel.lock` as `$T/lock.orig`, apply every patch in
+   `files/` except `patch-MODULE.bazel.lock`, and replace `%%PYTHON_CMD%%` in
+   `bazel/freebsd/BUILD` with `$PY`.
+
+2. Resolve the modules and write the lock patch:
+
+        R=https://github.com/bazelbuild/rules_rust/releases/download/0.74.0
+        H=352c66d53625f9193fee633ab98d92df73cb7ed820ebef839c84fb09a4213770
+        bazel --batch --nohome_rc --nosystem_rc --output_user_root=$T/root1 \
+            mod deps --repository_cache=$T/cache1 --lockfile_mode=update \
+            --repo_env=YQ_BIN=$YQ_BIN --repo_env=DO_NOT_TRACK=1 \
+            --repo_env=CARGO_BAZEL_GENERATOR_URL=$R/cargo-bazel-x86_64-unknown-linux-gnu \
+            --repo_env=CARGO_BAZEL_GENERATOR_SHA256=$H
+        diff -u --label MODULE.bazel.lock.orig --label MODULE.bazel.lock \
+            $T/lock.orig MODULE.bazel.lock > $P/files/patch-MODULE.bazel.lock
+
+3. Fetch with an empty repository cache and record what the rules did. Use the
+   options of `do-build` in the Makefile from `--compilation_mode` to the
+   target, without `--repository_disable_download` and `GOPROXY`:
+
+        bazel --batch --nohome_rc --nosystem_rc --output_user_root=$T/root2 \
+            fetch --repository_cache=$T/cache2 \
+            --experimental_workspace_rules_log_file=$T/rules.log \
+            <options> //source/exe:envoy-static
+
+4. Generate the list and the checksums:
+
+        $PY -I $P/files/rules-log-dump.py $T/rules.log > $T/rules.jsonl
+        X=$(echo $T/root2/*/external)
+        M=gazelle++non_module_deps+bazel_gazelle_go_repository_cache
+        $PY -I $P/files/bazel-deps-gen.py $T/rules.jsonl MODULE.bazel.lock \
+            $T/cache2 $X/$M/pkg/mod/cache/download $T/out
+        cp $T/out/Makefile.bazeldeps $P/
+        cp $T/out/bazel-inputs.manifest $P/files/
+        make -C $P makesum
+
+   The generator stops on any fetched file it cannot tie to a URL and a
+   checksum. Read `$T/out/executes.tsv` as well: it lists every program a
+   repository rule ran, which is where a new network user would show up.
