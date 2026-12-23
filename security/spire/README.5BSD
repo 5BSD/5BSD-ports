@@ -71,9 +71,10 @@ Debugging, cores and restart
   PROC_TRACE_CTL with PROC_TRACE_CTL_DISABLE: ptrace, ktrace, procstat
   -e/-f/-k, truss and gcore are refused to every user but root (root keeps
   PRIV_DEBUG_DENIED), and so are new DTrace pid-provider probes and hwpmc
-  (the guest run checked procstat -e, procstat -f and truss -p; ktrace,
-  procstat -k, gcore, DTrace pid probes and hwpmc follow from the kernel
-  source and were not run);
+  (the guest run checked procstat -e, procstat -f and truss -p; the guest
+  script now also checks ktrace -p and procstat -k, not yet run; gcore,
+  DTrace pid probes and hwpmc follow from the kernel source and were not
+  run);
   the kernel refuses every core dump of them (P2_NOTRACE), whatever
   kern.sugid_coredump or RLIMIT_CORE say.  They also set
   PROC_NO_NEW_PRIVS_CTL: nothing they exec gains set-id privilege.  A
@@ -279,9 +280,9 @@ fcntl (F_GETFL and F_SETFL only); accepted sockets inherit these rights.
 The listener and every accepted connection are locked against transfer
 and closed at fork and at exec (Boundary rights, as above), so no future
 plugin or code change can inherit or receive them.  Checked: the
-listener's three locked states and no-transfer on an accepted socket; the
-accepted socket's close-on-fork and close-on-exec locks are set by the
-same code but not checked by a test.  The agent's experimental broker
+listener's three locked states and no-transfer on an accepted socket.  The
+unit test TestDescriptorStatesLocked also reads the accepted socket's
+close-on-fork and close-on-exec locks; it has not run in a guest yet.  The agent's experimental broker
 endpoint (experimental.broker, off by default) listens without these
 limits and is not qualified on 5BSD.  This is defense in
 depth only: outside capability mode the agent can open the socket path

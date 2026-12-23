@@ -48,6 +48,11 @@ import (
 	"syscall"
 )
 
+// errListenerNoDescriptor reports a listener that has no descriptor to limit
+// (a zero UnixListener, as upstream's tests build).  The caller logs it and
+// keeps the listener: no real listener is ever such a value.
+var errListenerNoDescriptor = errors.New("listener has no descriptor; capability rights and descriptor states not applied")
+
 // limitListener limits the listener's capability rights to what accepting
 // and serving a connection needs (accept4, kevent, read, write, shutdown,
 // getsockopt for LOCAL_PEERCRED, getsockname, F_GETFL/F_SETFL), and locks
@@ -59,7 +64,7 @@ func limitListener(l *net.UnixListener) error {
 	// A zero UnixListener (upstream's tests use one whose Accept fails)
 	// has no descriptor to limit; SyscallConn reports EINVAL for it.
 	if _, err := l.SyscallConn(); errors.Is(err, syscall.EINVAL) {
-		return nil
+		return errListenerNoDescriptor
 	}
 	return controlFD(l, "listener", func(fd int) C.int {
 		if e := C.spire_limit_listener(C.int(fd)); e != 0 {
