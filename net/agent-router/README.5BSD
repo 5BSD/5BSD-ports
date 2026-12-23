@@ -62,8 +62,11 @@ The remaining ports are fixed, so one host network stack (or vnet jail) can
 run one Gateway or Agent Router controller. Separate accounts or HTTP listener
 ports do not change that. A controller that cannot bind an xDS or aigw admin
 listener, and a rate-limit service that cannot bind one of its ports, exit
-with an error that names the address. A failed bind of the Gateway admin,
-metrics or Wasm listener is only logged, as upstream does.
+with an error that names the address. Without --debug, `aigw run` discards
+the Envoy Gateway server's output, and with it the rate-limit service's own
+messages (as upstream does for the server log): the program then reports
+only that the service exited. A failed bind of the Gateway admin, metrics
+or Wasm listener is only logged, as upstream does.
 
 Native global rate limiting (pending guest qualification)
 ---------------------------------------------------------
@@ -93,8 +96,9 @@ service is not started, and the error says which one.
 
 If the rate-limit service cannot be started, or exits while the program
 runs, `aigw run` stops Envoy and exits with a non-zero status. It does not
-restart the service, and neither does the rc.d script: the cause is in the
-log, under the tag agent-router.
+restart the service, and neither does the rc.d script. The log (tag
+agent-router) says that the service failed; its own messages, which name the
+cause, are written only with --debug (agent_router_flags="--debug").
 
 Envoy and the rate-limit service use the controller's generated local mTLS
 credentials. The CLI option does not enable the distinct QuotaPolicy
