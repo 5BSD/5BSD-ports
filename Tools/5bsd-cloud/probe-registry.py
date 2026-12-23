@@ -14,7 +14,7 @@ IMAGES={
  '5bsd/native-agnhost':('native-agnhost-image-r1/oci','6fdba7ac2010568c9cf4ae12b83285c2b692859bf0948dd870b4e1e76a11cff3'),
  '5bsd/pause':('pause-image-r1/oci','90ac5b274797fb7488bb6b5edcdcab4c206eed3f3cf480a9e961d48093fc94b5'),
  # absolute folder: ROOT/abs == abs
- '5bsd/native-burner':('/usr/obj/5BSD-burner-image-r1/oci','3d7bc8e22e1637e2be7d362429f5a77e53713744a859a8ad941d1433f26dc9ef')}
+ '5bsd/native-burner':('/usr/obj/5BSD-burner-image-r3/oci','fe8078fd4fa8a6466f8a54eb653553a2e8a082861254ea4539a54a24cee2c950')}
 
 def digest(data):return hashlib.sha256(data).hexdigest()
 def build_catalog(images=None):

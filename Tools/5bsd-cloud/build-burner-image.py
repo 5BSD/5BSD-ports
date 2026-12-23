@@ -1,12 +1,12 @@
 #!/usr/bin/env python3.12
-"""Build the native CPU burner OCI image (5bsd/native-burner) from native-burner/burner.c.
+"""Build the native CPU and memory burner OCI image from native-burner/burner.c.
 
 Static amd64 FreeBSD binary, one deterministic layer, non-root user, no shell.
 Like build-pause-image.py / build-probe-images.py it writes an OCI layout
 (oci/) and image.json under a new /usr/obj work directory.  The host smoke
 test (1 s, 2 threads; SIGTERM) runs before the image is assembled.
 """
-import argparse,gzip,hashlib,io,json,os,signal,subprocess,tarfile,time
+import argparse,gzip,hashlib,io,json,os,signal,subprocess,tarfile,tempfile,time
 from pathlib import Path
 here=Path(__file__).resolve().parent
 src=here/'native-burner'/'burner.c'
@@ -19,9 +19,14 @@ binary=work/'burner'
 subprocess.run(['nice','-n','20','cc','-O2','-static','-Wall','-Wextra','-Werror','-Wl,--build-id=none','-o',str(binary),str(src),'-lpthread'],check=True)
 kind=subprocess.check_output(['file','-b',str(binary)],text=True).strip()
 if 'statically linked' not in kind or 'x86-64' not in kind or 'FreeBSD' not in kind:raise RuntimeError('expected static amd64 FreeBSD burner: '+kind)
-# host smoke: 1 s duration, then SIGTERM
+# host smoke: CPU duration, anonymous and file-backed mappings, then SIGTERM
 out=subprocess.run([str(binary),'--threads','2','--duration','1'],capture_output=True,text=True,timeout=30,check=True).stdout
 if 'ready threads=2' not in out:raise RuntimeError('unexpected burner output '+out)
+with tempfile.TemporaryDirectory(prefix='burner-memory-') as memdir:
+ for kind,extra in [('anon',[]),('tmpfs',['--memory-dir',memdir])]:
+  out=subprocess.run([str(binary),'--mode','idle','--memory-mib','4','--memory-kind',kind]+extra+['--duration','1'],capture_output=True,text=True,timeout=30,check=True).stdout
+  if 'memory_mib=4 memory_kind='+kind not in out:raise RuntimeError('unexpected '+kind+' memory output '+out)
+  if list(Path(memdir).iterdir()):raise RuntimeError('tmpfs backing file was not unlinked')
 proc=subprocess.Popen([str(binary),'--threads','2'],stdout=subprocess.PIPE,text=True)
 proc.stdout.readline();time.sleep(0.2);proc.send_signal(signal.SIGTERM)
 if proc.wait(timeout=10)!=0:raise RuntimeError('burner did not exit 0 on SIGTERM')
