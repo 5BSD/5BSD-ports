@@ -7,9 +7,14 @@ and backend for your deployment, then enable the service:
     sysrc envoy_enable=YES
     service envoy start
 
-The sample listens on TCP port 10000 and forwards to 127.0.0.1:8080. The
+The sample listens on 127.0.0.1:10000 and forwards to 127.0.0.1:8080. The
 administration interface listens on 127.0.0.1:9901. Review Envoy's security
 guidance before exposing either listener to an untrusted network.
+
+The service checks the configuration with "envoy --mode validate" before it
+starts; "service envoy configtest" runs the check alone. Envoy chooses the
+configuration parser from the file name, so validate the copy named
+envoy.yaml: the same content under the .sample name is rejected.
 
 This package uses Envoy's bundled BoringSSL for TLS. It does not configure
 SPIRE, certificates, listeners, or firewall policy for your deployment.

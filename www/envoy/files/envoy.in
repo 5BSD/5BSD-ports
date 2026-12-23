@@ -12,6 +12,11 @@
 # envoy_flags (str): Additional command-line options.
 #     Default: empty
 # envoy_user (user): User Envoy runs as. Default: %%ENVOY_USER%%
+# envoy_validate (bool): Check the configuration with "envoy --mode validate"
+#     as envoy_user before starting; a failed check stops the start.
+#     Default: YES
+#
+# "service envoy configtest" runs the same check on its own.
 
 . /etc/rc.subr
 
@@ -25,6 +30,7 @@ load_rc_config "$name"
 : ${envoy_config:="%%ETCDIR%%/envoy.yaml"}
 : ${envoy_user:="%%ENVOY_USER%%"}
 : ${envoy_flags:=""}
+: ${envoy_validate:="YES"}
 
 # daemon owns the supervisor pid file; only its child changes user. Keep the
 # application's options out of rc.subr's flags for the daemon command itself.
@@ -37,11 +43,26 @@ command="/usr/sbin/daemon"
 command_args="-S -T envoy -P ${pidfile} -u ${_envoy_runas} \
 	%%PREFIX%%/bin/envoy --config-path ${envoy_config} ${_envoy_options}"
 required_files="${envoy_config}"
+extra_commands="configtest"
+configtest_cmd="${name}_configtest"
 start_precmd="${name}_prestart"
+
+# Envoy picks the configuration parser from the file name: .yaml and .yml are
+# read as YAML, .pb and .pb_text as protobuf, and every other name as JSON.
+envoy_configtest()
+{
+	# su -m runs root's login shell; the command line is valid for both
+	# sh and csh.
+	/usr/bin/su -m "${_envoy_runas}" -c "exec %%PREFIX%%/bin/envoy \
+		--mode validate --config-path '${envoy_config}' ${_envoy_options}"
+}
 
 envoy_prestart()
 {
 	install -d -o root -g wheel -m 0755 "${pidfile%/*}"
+	if checkyesno envoy_validate; then
+		envoy_configtest || return 1
+	fi
 }
 
 run_rc_command "$1"
