@@ -57,7 +57,10 @@ The agent needs no privilege on a default 5BSD host:
 Run the agent as root (spire_agent_user="root", spire_agent_group="wheel")
 only if it must hash binaries that are not world-readable.  With
 see_other_uids=0 a non-root agent cannot attest other users' processes;
-that fails closed.  rc.d hands an earlier root agent's /var/db/spire/agent
+that fails closed.  The same holds for the server: with see_other_uids=0
+the server, as spire, cannot see root's processes, so the caller check
+refuses root's spire-server CLI on the admin socket.  Run the CLI as spire
+in that case, or run the server as root.  rc.d hands an earlier root agent's /var/db/spire/agent
 to the agent user at the next start, and only while that directory is
 still root-owned, so no link planted by another user redirects the chown.
 
@@ -67,16 +70,20 @@ Debugging, cores and restart
 - At start (Go init, before main) both binaries call procctl(2)
   PROC_TRACE_CTL with PROC_TRACE_CTL_DISABLE: ptrace, ktrace, procstat
   -e/-f/-k, truss and gcore are refused to every user but root (root keeps
-  PRIV_DEBUG_DENIED), and so are new DTrace pid-provider probes and hwpmc;
+  PRIV_DEBUG_DENIED), and so are new DTrace pid-provider probes and hwpmc
+  (the guest run checked procstat -e, procstat -f and truss -p; ktrace,
+  procstat -k, gcore, DTrace pid probes and hwpmc follow from the kernel
+  source and were not run);
   the kernel refuses every core dump of them (P2_NOTRACE), whatever
   kern.sugid_coredump or RLIMIT_CORE say.  They also set
   PROC_NO_NEW_PRIVS_CTL: nothing they exec gains set-id privilege.  A
   failing procctl stops the program.  This applies to every subcommand,
   the CLIs included.
 - SPIRE_5BSD_ALLOW_TRACE=1 in the environment skips both calls, for
-  debugging with truss or gcore.  It is read before the calls.  The Go
-  runtime ignores the environment of a set-id process, and then this
-  variable too.
+  debugging with truss or gcore.  It is read before the calls.  For the
+  rc.d services only root can set it, with
+  spire_agent_env="SPIRE_5BSD_ALLOW_TRACE=1" (or spire_server_env) in
+  rc.conf; a user running a CLI as themselves can set it for that CLI.
 - Neither program ever opts in to a core with PROC_GRANTCORE_CTL: both
   hold key material.
 - rc.d runs both under "limits -c 0" (spire_*_limits) as well.
@@ -84,7 +91,10 @@ Debugging, cores and restart
   spire_*_restart_delay seconds (5).  /var/run/spire/spire_*.pid names
   daemon(8), which rc.subr signals to stop (daemon then stops the SPIRE
   process and does not restart it); spire_*.child.pid names the SPIRE
-  process.
+  process.  daemon(8) restarts without a limit: a program that fails at
+  every start (a bad configuration, or procctl refused, for example under
+  an inherited ktrace -i) is restarted every 5 seconds and logs each
+  failure.  Stop the service to end the loop.
 
 Root is not stopped.  Stopping root's ptrace needs a capprotect shield
 applied by the launcher (base work: a daemon(8) --protect option) or the
@@ -138,7 +148,12 @@ entries use, and a PID reused after the accept is refused exactly
 What remains: the kernel records no audit token at connect, so an exec, or
 a PID reuse by a process with the same credentials, between connect(2) and
 the agent's accept is not seen.  A process that connects and execs at once
-can win that window, so the F1 attack above still works, less reliably.
+can win that window, so the F1 attack above still works.  A naive race
+won 0 of 20 tries in the guest run, but that figure is no bound: the agent
+accepts one connection at a time, and an attacker that first queues many
+connections ahead of its own widens the window (reasoned from the code,
+not shown).  Treat entries with only path or sha256 selectors as claimable
+and pair them with a uid.
 Closing it needs the kernel to record the connector's audit token at
 connect (LOCAL_PEERTOKEN, base item B4).
 
@@ -168,7 +183,7 @@ Deployment patterns:
   jail (pkg -j <jail> install spire), with its own join token, socket and
   data directory, and run its agent there as spireagent.  A jailed agent
   sees only its jail's processes (and its child jails'), so plain uid
-  selectors mean "in this jail".  It needs no root.
+  selectors mean "in this jail".  It needs no root.  Not run in a guest.
 - A host agent with its socket exposed to a jail.  Mount only the public/
   directory read-only into the jail, never all of /var/run/spire:
 
@@ -183,7 +198,9 @@ Deployment patterns:
   /var/db/spire/server inside the jail, and reach its admin socket with
   jexec, or by nullfs-exposing its private/ directory to the host CLI.  A
   compromise of the server process is then contained to the jail; host
-  root can still read the keys.
+  root can still read the keys.  Not run in a guest.
+
+Only the read-only nullfs pattern was run (guest run SP-G4, E5).
 
 Keys
 ----
@@ -261,7 +278,12 @@ write, shutdown, getsockopt, setsockopt, getpeername, getsockname and
 fcntl (F_GETFL and F_SETFL only); accepted sockets inherit these rights.
 The listener and every accepted connection are locked against transfer
 and closed at fork and at exec (Boundary rights, as above), so no future
-plugin or code change can inherit or receive them.  This is defense in
+plugin or code change can inherit or receive them.  Checked: the
+listener's three locked states and no-transfer on an accepted socket; the
+accepted socket's close-on-fork and close-on-exec locks are set by the
+same code but not checked by a test.  The agent's experimental broker
+endpoint (experimental.broker, off by default) listens without these
+limits and is not qualified on 5BSD.  This is defense in
 depth only: outside capability mode the agent can open the socket path
 again.  Capability mode itself is not possible for either program (SPIRE
 opens files by absolute path, reads kern.proc and dials the server).
@@ -319,8 +341,9 @@ Guest run SP-G4, 2026-12-20, 51 PASS and 0 FAIL, VM_CLEAN: a 5BSD
 16.0-CURRENT GENERIC-TEST guest (n288767-d500253a1d8f), plane on, 4 vCPUs
 under QEMU TCG.  The run directory is
 /usr/obj/5BSD-spire-parity-work/runs/SP-G4; results are in
-results/kyua-results/spire/results.txt.  The 32 checks of the parity run
-SP-G2 all pass again, with the agent as spireagent; the new ones:
+results/kyua-results/spire/results.txt.  The 27 checks of the parity run
+SP-G2 all pass again (the commit of port revision 0 and earlier records
+said 32; SP-G2 had 27 PASS, 0 FAIL and 4 NOTE), with the agent as spireagent; the new ones:
 
 - Unit tests built on the host from the patched source and run in the
   guest as root: peertracker 20 passed (adds the audit-token caller check:
