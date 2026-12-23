@@ -13,7 +13,8 @@
 #     Default: empty
 # envoy_user (user): User Envoy runs as. Default: %%ENVOY_USER%%
 # envoy_validate (bool): Check the configuration with "envoy --mode validate"
-#     as envoy_user before starting; a failed check stops the start.
+#     as envoy_user before a start or restart. If the check fails, the
+#     service is not started, and a running one is not stopped.
 #     Default: YES
 #
 # "service envoy configtest" runs the same check on its own.
@@ -46,6 +47,7 @@ required_files="${envoy_config}"
 extra_commands="configtest"
 configtest_cmd="${name}_configtest"
 start_precmd="${name}_prestart"
+restart_precmd="${name}_prerestart"
 
 # Envoy picks the configuration parser from the file name: .yaml and .yml are
 # read as YAML, .pb and .pb_text as protobuf, and every other name as JSON.
@@ -60,6 +62,14 @@ envoy_configtest()
 envoy_prestart()
 {
 	install -d -o root -g wheel -m 0755 "${pidfile%/*}"
+	if checkyesno envoy_validate; then
+		envoy_configtest || return 1
+	fi
+}
+
+# Checked before the stop, so a bad configuration leaves the service running.
+envoy_prerestart()
+{
 	if checkyesno envoy_validate; then
 		envoy_configtest || return 1
 	fi
