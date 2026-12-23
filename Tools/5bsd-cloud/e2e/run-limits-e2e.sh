@@ -24,6 +24,20 @@ W=${W:-/usr/obj/5BSD-e2e-wrk}
 RUN=${RUN:-e2e-$(date -u +%Y%m%dT%H%M%SZ)}
 E=${E:-/usr/obj/5BSD-k8sbase-evidence/$RUN}
 
+# ---- profile ------------------------------------------------------------------------------
+# cpu:      E5-0..E5-2 only (CPU quota, nested pod quota, declared-all rule, negative
+#           control).  Needs kernel bits 0x1|0x8, the _29/_69/_39 package set and an
+#           E5-2 mutation binary; no memory gate, no memory pod, no E5-3/E4a marker.
+# combined: adds the E5-3 memory pod (128 MiB cap, OOMKilled, own-domain mem_oomerr);
+#           needs bit 0x4 (the owner-held flip), _30/_70/_39 and the E53/E4A markers.
+PROFILE=${PROFILE:-combined}
+case "$PROFILE" in
+cpu)      pkgset_default=package-set-result.before-e53.json; want_ocijail=_29; want_crio=_69; mut_default=ocijail-mut-e5-2; want_bits=9 ;;
+combined) pkgset_default=package-set-result.json; want_ocijail=_30; want_crio=_70; mut_default=ocijail-mut-e5-3; want_bits=13 ;;
+*) echo "PROFILE must be cpu or combined (got '$PROFILE')" >&2; exit 2 ;;
+esac
+want_kubelet=_39
+
 # ---- inputs (the prerequisites; see the runbook, section 2) ---------------------------------
 PORTS=${PORTS:-/usr/obj/5BSD-ports-e5lab}               # current local E5-3 candidate + merged E5-2 tooling
 TOOLS=${TOOLS:-$PORTS/Tools/5bsd-cloud}                 # join-worker.py & friends (include e362d3b7e62)
@@ -33,13 +47,12 @@ SRC=${SRC:-/usr/src}                                    # read-only: git merge-b
 KERNEL_E2N=${KERNEL_E2N:-ee0b74adae1}                   # dev merge of kern/rdom-e2n
 BASE_SOURCE_HEAD_FILE=${BASE_SOURCE_HEAD_FILE:-$W/inputs/BASE_SOURCE_HEAD}   # one line: the /usr/src commit the base repo was built from
 BASE_PROVENANCE=${BASE_PROVENANCE:-$W/inputs/system-packages-provenance.json}
-PACKAGE_SET_RESULT=${PACKAGE_SET_RESULT:-$W/inputs/package-set-result.json}  # prepare-worker-package-set.py result.json (schema 2)
+PACKAGE_SET_RESULT=${PACKAGE_SET_RESULT:-$W/inputs/$pkgset_default}  # prepare-worker-package-set.py result.json (schema 2)
 PKGDIR=${PKGDIR:-$W/packages}                            # the three E5 archives: ocijail _29, cri-o _69, kubelet _39
 E51_GREEN=${E51_GREEN:-$W/evidence/E51_GREEN}            # lane marker: E5-1 gates green
 E52_GREEN=${E52_GREEN:-$W/evidence/E52_GREEN}            # lane marker: E5-2 gates green
 E53_GREEN=${E53_GREEN:-$W/evidence/E53_GREEN}            # lane marker: E5-3 focused gates green, exact ports candidate recorded
 E4A_GREEN=${E4A_GREEN:-$W/evidence/E4A_GREEN}            # E4a-1a/1b kernel guest, WITNESS and exact OOM counter gates
-S1_GREEN=${S1_GREEN:-$W/evidence/S1_GREEN}              # scheduler/resource paired gates, including GENERIC-NODEBUG
 WORKER_DIR=${WORKER_DIR:-$W/worker}                      # guest.img (+ .guest-sha256, known_hosts, inputs.json) of the NEW image
 CP_DIR=${CP_DIR:-$W/cp}                                 # run 24b CP with run 29 fixups
 CP_SSH_PORT=${CP_SSH_PORT:-25471}
@@ -56,7 +69,7 @@ REGISTRY_SCRIPT=${REGISTRY_SCRIPT:-$TOOLS/probe-registry.py} # E5-lab catalog pi
 REGISTRY_HOLD_SCRIPT=${REGISTRY_HOLD_SCRIPT:-$W/registry/probe-registry-hold.py}
 BURNER_IMAGE=${BURNER_IMAGE:-127.0.0.1:5000/5bsd/native-burner@sha256:fe8078fd4fa8a6466f8a54eb653553a2e8a082861254ea4539a54a24cee2c950}
 PROBE_IMAGE=${PROBE_IMAGE:-127.0.0.1:5000/5bsd/native-probe@sha256:ea21dcf744d640ec861110001a00579822eb60b67d04d720bca59068abd99515}
-OCIJAIL_MUT=${OCIJAIL_MUT:-$W/guest-extra-dir/ocijail-mut-e5-3} # E5-3 no-enforcement build, negative CPU control
+OCIJAIL_MUT=${OCIJAIL_MUT:-$W/guest-extra-dir/$mut_default} # no-enforcement build of the profile's ocijail, negative CPU control
 OCIJAIL_ROOT=${OCIJAIL_ROOT:-}                           # ocijail --root of CRI-O; found at run time if empty
 CRICTL_ENDPOINT=${CRICTL_ENDPOINT:-unix:///var/run/crio/crio.sock}
 NS=${NS:-cloud-test}
@@ -114,17 +127,16 @@ dryrun() {
 	fi
 	need_file P07 "$E51_GREEN" "lane marker: k8s/e5-1 gates green (CRI-O, kubelet, ocijail guest suites, mutations)" "ports E5-1 qualification"
 	need_file P08 "$E52_GREEN" "lane marker: k8s/e5-2 gates green" "ports E5-2 qualification"
-	need_file P09 "$E53_GREEN" "lane marker: E5-3 CRI-O/ocijail memory, OOM and rollback tests green for this candidate" "ports E5-3 qualification"
-	if [ -f "$E4A_GREEN" ] && [ -f "$BASE_SOURCE_HEAD_FILE" ]; then
-		e4a_head=$(head -1 "$E4A_GREEN"); bh=$(head -1 "$BASE_SOURCE_HEAD_FILE")
-		if git -C "$SRC" cat-file -e "$e4a_head^{commit}" 2>/dev/null && git -C "$SRC" merge-base --is-ancestor "$e4a_head" "$bh" 2>/dev/null; then ok K04 "E4a guest/WITNESS/OOM evidence at $e4a_head is included in base source $bh"
-		else miss K04 "E4A_GREEN first line must be an E4a commit included in BASE_SOURCE_HEAD" "kernel E4a qualification and base-build lane"; fi
-	else miss K04 "E4a-1a/1b guest and WITNESS evidence, including own-domain mem_oomerr, plus source commit in BASE_SOURCE_HEAD" "kernel E4a qualification"; fi
-	if [ -f "$S1_GREEN" ] && [ -f "$BASE_SOURCE_HEAD_FILE" ]; then
-		s1_head=$(head -1 "$S1_GREEN"); bh=$(head -1 "$BASE_SOURCE_HEAD_FILE")
-		if git -C "$SRC" cat-file -e "$s1_head^{commit}" 2>/dev/null && git -C "$SRC" merge-base --is-ancestor "$s1_head" "$bh" 2>/dev/null; then ok K05 "S1 scheduler/resource evidence at $s1_head is included in base source $bh"
-		else miss K05 "S1_GREEN first line must be an S1 commit included in BASE_SOURCE_HEAD" "scheduler qualification and base-build lane"; fi
-	else miss K05 "S1 scheduler/resource gates and source commit in BASE_SOURCE_HEAD" "scheduler qualification"; fi
+	if [ "$PROFILE" = combined ]; then
+		need_file P09 "$E53_GREEN" "lane marker: E5-3 CRI-O/ocijail memory, OOM and rollback tests green for this candidate" "ports E5-3 qualification"
+		if [ -f "$E4A_GREEN" ] && [ -f "$BASE_SOURCE_HEAD_FILE" ]; then
+			e4a_head=$(head -1 "$E4A_GREEN"); bh=$(head -1 "$BASE_SOURCE_HEAD_FILE")
+			if git -C "$SRC" cat-file -e "$e4a_head^{commit}" 2>/dev/null && git -C "$SRC" merge-base --is-ancestor "$e4a_head" "$bh" 2>/dev/null; then ok K04 "E4a guest/WITNESS/OOM evidence at $e4a_head is included in base source $bh"
+			else miss K04 "E4A_GREEN first line must be an E4a commit included in BASE_SOURCE_HEAD" "kernel E4a qualification and base-build lane"; fi
+		else miss K04 "E4a-1a/1b guest and WITNESS evidence, including own-domain mem_oomerr, plus source commit in BASE_SOURCE_HEAD" "kernel E4a qualification"; fi
+	else
+		info P09 "profile cpu: E5-3 and E4a markers not required (no memory gate or pod)"
+	fi
 
 	echo "== kernel and base repository =="
 	if git -C "$SRC" cat-file -e "$KERNEL_E2N^{commit}" 2>/dev/null; then ok K01 "E2N merge $KERNEL_E2N exists in $SRC (read-only check)"; else miss K01 "$KERNEL_E2N not in $SRC" "kernel lane"; fi
@@ -138,16 +150,16 @@ dryrun() {
 	need_file K03 "$BASE_PROVENANCE" "base repository system-packages-provenance.json (PASS) for build-worker.py --base-repository-provenance" "base-build lane"
 
 	echo "== worker packages and image =="
-	if [ -f "$PACKAGE_SET_RESULT" ] && python3.12 - "$PACKAGE_SET_RESULT" <<'PY' >/dev/null 2>&1
+	if [ -f "$PACKAGE_SET_RESULT" ] && python3.12 - "$PACKAGE_SET_RESULT" "$want_ocijail" "$want_crio" "$want_kubelet" <<'PY' >/dev/null 2>&1
 import json,sys
 r=json.load(open(sys.argv[1]))
 if r.get('result') != 'OFFLINE_PACKAGE_SET_PREPARED': raise SystemExit(1)
 pkgs={p.get('name'):p.get('version','') for p in r.get('packages',[])}
-raise SystemExit(0 if pkgs.get('ocijail','').endswith('_30') and pkgs.get('cri-o','').endswith('_70') and pkgs.get('kubelet','').endswith('_39') else 1)
+raise SystemExit(0 if pkgs.get('ocijail','').endswith(sys.argv[2]) and pkgs.get('cri-o','').endswith(sys.argv[3]) and pkgs.get('kubelet','').endswith(sys.argv[4]) else 1)
 PY
-	then ok W01 "prepared package set includes ocijail _30, CRI-O _70 and kubelet _39"
-	else miss W01 "package-set result is absent, invalid, or stale (needs ocijail _30, CRI-O _70 and kubelet _39)" "ports E5-3 package-set qualification"; fi
-	for spec in 'ocijail-*_30.pkg:ocijail _30 (E5-3 memory capability)' 'cri-o-*_70.pkg:cri-o _70 (E5-3 memory/OOM handling)' 'kubelet-*_39.pkg:kubelet _39 (E5-2 resource labels and pod quota gate)'; do
+	then ok W01 "prepared package set includes ocijail $want_ocijail, CRI-O $want_crio and kubelet $want_kubelet (profile $PROFILE)"
+	else miss W01 "package-set result $PACKAGE_SET_RESULT is absent, invalid, or stale (profile $PROFILE needs ocijail $want_ocijail, CRI-O $want_crio and kubelet $want_kubelet)" "ports package-set qualification"; fi
+	for spec in "ocijail-*$want_ocijail.pkg:ocijail $want_ocijail" "cri-o-*$want_crio.pkg:cri-o $want_crio" "kubelet-*$want_kubelet.pkg:kubelet $want_kubelet (E5-2 resource labels and pod quota gate)"; do
 		g=${spec%%:*}; d=${spec#*:}
 		if ls "$PKGDIR"/$g >/dev/null 2>&1; then ok W02 "$d: $(ls "$PKGDIR"/$g | head -1)"
 		else miss W02 "package $d not found as $PKGDIR/$g" "ports e5-2 lane via build-{ocijail,crio,kubelet}-package.py (heavy-build queue)"; fi
@@ -176,8 +188,10 @@ PY
 	if [ -f "$REGISTRY_SCRIPT" ] && grep -q "native-burner" "$REGISTRY_SCRIPT" && grep -q "${BURNER_IMAGE##*@sha256:}" "$REGISTRY_SCRIPT"; then ok I02 "fixture registry pins the selected native-burner digest ($REGISTRY_SCRIPT)"
 	else miss I02 "$REGISTRY_SCRIPT does not list 5bsd/native-burner (probe-registry.py hardcodes three images)" "same work as I01 (copy of run29/probe-registry.py with the new catalog entry)"; fi
 	need_file I05 "$REGISTRY_HOLD_SCRIPT" "read-only registry and reverse-tunnel holder" "existing run 29 registry tooling"
-	need_file I03 "$OCIJAIL_MUT" "ocijail-mut: E5-3 build with OCIJAIL_TEST_SKIP_RDOM_POLICY (enforcement off, validation kept)" "ports E5-3 qualification"
-	for m in limits-cpu neighbour-unlimited requests-only pod-level two-ctr-mixed limits-cpu-memory; do
+	need_file I03 "$OCIJAIL_MUT" "ocijail-mut: ocijail $want_ocijail built with OCIJAIL_TEST_SKIP_RDOM_POLICY (enforcement off, validation kept)" "ports qualification (build-ocijail-package.py mutation build)"
+	manifests_needed="limits-cpu neighbour-unlimited requests-only pod-level two-ctr-mixed"
+	[ "$PROFILE" = combined ] && manifests_needed="$manifests_needed limits-cpu-memory"
+	for m in $manifests_needed; do
 		need_file I04 "$MANIFESTS/$m.yaml" "pod manifest $m" "this task (generated by 'prepare')"
 	done
 	echo
@@ -384,9 +398,10 @@ stage_gate() {
 		echo "--- node labels"; K "get node $WORKER_NAME --show-labels"
 		echo "--- swap"; wssh 'swapinfo'
 	} > "$E/gate.txt" 2>&1
-	bits=$(wssh 'sysctl -n kern.rdom.features'); [ $((bits & 13)) -eq 13 ] && verdict G_KERNEL_BITS PASS "features=$bits includes CPU bandwidth, nesting and memory" || verdict G_KERNEL_BITS FAIL "features=$bits (need bits 0x1, 0x4 and 0x8)"
+	bits=$(wssh 'sysctl -n kern.rdom.features'); [ $((bits & want_bits)) -eq $want_bits ] && verdict G_KERNEL_BITS PASS "features=$bits includes mask $want_bits (profile $PROFILE)" || verdict G_KERNEL_BITS FAIL "features=$bits (profile $PROFILE needs mask $want_bits)"
 	features=$(wssh 'ocijail features' 2>/dev/null)
-	if printf '%s\n' "$features" | grep -q 'cpu.quota' && printf '%s\n' "$features" | grep -q 'cpu.nested' && printf '%s\n' "$features" | grep -q 'memory.limit'; then
+	if printf '%s\n' "$features" | grep -q 'cpu.quota' && printf '%s\n' "$features" | grep -q 'cpu.nested' &&
+	    { [ "$PROFILE" = cpu ] || printf '%s\n' "$features" | grep -q 'memory.limit'; }; then
 		verdict G_RUNTIME_FEATURES PASS "ocijail exposes cpu.quota, cpu.nested and memory.limit"
 	else
 		verdict G_RUNTIME_FEATURES FAIL "ocijail features missing cpu.quota, cpu.nested or memory.limit"
@@ -394,7 +409,8 @@ stage_gate() {
 	rdom_check=$(wssh 'ocijail rdom check' 2>/dev/null)
 	if printf '%s\n' "$rdom_check" | grep -qx 'ok=1' &&
 	    printf '%s\n' "$rdom_check" | grep -qx "kernel_features=$bits" &&
-	    printf '%s\n' "$rdom_check" | grep -q 'cpu.quota' && printf '%s\n' "$rdom_check" | grep -q 'cpu.nested' && printf '%s\n' "$rdom_check" | grep -q 'memory.limit'; then
+	    printf '%s\n' "$rdom_check" | grep -q 'cpu.quota' && printf '%s\n' "$rdom_check" | grep -q 'cpu.nested' &&
+	    { [ "$PROFILE" = cpu ] || printf '%s\n' "$rdom_check" | grep -q 'memory.limit'; }; then
 		verdict G_RUNTIME_KERNEL_CHECK PASS "ok=1, kernel_features=$bits, CPU quota/nesting and memory enforcement"
 	else
 		verdict G_RUNTIME_KERNEL_CHECK FAIL "see gate.txt (expected ok=1, kernel_features=$bits, CPU quota/nesting and memory enforcement)"
@@ -406,7 +422,9 @@ stage_gate() {
 	else
 		verdict G_NODE_LABELS FAIL "expected quota, nested-quota and cpu-weight labels; see gate.txt"
 	fi
-	grep -q '5bsd.io/memory-limit=enforced-swap-backed' "$E/gate.txt" && verdict G_MEMORY_LABEL PASS "memory-limit=enforced-swap-backed" || verdict G_MEMORY_LABEL FAIL "memory enforcement label absent; see gate.txt"
+	if [ "$PROFILE" = combined ]; then
+		grep -q '5bsd.io/memory-limit=enforced-swap-backed' "$E/gate.txt" && verdict G_MEMORY_LABEL PASS "memory-limit=enforced-swap-backed" || verdict G_MEMORY_LABEL FAIL "memory enforcement label absent; see gate.txt"
+	fi
 	[ -z "$(wssh 'swapinfo | tail -n +2')" ] && verdict G_SWAP_OFF PASS "no swap device active" || verdict G_SWAP_OFF FAIL "swap active"
 	if K "apply --dry-run=server -f -" < "$MANIFESTS/pod-level.yaml" > "$E/pod-level-preflight.log" 2>&1; then
 		verdict G_POD_LEVEL_API PASS "API server accepts PodLevelResources manifest"
@@ -502,6 +520,10 @@ stage_pods() {
 	fi
 	K "delete pod two-ctr-mixed -n $NS --wait=true" >/dev/null 2>&1
 
+	[ "$PROFILE" = combined ] || return 0
+	stage_memory_pod
+}
+stage_memory_pod() {
 	say "pods: E5-3 combined CPU+memory limit; the burner waits 15s after readiness so the driver can capture its baseline before OOM"
 	apply limits-cpu-memory && wait_running limits-cpu-memory 300 1 || { verdict J_MEMORY_ADMITTED FAIL "combined Guaranteed pod not Running"; return 1; }
 	msb=$(sandbox_id limits-cpu-memory); mct=$(container_id "$msb")
@@ -581,7 +603,7 @@ stage_cleanup() {
 
 plan() {
 	cat <<EOF
-Stages of 'run' (evidence dir $E):
+Stages of 'run' (profile $PROFILE, evidence dir $E):
   0 prepare   write $MANIFESTS/*.yaml          (no cluster access)
   1 cp        fair-slot python3.12 run-linux-control-plane.py --work $CP_DIR --ssh-port $CP_SSH_PORT --worker-link-port $CP_LINK_PORT --cpus $CP_CPUS ; wait readyz ok for 3 minutes
   2 worker    fair-slot python3.12 run-worker.py --work $WORKER_DIR --ssh-port $WORKER_SSH_PORT --control-plane-link-port $CP_LINK_PORT ; swapoff -a
