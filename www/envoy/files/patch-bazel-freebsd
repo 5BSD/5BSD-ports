@@ -379,7 +379,7 @@
 +# runs the build's Python tools.  The path is set by the port.
 +py_runtime(
 +    name = "host_python3_runtime",
-+    interpreter_path = "/usr/local/bin/python3.12",
++    interpreter_path = "%%PYTHON_CMD%%",
 +    python_version = "PY3",
 +)
 +
@@ -633,9 +633,9 @@
 ++
 ++def _local_host_python_repo_impl(rctx):
 ++    # A python_X_Y_host repo for hosts that have no hermetic runtime (such as
-++    # FreeBSD): it exports the interpreter named by PYTHON_BIN_PATH, or the
-++    # first python3 on PATH.
-++    interpreter = rctx.getenv("PYTHON_BIN_PATH") or rctx.which("python3")
+++    # FreeBSD): it exports the interpreter named by PYTHON_BIN_PATH, which
+++    # the port sets to its own Python.
+++    interpreter = rctx.getenv("PYTHON_BIN_PATH")
 ++    if not interpreter:
 ++        fail("No host interpreter for {}: set PYTHON_BIN_PATH".format(rctx.attr.name))
 ++    rctx.symlink(interpreter, "python")
@@ -670,27 +670,28 @@
 +     arch = rctx.attr.exec_arch
 --- /dev/null
 +++ bazel/freebsd/rules-rust-freebsd-host.patch
-@@ -0,0 +1,20 @@
-+diff -ruN a/rust/platform/triple.bzl b/rust/platform/triple.bzl
+@@ -0,0 +1,21 @@
 +--- a/rust/platform/triple.bzl
 ++++ b/rust/platform/triple.bzl
-+@@ -139,5 +139,6 @@
++@@ -138,6 +138,7 @@
++ 
 +     supported_architectures = {
 +         "linux": ["aarch64", "x86_64", "s390x", "powerpc64le", "riscv64"],
 ++        "freebsd": ["aarch64", "x86_64"],
 +         "macos": ["aarch64", "x86_64"],
 +         "windows": ["aarch64", "x86_64"],
 +     }
-+@@ -158,5 +158,9 @@
++@@ -160,6 +161,10 @@
 +             abi.get(prefix, "gnu"),
 +         ))
-+
++ 
 ++    if "freebsd" in repository_ctx.os.name:
 ++        _validate_cpu_architecture(arch, supported_architectures["freebsd"])
 ++        return triple("{}-unknown-freebsd".format(arch))
 ++
 +     if "mac" in repository_ctx.os.name:
 +         _validate_cpu_architecture(arch, supported_architectures["macos"])
++         return triple("{}-apple-darwin".format(arch))
 --- /dev/null
 +++ bazel/freebsd/aspect-bazel-lib-freebsd-yq.patch
 @@ -0,0 +1,48 @@
