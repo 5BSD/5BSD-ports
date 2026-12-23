@@ -87,6 +87,52 @@ def make_base(port, ports, work, distdir, cpus):
             'MAKE_JOBS_NUMBER=' + str(cpus)]
 
 
+# File-scoped FreeBSD tests run before the production build. Each step names
+# every file it compiles; all must exist in the patched source, or the build
+# fails. A missing file must never turn a step into a silent skip.
+FILE_SCOPED_STEPS = (
+    {'key': 'resource_validation', 'log': 'resource-validation.log', 'env': {},
+     'files': ('server/resource_update_freebsd.go',
+               'server/resource_cpu_freebsd.go',
+               'server/resource_update_freebsd_test.go'),
+     'report': {'resource_validation_scope': 'File-scoped FreeBSD conversion helper; live RPC qualification separate'}},
+    {'key': 'resource_identity_validation', 'log': 'resource-identity.log',
+     'env': {'CGO_ENABLED': '1'},
+     'files': ('internal/oci/resource_cpuset_freebsd.go',
+               'internal/oci/resource_cpuset_freebsd_test.go'),
+     'report': {}},
+    {'key': 'resource_persistence_validation', 'log': 'resource-persistence.log', 'env': {},
+     'files': ('internal/oci/resource_config_freebsd.go',
+               'internal/oci/resource_config_freebsd_test.go'),
+     'report': {}},
+    {'key': 'resource_ordering_validation', 'log': 'resource-ordering.log', 'env': {},
+     'files': ('internal/oci/resource_update_guard_freebsd.go',
+               'internal/oci/resource_update_transaction.go',
+               'internal/oci/resource_update_transaction_freebsd_test.go'),
+     'report': {'resource_ordering_scope': 'Guarded apply/publication, failure and panic release; live CRI/NRI coverage separate'}},
+    {'key': 'resource_snapshot_validation', 'log': 'resource-snapshot.log', 'env': {},
+     'files': ('internal/lib/resource_spec_freebsd.go',
+               'internal/lib/resource_spec_freebsd_test.go'),
+     'report': {}},
+)
+
+
+def module_root(wrkdir):
+    roots = list(wrkdir.glob('cri-o-*/go.mod'))
+    if len(roots) != 1:
+        raise ValueError('expected exactly one complete module')
+    return roots[0].parent
+
+
+def file_scoped_steps(root):
+    for step in FILE_SCOPED_STEPS:
+        for name in step['files']:
+            path = root / name
+            if path.is_symlink() or not path.is_file():
+                raise ValueError('file-scoped step ' + step['key'] + ': missing ' + name)
+    return FILE_SCOPED_STEPS
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ports', type=Path, required=True)
@@ -168,108 +214,31 @@ def main(argv=None):
         if inputs(port) != before:
             raise ValueError('port inputs changed during qualification')
         wrkdir = work / 'workdirs' / str(port).lstrip('/') / 'work'
+        candidate_source = module_root(wrkdir)
+        # Resolve every file-scoped step before the long record tiers, so a
+        # renamed or removed file fails the run at once instead of skipping.
+        steps = file_scoped_steps(candidate_source)
         if candidate is not None:
-            roots = list(wrkdir.glob('cri-o-*/go.mod'))
-            if len(roots) != 1:
-                raise ValueError('expected exactly one complete module')
-            candidate_source = roots[0].parent
             report['full_source_tiers'] = qualify(candidate_source, work, env, cpus,
                                                    args.candidate_record, args.candidate_record_sha256, revision)
             report['candidate_record_sha256'] = args.candidate_record_sha256
             save()
         # Run focused platform tests before the expensive production build.
         # Reuse the same work-local Go cache for tests and compilation.
-        source = next(wrkdir.glob('cri-o-*/server/resource_update_freebsd.go'), None)
-        if source is not None:
+        for step in steps:
             command = ['nice', '-n', '20', '/usr/local/bin/go126', 'test',
-                       '-mod=vendor', '-trimpath', '-count=1', '-v',
-                       'server/resource_update_freebsd.go',
-                       'server/resource_cpu_freebsd.go',
-                       'server/resource_update_freebsd_test.go']
+                       '-mod=vendor', '-trimpath', '-count=1', '-v', *step['files']]
             test_env = dict(env, GOTOOLCHAIN='local', GOPROXY='off',
                             GOMAXPROCS=str(cpus),
                             GOCACHE=str(wrkdir / '.cache/go-build'),
-                            GOTMPDIR=str(wrkdir))
+                            GOTMPDIR=str(wrkdir), **step['env'])
             report['commands'].append(command)
             save()
-            with (work / 'resource-validation.log').open('wb') as log:
-                subprocess.run(command, cwd=source.parent.parent, env=test_env,
+            with (work / step['log']).open('wb') as log:
+                subprocess.run(command, cwd=candidate_source, env=test_env,
                                stdout=log, stderr=subprocess.STDOUT, check=True)
-            report['resource_validation'] = 'PASS'
-            report['resource_validation_scope'] = 'File-scoped FreeBSD conversion helper; live RPC qualification separate'
-            save()
-        cpu_source = next(wrkdir.glob('cri-o-*/internal/oci/resource_cpuset_freebsd.go'), None)
-        if cpu_source is not None:
-            command = ['nice', '-n', '20', '/usr/local/bin/go126', 'test',
-                       '-mod=vendor', '-trimpath', '-count=1', '-v',
-                       'internal/oci/resource_cpuset_freebsd.go',
-                       'internal/oci/resource_cpuset_freebsd_test.go']
-            test_env = dict(env, GOTOOLCHAIN='local', GOPROXY='off', CGO_ENABLED='1',
-                            GOMAXPROCS=str(cpus),
-                            GOCACHE=str(wrkdir / '.cache/go-build'),
-                            GOTMPDIR=str(wrkdir))
-            report['commands'].append(command)
-            save()
-            with (work / 'resource-identity.log').open('wb') as log:
-                subprocess.run(command, cwd=cpu_source.parent.parent.parent, env=test_env,
-                               stdout=log, stderr=subprocess.STDOUT, check=True)
-            report['resource_identity_validation'] = 'PASS'
-            save()
-        persistence_source = next(wrkdir.glob('cri-o-*/internal/oci/resource_config_freebsd.go'), None)
-        if persistence_source is not None:
-            command = ['nice', '-n', '20', '/usr/local/bin/go126', 'test',
-                       '-mod=vendor', '-trimpath', '-count=1', '-v',
-                       'internal/oci/resource_config_freebsd.go',
-                       'internal/oci/resource_config_freebsd_test.go']
-            test_env = dict(env, GOTOOLCHAIN='local', GOPROXY='off',
-                            GOMAXPROCS=str(cpus),
-                            GOCACHE=str(wrkdir / '.cache/go-build'),
-                            GOTMPDIR=str(wrkdir))
-            report['commands'].append(command)
-            save()
-            with (work / 'resource-persistence.log').open('wb') as log:
-                subprocess.run(command, cwd=persistence_source.parent.parent.parent,
-                               env=test_env, stdout=log,
-                               stderr=subprocess.STDOUT, check=True)
-            report['resource_persistence_validation'] = 'PASS'
-            save()
-        ordering_source = next(wrkdir.glob('cri-o-*/internal/oci/resource_update_guard_freebsd.go'), None)
-        if ordering_source is not None:
-            command = ['nice', '-n', '20', '/usr/local/bin/go126', 'test',
-                       '-mod=vendor', '-trimpath', '-count=1', '-v',
-                       'internal/oci/resource_update_guard_freebsd.go',
-                       'internal/oci/resource_update_transaction.go',
-                       'internal/oci/resource_update_transaction_freebsd_test.go']
-            test_env = dict(env, GOTOOLCHAIN='local', GOPROXY='off',
-                            GOMAXPROCS=str(cpus),
-                            GOCACHE=str(wrkdir / '.cache/go-build'),
-                            GOTMPDIR=str(wrkdir))
-            report['commands'].append(command)
-            save()
-            with (work / 'resource-ordering.log').open('wb') as log:
-                subprocess.run(command, cwd=ordering_source.parent.parent.parent,
-                               env=test_env, stdout=log,
-                               stderr=subprocess.STDOUT, check=True)
-            report['resource_ordering_validation'] = 'PASS'
-            report['resource_ordering_scope'] = 'Guarded apply/publication, failure and panic release; live CRI/NRI coverage separate'
-            save()
-        snapshot_source = next(wrkdir.glob('cri-o-*/internal/lib/resource_spec_freebsd.go'), None)
-        if snapshot_source is not None:
-            command = ['nice', '-n', '20', '/usr/local/bin/go126', 'test',
-                       '-mod=vendor', '-trimpath', '-count=1', '-v',
-                       'internal/lib/resource_spec_freebsd.go',
-                       'internal/lib/resource_spec_freebsd_test.go']
-            test_env = dict(env, GOTOOLCHAIN='local', GOPROXY='off',
-                            GOMAXPROCS=str(cpus),
-                            GOCACHE=str(wrkdir / '.cache/go-build'),
-                            GOTMPDIR=str(wrkdir))
-            report['commands'].append(command)
-            save()
-            with (work / 'resource-snapshot.log').open('wb') as log:
-                subprocess.run(command, cwd=snapshot_source.parent.parent.parent,
-                               env=test_env, stdout=log,
-                               stderr=subprocess.STDOUT, check=True)
-            report['resource_snapshot_validation'] = 'PASS'
+            report[step['key']] = 'PASS'
+            report.update(step['report'])
             save()
         if inputs(port) != before:
             raise ValueError('port inputs changed during validation')
