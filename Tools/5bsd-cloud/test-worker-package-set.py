@@ -56,4 +56,14 @@ if z.returncode==0:
   paths,evidence=verified_worker_packages(full_output/'result.json');full_pass=len(paths)>=len(REQUIRED_PACKAGE_ORIGINS) and evidence['package_provenance_schema']==2
  except (ValueError,OSError,KeyError):full_pass=False
 results.append({'case':'assembles-and-rechecks-all-eight-current-port-build-reports','pass':full_pass})
+repeat_pass=False
+if full_pass:
+ first_report=json.loads((full_output/'result.json').read_text())
+ repeated_output=w/'full-output-repeat'
+ z=subprocess.run([sys.executable,str(helper),'--ports',str(full_ports),'--selection',str(full_selection_path),'--work',str(repeated_output)],env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True);(w/'full-assembly-repeat.log').write_text(z.stdout)
+ if z.returncode==0:
+  repeated_report=json.loads((repeated_output/'result.json').read_text())
+  repeat_pass=(first_report.get('payload_sha256')==repeated_report.get('payload_sha256') and
+               (full_output/'payload.tar').read_bytes()==(repeated_output/'payload.tar').read_bytes())
+results.append({'case':'identical-package-selection-reproduces-payload-digest','pass':repeat_pass})
 r={'result':'PASS' if all(x['pass'] for x in results) else 'FAIL','scope':'Offline positive and negative package-set assembly/provenance validation only; no package installation or runtime qualification','helper_sha256':hashlib.sha256(helper.read_bytes()).hexdigest(),'cases':results};(w/'result.json').write_text(json.dumps(r,indent=2)+'\n');print(json.dumps(r,indent=2));raise SystemExit(r['result']!='PASS')

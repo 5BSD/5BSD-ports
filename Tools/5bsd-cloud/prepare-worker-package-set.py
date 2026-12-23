@@ -74,7 +74,7 @@ script+='./pkg-static query -a "%n %v"\n'
 (w/'manifests.json').write_text(json.dumps(manifests,indent=2)+'\n')
 with tarfile.open(w/'payload.tar','w') as tar:
  for f in sorted(payload.iterdir()):
-  info=tar.gettarinfo(str(f),arcname='5bsd-worker-packages-r1/'+f.name);info.uid=info.gid=0;info.uname='root';info.gname='wheel'
+  info=tar.gettarinfo(str(f),arcname='5bsd-worker-packages-r1/'+f.name);info.uid=info.gid=0;info.uname='root';info.gname='wheel';info.mtime=0
   with f.open('rb') as stream:tar.addfile(info,stream)
 (w/'crio_build_provenance.py').write_bytes(Path(__file__).with_name('crio_build_provenance.py').read_bytes())
 (w/'worker_package_build_provenance.py').write_bytes(Path(__file__).with_name('worker_package_build_provenance.py').read_bytes())
