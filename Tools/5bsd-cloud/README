@@ -9888,3 +9888,20 @@ changes only lab image assembly and orchestration, not base build inputs,
 security policy, package publication or staging. No build-bsd frontend or
 backend change is required. No image was built, no guest was started/stopped,
 and no host upgrade or reboot occurred.
+
+## 2026-12-21 worker image preflight provenance
+
+The Kubernetes limits E2E preflight uses `worker_image_provenance.py` against
+the maintained `build-worker.py` outputs. It verifies the exported
+`guest.img.host-sha256` against the image bytes, the `inputs.json` package-set
+result and payload digests against the currently selected package-set result,
+all package versions and hashes, the base source commit, and the base
+repository provenance receipt. The receipt is revalidated through
+`worker_base_repository.py`: the selected `latest-built` link must resolve to
+the recorded generation, catalog hashes must match, and the 5BSD-set-base
+archive and compact manifest must match their recorded identity. A stale human-readable `built-from.txt` note
+does not qualify the image. The selected ocijail, CRI-O and kubelet archives
+are also rehashed from `PKGDIR` against the package-set result. `test-worker-image-provenance.py` covers matching
+inputs and rejects stale package-set, package, source receipt, repository
+receipt, generation, catalog, base archive, and image hashes. This is offline provenance validation;
+guest boot and runtime resource enforcement still require their separate gates.
