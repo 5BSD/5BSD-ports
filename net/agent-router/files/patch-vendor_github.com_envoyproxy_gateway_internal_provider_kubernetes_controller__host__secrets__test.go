@@ -1,8 +1,11 @@
---- vendor/github.com/envoyproxy/gateway/internal/provider/kubernetes/controller_host_secrets_test.go.orig
+--- /dev/null
 +++ vendor/github.com/envoyproxy/gateway/internal/provider/kubernetes/controller_host_secrets_test.go
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,115 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
++// The full text of the Apache license is available in the LICENSE file at
++// the root of the repo.
++
 +package kubernetes
 +
 +import (
@@ -11,16 +14,18 @@
 +	"crypto/x509"
 +	"encoding/pem"
 +	"errors"
++	"io"
++	"os"
++	"path/filepath"
++	"testing"
++
++	corev1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/types"
++
 +	egv1a1 "github.com/envoyproxy/gateway/api/v1alpha1"
 +	"github.com/envoyproxy/gateway/internal/crypto"
 +	"github.com/envoyproxy/gateway/internal/envoygateway/config"
 +	"github.com/envoyproxy/gateway/internal/message"
-+	"io"
-+	corev1 "k8s.io/api/core/v1"
-+	"k8s.io/apimachinery/pkg/types"
-+	"os"
-+	"path/filepath"
-+	"testing"
 +)
 +
 +func hostOfflineFixture(t *testing.T) (*config.Server, []corev1.Secret, string) {

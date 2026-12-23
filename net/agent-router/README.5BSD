@@ -13,8 +13,9 @@ download helper. Do not put API keys in command lines or world-readable
 configuration files.
 
 For an interactive run, set `OPENAI_API_KEY` in the environment and run
-`aigw run`. Upstream's default listener is local-only. Kubernetes mode has not
-been qualified on 5BSD.
+`aigw run`. The HTTP listener it configures, port 1975, accepts connections on
+every address, as upstream's does: restrict it with a packet filter if other
+hosts or users must not spend the configured provider credentials.
 
 For `aigw run`, set unique, high-entropy `AIGW_MCP_SESSION_ENCRYPTION_SEED`
 and `AIGW_FILE_ID_ENCRYPTION_SEED` environment variables before exposing the
@@ -22,19 +23,79 @@ listener to untrusted or multi-tenant clients. The standalone CLI otherwise
 uses the published `default-insecure-seed` defaults. Keep the seeds out of
 command-line arguments and protect the environment used to provide them.
 
+`aigw download-envoy` fetches upstream's binaries, which exist for Linux and
+macOS only; on 5BSD use the www/envoy package.
+
+Listeners of `aigw run`
+-----------------------
+    Address:port              Listener                     Changed by
+    127.0.0.1:18000           xDS, mutual TLS              ENVOY_GATEWAY_HOST_XDS_ADDRESS
+    127.0.0.1:18001           rate-limit xDS, mutual TLS   ENVOY_GATEWAY_HOST_RATELIMIT_XDS_PORT
+    127.0.0.1:18002           Wasm module server, TLS      -
+    127.0.0.1:19000           Gateway controller admin     -
+    127.0.0.1:19001           Gateway controller metrics   ENVOY_GATEWAY_HOST_METRICS_ADDRESS
+    127.0.0.1:18080           rate-limit service, HTTP     ENVOY_GATEWAY_HOST_RATELIMIT_HTTP_PORT
+    127.0.0.1:18081           rate-limit service, gRPC     ENVOY_GATEWAY_HOST_RATELIMIT_GRPC_PORT
+    none                      rate-limit service, debug    ENVOY_GATEWAY_HOST_RATELIMIT_DEBUG_PORT
+    127.0.0.1:1064            aigw /metrics and /health    --admin-address, --admin-port
+    localhost:1061            Gateway extension server     -
+    127.0.0.1:9856            MCP proxy                    -
+    127.0.0.1:<any free>      Envoy admin                  -
+    every address:19003       Envoy readiness              -
+    every address:<port>      the listeners of each Gateway resource (1975 in
+                              the sample)
+
+18001, 18080 and 18081 exist only when rate limiting is enabled. Upstream
+binds 18000, 18002, 19001 and 1064 to every address. The port changes this for
+`aigw run` only: the listeners of a Kubernetes deployment are upstream's. An
+empty --admin-address restores every address. The Envoy readiness listener is
+upstream's: it answers health checks only and is not restricted to loopback.
+
+The ENVOY_GATEWAY_HOST_* variables are read once at start; with the rc.d
+service, set them in the environment file. net/envoy-gateway's README.5BSD
+describes their values. An invalid value, or one port used twice, stops the
+program at start. The debug listener serves profiles, statistics and the
+loaded configuration without authentication to every local user, so it stays
+closed unless a port is set for it.
+
+The remaining ports are fixed, so one host network stack (or vnet jail) can
+run one Gateway or Agent Router controller. Separate accounts or HTTP listener
+ports do not change that. A controller that cannot bind an xDS or aigw admin
+listener, and a rate-limit service that cannot bind one of its ports, exit
+with an error that names the address. A failed bind of the Gateway admin,
+metrics or Wasm listener is only logged, as upstream does.
+
 Native global rate limiting (pending guest qualification)
 ---------------------------------------------------------
 The port adds a managed envoy-ratelimit child under the same unprivileged
 account. Enable it with `aigw run --rate-limit-redis-url 127.0.0.1:6379` or
 AIGW_RATELIMIT_REDIS_URL, and supply BackendTrafficPolicy global rate-limit
 rules with the AI Gateway token-cost metadata. Redis must already be running;
-the port does not install or start Redis automatically. This path uses fail
-closed and a 1-second rate-limit RPC timeout. With no Redis option, global
-rate limiting remains disabled. The Redis option accepts the upstream Redis
-host:port syntax, not an HTTP URL.
+the port does not install or start Redis automatically. With no Redis option,
+global rate limiting remains disabled. The Redis option accepts the upstream
+Redis host:port syntax, not an HTTP URL.
 
-The managed service binds only to loopback: 18080 (health), 18081 (gRPC),
-18082 (debug), with its configuration supplied over local xDS on 18001.
+    Option                       Environment                Default
+    --rate-limit-timeout         AIGW_RATELIMIT_TIMEOUT     1s
+    --rate-limit-fail-open       AIGW_RATELIMIT_FAIL_OPEN   false
+
+A request that the service cannot decide within the timeout is refused,
+unless --rate-limit-fail-open lets it pass. Both defaults are this port's and
+differ from Envoy Gateway's own (20 ms, pass): a token budget that stops
+counting when Redis is slow would not be a budget.
+
+The service does not inherit the controller's environment, so provider
+credentials and seeds from the environment file never reach it. It receives
+the settings the controller decides and nothing else, not even TZ. To give it
+one more of its own settings, set ENVOY_RATELIMIT_<NAME>; the service sees
+<NAME>. A setting the controller decides cannot be replaced this way: the
+service is not started, and the error says which one.
+
+If the rate-limit service cannot be started, or exits while the program
+runs, `aigw run` stops Envoy and exits with a non-zero status. It does not
+restart the service, and neither does the rc.d script: the cause is in the
+log, under the tag agent-router.
+
 Envoy and the rate-limit service use the controller's generated local mTLS
 credentials. The CLI option does not enable the distinct QuotaPolicy
 extension, which still refers to its upstream Kubernetes service.
@@ -55,7 +116,8 @@ The package creates agent_router (UID/GID 415), installs agent_router rc.d,
 and provides config.yaml and environment samples under /usr/local/etc/agent-router.
 Edit the local-model sample for your backend. Generate two independent seeds
 with `openssl rand -hex 32`, place them in the environment file, and keep that
-file root:agent_router mode 0640. The file is sourced after dropping privileges.
+file root:agent_router mode 0640. The file is sourced by the service account
+only, never by root.
 Enable agent_router_enable=YES and start with `service agent_router start`.
 The service refuses missing or upstream-default seeds. Provider credentials and
 AIGW_RATELIMIT_REDIS_URL can be set in the same protected environment file.
@@ -66,20 +128,50 @@ be readable by the selected account. The rc service still needs guest proof.
 
 Managed rate-limit shutdown
 ---------------------------
-The host manager stops its managed Envoy processes before requesting rate-limit
-service termination. The RLS child is owned until that explicit shutdown, so
-cancelling the controller's runner context does not terminate it prematurely.
-It receives SIGTERM and is allowed up to 300 seconds to exit, matching the
-upstream Gateway rate-limit deployment's termination grace; a child that does
-not exit is killed and reaped. This limit is separate from request timeouts.
+On an orderly stop the host manager first stops its managed Envoy processes,
+then sends the rate-limit service SIGTERM and waits for it to finish. The
+rc.conf setting `agent_router_ratelimit_stop_grace` is the number of seconds
+it may take before it is killed. The default is the value of
+`rcshutdown_timeout` (90 in the installed /etc/defaults/rc.conf), and the
+rc.d script refuses to start with a larger one. rcshutdown_timeout bounds the
+shutdown of all services together, so set a smaller grace if other services
+stop after this one. If rcshutdown_timeout is empty, nothing bounds the
+shutdown and the service is waited for without a limit. Set the grace in
+rc.conf, not in the environment file: the file is read later and would
+replace the checked value.
+
+An `aigw run` started by hand waits for the service without a limit unless
+ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE is set, for example to 30s.
+
+If the program is killed or crashes, the kernel kills the rate-limit service
+with it (procctl(2) PROC_PDEATHSIG_CTL). The managed Envoy is not covered: the
+func-e library that starts it arranges this on Linux only, so an Envoy left by
+a killed controller must be stopped by hand before the service is started
+again.
 
 Host credentials and instance scope
 -----------------------------------
+The generated certificates, private keys and secrets are created with mode
+0600 in directories of mode 0700. A directory or file left by an earlier
+version is brought to these modes when it is written again; replace keys that
+other users could read.
+
 Host xDS validates the DNS identity localhost. The offline resource provider
 loads its TLS secrets from the same private certificate files used by the
 local servers; missing files cause startup to fail. Keep the full generated
-certificate set together when provisioning or replacing it.
+certificate set together when provisioning or replacing it. The provider
+reads the files once, at start: restart the service after replacing them.
 
-The host infrastructure uses fixed local control-plane ports. Run one Gateway
-or Agent Router controller per host network namespace; separate Unix accounts
-or HTTP listener ports do not isolate these control-plane listeners.
+Vendored Envoy Gateway
+----------------------
+Agent Router vendors Envoy Gateway 1.10.0, not the 1.10.1 of
+net/envoy-gateway, and the port patches the vendored copy itself. Both ports
+carry the same host-mode changes: managed rate-limit service, listener
+addresses and ports, credential modes, runner errors. These differ:
+
+  * Envoy's path is set by cmd/aigw here and by the host runner there.
+  * The exit status is computed by cmd/aigw here and by cmd/envoy-gateway
+    there; cmd/envoy-gateway is not vendored.
+  * A failed resource provider ends `aigw run`; envoy-gateway only logs it.
+    Both are upstream's choices.
+  * Tests that upstream does not vendor exist in net/envoy-gateway only.

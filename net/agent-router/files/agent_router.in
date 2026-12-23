@@ -1,29 +1,89 @@
 #!/bin/sh
+
 # PROVIDE: agent_router
 # REQUIRE: LOGIN NETWORKING
 # KEYWORD: shutdown
-# agent_router_enable="YES" enables the standalone Agent Router service.
+#
+# Add the following line to /etc/rc.conf to enable standalone Agent Router:
+# agent_router_enable="YES"
+#
+# agent_router_config (path): Standalone configuration file.
+#     Default: %%ETCDIR%%/config.yaml
+# agent_router_env_file (path): Shell assignments for the service: seeds,
+#     provider credentials and the settings described in README.5BSD.  It is
+#     read by the service account, not by root.
+#     Default: %%ETCDIR%%/environment
+# agent_router_flags (str): Additional "aigw run" options.
+#     Default: empty
+# agent_router_user (user): User for Agent Router and managed Envoy.
+#     Default: %%AGENT_ROUTER_USER%%
+# agent_router_ratelimit_stop_grace (int): Seconds the managed rate-limit
+#     service may take to finish after SIGTERM before it is killed.  It may
+#     not exceed rcshutdown_timeout, which bounds the whole system shutdown.
+#     Default: the value of rcshutdown_timeout; if that is empty, the service
+#     is given as long as it needs.
+
 . /etc/rc.subr
+
 name=agent_router
 rcvar=agent_router_enable
 desc="Agent Router standalone AI and MCP gateway"
+
 load_rc_config "$name"
+
 : ${agent_router_enable:="NO"}
 : ${agent_router_user:="%%AGENT_ROUTER_USER%%"}
 : ${agent_router_config:="%%ETCDIR%%/config.yaml"}
 : ${agent_router_env_file:="%%ETCDIR%%/environment"}
 : ${agent_router_flags:=""}
+: ${agent_router_ratelimit_stop_grace:="${rcshutdown_timeout}"}
+
+# Keep the supervisor privileged while daemon starts the wrapper as the
+# service account.  rc.subr would source ${name}_env_file as root on every
+# command, so it must not see that variable either: only the wrapper reads
+# the file, after daemon has dropped privileges.
 _agent_router_runas=${agent_router_user}
+_agent_router_environment=${agent_router_env_file}
 _agent_router_options=${flags:-${agent_router_flags}}
-unset agent_router_user agent_router_flags flags
-pidfile=/var/run/agent_router.pid
-command=/usr/sbin/daemon
-command_args="-S -T agent-router -P ${pidfile} -u ${_agent_router_runas} %%PREFIX%%/libexec/agent-router-service ${agent_router_config} ${agent_router_env_file} ${_agent_router_options}"
-required_files="${agent_router_config} ${agent_router_env_file}"
+unset agent_router_user agent_router_env_file agent_router_flags flags
+
+pidfile="/var/run/agent_router.pid"
+command="/usr/sbin/daemon"
+command_args="-S -T agent-router -P ${pidfile} -u ${_agent_router_runas} \
+	%%PREFIX%%/libexec/agent-router-service ${agent_router_config} \
+	${_agent_router_environment} ${_agent_router_options}"
+required_files="${agent_router_config} ${_agent_router_environment}"
 start_precmd="${name}_prestart"
+
+agent_router_stop_grace()
+{
+	local grace
+
+	grace=${agent_router_ratelimit_stop_grace}
+	[ -n "${grace}" ] || return 0
+	case ${grace} in
+	*[!0-9]*)
+		err 1 "agent_router_ratelimit_stop_grace (default rcshutdown_timeout) is not a number of seconds: ${grace}"
+		;;
+	esac
+	if [ "${grace}" -eq 0 ]; then
+		err 1 "agent_router_ratelimit_stop_grace (default rcshutdown_timeout) must be greater than 0"
+	fi
+	if [ -n "${rcshutdown_timeout}" ] &&
+	    [ "${grace}" -gt "${rcshutdown_timeout}" ]; then
+		err 1 "agent_router_ratelimit_stop_grace (${grace}) exceeds rcshutdown_timeout (${rcshutdown_timeout})"
+	fi
+	export ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE="${grace}s"
+}
+
 agent_router_prestart()
 {
-    install -d -o "${_agent_router_runas}" -m 0750 /var/db/agent-router
-    install -d -o "${_agent_router_runas}" -m 0750 /var/run/agent-router
+	local group
+
+	group=$(id -gn "${_agent_router_runas}") || return 1
+	agent_router_stop_grace
+	install -d -o "${_agent_router_runas}" -g "${group}" -m 0750 \
+	    /var/db/agent-router /var/run/agent-router
 }
+
 run_rc_command "$1"

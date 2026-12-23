@@ -6,3 +6,10 @@ AIGW_FILE_ID_ENCRYPTION_SEED=''
 # OPENAI_API_KEY=''
 # Optional: enable native global rate limiting with an existing Redis server.
 # AIGW_RATELIMIT_REDIS_URL='127.0.0.1:6379'
+# How long a request waits for the rate-limit service, and whether a request
+# passes when the service cannot decide it (default: it is refused).
+# AIGW_RATELIMIT_TIMEOUT='1s'
+# AIGW_RATELIMIT_FAIL_OPEN='false'
+# Listener settings; README.5BSD lists all of them with their defaults.
+# ENVOY_GATEWAY_HOST_METRICS_ADDRESS='127.0.0.1'
+# The shutdown grace is set in rc.conf: agent_router_ratelimit_stop_grace.
