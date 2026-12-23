@@ -1,8 +1,8 @@
 [
 { type: install
   message: <<EOM
-SPIRE server and agent are installed.  Copy the samples in %%ETCDIR%%
-to server.conf and agent.conf, then enable them in /etc/rc.conf:
+SPIRE server and agent are installed.  Edit server.conf and agent.conf in
+%%ETCDIR%% (created from the samples), then enable them in /etc/rc.conf:
 
   spire_server_enable="YES"
   spire_agent_enable="YES"
@@ -15,6 +15,8 @@ default 5BSD host (security.bsd.see_other_uids=1); run it as root
 (spire_agent_user="root", spire_agent_group="wheel") only if it must hash
 binaries that are not world-readable.  An earlier root agent's
 /var/db/spire/agent is handed to %%SPIRE_AGENT_USER%% at the next start.
+With security.bsd.see_other_uids=0 the server refuses root's spire-server
+CLI on its admin socket: run the CLI as %%SPIRE_USER%%.
 
 Both daemons disable ptrace, ktrace and core dumps for every user but
 root at start (procctl PROC_TRACE_CTL), set no_new_privs, run with

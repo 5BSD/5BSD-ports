@@ -64,7 +64,7 @@ command_args="-f -R ${spire_agent_restart_delay} -u ${_runas} -P ${pidfile} -p /
 
 spire_agent_precmd()
 {
-	if [ "${_runas}" = "%%SPIRE_USER%%" ]; then
+	if [ "$(id -u "${_runas}")" = "$(id -u %%SPIRE_USER%%)" ]; then
 		err 1 "spire_agent_user must not be %%SPIRE_USER%%: that user owns the server's keys"
 	fi
 	install -d -o root -g wheel -m 0755 /var/run/spire /var/db/spire
