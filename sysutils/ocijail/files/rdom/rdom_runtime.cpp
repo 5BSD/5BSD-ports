@@ -90,14 +90,16 @@ std::optional<uint64_t> read_kernel_features() {
 
 resource_caps caps_for_features(std::optional<uint64_t> kernel_features) {
     resource_caps caps;
-    // E5-1 enables the CPU quota; E5-2 nested quotas, which need BOTH bits (a
-    // kernel with the nested bit and no bandwidth bit enables nothing, and one
-    // with the bandwidth bit only keeps one quota per chain).  Memory
-    // (RDOM_CAP_MEMORY) stays rejected whatever the kernel has.
+    // CPU bandwidth and nesting are independent capabilities; nested quota
+    // requires both bits.  Memory is enabled only when the kernel advertises
+    // RDOM_CAP_MEMORY, which the owner-controlled kernel flip keeps absent
+    // until E4a guest qualification and the exact OOM counter are proven.
     caps.cpu_quota =
         kernel_features && (*kernel_features & RDOM_CAP_CPU_BANDWIDTH) != 0;
     caps.cpu_nested =
         caps.cpu_quota && (*kernel_features & RDOM_CAP_CPU_NESTED) != 0;
+    caps.memory_limit =
+        kernel_features && (*kernel_features & RDOM_CAP_MEMORY) != 0;
     return caps;
 }
 
@@ -113,6 +115,7 @@ runtime_features features_for_kernel(std::optional<uint64_t> kernel_features) {
     const resource_caps caps = caps_for_features(f.kernel_features);
     if (caps.cpu_quota) f.enforce.push_back("cpu.quota");
     if (caps.cpu_nested) f.enforce.push_back("cpu.nested");
+    if (caps.memory_limit) f.enforce.push_back("memory.limit");
     return f;
 }
 

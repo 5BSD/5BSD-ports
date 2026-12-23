@@ -111,8 +111,8 @@ static void test_the_other_gates_stay() {
              std::string("unsupported OCI create resource: cpu.mems"));
     // Memory: an empty object (CRI-O emits it) is fine, a limit is not.
     json mem = json{{"linux", {{"resources", {{"memory", {{"limit", 67108864}}}}}}}};
-    CHECK_EQ(error_of([&] { parse_create_resources(mem, ON); }),
-             std::string("unsupported OCI create resource: memory"));
+    CHECK(error_of([&] { parse_create_resources(mem, ON); })
+              .find("RDOM_CAP_MEMORY is unavailable") != std::string::npos);
     mem = json{{"linux", {{"resources", {{"memory", json::object()}}}}}};
     CHECK(!error_of([&] { parse_create_resources(mem, ON); }).size());
     for (const char* sect : {"pids", "blockIO", "hugepageLimits", "unified", "network", "devices"})
@@ -152,9 +152,37 @@ static void test_capability_from_the_kernel_bits() {
     CHECK(!caps_for_features(uint64_t{0}).cpu_quota);
     CHECK(caps_for_features(uint64_t{RDOM_CAP_CPU_BANDWIDTH}).cpu_quota);
     CHECK(caps_for_features(uint64_t{RDOM_CAP_CPU_BANDWIDTH | RDOM_CAP_MEMORY | kCapCpuNested}).cpu_quota);
-    // The memory and nested bits alone enable nothing in E5-1.
+    CHECK(caps_for_features(uint64_t{RDOM_CAP_MEMORY}).memory_limit);
+    CHECK(!caps_for_features(uint64_t{0}).memory_limit);
+    // The memory and nested bits alone enable no CPU policy.
     CHECK(!caps_for_features(uint64_t{RDOM_CAP_MEMORY}).cpu_quota);
     CHECK(!caps_for_features(uint64_t{kCapCpuNested}).cpu_quota);
+}
+
+static void test_memory_parser_is_feature_gated() {
+    const auto config = [](const json& memory) {
+        return json{{"linux", {{"resources", {{"memory", memory}}}}}};
+    };
+    CHECK(!parse_create_resources(config({{"limit", 0}}), OFF).memory.limit_bytes);
+    CHECK(error_of([&] { parse_create_resources(config({{"limit", 67108864}}), OFF); })
+              .find("RDOM_CAP_MEMORY") != std::string::npos);
+    resource_caps memory_on;
+    memory_on.memory_limit = true;
+    auto parsed = parse_create_resources(config({{"limit", 67108864}}), memory_on);
+    CHECK(parsed.memory.limit_bytes && *parsed.memory.limit_bytes == 67108864);
+    CHECK(!parse_create_resources(config({{"limit", -1}}), memory_on).memory.limit_bytes);
+    CHECK(!error_of([&] { parse_create_resources(config({{"limit", uint64_t{1} << 63}}), memory_on); }).empty());
+    CHECK(!error_of([&] { parse_create_resources(config({{"swap", 67108864}}), memory_on); }).empty());
+
+    auto update = parse_update_resources(json{{"memory", {{"limit", 67108864}}}}, memory_on);
+    CHECK(update.memory.limit_bytes && *update.memory.limit_bytes == 67108864);
+    CHECK(!parse_update_resources(json{{"memory", {{"limit", 0}}}}, memory_on).memory.limit_bytes);
+    auto clear = parse_update_resources(json{{"memory", {{"limit", -1}}}}, memory_on);
+    CHECK(clear.memory.limit_bytes && *clear.memory.limit_bytes == -1);
+    CHECK(error_of([&] { parse_update_resources(json{{"memory", {{"limit", -1}}}}, OFF); })
+              .find("RDOM_CAP_MEMORY") != std::string::npos);
+    CHECK(error_of([&] { parse_update_resources(json{{"memory", {{"limit", 67108864}}}}, OFF); })
+              .find("RDOM_CAP_MEMORY") != std::string::npos);
 }
 
 // E5-2: nested quotas need BOTH bits.  The nested bit alone enables nothing, and
@@ -221,6 +249,12 @@ static cpu_request req(int64_t q, uint64_t p) {
     return r;
 }
 
+static memory_request memreq(int64_t bytes) {
+    memory_request r;
+    r.limit_bytes = bytes;
+    return r;
+}
+
 static void test_key_fits() {
     CHECK(key_fits(std::string(64, 'a')));
     CHECK(key_fits("a"));
@@ -268,6 +302,80 @@ static void test_create_infra_and_container() {
     const std::string c3(64, 'd');
     CHECK_EQ(create_domain(w.c, w.root, make_target(c3, POD, pod_id), cpu_request{}, &none, &msg), 0);
     CHECK(!w.dev.find("5bsd-cri/" + POD + "/" + c3)->cpu_has);
+}
+
+static void test_create_memory_is_applied_or_fails_closed() {
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    const unsigned base = w.dev.count();
+    created_domain d;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id),
+                           cpu_request{}, &d, &msg, resource_caps{}, memreq(64 << 20)),
+             EOPNOTSUPP);
+    CHECK_EQ(w.dev.count(), base);  // reject before creating a domain
+
+    resource_caps memory_caps;
+    memory_caps.memory_limit = true;
+    w.dev.memory_supported = true;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id),
+                           cpu_request{}, &d, &msg, memory_caps, memreq(64 << 20)), 0);
+    auto* live = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
+    CHECK(live != nullptr);
+    CHECK_EQ(live->mem_limit, uint64_t{64} << 20);
+    CHECK_EQ(d.memory_limit, uint64_t{64} << 20);
+    CHECK_EQ(memory_record_fields(d.memory_limit)["mem_limit"].get<uint64_t>(),
+             uint64_t{64} << 20);
+
+    const std::string c2(64, 'c');
+    created_domain refused;
+    w.dev.memory_supported = false;
+    const unsigned before = w.dev.count();
+    CHECK_EQ(create_domain(w.c, w.root, make_target(c2, POD, pod_id),
+                           cpu_request{}, &refused, &msg, memory_caps, memreq(32 << 20)),
+             EOPNOTSUPP);
+    CHECK_EQ(w.dev.count(), before);  // late policy refusal retires the new domain
+}
+
+static void test_memory_update_verifies_and_restores() {
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    resource_caps memory_caps;
+    memory_caps.memory_limit = true;
+    w.dev.memory_supported = true;
+    created_domain d;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id),
+                           cpu_request{}, &d, &msg, memory_caps, memreq(64 << 20)), 0);
+    json record = make_intent_record(w.c.boot(), "5bsd-cri/" + POD + "/" + CTR);
+    make_record_ready(record, d.id);
+    record.update(memory_record_fields(d.memory_limit));
+    const json before = record;
+
+    memory_snapshot snapshot;
+    CHECK_EQ(update_memory(w.c, record, memreq(32 << 20), &msg, nullptr, &snapshot), 0);
+    CHECK(snapshot.valid && snapshot.limit == (uint64_t{64} << 20));
+    auto* live = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
+    CHECK(live != nullptr && live->mem_limit == (uint64_t{32} << 20));
+    CHECK_EQ(record["mem_limit"].get<uint64_t>(), uint64_t{32} << 20);
+
+    live->mem_committed = uint64_t{40} << 20;
+    CHECK_EQ(update_memory(w.c, record, memreq(16 << 20), &msg), EBUSY);
+    CHECK(msg.find("41943040") != std::string::npos);
+    CHECK_EQ(live->mem_limit, uint64_t{32} << 20);
+    live->mem_committed = 0;
+
+    memory_snapshot applied;
+    const json record_before = record;
+    CHECK_EQ(update_memory(w.c, record, memreq(48 << 20), &msg, nullptr, &applied), 0);
+    CHECK_EQ(live->mem_limit, uint64_t{48} << 20);
+    CHECK_EQ(restore_memory(w.c, record, record_before, applied, &msg), 0);
+    CHECK_EQ(live->mem_limit, uint64_t{32} << 20);
+    CHECK_EQ(record, record_before);
+    CHECK_EQ(update_memory(w.c, record, memreq(-1), &msg), 0);
+    CHECK_EQ(live->mem_limit, RDOM_MEM_UNLIMITED);
+    CHECK_EQ(record["mem_limit"].get<uint64_t>(), RDOM_MEM_UNLIMITED);
+    CHECK_EQ(restore_memory(w.c, record, before, memory_snapshot{}, &msg), EINVAL);
 }
 
 static void test_create_clamps_and_says_so() {
@@ -858,16 +966,21 @@ static void test_note_retire_failure_is_bounded() {
     CHECK_EQ(rec["retire_attempts"].get<int>(), 5);
 }
 
-static void test_features_list_the_quota_only_with_the_bit() {
-    // enforce is derived from the kernel: read from the sysctl on a real
-    // host, so only the pure function is checked here.
-    runtime_features f;
-    f.kernel_features = RDOM_CAP_CPU_BANDWIDTH;
+static void test_features_list_quota_and_memory_with_their_bits() {
+    runtime_features f = features_for_kernel(RDOM_CAP_CPU_BANDWIDTH);
     bool ok = false;
-    f.enforce = {"cpu.quota"};
+    CHECK_EQ(f.enforce, (std::vector<std::string>{"cpu.quota"}));
     check_lines(f, &ok);
     CHECK(ok);
-    f.kernel_features = RDOM_CAP_MEMORY;
+
+    f = features_for_kernel(RDOM_CAP_MEMORY);
+    CHECK_EQ(f.enforce, (std::vector<std::string>{"memory.limit"}));
+    check_lines(f, &ok);
+    CHECK(ok);
+    CHECK_EQ(needed_bits({"memory.limit"}), uint64_t{RDOM_CAP_MEMORY});
+
+    f.enforce = {"memory.limit"};
+    f.kernel_features = uint64_t{0};
     check_lines(f, &ok);
     CHECK(!ok);
 }
@@ -878,6 +991,7 @@ int main() {
     test_the_other_gates_stay();
     test_update_parser();
     test_capability_from_the_kernel_bits();
+    test_memory_parser_is_feature_gated();
     test_nested_capability_needs_both_bits();
     test_features_list_nested_only_with_both_bits();
     test_key_fits();
@@ -889,13 +1003,15 @@ int main() {
     test_a_record_from_another_boot_is_gone();
     test_target();
     test_create_infra_and_container();
+    test_create_memory_is_applied_or_fails_closed();
+    test_memory_update_verifies_and_restores();
     test_create_clamps_and_says_so();
     test_create_failures_leave_nothing();
     test_update();
     test_update_verifies_the_readback();
     test_update_on_a_gone_domain();
     test_retire();
-    test_features_list_the_quota_only_with_the_bit();
+    test_features_list_quota_and_memory_with_their_bits();
     test_pod_quota_nests_with_the_capability();
     test_container_quota_under_a_pod_quota_refused_without_nesting();
     test_update_the_pod_quota_under_limited_containers();

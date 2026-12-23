@@ -40,6 +40,7 @@ class fake_device final : public device {
         uint64_t charges{};
         uint64_t mem_failcnt{};
         uint64_t mem_committed{};
+        uint64_t mem_limit{RDOM_MEM_UNLIMITED};
         bool cpu_has{};
         uint64_t cpu_quota{RDOM_CPU_UNLIMITED};
         uint64_t cpu_period{};
@@ -201,7 +202,7 @@ class fake_device final : public device {
         st->key_len = static_cast<uint32_t>(d->key.size());
         std::memcpy(st->key, d->key.data(), d->key.size());
         st->members = d->members;
-        st->mem_limit = RDOM_MEM_UNLIMITED;
+        st->mem_limit = d->mem_limit;
         st->mem_committed = d->mem_committed;
         st->mem_failcnt = d->mem_failcnt;
         st->charges = d->charges;
@@ -317,7 +318,13 @@ class fake_device final : public device {
                 return EOPNOTSUPP;
             case RDOM_KNOB_MEMORY:
                 if (r->value2 != 0) return EINVAL;
-                return memory_supported ? 0 : EOPNOTSUPP;
+                if (!memory_supported) return EOPNOTSUPP;
+                if (r->value != RDOM_MEM_UNLIMITED && r->value > RDOM_MEM_MAX)
+                    return EINVAL;
+                if (r->value != RDOM_MEM_UNLIMITED && d->mem_committed > r->value)
+                    return EBUSY;
+                d->mem_limit = r->value;
+                return 0;
         }
         return EINVAL;
     }

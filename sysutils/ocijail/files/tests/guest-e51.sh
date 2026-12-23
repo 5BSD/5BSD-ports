@@ -73,8 +73,10 @@ mkbundle() { # dir cpu-json [parent-id]
 	[ -n "$SPINCMD" ] && cmd=$SPINCMD
 	hk=""
 	[ -z "$HOOKS" ] || hk="\"hooks\":$HOOKS,"
+	mem=""
+	[ -z "$MEMORY_JSON" ] || mem=",\"memory\":$MEMORY_JSON"
 	cat > "$b/config.json" <<JSON
-{"ociVersion":"1.0.2",$hk"process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","$cmd"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"linux":{"resources":{"cpu":$2}},"annotations":{$ann}}
+{"ociVersion":"1.0.2",$hk"process":{"terminal":false,"user":{"uid":0,"gid":0},"args":["/rescue/sh","-c","$cmd"],"env":["PATH=/rescue"],"cwd":"/"},"root":{"path":"root"},"linux":{"resources":{"cpu":$2$mem}},"annotations":{$ann}}
 JSON
 }
 mkidle() { # dir id parent-less idle infra container
@@ -126,7 +128,7 @@ extra_cases() {
 			echo '{"cpu":{"quota":200000,"period":100000,"cpus":"100"}}' | "$O" --root "$DB" update "$M" --resources - > "$R/$LABEL.m2-$shape.log" 2>&1
 			s=$?
 			got=$(field "$M" quota_us)
-			[ "$s" != 0 ] && [ "$got" = "$want" ] && grep -q "CPU quota restored" "$R/$LABEL.m2-$shape.log" \
+			[ "$s" != 0 ] && [ "$got" = "$want" ] && grep -q "resource policies restored" "$R/$LABEL.m2-$shape.log" \
 				&& verdict M2_PLACEMENT_FAILURE_RESTORES_$shape PASS "update refused (exit $s), quota back to $want" \
 				|| verdict M2_PLACEMENT_FAILURE_RESTORES_$shape FAIL "exit $s quota_us=$got want $want: $(cut -c1-200 "$R/$LABEL.m2-$shape.log")"
 		else
@@ -134,6 +136,25 @@ extra_cases() {
 		fi
 		down "$M"
 	done
+	# E5-3 integration: an invalid cpuset placement after both policy updates
+	# must restore the live memory limit and CPU quota together.
+	features=$(sysctl -n kern.rdom.features 2>/dev/null || echo 0)
+	if [ $((features & 4)) -ne 0 ]; then
+		M=$(newid mmrollback); BM=/tmp/e51-b-$LABEL-mmrollback; rm -rf "$BM"
+		MEMORY_JSON='{"limit":134217728}'; mkbundle "$BM" '{"shares":2,"quota":50000,"period":100000}'; MEMORY_JSON=
+		if up "$M" "$BM"; then
+			echo '{"cpu":{"quota":200000,"period":100000,"cpus":"100"},"memory":{"limit":268435456}}' | "$O" --root "$DB" update "$M" --resources - > "$R/$LABEL.m2-memory.log" 2>&1
+			s=$?; got_cpu=$(field "$M" quota_us); got_mem=$(field "$M" limit)
+			[ "$s" != 0 ] && [ "$got_cpu" = 50000 ] && [ "$got_mem" = 134217728 ] && grep -q "resource policies restored" "$R/$LABEL.m2-memory.log" \
+				&& verdict M2_PLACEMENT_FAILURE_RESTORES_CPU_AND_MEMORY PASS "quota=$got_cpu memory.limit=$got_mem" \
+				|| verdict M2_PLACEMENT_FAILURE_RESTORES_CPU_AND_MEMORY FAIL "exit $s quota=$got_cpu memory.limit=$got_mem: $(cut -c1-200 "$R/$LABEL.m2-memory.log")"
+		else
+			verdict M2_PLACEMENT_FAILURE_RESTORES_CPU_AND_MEMORY FAIL "create failed: $(cut -c1-200 "$R/$LABEL.create.$M.log")"
+		fi
+		down "$M"
+	else
+		echo "E51_${LABEL}_M2_PLACEMENT_FAILURE_RESTORES_CPU_AND_MEMORY=DEFERRED_GUEST_SETUP RDOM_CAP_MEMORY is disabled"
+	fi
 
 	# M1: the crash window.  Needs the fault-point build (test define only).
 	if [ ! -x "$OF" ]; then verdict M1_FAULT_BUILD_STAGED FAIL "no $OF"; return; fi

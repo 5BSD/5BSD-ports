@@ -74,6 +74,19 @@ int apply_quota(client& c, const handle& h, uint64_t quota_ns, uint64_t period_n
 #endif
 }
 
+int apply_memory(client& c, const handle& h, uint64_t limit) {
+#ifdef OCIJAIL_TEST_SKIP_RDOM_MEMORY_POLICY
+    (void)c;
+    (void)h;
+    (void)limit;
+    std::fprintf(stderr, "%s: the memory policy call is skipped\n",
+                 "OCIJAIL_TEST_SKIP_RDOM_MEMORY_POLICY");
+    return 0;
+#else
+    return limit == RDOM_MEM_UNLIMITED ? c.clear_memory(h) : c.set_memory(h, limit);
+#endif
+}
+
 // A refused CPU policy call.  EBUSY has three causes the user can act on, and
 // the domain says which kernel this is: without RDOM_CAP_CPU_NESTED a quota
 // may not nest with another on one chain at all; with it at most
@@ -160,9 +173,13 @@ json cpu_record_fields(const cpu_request& applied, bool clamped) {
     return j;
 }
 
+json memory_record_fields(uint64_t limit) {
+    return json{{"mem_limit", limit == RDOM_MEM_UNLIMITED ? json(-1) : json(limit)}};
+}
+
 int create_domain(client& c, const handle& root, const domain_target& target,
                   const cpu_request& cpu, created_domain* out, std::string* msg,
-                  const resource_caps& caps) {
+                  const resource_caps& caps, const memory_request& memory) {
     if (target.path.size() < 2 || target.path.size() > 3 ||
         target.path[0] != runtime_root_key) {
         *msg = "malformed resource domain path";
@@ -172,6 +189,21 @@ int create_domain(client& c, const handle& root, const domain_target& target,
     target_bandwidth want;
     int e = resolve_create(cpu, &want, msg);
     if (e != 0) return e;
+    uint64_t memory_limit = RDOM_MEM_UNLIMITED;
+    if (memory.limit_bytes) {
+        if (*memory.limit_bytes < -1 ||
+            (*memory.limit_bytes > 0 && uint64_t(*memory.limit_bytes) > RDOM_MEM_MAX)) {
+            *msg = "invalid memory.limit (must be -1, 0, or at most RDOM_MEM_MAX bytes)";
+            return EINVAL;
+        }
+        if (*memory.limit_bytes > 0) {
+            if (!caps.memory_limit) {
+                *msg = "memory limit enforcement is unavailable (RDOM_CAP_MEMORY is disabled)";
+                return EOPNOTSUPP;
+            }
+            memory_limit = uint64_t(*memory.limit_bytes);
+        }
+    }
 
     // The runtime root, created once.
     handle runtime_root;
@@ -232,11 +264,28 @@ int create_domain(client& c, const handle& root, const domain_target& target,
             return e;
         }
     }
+    if (memory_limit != RDOM_MEM_UNLIMITED) {
+        e = apply_memory(c, domain, memory_limit);
+        if (e == 0) {
+            domain_info readback;
+            e = c.info(domain, &readback);
+            if (e == 0 && readback.mem_limit != memory_limit) e = EIO;
+        }
+        if (e != 0) {
+            *msg = describe_error(e, "setting the memory limit");
+            const int r = c.retire(domain, id);
+            if (r != 0 && r != ENOENT && r != ESTALE)
+                *msg += "; retiring the new domain failed too: " + describe_error(r, "retire") +
+                        " (left for the sweep)";
+            return e;
+        }
+    }
     out->domain = std::move(domain);
     out->id = id;
     out->clamped = want.clamped;
     out->quota_ns = want.quota_ns;
     out->period_ns = want.period_ns;
+    out->memory_limit = memory_limit;
     return 0;
 }
 
@@ -439,6 +488,108 @@ int restore_cpu(client& c, json& record, const json& record_before,
     if (now.cpu_quota != snap.quota_ns || (finite && now.cpu_period != snap.period_ns)) {
         *msg = "the CPU bandwidth did not read back after the restore";
         return EIO;
+    }
+    record = record_before;
+    return 0;
+}
+
+int update_memory(client& c, json& record, const memory_request& req,
+                  std::string* msg, const handle* base, memory_snapshot* snapshot) {
+    if (req.empty() || *req.limit_bytes == 0) return 0;
+    if (*req.limit_bytes < -1 ||
+        (*req.limit_bytes > 0 && uint64_t(*req.limit_bytes) > RDOM_MEM_MAX)) {
+        *msg = "invalid memory.limit (must be -1, 0, or at most RDOM_MEM_MAX bytes)";
+        return EINVAL;
+    }
+    handle h;
+    uint64_t id = 0;
+    int e = open_record_domain(c, record, &h, &id, msg, base);
+    if (e != 0) {
+        if (msg->empty()) *msg = describe_error(e, "opening the container's resource domain");
+        return e;
+    }
+    domain_info before;
+    e = c.info(h, &before);
+    if (e != 0) {
+        *msg = describe_error(e, "reading the resource domain before the memory update");
+        return e;
+    }
+    if (snapshot != nullptr) {
+        snapshot->limit = before.mem_limit;
+        snapshot->valid = true;
+    }
+    const uint64_t want = *req.limit_bytes == -1 ? RDOM_MEM_UNLIMITED
+                                                   : uint64_t(*req.limit_bytes);
+    if (want == before.mem_limit) return 0;
+
+    // A concurrent uncharge can make one EBUSY stale. Retry immediately three
+    // times; there is no sleep and a persistent refusal reports live usage.
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        e = apply_memory(c, h, want);
+        if (e != EBUSY) break;
+    }
+    if (e != 0) {
+        if (e == EBUSY) {
+            domain_info live;
+            const uint64_t committed = c.info(h, &live) == 0 ? live.mem_committed
+                                                              : before.mem_committed;
+            *msg = "memory limit " + std::to_string(want) +
+                   " bytes is below or races committed usage " +
+                   std::to_string(committed) + " bytes";
+        } else {
+            *msg = describe_error(e, "updating the memory limit");
+        }
+        return e;
+    }
+
+    domain_info after;
+    e = c.info(h, &after);
+    if (e != 0 || after.mem_limit != want) {
+        const int read_error = e;
+        const int back = apply_memory(c, h, before.mem_limit);
+        *msg = "memory limit did not read back: wanted " + std::to_string(want) +
+               " bytes, read " +
+               (read_error == 0 ? std::to_string(after.mem_limit) : describe_error(read_error, "read")) +
+               (back == 0 ? "; previous value restored"
+                          : "; restoring the previous value failed (" +
+                                describe_error(back, "restore") + ")");
+        return read_error == 0 ? EIO : read_error;
+    }
+    record.update(memory_record_fields(want));
+    return 0;
+}
+
+int restore_memory(client& c, json& record, const json& record_before,
+                   const memory_snapshot& snap, std::string* msg, const handle* base) {
+    if (!snap.valid) {
+        *msg = "no snapshot of the memory limit to restore";
+        return EINVAL;
+    }
+    handle h;
+    uint64_t id = 0;
+    int e = open_record_domain(c, record, &h, &id, msg, base);
+    if (e != 0) {
+        if (msg->empty()) *msg = describe_error(e, "opening the resource domain to restore memory");
+        return e;
+    }
+    domain_info now;
+    e = c.info(h, &now);
+    if (e != 0) {
+        *msg = describe_error(e, "reading the resource domain before memory restore");
+        return e;
+    }
+    if (now.mem_limit != snap.limit) {
+        e = apply_memory(c, h, snap.limit);
+        if (e != 0) {
+            *msg = describe_error(e, "restoring the memory limit");
+            return e;
+        }
+        e = c.info(h, &now);
+        if (e != 0 || now.mem_limit != snap.limit) {
+            *msg = e == 0 ? "memory limit did not read back after restore"
+                          : describe_error(e, "reading the resource domain after memory restore");
+            return e == 0 ? EIO : e;
+        }
     }
     record = record_before;
     return 0;

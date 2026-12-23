@@ -1,0 +1,62 @@
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -432,10 +432,15 @@
+     }
+     const bool finite_quota = parsed_resources.cpu.quota_us &&
+                               *parsed_resources.cpu.quota_us > 0;
++    const bool finite_memory = parsed_resources.memory.limit_bytes &&
++                               *parsed_resources.memory.limit_bytes > 0;
+     if (rdom_off && finite_quota)
+         throw std::runtime_error(
+             "a CPU quota needs a resource domain, but io.5bsd.resources.rdom is off");
+-    const bool want_domain = rdom_caps.cpu_quota && !rdom_off;
++    if (rdom_off && finite_memory)
++        throw std::runtime_error(
++            "a memory limit needs a resource domain, but io.5bsd.resources.rdom is off");
++    const bool want_domain = (rdom_caps.cpu_quota || rdom_caps.memory_limit) && !rdom_off;
+     const auto memory_limit = rss_limit(config);
+     const auto memory_rule = rss_rule(std::get<std::string>(jconf.at("name")), memory_limit);
+ 
+@@ -576,10 +581,10 @@
+         const bool keys_fit = rdom::key_fits(id_) &&
+                               (!parent_jail || rdom::key_fits(*parent_jail));
+         if (want_domain && !keys_fit) {
+-            if (finite_quota)
++            if (finite_quota || finite_memory)
+                 throw std::runtime_error(
+-                    "a CPU quota needs a resource domain, whose key is at most 64 "
+-                    "bytes: the container or pod name is too long");
++                    "a resource limit needs a domain key of at most 64 bytes: the "
++                    "container or pod name is too long");
+             app_.log() << "container or pod name too long for a resource domain key; "
+                           "starting without a domain";
+         }
+@@ -589,7 +594,7 @@
+                 // A container with no quota starts as before where the device is
+                 // not reachable (a nested jail without it); one with a quota
+                 // must not start unlimited.
+-                if (finite_quota)
++                if (finite_quota || finite_memory)
+                     throw std::system_error(e, std::system_category(),
+                                             "resource domains are unavailable (/dev/rdom)");
+                 app_.log() << "resource domains are unavailable (/dev/rdom: "
+@@ -618,8 +623,9 @@
+             rdom::created_domain made;
+             std::string msg;
+             e = rdom::create_domain(*rdom_client, root, target,
+-                                    parsed_resources.cpu, &made, &msg, rdom_caps);
+-            if (e == ESTALE && parent_jail && !finite_quota) {
++                                    parsed_resources.cpu, &made, &msg, rdom_caps,
++                                    parsed_resources.memory);
++            if (e == ESTALE && parent_jail && !finite_quota && !finite_memory) {
+                 // The pod predates resource domains (an infra container made
+                 // before the upgrade).  A container with no limit starts as
+                 // before; one with a quota is refused below.
+@@ -632,6 +638,7 @@
+                 auto& rec = state.json_state()["rdom"];
+                 rdom::make_record_ready(rec, made.id);
+                 rec.update(rdom::cpu_record_fields(parsed_resources.cpu, made.clamped));
++                rec.update(rdom::memory_record_fields(made.memory_limit));
+                 rdom_record = rec;
+ #ifdef OCIJAIL_TEST_RDOM_FAULT_POINT
+                 rdom::fault_point(state.get_state_dir().parent_path(), id_, "pre");

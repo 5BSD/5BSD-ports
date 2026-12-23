@@ -1,0 +1,80 @@
+--- ocijail/update.cpp.orig
++++ ocijail/update.cpp
+@@ -47,11 +47,13 @@
+     // itself.  If the placement then fails the bandwidth is put back, so a
+     // failed update leaves the container as it was (design 4.2 step 3).
+     std::optional<nlohmann::json> bandwidth_before;
+-    if (!parsed.cpu.empty()) {
++    rdom::cpu_snapshot cpu_snapshot;
++    rdom::memory_snapshot memory_snapshot;
++    if (!parsed.cpu.empty() || !parsed.memory.empty()) {
+         auto& record = state.json_state();
+         if (!rdom::has_record(record) || rdom::record_is_intent(record))
+             throw std::runtime_error(
+-                "container has no resource domain (it was created before CPU quotas "
++                "container has no resource domain (it was created before resource limits "
+                 "were enforced, or with io.5bsd.resources.rdom=off): recreate it");
+         int e = 0;
+         auto device = rdom::open_real_device(&e);
+@@ -61,34 +63,46 @@
+         rdom::client client(*device);
+         bandwidth_before = record["rdom"];
+         std::string msg;
+-        rdom::cpu_snapshot snapshot;
+-        e = rdom::update_cpu(client, record["rdom"], parsed.cpu, &msg, nullptr, &snapshot);
++        if (!parsed.cpu.empty())
++            e = rdom::update_cpu(client, record["rdom"], parsed.cpu, &msg,
++                                 nullptr, &cpu_snapshot);
++        if (e == 0 && !parsed.memory.empty())
++            e = rdom::update_memory(client, record["rdom"], parsed.memory, &msg,
++                                    nullptr, &memory_snapshot);
+         if (e == ENOENT || e == ESTALE)
+             msg = "the container's resource domain is gone (" + msg + ")";
+-        if (e != 0) throw std::runtime_error(msg);
+-        // The kernel holds the new values; a failed save is reported, not
+-        // hidden (the next `ocijail resources` reads the kernel either way).
++        if (e != 0) {
++            std::string undo;
++            int rollback = 0;
++            if (cpu_snapshot.valid)
++                rollback = rdom::restore_cpu(client, record["rdom"], *bandwidth_before,
++                                             cpu_snapshot, &undo);
++            if (cpu_snapshot.valid) state.save();
++            if (rollback != 0) msg += "; restoring CPU policy failed: " + undo;
++            throw std::runtime_error(msg);
++        }
++        // Kernel state is authoritative. Save all policy fields together.
+         state.save();
+         if (mask) {
+             if (::cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL, jid,
+                                      sizeof(*mask), &*mask) < 0) {
+                 const int placement_errno = errno;
+-                // Put the previous bandwidth back, from the kernel's own values read
+-                // before the change (the record has no quota when the container was
+-                // created without one).
+                 std::string undo;
+-                const int u = rdom::restore_cpu(client, record["rdom"], *bandwidth_before,
+-                                                snapshot, &undo);
+-                if (u == 0) state.save();
++                int rollback = 0;
++                if (memory_snapshot.valid)
++                    rollback = rdom::restore_memory(client, record["rdom"], *bandwidth_before,
++                                                    memory_snapshot, &undo);
++                if (cpu_snapshot.valid)
++                    rollback = rdom::restore_cpu(client, record["rdom"], *bandwidth_before,
++                                                 cpu_snapshot, &undo);
++                if (rollback == 0) state.save();
+                 throw std::system_error(
+                     placement_errno, std::system_category(),
+                     std::string("updating jail CPU affinity") +
+-                        (u == 0 ? " (CPU quota restored)"
+-                                : " (restoring the CPU quota failed: " + undo + ")"));
++                        (rollback == 0 ? " (resource policies restored)"
++                                       : " (restoring a resource policy failed: " + undo + ")"));
+             }
+         }
+-        // The readback of the domain after the update, as the operation's
+-        // result (design 4.2 step 5).
+         rdom::chain_t chain;
+         if (rdom::read_chain(client, record["rdom"], &chain) == 0)
+             std::cout << rdom::build_readback(id_, record, chain, std::nullopt, "live") << "\n";

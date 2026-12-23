@@ -49,8 +49,11 @@ ocijail now applies linux.resources.cpu.quota/period (microseconds, converted to
 nanoseconds) through a per-container resource domain, when the running kernel has
 RDOM_CAP_CPU_BANDWIDTH (rdom::current_caps(), read from kern.rdom.features).  On any other
 kernel the E5-0 behaviour is unchanged: the quota is rejected, never accepted and dropped.
-Memory (RDOM_CAP_MEMORY), nested quotas (RDOM_CAP_CPU_NESTED), CPU weight, realtime, idle and
-burst stay rejected whatever the kernel has.
+Memory limits stay rejected in the production runtime until the E5-3 create,
+update, readback and OOM-reporting paths are integrated. The parser now has
+feature-gated memory-limit cases for that slice, but `current_caps()` does not
+advertise memory yet. Nested quotas (RDOM_CAP_CPU_NESTED), CPU weight, realtime,
+idle and burst stay rejected here.
 
   rdom/rdom_cpu.h        cpu_request, resource_caps (header only)
   patch-ocijail_update_resources.h

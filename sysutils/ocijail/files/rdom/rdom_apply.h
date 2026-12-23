@@ -46,6 +46,7 @@ struct created_domain {
     // What was set, in the kernel's units (RDOM_CPU_UNLIMITED / 0 if nothing).
     uint64_t quota_ns{0};
     uint64_t period_ns{0};
+    uint64_t memory_limit{RDOM_MEM_UNLIMITED};
 };
 
 // A name is usable as one domain key: 1 to RDOM_KEY_MAX bytes, no '/' or NUL.
@@ -69,10 +70,11 @@ std::string describe_error(int err, const std::string& what);
 // every sandbox, and on the kernel refusing a nested quota (EBUSY).
 int create_domain(client& c, const handle& root, const domain_target& target,
                   const cpu_request& cpu, created_domain* out, std::string* msg,
-                  const resource_caps& caps = {});
+                  const resource_caps& caps = {}, const memory_request& memory = {});
 
 // Fields the state record keeps after a successful create or update.
 json cpu_record_fields(const cpu_request& applied, bool clamped);
+json memory_record_fields(uint64_t limit);
 
 // `base`, when given, is the domain the record's key path is relative to
 // (default: the root domain); the conformance suite works under a private key.
@@ -124,6 +126,20 @@ int update_cpu(client& c, json& record, const cpu_request& req, std::string* msg
 // was created without one.  Verified by readback.  Returns 0 or an errno.
 int restore_cpu(client& c, json& record, const json& record_before,
                 const cpu_snapshot& snap, std::string* msg, const handle* base = nullptr);
+
+struct memory_snapshot {
+    uint64_t limit{RDOM_MEM_UNLIMITED};
+    bool valid{false};
+};
+// Apply and verify a memory limit update, resolving it through the live domain
+// state.  On mismatch, restore the previous kernel value.  The request parser
+// treats zero as no change; this function receives only positive limits.
+int update_memory(client& c, json& record, const memory_request& req,
+                  std::string* msg, const handle* base = nullptr,
+                  memory_snapshot* before = nullptr);
+int restore_memory(client& c, json& record, const json& record_before,
+                   const memory_snapshot& snap, std::string* msg,
+                   const handle* base = nullptr);
 
 // A jail attach (ocijail start, exec, the create child) into a domain with a
 // quota fails with EPERM when the attaching process has a realtime or idle
