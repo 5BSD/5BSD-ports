@@ -1,0 +1,214 @@
+--- internal/oci/resource_config_freebsd.go
++++ internal/oci/resource_config_freebsd.go
+@@ -34,24 +34,24 @@
+ 	}
+ 	fields := map[string]any{}
+ 	if cpu := resources.CPU; cpu != nil {
+-	if cpu.Cpus != "" {
+-		if _, err := cpuset.Parse(cpu.Cpus); err != nil {
+-			return fmt.Errorf("invalid CPU set: %w", err)
++		if cpu.Cpus != "" {
++			if _, err := cpuset.Parse(cpu.Cpus); err != nil {
++				return fmt.Errorf("invalid CPU set: %w", err)
++			}
++			fields["cpu.cpus"] = cpu.Cpus
+ 		}
+-		fields["cpu.cpus"] = cpu.Cpus
+-	}
+-	if cpu.Shares != nil && *cpu.Shares != 0 {
+-		if *cpu.Shares < 2 || *cpu.Shares > 262144 {
+-			return fmt.Errorf("invalid CPU shares")
++		if cpu.Shares != nil && *cpu.Shares != 0 {
++			if *cpu.Shares < 2 || *cpu.Shares > 262144 {
++				return fmt.Errorf("invalid CPU shares")
++			}
++			fields["cpu.shares"] = *cpu.Shares
+ 		}
+-		fields["cpu.shares"] = *cpu.Shares
+-	}
+-	if cpu.Quota != nil && *cpu.Quota != 0 {
+-		fields["cpu.quota"] = *cpu.Quota
+-	}
+-	if cpu.Period != nil && *cpu.Period != 0 {
+-		fields["cpu.period"] = *cpu.Period
+-	}
++		if cpu.Quota != nil && *cpu.Quota != 0 {
++			fields["cpu.quota"] = *cpu.Quota
++		}
++		if cpu.Period != nil && *cpu.Period != 0 {
++			fields["cpu.period"] = *cpu.Period
++		}
+ 	}
+ 	if resources.Memory != nil && resources.Memory.Limit != nil {
+ 		fields["memory.limit"] = *resources.Memory.Limit
+--- internal/oci/resource_config_resource_fields_freebsd_test.go
++++ internal/oci/resource_config_resource_fields_freebsd_test.go
+@@ -14,31 +14,63 @@
+ func TestPersistOCIResourceConfigFields(t *testing.T) {
+ 	path := filepath.Join(t.TempDir(), "config.json")
+ 	original := `{"ociVersion":"1.2.0","annotations":{"keep":"yes"},"linux":{"resources":{"cpu":{"shares":42,"quota":100000,"period":100000},"memory":{"limit":67108864,"swap":-1}}}}`
+-	if err := os.WriteFile(path, []byte(original), 0640); err != nil { t.Fatal(err) }
++	if err := os.WriteFile(path, []byte(original), 0640); err != nil {
++		t.Fatal(err)
++	}
+ 	quota, period, limit := int64(25000), uint64(100000), int64(33554432)
+ 	resources := &rspec.LinuxResources{CPU: &rspec.LinuxCPU{Cpus: "1-2", Quota: &quota, Period: &period}, Memory: &rspec.LinuxMemory{Limit: &limit}}
+-	if err := persistOCIResourceConfigAndAnnotations(path, resources, nil); err != nil { t.Fatal(err) }
++	if err := persistOCIResourceConfigAndAnnotations(path, resources, nil); err != nil {
++		t.Fatal(err)
++	}
+ 	data, err := os.ReadFile(path)
+-	if err != nil { t.Fatal(err) }
++	if err != nil {
++		t.Fatal(err)
++	}
+ 	var got struct {
+ 		Annotations map[string]string `json:"annotations"`
+-		Linux struct { Resources struct {
+-			CPU struct { Shares uint64 `json:"shares"`; Cpus string `json:"cpus"`; Quota int64 `json:"quota"`; Period uint64 `json:"period"` } `json:"cpu"`
+-			Memory struct { Limit int64 `json:"limit"`; Swap int64 `json:"swap"` } `json:"memory"`
+-		} `json:"resources"` } `json:"linux"`
++		Linux       struct {
++			Resources struct {
++				CPU struct {
++					Shares uint64 `json:"shares"`
++					Cpus   string `json:"cpus"`
++					Quota  int64  `json:"quota"`
++					Period uint64 `json:"period"`
++				} `json:"cpu"`
++				Memory struct {
++					Limit int64 `json:"limit"`
++					Swap  int64 `json:"swap"`
++				} `json:"memory"`
++			} `json:"resources"`
++		} `json:"linux"`
+ 	}
+-	if err := json.Unmarshal(data, &got); err != nil { t.Fatal(err) }
+-	if got.Linux.Resources.CPU.Cpus != "1-2" || got.Linux.Resources.CPU.Quota != quota || got.Linux.Resources.CPU.Period != period || got.Linux.Resources.Memory.Limit != limit { t.Fatalf("resource fields not persisted: %s", data) }
+-	if got.Linux.Resources.CPU.Shares != 42 || got.Linux.Resources.Memory.Swap != -1 || got.Annotations["keep"] != "yes" { t.Fatalf("unrelated OCI fields changed: %s", data) }
++	if err := json.Unmarshal(data, &got); err != nil {
++		t.Fatal(err)
++	}
++	if got.Linux.Resources.CPU.Cpus != "1-2" || got.Linux.Resources.CPU.Quota != quota || got.Linux.Resources.CPU.Period != period || got.Linux.Resources.Memory.Limit != limit {
++		t.Fatalf("resource fields not persisted: %s", data)
++	}
++	if got.Linux.Resources.CPU.Shares != 42 || got.Linux.Resources.Memory.Swap != -1 || got.Annotations["keep"] != "yes" {
++		t.Fatalf("unrelated OCI fields changed: %s", data)
++	}
+ }
+ 
+ func TestPersistOCIResourceConfigLeavesAbsentFieldsAlone(t *testing.T) {
+ 	path := filepath.Join(t.TempDir(), "config.json")
+ 	original := `{"linux":{"resources":{"cpu":{"quota":100000,"period":100000},"memory":{"limit":67108864}}}}`
+-	if err := os.WriteFile(path, []byte(original), 0600); err != nil { t.Fatal(err) }
+-	if err := persistOCIResourceConfigAndAnnotations(path, &rspec.LinuxResources{CPU: &rspec.LinuxCPU{Shares: func() *uint64 { v := uint64(2); return &v }()}}, nil); err != nil { t.Fatal(err) }
++	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := persistOCIResourceConfigAndAnnotations(path, &rspec.LinuxResources{CPU: &rspec.LinuxCPU{Shares: func() *uint64 { v := uint64(2); return &v }()}}, nil); err != nil {
++		t.Fatal(err)
++	}
+ 	data, err := os.ReadFile(path)
+-	if err != nil { t.Fatal(err) }
+-	if !json.Valid(data) { t.Fatalf("invalid config: %s", data) }
+-	if string(data) == original { t.Fatal("expected shares field update") }
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !json.Valid(data) {
++		t.Fatalf("invalid config: %s", data)
++	}
++	if string(data) == original {
++		t.Fatal("expected shares field update")
++	}
+ }
+--- internal/oci/resource_rdom_readback_freebsd.go
++++ internal/oci/resource_rdom_readback_freebsd.go
+@@ -1,23 +1,23 @@
+ package oci
+ 
+ import (
++	"bytes"
+ 	"context"
+ 	"encoding/json"
+ 	"fmt"
+ 	"io"
+ 	"os/exec"
+ 	"time"
+-	"bytes"
+ )
+ 
+ // rdomResourcesReadback is the stable subset CRI needs from ocijail resources.
+ type rdomResourcesReadback struct {
+ 	CPU struct {
+-		QuotaUS *int64 `json:"quota_us"`
++		QuotaUS  *int64  `json:"quota_us"`
+ 		PeriodUS *uint64 `json:"period_us"`
+ 	} `json:"cpu"`
+ 	Memory struct {
+-		LimitBytes *int64 `json:"limit"`
++		LimitBytes     *int64  `json:"limit"`
+ 		CommittedBytes *uint64 `json:"committed"`
+ 	} `json:"memory"`
+ }
+--- internal/oci/resource_rdom_readback_freebsd_test.go
++++ internal/oci/resource_rdom_readback_freebsd_test.go
+@@ -4,15 +4,25 @@
+ 
+ func TestParseRDOMResources(t *testing.T) {
+ 	got, err := parseRDOMResources([]byte(`{"cpu":{"quota_us":25000,"period_us":100000},"memory":{"limit":67108864,"committed":4194304}}`))
+-	if err != nil { t.Fatal(err) }
+-	if got.CPU.QuotaUS == nil || *got.CPU.QuotaUS != 25000 || got.CPU.PeriodUS == nil || *got.CPU.PeriodUS != 100000 { t.Fatalf("cpu: %+v", got.CPU) }
+-	if got.Memory.LimitBytes == nil || *got.Memory.LimitBytes != 67108864 || got.Memory.CommittedBytes == nil || *got.Memory.CommittedBytes != 4194304 { t.Fatalf("memory: %+v", got.Memory) }
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got.CPU.QuotaUS == nil || *got.CPU.QuotaUS != 25000 || got.CPU.PeriodUS == nil || *got.CPU.PeriodUS != 100000 {
++		t.Fatalf("cpu: %+v", got.CPU)
++	}
++	if got.Memory.LimitBytes == nil || *got.Memory.LimitBytes != 67108864 || got.Memory.CommittedBytes == nil || *got.Memory.CommittedBytes != 4194304 {
++		t.Fatalf("memory: %+v", got.Memory)
++	}
+ }
+ 
+ func TestParseRDOMResourcesUnlimitedAndMalformed(t *testing.T) {
+ 	got, err := parseRDOMResources([]byte(`{"cpu":{"quota_us":-1,"period_us":100000},"memory":{"limit":-1}}`))
+-	if err != nil || got.CPU.QuotaUS == nil || *got.CPU.QuotaUS != -1 || got.Memory.LimitBytes == nil || *got.Memory.LimitBytes != -1 { t.Fatalf("readback=%+v err=%v", got, err) }
++	if err != nil || got.CPU.QuotaUS == nil || *got.CPU.QuotaUS != -1 || got.Memory.LimitBytes == nil || *got.Memory.LimitBytes != -1 {
++		t.Fatalf("readback=%+v err=%v", got, err)
++	}
+ 	for _, data := range [][]byte{[]byte(`{`), []byte(`{} {}`)} {
+-		if _, err := parseRDOMResources(data); err == nil { t.Fatalf("accepted malformed readback %q", data) }
++		if _, err := parseRDOMResources(data); err == nil {
++			t.Fatalf("accepted malformed readback %q", data)
++		}
+ 	}
+ }
+--- internal/lib/statsserver/rdom_memory_stats_freebsd.go
++++ internal/lib/statsserver/rdom_memory_stats_freebsd.go
+@@ -15,7 +15,9 @@
+ 	current.UsageBytes = &types.UInt64Value{Value: committed}
+ 	if limit != nil {
+ 		available := uint64(0)
+-		if *limit > committed { available = *limit - committed }
++		if *limit > committed {
++			available = *limit - committed
++		}
+ 		current.AvailableBytes = &types.UInt64Value{Value: available}
+ 	}
+ 	return current
+--- server/resource_memory_gating_freebsd_test.go
++++ server/resource_memory_gating_freebsd_test.go
+@@ -1,10 +1,10 @@
+ package server
+ 
+ import (
++	"github.com/cri-o/cri-o/internal/oci"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ 	"strings"
+ 	"testing"
+-	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+-	"github.com/cri-o/cri-o/internal/oci"
+ )
+ 
+ func Test5BSDMemoryCreateGate(t *testing.T) {

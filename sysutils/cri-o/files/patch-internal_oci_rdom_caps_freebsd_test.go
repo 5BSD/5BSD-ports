@@ -1,6 +1,6 @@
 --- /dev/null
 +++ internal/oci/rdom_caps_freebsd_test.go
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,115 @@
 +package oci
 +
 +import (
@@ -95,3 +95,24 @@
 +		t.Fatal("an unknown handler enabled the quota")
 +	}
 +}
++
++func Test5BSDRDOMMemoryCapMatrix(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		f RDOMFeatures
++		present bool
++		want bool
++	}{
++		{"runtime and kernel enforce memory", rdomCapsFeatures([]string{"memory.limit"}, rdomCapsU64(0x4)), true, true},
++		{"kernel bit without runtime enforcement", rdomCapsFeatures(nil, rdomCapsU64(0x4)), true, false},
++		{"runtime enforcement without kernel bit", rdomCapsFeatures([]string{"memory.limit"}, rdomCapsU64(0x1)), true, false},
++		{"missing runtime feature", RDOMFeatures{}, false, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if got := capsFromRDOMFeatures(tc.f, tc.present).MemoryLimit; got != tc.want {
++				t.Fatalf("MemoryLimit=%v, want %v", got, tc.want)
++			}
++		})
++	}
++}
++

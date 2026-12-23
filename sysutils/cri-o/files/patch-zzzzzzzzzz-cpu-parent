@@ -185,9 +185,10 @@
  })
 --- internal/oci/resource_config_freebsd.go
 +++ internal/oci/resource_config_freebsd.go
-@@ -8,20 +8,48 @@
+@@ -8,20 +8,58 @@
  	"os"
  	"path/filepath"
++	"strings"
  
 +	specs "github.com/opencontainers/runtime-spec/specs-go"
  	"go.podman.io/storage/pkg/ioutils"
@@ -209,29 +210,38 @@
 +}
 +
 +func persistCPUConfigAndAnnotations(path string, cpu *specs.LinuxCPU, annotations map[string]string) error {
-+	if cpu == nil {
++	return persistOCIResourceConfigAndAnnotations(path, &specs.LinuxResources{CPU: cpu}, annotations)
++}
++
++func persistOCIResourceConfigAndAnnotations(path string, resources *specs.LinuxResources, annotations map[string]string) error {
++	if resources == nil {
  		return nil
  	}
 -	if _, err := cpuset.Parse(cpus); err != nil {
 -		return fmt.Errorf("invalid CPU set: %w", err)
 +	fields := map[string]any{}
++	if cpu := resources.CPU; cpu != nil {
 +	if cpu.Cpus != "" {
 +		if _, err := cpuset.Parse(cpu.Cpus); err != nil {
 +			return fmt.Errorf("invalid CPU set: %w", err)
 +		}
-+		fields["cpus"] = cpu.Cpus
++		fields["cpu.cpus"] = cpu.Cpus
  	}
 +	if cpu.Shares != nil && *cpu.Shares != 0 {
 +		if *cpu.Shares < 2 || *cpu.Shares > 262144 {
 +			return fmt.Errorf("invalid CPU shares")
 +		}
-+		fields["shares"] = *cpu.Shares
++		fields["cpu.shares"] = *cpu.Shares
 +	}
 +	if cpu.Quota != nil && *cpu.Quota != 0 {
-+		fields["quota"] = *cpu.Quota
++		fields["cpu.quota"] = *cpu.Quota
 +	}
 +	if cpu.Period != nil && *cpu.Period != 0 {
-+		fields["period"] = *cpu.Period
++		fields["cpu.period"] = *cpu.Period
++	}
++	}
++	if resources.Memory != nil && resources.Memory.Limit != nil {
++		fields["memory.limit"] = *resources.Memory.Limit
 +	}
 +	if len(fields) == 0 && len(annotations) == 0 {
 +		return nil
@@ -240,23 +250,26 @@
  	info, err := os.Lstat(path)
  	if err != nil {
  		return err
-@@ -44,7 +72,7 @@
- 	update = func(object map[string]json.RawMessage, keys []string) error {
+@@ -43,7 +81,8 @@
+-	var update func(map[string]json.RawMessage, []string) error
++	var updateResource func(map[string]json.RawMessage, []string, any) error
++	updateResource = func(object map[string]json.RawMessage, keys []string, value any) error {
  		key := keys[0]
  		if len(keys) == 1 {
 -			object[key], err = json.Marshal(cpus)
-+			object[key], err = json.Marshal(fields[key])
++			object[key], err = json.Marshal(value)
  			return err
  		}
  		child := map[string]json.RawMessage{}
-@@ -62,8 +90,28 @@
+@@ -62,8 +101,29 @@
  		object[key], err = json.Marshal(child)
  		return err
  	}
 -	if err := update(root, []string{"linux", "resources", "cpu", "cpus"}); err != nil {
 -		return err
-+	for key := range fields {
-+		if err := update(root, []string{"linux", "resources", "cpu", key}); err != nil {
++	for key, value := range fields {
++		keys := append([]string{"linux", "resources"}, strings.Split(key, ".")...)
++		if err := updateResource(root, keys, value); err != nil {
 +			return err
 +		}
 +	}
@@ -341,11 +354,12 @@
 --- internal/oci/resource_persist_freebsd.go
 +++ internal/oci/resource_persist_freebsd.go
 @@ -11,5 +11,5 @@
- 	if resources == nil || resources.CPU == nil {
+-	if resources == nil || resources.CPU == nil {
++	if resources == nil {
  		return nil
  	}
 -	return persistCPUSetConfig(filepath.Join(c.dir, "config.json"), resources.CPU.Cpus)
-+	return persistCPUConfigAndAnnotations(filepath.Join(c.dir, "config.json"), resources.CPU, c.resourceUpdate.annotations)
++	return persistOCIResourceConfigAndAnnotations(filepath.Join(c.dir, "config.json"), resources, c.resourceUpdate.annotations)
  }
 --- /dev/null
 +++ internal/oci/resource_sandbox_freebsd.go
@@ -530,12 +544,13 @@
 +}
 --- /dev/null
 +++ server/sandbox_cpu_semantics_freebsd_test.go
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,71 @@
 +//go:build freebsd
 +
 +package server
 +
 +import (
++	"github.com/cri-o/cri-o/internal/oci"
 +	"github.com/opencontainers/runtime-tools/generate"
 +	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 +	"testing"
@@ -547,6 +562,7 @@
 +		r, h                          *types.LinuxContainerResources
 +		shares, quota, period, memory int64
 +		bad                           bool
++		memoryCap                     bool
 +	}{
 +		{name: "nil best effort", shares: 2, quota: -1, period: 100000},
 +		{name: "explicit minimum", r: &types.LinuxContainerResources{CpuShares: 2}, shares: 2, quota: -1, period: 100000},
@@ -554,13 +570,19 @@
 +		{name: "finite quota rejected", r: &types.LinuxContainerResources{CpuQuota: 100000, CpuPeriod: 100000}, bad: true},
 +		{name: "nondefault period rejected", r: &types.LinuxContainerResources{CpuPeriod: 200000}, bad: true},
 +		{name: "neutral defaults", r: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, h: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000}, shares: 2, quota: -1, period: 100000},
-+		{name: "memory overhead aggregation", r: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000, MemoryLimitInBytes: 100}, h: &types.LinuxContainerResources{MemoryLimitInBytes: 10}, shares: 2, quota: -1, period: 100000, memory: 110},
++		{name: "memory overhead aggregation", r: &types.LinuxContainerResources{CpuShares: 2, CpuQuota: -1, CpuPeriod: 100000, MemoryLimitInBytes: 100}, h: &types.LinuxContainerResources{MemoryLimitInBytes: 10}, shares: 2, quota: -1, period: 100000, memory: 110, memoryCap: true},
 +		{name: "invalid quota", r: &types.LinuxContainerResources{CpuQuota: -2}, bad: true},
 +		{name: "negative shares", r: &types.LinuxContainerResources{CpuShares: -1}, bad: true},
 +		{name: "negative memory", r: &types.LinuxContainerResources{MemoryLimitInBytes: -1}, bad: true},
 +	} {
 +		t.Run(tc.name, func(t *testing.T) {
-+			got, err := freeBSDPodCPU(tc.r, tc.h)
++			var got *types.LinuxContainerResources
++			var err error
++			if tc.memoryCap {
++				got, err = freeBSDPodCPUWith(tc.r, tc.h, oci.RDOMCaps{MemoryLimit: true})
++			} else {
++				got, err = freeBSDPodCPU(tc.r, tc.h)
++			}
 +			if tc.bad {
 +				if err == nil {
 +					t.Fatalf("accepted %+v", got)

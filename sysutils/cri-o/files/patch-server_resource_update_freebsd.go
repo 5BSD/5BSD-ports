@@ -1,6 +1,6 @@
 --- /dev/null
 +++ server/resource_update_freebsd.go
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,85 @@
 +package server
 +
 +import (
@@ -35,8 +35,10 @@
 +		return fmt.Errorf("hugepage resource updates are unsupported on FreeBSD")
 +	case len(r.GetUnified()) != 0:
 +		return fmt.Errorf("unified cgroup resource updates are unsupported on FreeBSD")
-+	case r.MemoryLimitInBytes != 0:
-+		return fmt.Errorf("hard memory-limit updates are unsupported on FreeBSD")
++	case r.MemoryLimitInBytes < 0:
++		return fmt.Errorf("negative FreeBSD memory limit: %d", r.MemoryLimitInBytes)
++	case r.MemoryLimitInBytes > 0 && !caps.MemoryLimit:
++		return fmt.Errorf("FreeBSD hard memory limits are unsupported")
 +	case r.GetMemorySwapLimitInBytes() != 0:
 +		return fmt.Errorf("memory-swap resource updates are unsupported on FreeBSD")
 +	case r.GetCpusetMems() != "":

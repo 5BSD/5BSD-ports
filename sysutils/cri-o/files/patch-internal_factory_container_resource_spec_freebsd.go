@@ -1,13 +1,11 @@
 --- internal/factory/container/container.go
 +++ internal/factory/container/container.go
-@@ -821,2 +821,20 @@ func (c *container) SpecSetLinuxContainerResources(resources *types.LinuxContainerResources, containerMinMemory int64) error {
+@@ -821,2 +821,18 @@ func (c *container) SpecSetLinuxContainerResources(resources *types.LinuxContainerResources, containerMinMemory int64) error {
  	specgen := c.Spec()
 +	if runtime.GOOS == "freebsd" {
 +		switch {
 +		case resources.GetMemoryLimitInBytes() < 0:
 +			return fmt.Errorf("negative FreeBSD memory limit: %d", resources.GetMemoryLimitInBytes())
-+		case resources.GetMemoryLimitInBytes() > 0:
-+			return fmt.Errorf("FreeBSD hard memory limits are unsupported")
 +		case resources.GetMemorySwapLimitInBytes() != 0:
 +			return fmt.Errorf("FreeBSD memory-swap limits are unsupported")
 +		case resources.GetOomScoreAdj() != 0:

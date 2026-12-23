@@ -1,0 +1,5 @@
+--- internal/oci/runtime_oci.go
++++ internal/oci/runtime_oci.go
+@@ -1305,1 +1305,1 @@
+-	if _, err = os.Stat(oomFilePath); err == nil {
++	if _, err = os.Stat(oomFilePath); err == nil && platformOOMQualifies(c) {

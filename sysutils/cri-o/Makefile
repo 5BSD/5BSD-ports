@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	69
+PORTREVISION=	70
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -56,6 +56,22 @@ do-test-resource-cpu:
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
 		-run '^(TestFreeBSDCPUBandwidthRule|TestFreeBSDCreateWithCapabilityKeepsTheOtherGates|TestFreeBSDUpdateWithCapability|TestFreeBSDPodQuotaStaysRejectedInE51|TestFreeBSDPodCPUBandwidthRule|TestFreeBSDPodCPUWithNestedQuota|TestFreeBSDPodUpdateValidationWithNestedQuota|TestPodSandboxCPUUsesTheRuntimeHandlersCapabilities|TestValidatePlatformResourceUpdate|TestFreeBSDPodCPUComposition|TestFreeBSDPodCPUGenerator)$$' ./server)
 
+# E5-3: memory capability gating, live-resource parsing, persisted updates,
+# and fail-closed OOM qualification from final ocijail evidence.
+do-test-resource-memory:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(Test5BSDRDOMMemoryCapMatrix|TestParseRDOMResources|TestParseRDOMResourcesUnlimitedAndMalformed|TestPersistOCIResourceConfigFields|TestPersistOCIResourceConfigLeavesAbsentFieldsAlone|TestPersistCPUQuotaWeightConfig|TestPlatformOOMRequiresMemoryEvidenceAndNoStop)$$' ./internal/oci)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(Test5BSDMemoryCreateGate|Test5BSDMemoryUpdateGate)$$' ./server)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestRDOMMemoryUsageHasCommittedBytesAndFiniteHeadroom|TestRDOMMemoryUsageOmitsUnlimitedHeadroom)$$' ./internal/lib/statsserver)
+
 # E5-1 review 1 M4: the OCI CPU section CRI-O writes for the kubelet's requests.
 do-test-oci-json:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
@@ -63,7 +79,7 @@ do-test-oci-json:
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
 		-run '^(TestFreeBSDResourceSpecRejectsUnenforcedFields|TestFreeBSDOCICPUSection)$$' ./internal/factory/container)
 
-do-test: do-test-resource-cpu do-test-oci-json
+do-test: do-test-resource-cpu do-test-resource-memory do-test-oci-json
 
 # E5-1 review 1 L1: go vet on both platforms and gofmt of what E5-1 added.  Prints;
 # the gate script keeps only diagnostics in E5-1 files.

@@ -1,6 +1,6 @@
 --- /dev/null
 +++ internal/oci/rdom_caps.go
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,15 @@
 +package oci
 +
 +// RDOMCaps are the resource controls a runtime handler really enforces
@@ -12,4 +12,7 @@
 +	// bandwidth limit (the runtime lists "cpu.quota" and its kernel has
 +	// RDOM_CAP_CPU_BANDWIDTH).
 +	CPUQuota bool
++	// MemoryLimit: hard memory limit and OOM evidence are applied by the
++	// runtime on a kernel with RDOM_CAP_MEMORY.
++	MemoryLimit bool
 +}

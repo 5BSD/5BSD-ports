@@ -11,7 +11,7 @@
 +	"testing"
 +)
 +
-+func Test5BSDMemoryLimitsFailClosed(t *testing.T) {
++func Test5BSDMemoryResourcesPreserveStandardOCIAndClearLegacyRSS(t *testing.T) {
 +	const key = "io.5bsd.resources.rss.max"
 +	for _, tc := range []struct {
 +		name     string
@@ -21,8 +21,8 @@
 +		wantErr  string
 +		bad      bool
 +	}{
-+		{"positive limit fails closed", 67108864, "1073741824", "", "unsupported", true},
-+		{"maximum positive limit fails closed", 9223372036854775807, "1", "", "unsupported", true},
++		{"positive limit is preserved by preflight-gated path", 67108864, "1073741824", "", "", false},
++		{"maximum positive limit is not translated to RSS", 9223372036854775807, "1", "", "", false},
 +		{"unlimited clears injected annotation", 0, "67108864", "", "", false},
 +		{"negative rejected", -1, "67108864", "", "negative", true},
 +	} {

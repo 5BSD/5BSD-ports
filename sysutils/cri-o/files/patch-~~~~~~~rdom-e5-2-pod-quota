@@ -12,7 +12,7 @@
  }
 --- internal/oci/rdom_caps_freebsd.go
 +++ internal/oci/rdom_caps_freebsd.go
-@@ -7,8 +7,12 @@
+@@ -7,9 +7,13 @@
  	"github.com/cri-o/cri-o/internal/log"
  )
  
@@ -24,10 +24,11 @@
 +	rdomCapCPUBandwidth uint64 = 0x1
 +	rdomCapCPUNested    uint64 = 0x8
 +)
+ const rdomCapMemory uint64 = 0x4
  
  // capsFromRDOMFeatures decides per control: a limit is enforced only if the
  // runtime lists it AND the kernel the runtime runs on has the bit it needs
-@@ -17,6 +21,10 @@
+@@ -17,7 +22,11 @@
  func capsFromRDOMFeatures(f RDOMFeatures, present bool) RDOMCaps {
  	return RDOMCaps{
  		CPUQuota: present && f.Enforces("cpu.quota") && f.KernelHas(rdomCapCPUBandwidth),
@@ -35,6 +36,8 @@
 +		// per chain is never taken for one that nests.
 +		CPUNested: present && f.Enforces("cpu.quota") && f.Enforces("cpu.nested") &&
 +			f.KernelHas(rdomCapCPUBandwidth|rdomCapCPUNested),
+-		MemoryLimit: present && f.Enforces("memory.limit") && f.KernelHas(rdomCapMemory),
++		MemoryLimit: present && f.Enforces("memory.limit") && f.KernelHas(rdomCapMemory),
  	}
  }
  
@@ -193,7 +196,7 @@
 +		}
 +	}
 +	// Overhead memory is not rejected (rev 4): it joins a pod memory limit only.
-+	if _, err := freeBSDPodCPUWith(&types.LinuxContainerResources{CpuShares: 2, CpuQuota: 50000, CpuPeriod: 100000}, &types.LinuxContainerResources{MemoryLimitInBytes: 10}, capsNestedOn); err != nil {
++	if _, err := freeBSDPodCPUWith(&types.LinuxContainerResources{CpuShares: 2, CpuQuota: 50000, CpuPeriod: 100000}, &types.LinuxContainerResources{MemoryLimitInBytes: 10}, oci.RDOMCaps{CPUQuota: true, CPUNested: true, MemoryLimit: true}); err != nil {
 +		t.Fatalf("overhead memory refused: %v", err)
 +	}
 +}
@@ -259,7 +262,7 @@
 +++ server/resource_update_freebsd.go
 @@ -50,6 +50,12 @@
  // value while changing CPU. The sandbox transaction separately verifies that
- // the effective RSS limit matches persisted state before applying anything.
+ // the effective resource limit matches persisted state before applying anything.
  func validatePlatformPodResourceInputs(r *types.LinuxContainerResources, windows *types.WindowsContainerResources) error {
 +	return validatePlatformPodResourceInputsWith(r, windows, oci.RDOMCaps{})
 +}
@@ -270,10 +273,14 @@
  	if r == nil {
  		if windows != nil {
  			return fmt.Errorf("Windows resource updates are unsupported on FreeBSD")
-@@ -72,12 +78,6 @@
+@@ -72,12 +78,10 @@
  		return fmt.Errorf("NUMA memory-node affinity updates are unsupported on FreeBSD")
  	case r.GetCpuShares() != 0 && r.GetCpuShares() != 2:
  		return fmt.Errorf("FreeBSD CPU weight enforcement is unsupported")
++	case r.MemoryLimitInBytes < 0:
++		return fmt.Errorf("negative FreeBSD memory limit: %d", r.MemoryLimitInBytes)
++	case r.MemoryLimitInBytes > 0 && !caps.MemoryLimit:
++		return fmt.Errorf("FreeBSD hard memory limits are unsupported")
 -	case r.GetCpuQuota() < -1:
 -		return fmt.Errorf("invalid FreeBSD CPU quota: %d", r.GetCpuQuota())
 -	case r.GetCpuQuota() > 0:

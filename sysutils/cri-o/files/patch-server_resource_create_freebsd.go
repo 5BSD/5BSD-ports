@@ -29,7 +29,7 @@
 +	if r.MemoryLimitInBytes < 0 {
 +		return fmt.Errorf("negative FreeBSD memory limit: %d", r.MemoryLimitInBytes)
 +	}
-+	if r.MemoryLimitInBytes > 0 {
++	if r.MemoryLimitInBytes > 0 && !caps.MemoryLimit {
 +		return fmt.Errorf("FreeBSD hard memory limits are unsupported")
 +	}
 +	if r.GetMemorySwapLimitInBytes() != 0 {

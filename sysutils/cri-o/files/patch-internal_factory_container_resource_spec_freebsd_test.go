@@ -1,6 +1,6 @@
 --- /dev/null
 +++ internal/factory/container/resource_spec_freebsd_test.go
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,37 @@
 +//go:build freebsd
 +
 +package container_test
@@ -18,7 +18,6 @@
 +		r *types.LinuxContainerResources
 +		want string
 +	}{
-+		{"hard memory", &types.LinuxContainerResources{MemoryLimitInBytes: 4096}, "FreeBSD hard memory limits are unsupported"},
 +		{"memory swap", &types.LinuxContainerResources{MemorySwapLimitInBytes: 4096}, "FreeBSD memory-swap limits are unsupported"},
 +		{"unified cgroup", &types.LinuxContainerResources{Unified: map[string]string{"memory.high": "1024"}}, "unified cgroup resources are unsupported on FreeBSD"},
 +	} {
@@ -28,6 +27,14 @@
 +			err = sut.SpecSetLinuxContainerResources(tc.r, 0)
 +			if err == nil || err.Error() != tc.want { t.Fatalf("error=%v want=%q", err, tc.want) }
 +		})
++	}
++}
++
++func TestFreeBSDResourceSpecPreservesHardMemoryForCapabilityPreflight(t *testing.T) {
++	sut, err := container.New()
++	if err != nil { t.Fatal(err) }
++	if err := sut.SpecSetLinuxContainerResources(&types.LinuxContainerResources{MemoryLimitInBytes: 4096}, 0); err != nil {
++		t.Fatalf("standard memory limit rejected before runtime capability preflight: %v", err)
 +	}
 +}
 +

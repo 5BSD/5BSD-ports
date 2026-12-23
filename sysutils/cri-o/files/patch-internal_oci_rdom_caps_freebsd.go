@@ -1,6 +1,6 @@
 --- /dev/null
 +++ internal/oci/rdom_caps_freebsd.go
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,66 @@
 +package oci
 +
 +import (
@@ -12,6 +12,7 @@
 +
 +// rdomCapCPUBandwidth is RDOM_CAP_CPU_BANDWIDTH of sys/rdom.h.
 +const rdomCapCPUBandwidth uint64 = 0x1
++const rdomCapMemory uint64 = 0x4
 +
 +// capsFromRDOMFeatures decides per control: a limit is enforced only if the
 +// runtime lists it AND the kernel the runtime runs on has the bit it needs
@@ -20,6 +21,7 @@
 +func capsFromRDOMFeatures(f RDOMFeatures, present bool) RDOMCaps {
 +	return RDOMCaps{
 +		CPUQuota: present && f.Enforces("cpu.quota") && f.KernelHas(rdomCapCPUBandwidth),
++		MemoryLimit: present && f.Enforces("memory.limit") && f.KernelHas(rdomCapMemory),
 +	}
 +}
 +

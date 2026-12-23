@@ -1,11 +1,13 @@
 --- /dev/null
 +++ internal/oci/resource_status_freebsd.go
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,51 @@
 +//go:build freebsd && cgo
 +
 +package oci
 +
 +import (
++	"context"
++	"fmt"
 +	"google.golang.org/protobuf/proto"
 +	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 +)
@@ -27,5 +29,26 @@
 +		return nil, err
 +	}
 +	resources.Linux.CpusetCpus = cpus
++	if c.runtimePath != "" {
++		caps := rdomCapsForPath(context.Background(), c.runtimePath)
++		if caps.CPUQuota || caps.MemoryLimit {
++			readback, err := readRDOMResources(c.runtimePath, c.ID())
++			if err != nil {
++				return nil, err
++			}
++			if readback.CPU.QuotaUS != nil {
++				resources.Linux.CpuQuota = *readback.CPU.QuotaUS
++			}
++			if readback.CPU.PeriodUS != nil {
++				if *readback.CPU.PeriodUS > 1_000_000 {
++					return nil, fmt.Errorf("ocijail returned an invalid CPU period: %d", *readback.CPU.PeriodUS)
++				}
++				resources.Linux.CpuPeriod = int64(*readback.CPU.PeriodUS)
++			}
++			if readback.Memory.LimitBytes != nil {
++				resources.Linux.MemoryLimitInBytes = *readback.Memory.LimitBytes
++			}
++		}
++	}
 +	return resources, nil
 +}
