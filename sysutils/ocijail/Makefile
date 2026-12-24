@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	17
+PORTREVISION=	18
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -39,6 +39,9 @@ do-test:
 	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/start-token.cpp \
 		${LDFLAGS} -o ${WRKDIR}/test-start-token
 	${WRKDIR}/test-start-token
+	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/start-fifo.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-start-fifo
+	${WRKDIR}/test-start-fifo
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin
