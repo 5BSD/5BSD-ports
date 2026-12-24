@@ -5,11 +5,10 @@ Envoy (with Envoy Gateway, Agent Router and the rate-limit service),
 OpenStack and SPIRE**. The first machine (the "kernel machine") keeps the
 kernel and Capslock work and the src integration batches (`int/<date>-pN`).
 
-Everything named here is a branch on `github.com/5BSD/5BSD-ports` or
-`github.com/5BSD/5BSD`. Both repositories are **public**: this directory leaves
-out descriptions of unfixed security defects. The kernel machine keeps the
-full records (`~/5bsd-issues`, full status files) and answers questions
-through `REQUESTS.md`.
+Both repositories, `github.com/5BSD/5BSD-ports` and `github.com/5BSD/5BSD`,
+are **public**. This directory therefore leaves out descriptions of unfixed
+security defects. The kernel machine keeps the full records and answers
+questions through `REQUESTS.md`.
 
 Files here:
 - `HANDOFF.md` (this file), `REQUESTS.md` (kernel requests from the ports
@@ -24,19 +23,91 @@ Files here:
 - `designs/`, `reviews/`: the designs and reviews the ports cite, plus
   `process.md` and `implementer-checklist.md`.
 
-Paths like `/usr/obj/...`, `/home/koryheard/...` and `~/5bsd-designs/...` in
-the copied documents are on the kernel machine.
+The copied documents name many older branches (k8s/e5-lab, www/envoy-current,
+review/*, wip/* ...). Those names exist only locally on the kernel machine;
+on GitHub their commits are reachable from the five line branches or from the
+archive tag below. Paths like `/usr/obj/...` and `/home/koryheard/...` are on
+the kernel machine.
+
+## 0. What is on GitHub
+
+### 5BSD/5BSD-ports: one branch per port line
+
+| Branch | Tip | Made from |
+|---|---|---|
+| `k8s/main` | 230308f1cfa | merge of `k8s/limits-e2e` 2976c1cd0c4 and `k8s/kp7-fixes` e5b52dd775b (both on `k8s/e5-3-memory` 4f008a4f113, which contains `k8s/e5-lab` and every earlier E5 slice). The 20 OpenStack commits of `k8s/worker-builders` are **not** here; they are in `openstack/main`. |
+| `envoy/main` | 451e3bb7af1 | `www/envoy-current` 50f7dbea6d2 plus the two net/envoy-ratelimit commits cherry-picked from the gateway line (56ba30955de "new port", a797e80b47f "log listeners after binding"; each message names its original) |
+| `gateway/main` | abcb1b4f1e1 | `net/envoy-gateway` as is: net/envoy-gateway, net/agent-router, and the original net/envoy-ratelimit commits |
+| `openstack/main` | 373c1b95ffa | **head is uncommitted state:** this tip is the 2026-12-24 capture of the uncommitted files in the OpenStack worktree (the networking-5bsd ML2 driver/agent and its tests, 36 files, unreviewed) on top of `openstack/finish` 82a3e9430cf (69 reviewed-path commits, which contain `k8s/worker-builders`) |
+| `spire/main` | 19b05e083c6 | `security/spire-r1`; `security/spire-parity` (13fcbbe3c7e) is already in it and in ports main |
+| `handoff/second-machine` | (this commit) | this directory, on origin/main af3bf9827d3 |
+
+The other ports branches were checked: the 5bsd/* branches (podman-5.8.8,
+qemu-ocijail, otel-uid, fuse-client-fixes, i915-shmem-ownership,
+kubectl-portability-rev5, kubernetes-integration, glib-python-split,
+openbsd-pf-consumers) and fix/kube-proxy-pf-missing-anchor are already
+ancestors of ports main, so there was nothing to fold and no `ports/misc`
+branch is needed.
+
+**Tag `archive/portswork-2026-12-24`** (annotated) points at a commit whose
+tree is origin/main's and whose 51 parents are every remaining tip, so all of
+it stays reachable from one ref:
+- 29 `review/*` branches from the old per-review clones (CNI, CSI, CRI-O and
+  ocijail reviews, Nov to Dec 5; two share one tip);
+- 22 `wip/*-2026-12-24` captures of uncommitted state (unreviewed): the e5int
+  and k8s-integration-r1/r2 worktrees (triaged; the missing r2 work is
+  committed on the k8s line) and 19 old CNI/CRI-O composite clones;
+- `backup/k8s-e5-2-before-core-rewrite`.
+The tag message lists each with its tip, and also every branch that needed no
+parent because origin/main or a line already contains it (clone/*, work/*,
+integration/*, sync/freebsd-ports-2026-11, the old k8s slice branches, ...).
+
+### 5BSD/5BSD: one kernel snapshot to build against
+
+**Branch `ports-kernel/2026-12-24`** b608baf1a75: int/2026-12-24-p5
+56e0a7bcc0d (p4 plus the next batch; contains NS0/NS1 with pins, the
+linux-eth-unr fix, rdom E0a-E4a-split, the getrlimit k8s fix) with these
+merged in order:
+1. `fix/vm-provider-knob-batch` 47ac70b0d5b (KB2)
+2. `fix/rctl-fractional-cpu` d02b4ae5359 (contains `fix/rctl-ancestor-limits`; KB4)
+3. `test/sched-s0-r3` 7c4ddefc0ed (KB5)
+4. `kern/rdom-e4a-1b` 07a0b1ba0a6 (KB1)
+5. `test/rdom-followups` 115a67be5c3 (KB6). Conflict in
+   sys/conf/test-options (the RDOM_FAULT_INJECTION sysctl list): resolved as
+   the union of both lists.
+6. `fix/ns1-11-raw-socket-pin` b8de8dbe134 (with the p4 NS pin fixes)
+7. `kern/capprotect-cp1` f9a92705ebd. Conflicts: UPDATING (both 20261224
+   entries kept), lib/libsys/ifnet.2 (`.Dd December 24, 2026`),
+   tests/sys/net/ifdesc/Makefile (both the rtsold and the CP1 test kept).
+8. `openstack/fabric-provider` 90639ab3d1a (committed part only).
+
+**Not compiled or run** at this tip; p5 itself had a compile build. Build it
+before relying on it, and report a break through REQUESTS.md.
+
+**This machine still owns those kernel branches** and lands them on `dev`
+through its integration batches. `ports-kernel/2026-12-24` is a snapshot to
+build and test the ports against, **not a merge target**: never merge it into
+dev or base work on it. Ask for a newer snapshot in REQUESTS.md.
+
+**Tag `archive/ports-kernel-2026-12-24`** (annotated, commit tree = origin/dev's)
+keeps the rest reachable: the reds (`red/rdom-e4a-1b-h1`, `-h2`,
+`red/rctl-fractional-cpu`, `red/netstack-ns1`, `red/ns1-close-keeps-stack`,
+`red/ns1-no-ancestry`, `red/ns1-sysctl-global`, `red/capprotect-cp1`),
+`kern/rdom-e4a` (superseded by the e4a-split merge), `fix/ufs-resume-k8s` and
+`fix/k8s-bridge-local-output` (triaged in KB4), `openstack/fsb-test-followups`
+(superseded by sb/fsb on dev), the uncommitted fabric-provider worktree state
+(`wip/5BSD-openstack-fabric-2026-12-24`, unreviewed), and two unreviewed k8s
+ifclaim kernel commits from a clone (735f25e3dde, fc2979bdd58).
 
 ## 1. Coordination rules
 
-1. **The ports machine owns the ports branches** listed below. The kernel
-   machine will not commit to them.
-2. **Kernel changes stay with the kernel machine.** The rdom, rctl, netstack
-   (NS0/NS1), CP1 and OpenStack fabric-provider branches on 5BSD/5BSD land on
-   `dev` only through the kernel machine's integration batches. The ports
-   machine requests kernel work by adding an entry to `REQUESTS.md` on this
-   branch (`handoff/second-machine`) and never merges into src `dev` itself.
-3. **Ports `main`** is moved only by a reviewed merge (code review, then guest
+1. **The ports machine owns the five line branches** above and any branches
+   it makes from them. The kernel machine will not commit to them.
+2. **Kernel changes stay with the kernel machine** (rdom, rctl, netstack, CP1,
+   fabric provider, SPIRE base slices). The ports machine asks for kernel work
+   by adding an entry to `REQUESTS.md` on `handoff/second-machine` and never
+   merges into src `dev` itself.
+3. **Ports `main`** moves only by a reviewed merge (code review, then guest
    evidence, then an evidence check), from an isolated worktree, never from a
    shared checkout. No force-push, no history rewrite.
 4. **Process** (`process.md`, `implementer-checklist.md`): code review before
@@ -110,7 +181,7 @@ Other decisions that bind these ports: Q-E5 resolved as "bhyve"; installer
 media unsigned; FreeBSD upstream sync and the security-advisory picks are held
 by the owner.
 
-## 3. Kubernetes
+## 3. Kubernetes (`k8s/main`)
 
 Record: `status/5BSD-Kubernetes-status-2026-12-23.md` (sections 4, 9, 10);
 design `designs/kubernetes-e5-runtime-enforcement.md`, plan
@@ -121,52 +192,36 @@ Works: a 5BSD worker joins a kubeadm v1.36 Linux control plane and runs pods
 without limits, incl. ClusterIP Services, pod-to-Service and DNS. No pod with
 limits has run yet.
 
-Ports branches (tips 2026-12-24):
+`k8s/main` holds: E5-0..E5-2 CPU line (reviewed, packaged as ocijail _29,
+cri-o _69, kubelet _39); E5-3 memory runtime (ocijail r31, CRI-O r71,
+kubelet r40, cri-tools r7, worker tools; READY at code review re-check); the
+e2e driver with `PROFILE=cpu` and `combined` (READY); KP7 issue triage and the
+missing k8s-integration-r2 work (READY, host tests 20/20). The merge of the
+driver and KP7 halves was clean but has had no review or run as a merge.
 
-| Branch | Tip | State |
-|---|---|---|
-| `k8s/e5-lab` | e357683704e | E5-0..E5-2 CPU line (36 commits over main), reviewed, packaged (ocijail _29, cri-o _69, kubelet _39) |
-| `k8s/e5-3-memory` | 4f008a4f113 | E5-3 memory runtime (ocijail r31, CRI-O r71, kubelet r40, cri-tools r7, worker tools); READY at code review re-check |
-| `k8s/limits-e2e` | 2976c1cd0c4 | the e2e driver under version control, `PROFILE=cpu` and `combined`; READY |
-| `k8s/kp7-fixes` | e5b52dd775b | KP7 issue triage + missing r2 work (control-plane image builders etc.), rebased on E5-3; READY, host tests 20/20 |
-| `k8s/e5-0`, `k8s/e5-1`, `k8s/e5-2`, `k8s/e5-2-sandbox-order`, `k8s/e5-integration`, `k8s/burner`, `k8s/burner-e5int`, `k8s/e2e-builder-fixes` | see `git branch -v` | slice branches folded into e5-lab |
-| `k8s/worker-builders` | dd7fb08aaf3 | **naming hazard**: also carries 20 OpenStack commits; the k8s builder part is on main. Do not merge it as "k8s" |
-| `wip/5BSD-ports-e5int-2026-12-24` | 3f17e307e77 | uncommitted burner change (superseded by e5lab) |
-| `wip/5BSD-ports-k8s-integration-r1-2026-12-24`, `wip/5BSD-ports-k8s-integration-r2-2026-12-24` | see record | uncommitted state of the old integration worktrees (triaged in `reviews/k8s-integration-worktrees-triage-2026-12-23.md`; missing r2 work is on kp7) |
-| `review/*`, `clone/k8s-*`, `work/*`, `5bsd/kubernetes-integration`, `5bsd/kubectl-portability-rev5`, `integration/runtime-pid-boundaries`, `fix/kube-proxy-pf-missing-anchor` | | older lanes (Nov-Dec 5), kept for history; most content is on main or e5-lab |
-| `wip/k8s-*-2026-12-24` | | uncommitted state of the old per-review clones under the kernel machine's home (CNI/CRI-O composites); history only |
-
-Kernel branches it depends on (5BSD/5BSD, owned by the kernel machine):
-
-| Branch | Tip | State |
-|---|---|---|
-| `kern/rdom-e4a-1b` (KB1) | 07a0b1ba0a6 | E4a-1b tmpfs/shm/SysV memory owners; CODE-READY; reds `red/rdom-e4a-1b-h1` 0c85334d19f, `-h2` 15e079d2320; goes into p5 |
-| `fix/vm-provider-knob-batch` (KB2) | 47ac70b0d5b | harness; READY |
-| `fix/rctl-ancestor-limits`, `fix/rctl-fractional-cpu` (KB4) | e255278363e, d02b4ae5359 | READY; red `red/rctl-fractional-cpu` 75621b457b3 |
-| `test/sched-s0-r3` (KB5), `test/rdom-followups` (KB6) | 7c4ddefc0ed, 115a67be5c3 | need re-check |
-| `kern/rdom-e0a` .. `kern/rdom-e4a-split` | | merged earlier slices, for reference |
-| `fix/ufs-resume-k8s`, `fix/k8s-bridge-local-output` | 8782975c827, 1e206f444b5 | old; triaged in KB4 (bridge filter dropped, owner 7) |
+Kernel side, in `ports-kernel/2026-12-24`: KB1 `kern/rdom-e4a-1b`
+(CODE-READY), KB2 knob batch (READY), KB4 rctl picks (READY), KB5/KB6 tests
+(need re-check). They land on dev in p5 or later.
 
 Next, in order:
 1. KP2, the CPU-only limits pod (status §10.2-10.3): the builder base image
    `worker-root-builder-r2` is rebuilt and boot-checked on the kernel machine;
-   steps 2-7 remain (regenerate builder/ports tars from `k8s/limits-e2e`,
+   steps 2-7 remain (regenerate builder/ports tars from the driver tree,
    move the old worker dir aside, build the worker image in a guest, build
    `ocijail-mut-e5-2`, dry-run must show 0 missing, re-bootstrap the control
    plane on a quiet host, `PROFILE=cpu sh run-limits-e2e.sh run`, evidence
    check). The lab artifacts (control-plane disk, package sets, worker stage)
-   are on the kernel machine under `/usr/obj/5BSD-e2e-wrk`: either rebuild
-   them on the ports machine or ask for a copy in REQUESTS.md.
-2. KP4: merge the k8s line (e5-lab + E5-3 + limits-e2e + kp7) to ports main
-   from a clean worktree after KP2 passes; rerun the package-set check; push
-   (owner answer 4).
+   are on the kernel machine under `/usr/obj/5BSD-e2e-wrk`: rebuild them on the
+   ports machine or ask for a copy in REQUESTS.md.
+2. KP4: merge `k8s/main` to ports main from a clean worktree after KP2
+   passes; rerun the package-set check; push (owner answer 4).
 3. KP5: combined CPU+memory pod once KB1 and the memory flip (KB3, kernel,
    amd64 only) are on the publication base.
 4. KP6: E5-5 worker config, docs, mixed-worker run, critest.
 - PORTREVISION: no bump until content is final (ocijail r31, CRI-O r71,
   kubelet r40, cri-tools r7; no archives of those revisions exist).
 
-## 4. Envoy, Envoy Gateway, Agent Router, rate limit
+## 4. Envoy (`envoy/main`) and the gateways (`gateway/main`)
 
 Records: `status/5BSD-SPIRE-and-gateways-status-2026-12-23.md` §2-4 and §7,
 `status/5BSD-Envoy-ports-handoff-2026-12-22.md`,
@@ -174,77 +229,73 @@ Records: `status/5BSD-SPIRE-and-gateways-status-2026-12-23.md` §2-4 and §7,
 `reviews/envoy-ports-review-1.md`, `-review-2-www-envoy.md`,
 `-review-2-net-ports.md`, checklist and completion audit.
 
-| Branch | Tip | State |
-|---|---|---|
-| `www/envoy-current` | 50f7dbea6d2 | www/envoy 1.40.2 (Bazel 9); review 2 NOT READY on N1 (lock and closure made with host bazel9 9.3.1; tree has 9.3.3) and N2 (host build is a rehearsal only) |
-| `net/envoy-gateway` | abcb1b4f1e1 | net/envoy-ratelimit 1.4.1, net/envoy-gateway 1.10.1, net/agent-router 1.3.0; CODE-READY at review 2, review-2 lows done (EV-NL), needs a diff re-check |
+- `envoy/main`: www/envoy 1.40.2 (Bazel 9), review 2 NOT READY on N1 (lock and
+  closure made with host bazel9 9.3.1; the tree has 9.3.3) and N2 (a host
+  build is a rehearsal only); plus net/envoy-ratelimit 1.4.1 (two commits
+  cherry-picked from the gateway line).
+- `gateway/main`: net/envoy-gateway 1.10.1 and net/agent-router 1.3.0 (and the
+  original ratelimit commits). CODE-READY at review 2; review-2 lows done
+  (EV-NL), needs a diff re-check.
+- Combining them (EV-M9) conflicts textually in UIDs and GIDs (envoy 414,
+  agent_router 415) and in net/Makefile (the ratelimit SUBDIR line now on
+  both sides); the ratelimit files themselves merge cleanly (identical).
 
 Next (slices EV-* in the gateways status §3.1):
 1. EV-BZ: build devel/bazel9 9.3.3 from the tree, rerun the offline fetch with
    it; if it passes set `>=9.3.3`, else regenerate the lock and distfiles.
    Reviewer re-checks the diff.
 2. EV-G1: Gateway/Agent/ratelimit packages from the committed fix round.
-3. EV-B1: Envoy from-scratch build, empty cache, no network, clean root
-   with only this tree's packages: in a **bhyve guest** (Intel host, or AMD
-   once the stages carry fix/hwpmc-amd-v2-bhyve). About 12 h at all CPUs.
-4. EV-M9: merge `www/envoy-current` first, rebase `net/envoy-gateway` on it
-   (UIDs/GIDs 414 then 415 conflict textually), rebuild the Go packages.
+3. EV-B1: Envoy from-scratch build, empty cache, no network, clean root with
+   only this tree's packages, in a **bhyve guest** (Intel host, or AMD once
+   the stages carry fix/hwpmc-amd-v2-bhyve). About 12 h at all CPUs.
+4. EV-M9: combine `envoy/main` and `gateway/main` (conflicts above), rebuild
+   the Go packages.
 5. EV-E evidence once (ratelimit lifecycle and certgen pairs green/red, rc
    runtime incl. shutdown with the child running, Gateway RLS through Redis,
    watchdog capture, PGV pin, Agent Router token budgets as its gate), then
    EV-C evidence check and merge to ports main.
 
-## 5. OpenStack
+## 5. OpenStack (`openstack/main`)
 
 Records: `status/5BSD-OpenStack-port-status-2026-12-20-excerpt.md`,
 `designs/openstack-port-handoff-2026-12-22.md`, design
 `designs/network-stacks-and-broker.md` rev 1.3a (READY), fabric contracts in
 `designs/openstack-fabric-*.md`.
 
-Ports:
+`openstack/main`: Keystone, Placement, Glance, neutron-server (API only) and
+the Nova control plane qualified in guests; libvirt 12.9.0 with bhyve;
+nova-compute partial (TCG cannot load vmm.ko). **The tip commit is the
+captured uncommitted networking-5bsd ML2 driver/agent work** (unreviewed,
+not built as a package); review it or split it before building on it. The
+branch is based on an older ports main and needs a rebase onto current main
+before a merge.
 
-| Branch | Tip | State |
-|---|---|---|
-| `openstack/finish` | 82a3e9430cf | 69 commits over the old main: Keystone, Placement, Glance, neutron-server (API only), Nova control plane qualified in guests; libvirt 12.9.0 with bhyve; nova-compute partial (TCG cannot load vmm.ko) |
-| `wip/5BSD-ports-openstack-2026-12-24` | see record | uncommitted networking-5bsd ML2 driver/agent and tests from the worktree |
-| `k8s/worker-builders` | dd7fb08aaf3 | also holds 20 OpenStack commits (also on openstack/finish) |
+Kernel/base side (kernel machine; in `ports-kernel/2026-12-24` where
+committed): NS0/NS1 and pins, the eth-unr fix, CP1, the
+`openstack/fabric-provider` BSDNetwork broker (its large uncommitted part is
+only in the src archive tag). The broker/VIF base slices (NS2..NS6, NB0-NB2,
+SB1, BV1) stay on the kernel machine.
 
-Kernel/base branches (5BSD/5BSD, kernel machine): `test/netstack-ns0`
-5266e55d2f0, `fix/linux-eth-unr-vnet-order` d0cfe2dfd7c, `kern/netstack-ns1`
-3676d995d8c with pins `test/netstack-ns1-pins` 74978bc5497 and
-`fix/ns1-11-raw-socket-pin` b8de8dbe134, reds `red/netstack-ns1` be6bb1a27ac,
-`red/ns1-*`; all CODE-READY and inside int/2026-12-23-p4 (evidence running).
-`kern/capprotect-cp1` f9a92705ebd (red `red/capprotect-cp1` bd3e7f5ff9d) READY
-for the next batch. `openstack/fabric-provider` 90639ab3d1a is the isolated
-BSDNetwork broker provider (much uncommitted work, saved locally on the kernel
-machine; the broker is base code and stays there). `openstack/fsb-test-followups`
-47ad6f51863.
+Next on the ports side: OS1-OS3 (ML2 mechanism driver and agent, `bsd_tap` VIF
+type and os-vif plugin, Nova wait on Neutron's plug event, libvirt handing the
+tap descriptor to bhyve), config drive v1, the rebase. VM boot and live
+migration need physical VT-x/AMD-V hosts (owner Q11): QEMU TCG cannot run
+bhyve. No root process except libvirtd (C2).
 
-Next: the broker/VIF path is base work (kernel machine, NS2..NS6, NB0-NB2,
-SB1, BV1); the ports side is OS1-OS3 (ML2 mechanism driver and agent,
-`bsd_tap` VIF type and os-vif plugin, Nova wait on Neutron's plug event,
-libvirt handing the tap descriptor to bhyve), config drive v1, and the
-rebase of `openstack/finish` onto current main. VM boot and live migration
-need physical VT-x/AMD-V hosts (owner Q11): QEMU TCG cannot run bhyve.
-No root process except libvirtd (C2).
-
-## 6. SPIRE
+## 6. SPIRE (`spire/main`)
 
 Records: `status/5BSD-SPIRE-and-gateways-status-2026-12-23.md` §1, §3.2,
 §6-7; reviews `reviews/spire-port-review-1.md` (READY, 13 lows),
 `reviews/spire-port-native-security-review.md`.
 
-| Branch | Tip | State |
-|---|---|---|
-| main | (13fcbbe3c7e and 53c964413a9 on main) | security/spire level 1 (upstream-on-Linux parity plus hardening R1-R5), guest SP-G4 51/51 VM_CLEAN |
-| `security/spire-r1` | 19b05e083c6 | review-1 lows (README, L9 logging, locked-state checks); compiled; next: package build, SP-G5 guest run, diff review, merge |
-| `security/spire-parity` | 13fcbbe3c7e | = main's port commit; history |
-
-Next: SP-R1 (above). Then SP-SB1 (register spire-server/agent as exec-only
-applications) after the base fix SP-B1 (kernel machine, Q-S1); SP-B4
-`LOCAL_PEERTOKEN` (kernel machine, Q-S2) then the port compares
-uniqueid/execgen against it; SP-B2 daemon `--protect` after CP1 (kernel
-machine, Q-S3). TPM attestor deferred (Q-S4).
+Ports main already has security/spire level 1 (upstream-on-Linux parity plus
+hardening R1-R5; guest SP-G4 51/51 VM_CLEAN). `spire/main` adds the review-1
+lows (README, L9 logging, locked-state checks; compiled). Next: package
+build, SP-G5 guest run, diff review, merge. Then SP-SB1 (register
+spire-server/agent as exec-only applications) after the base fix SP-B1
+(kernel machine, Q-S1); SP-B4 `LOCAL_PEERTOKEN` (kernel machine, Q-S2), then
+the port compares uniqueid/execgen against it; SP-B2 daemon `--protect` after
+CP1 (kernel machine, Q-S3). TPM attestor deferred (Q-S4).
 
 ## 7. Build and test procedure
 
@@ -257,19 +308,22 @@ machine, Q-S3). TPM attestor deferred (Q-S4).
   if set up, with the same 5BSD-built dependencies). Heavy builds (Envoy,
   bazel9, worker images) run one at a time under a host-wide build lock; use
   all CPUs.
-- Base for guests: a 5BSD publication from `/usr/obj/usr/src/repo` (or a copy
-  requested from the kernel machine). Guest runs use the kernel machine's
-  `vm-provider.sh` harness (src `tools/build/fuchsia/vm-provider.sh`), plane on
-  (`capability_plane` enabled, the real host configuration), QEMU by default,
-  `VM_BACKEND=bhyve` once the stage kernel has the hwpmc fix (or on Intel).
+- Kernel and world for guests: build `ports-kernel/2026-12-24` from 5BSD/5BSD
+  (GENERIC and GENERIC-TEST, -Werror), or use a publication requested from the
+  kernel machine.
+- Guest runs use the `vm-provider.sh` harness (src
+  `tools/build/fuchsia/vm-provider.sh`), plane on (the real host
+  configuration), QEMU by default, `VM_BACKEND=bhyve` once the stage kernel has
+  the hwpmc fix (or on Intel).
 - Evidence names a commit: reviews and runs cite the branch tip they used.
 - Report only the checks actually run; package signing is not verified boot
   and not protection against a compromised root.
 
 ## 8. What the kernel machine still does for these ports
 
-- Lands KB1/KB2/KB4-KB6, NS0/NS1, CP1, fabric provider and the SPIRE base
+- Lands KB1/KB2/KB4-KB6, NS0/NS1, CP1, the fabric provider and the SPIRE base
   slices through its integration batches, and reports the dev merge hashes in
-  `REQUESTS.md` under each request.
+  `REQUESTS.md` under each request; publishes newer `ports-kernel/*`
+  snapshots on request.
 - Builds the publication worlds the worker images use (owner answer 3).
 - Answers record questions (issue files, the full status chronologies).
