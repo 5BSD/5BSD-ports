@@ -1,0 +1,26 @@
+#!/bin/sh
+# PROVIDE: kubelet
+# REQUIRE: DAEMON crio
+# KEYWORD: shutdown
+. /etc/rc.subr
+name="kubelet"
+rcvar="kubelet_enable"
+load_rc_config "$name"
+if [ -f /var/db/kubelet/kubeadm-flags.env ]; then
+    . /var/db/kubelet/kubeadm-flags.env
+fi
+: ${kubelet_enable:="NO"}
+: ${kubelet_config:="/var/db/kubelet/config.yaml"}
+: ${kubelet_log:="/var/log/kubelet.log"}
+required_files="${kubelet_config}"
+command="/usr/sbin/daemon"
+procname="/usr/sbin/daemon"
+kubelet_exec="%%PREFIX%%/bin/kubelet"
+pidfile="/var/run/${name}.supervisor.pid"
+kubelet_child_pidfile="/var/run/${name}.pid"
+# Stop the supervisor so an intentional service stop cannot respawn kubelet.
+# Keep rc's flags for the child, not daemon(8).
+kubelet_args="${KUBELET_KUBEADM_ARGS} ${kubelet_flags}"
+kubelet_flags=""
+command_args="-f -H -o ${kubelet_log} -R 5 -P ${pidfile} -p ${kubelet_child_pidfile} ${kubelet_exec} --config=${kubelet_config} --kubeconfig=%%PREFIX%%/etc/kubernetes/kubelet.conf --bootstrap-kubeconfig=%%PREFIX%%/etc/kubernetes/bootstrap-kubelet.conf ${kubelet_args}"
+run_rc_command "$1"

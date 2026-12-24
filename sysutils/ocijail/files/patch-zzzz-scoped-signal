@@ -1,0 +1,278 @@
+--- ocijail/kill.cpp.orig
++++ ocijail/kill.cpp
+@@ -5,6 +5,8 @@
+ #include "nlohmann/json.hpp"
+ 
+ #include "kill.h"
++#include "scoped_signal.h"
++#include "scoped_jail.h"
+ 
+ namespace fs = std::filesystem;
+ 
+@@ -30,45 +32,22 @@
+ }
+ 
+ void kill::run() {
+-    int signum = 0;
+-    if (signame_) {
+-        // This can be either the signal number or its name. Try the
+-        // number first.
+-        size_t len = 0;
+-        try {
+-            signum = std::stoi(*signame_, &len, 10);
+-        } catch (...) {
+-            // if we get an exception, try matching it as a signal
+-            // name.
+-            len = 0;
+-        }
+-        if (len != signame_->size()) {
+-            for (int i = 0; i < sys_nsig; i++) {
+-                if (sys_signame[i] && *signame_ == sys_signame[i]) {
+-                    signum = i;
+-                    break;
+-                }
+-            }
+-        }
+-        if (signum == 0) {
+-            throw std::runtime_error("Unknown signal name " + *signame_);
+-        }
+-    } else {
+-        signum = SIGTERM;
+-    }
+-
++    const int signum = signame_ ? parse_container_signal(*signame_) : SIGTERM;
+     auto state = app_.get_runtime_state(id_);
+     auto lk = state.lock();
+     state.load();
+ 
+     if (state["status"] == "created" || state["status"] == "running") {
+-        if (::kill(state["pid"], signum) < 0 && errno != ESRCH) {
+-            throw std::system_error(
+-                errno,
+-                std::system_category(),
+-                "sending signal to pid " +
+-                    std::to_string(state["pid"].get<int>()));
+-        }
++        const int target=all_ ? -1 : (pid_ ? *pid_ : positive_container_id(state["pid"]));
++        if (!all_ && target<=0) throw std::runtime_error("invalid container process ID");
++        auto j=checked_container_jail(state,id_);
++        run_scoped_signal(lk.fd_, [&] {
++            auto current=checked_container_jail(state,id_);
++            if (current.jid()!=j.jid()) throw std::runtime_error("container jail changed");
++            current.attach();
++            if (::kill(target,signum)<0 && errno!=ESRCH)
++                throw std::system_error(errno,std::system_category(),"sending scoped signal");
++        });
+     }
+ }
+ 
+--- ocijail/kill.h.orig
++++ ocijail/kill.h
+@@ -17,7 +17,7 @@
+     std::string id_;
+     std::optional<std::string> signame_;
+     std::optional<int> pid_;
+-    bool all_;
++    bool all_{};
+ };
+ 
+ }  // namespace ocijail
+--- ocijail/delete.cpp.orig
++++ ocijail/delete.cpp
+@@ -8,6 +8,8 @@
+ #include "delete.h"
+ #include "hook.h"
+ #include "jail.h"
++#include "scoped_jail.h"
++#include <optional>
+ #include "mount.h"
+ #include "resource.h"
+ 
+@@ -43,7 +45,10 @@
+     state.load();
+ 
+     // update state
+-    state.check_status();
++    bool valid_pid=false;
++    try { (void)positive_container_id(state["pid"]); valid_pid=true; }
++    catch (const std::runtime_error&) { /* Old failed-create state: no PID probe. */ }
++    if (valid_pid) state.check_status();
+ 
+     // The specification limits delete to just containers in "stopped" state. In
+     // practice, both runc and crun relax this requirement:
+@@ -57,9 +62,9 @@
+     if (state["status"] == "stopped") {
+         // Nothing to do here
+     } else if (state["status"] == "created") {
+-        ::kill(state["pid"], SIGKILL);
++        // jail_remove below terminates container processes without a global PID signal.
+     } else if (state["status"] == "running" && force_) {
+-        ::kill(state["pid"], SIGKILL);
++        // jail_remove below terminates container processes without a global PID signal.
+     } else {
+         std::stringstream ss;
+         ss << "delete: container not in \"stopped\" or \"created\" state "
+@@ -68,11 +73,15 @@
+         throw std::runtime_error(ss.str());
+     }
+ 
++    std::optional<jail> target;
++    try { target=checked_container_jail(state,id_); }
++    catch (const std::system_error& e) {
++        if (e.code().value()!=ENOENT) throw;
++        // Exact name is absent: ordinary idempotent delete still cleans mounts.
++    }
++    if (target) target->remove();
+     if (state.contains("rss_rule"))
+         remove_rss_rule(state["rss_rule"].get<std::string>());
+-
+-    auto j = jail::find(int(state["jid"]));
+-    j.remove();
+ 
+     bool root_readonly = false;
+     if (state.contains("root_readonly")) {
+--- ocijail/scoped_signal.h.orig
++++ ocijail/scoped_signal.h
+@@ -0,0 +1,99 @@
++#pragma once
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <cerrno>
++#include <charconv>
++#include <limits>
++#include <cctype>
++#include <string>
++#include <string_view>
++#include <system_error>
++#include <signal.h>
++#include "waitable_children.h"
++
++namespace ocijail {
++template<class Value>
++int positive_container_id(const Value& value) {
++    if (!value.is_number_integer()) throw std::runtime_error("non-integer container identity");
++    if (value.is_number_unsigned()) {
++        auto n=value.template get<uint64_t>();
++        if (n==0 || n>static_cast<uint64_t>(std::numeric_limits<int>::max()))
++            throw std::runtime_error("container identity out of range");
++        return static_cast<int>(n);
++    }
++    auto n=value.template get<int64_t>();
++    if (n<=0 || n>std::numeric_limits<int>::max()) throw std::runtime_error("container identity out of range");
++    return static_cast<int>(n);
++}
++inline int parse_container_signal(std::string_view text) {
++    int value = -1;
++    auto [end, ec] = std::from_chars(text.data(), text.data()+text.size(), value);
++    if (ec == std::errc{} && end == text.data()+text.size()) {
++        if (value >= 0 && value <= _SIG_MAXSIG) return value;
++        throw std::invalid_argument("signal number out of range");
++    }
++    std::string name(text);
++    for (auto& c : name) c = std::tolower(static_cast<unsigned char>(c));
++    if (name.starts_with("sig")) name.erase(0,3);
++    for (int i=1; i<sys_nsig; ++i) {
++        if (!sys_signame[i]) continue;
++        std::string candidate(sys_signame[i]);
++        for (auto& c : candidate) c=std::tolower(static_cast<unsigned char>(c));
++        if (name == candidate) return i;
++    }
++    throw std::invalid_argument("unknown signal");
++}
++
++// Parent holds the state lock throughout. Child closes its inherited reference
++// without LOCK_UN and exits without running inherited C++ destructors.
++// The callback must attach/validate the jail before calling kill.
++template<class Action>
++void run_scoped_signal(int state_lock_fd, Action action) {
++    waitable_children disposition;
++    int pipefd[2];
++    if (pipe2(pipefd, O_CLOEXEC) < 0)
++        throw std::system_error(errno, std::system_category(), "signal result pipe");
++    pid_t child = fork();
++    if (child < 0) {
++        int error=errno; close(pipefd[0]); close(pipefd[1]);
++        throw std::system_error(error, std::system_category(), "signal helper fork");
++    }
++    if (child == 0) {
++        close(pipefd[0]);
++        if (state_lock_fd >= 0) close(state_lock_fd);
++        int error=0;
++        try { action(); }
++        catch (const std::system_error& e) { error=e.code().value(); if (!error) error=EIO; }
++        catch (...) { error=EIO; }
++        const char* data=reinterpret_cast<const char*>(&error);
++        size_t done=0;
++        while (done<sizeof(error)) {
++            ssize_t n=write(pipefd[1],data+done,sizeof(error)-done);
++            if (n<0 && errno==EINTR) continue;
++            if (n<=0) _exit(125);
++            done+=static_cast<size_t>(n);
++        }
++        close(pipefd[1]);
++        _exit(0);
++    }
++    close(pipefd[1]);
++    int error=0, read_error=0;
++    size_t done=0;
++    while (done<sizeof(error)) {
++        ssize_t n=read(pipefd[0],reinterpret_cast<char*>(&error)+done,sizeof(error)-done);
++        if (n<0 && errno==EINTR) continue;
++        if (n<=0) { read_error=n<0 ? errno : EIO; break; }
++        done+=static_cast<size_t>(n);
++    }
++    close(pipefd[0]);
++    int status=0; pid_t waited;
++    do { waited=waitpid(child,&status,0); } while(waited<0 && errno==EINTR);
++    if (waited<0) throw std::system_error(errno,std::system_category(),"wait signal helper");
++    disposition.restore();
++    if (read_error || !WIFEXITED(status) || WEXITSTATUS(status)!=0)
++        throw std::system_error(read_error ? read_error : EIO,std::system_category(),"signal helper incomplete");
++    if (error) throw std::system_error(error,std::system_category(),"scoped signal failed");
++}
++}
+--- ocijail/scoped_jail.h.orig
++++ ocijail/scoped_jail.h
+@@ -0,0 +1,23 @@
++#pragma once
++#include <sys/param.h>
++#include <sys/sysctl.h>
++#include <sys/user.h>
++#include "jail.h"
++#include "scoped_signal.h"
++namespace ocijail {
++// Caller holds the runtime state lock; this is not an atomic guard against
++// privileged external jail removal/recreation or renaming.
++// After this check, successful jail::attach() establishes the target prison.
++// Do not check our own kinfo_proc.ki_jid afterward: the kernel reports zero
++// for processes in the querying process's own prison (kern_proc.c).
++template<class State>
++jail checked_container_jail(State& state, const std::string& id) {
++    const int jid=positive_container_id(state["jid"]);
++    if (jid<=0) throw std::runtime_error("invalid container jail ID");
++    std::string name=id;
++    if (state.contains("parent_jail")) name=state["parent_jail"].template get<std::string>()+"."+id;
++    auto j=jail::find(name);
++    if (j.jid()!=jid) throw std::runtime_error("container jail identity mismatch");
++    return j;
++}
++}
+--- ocijail/BUILD.orig
++++ ocijail/BUILD
+@@ -21,6 +21,14 @@
+         "jail.h",
+         "kill.cpp",
+         "kill.h",
++        "create_channel.h",
++        "waitable_children.h",
++        "scoped_signal.h",
++        "scoped_jail.h",
++        "resource.h",
++        "update.cpp",
++        "update.h",
++        "update_resources.h",
+         "list.cpp",
+         "list.h",
+         "main.cpp",

@@ -1,0 +1,20 @@
+#!/bin/sh
+# PROVIDE: crio
+# REQUIRE: DAEMON
+# KEYWORD: shutdown
+. /etc/rc.subr
+name="crio"
+rcvar="crio_enable"
+load_rc_config "$name"
+: ${crio_enable:="NO"}
+: ${crio_config:="%%PREFIX%%/etc/crio/crio.conf"}
+: ${crio_log:="/var/log/crio.log"}
+required_files="${crio_config}"
+command="/usr/sbin/daemon"
+procname="%%PREFIX%%/bin/crio"
+pidfile="/var/run/${name}.pid"
+# Keep rc's flags for the child, not daemon(8).
+crio_args="${crio_flags}"
+crio_flags=""
+command_args="-f -H -o ${crio_log} -p ${pidfile} ${procname} --config=${crio_config} ${crio_args}"
+run_rc_command "$1"
