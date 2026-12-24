@@ -65,7 +65,7 @@ WORKER_IP=${WORKER_IP:-172.30.55.22}
 CP_IP=${CP_IP:-172.30.55.1}
 PF_SAMPLE=${PF_SAMPLE:-/usr/obj/5BSD-k8sbase-run24-cni-gen/pf.conf}
 CNI_SUPERNET=${CNI_SUPERNET:-10.244.0.0/16}
-REGISTRY_SCRIPT=${REGISTRY_SCRIPT:-$TOOLS/probe-registry.py} # E5-lab catalog pins the memory-capable r2 burner
+REGISTRY_SCRIPT=${REGISTRY_SCRIPT:-$TOOLS/probe-registry.py} # E5-lab catalog pins the memory-capable r3 burner
 REGISTRY_HOLD_SCRIPT=${REGISTRY_HOLD_SCRIPT:-$W/registry/probe-registry-hold.py}
 BURNER_IMAGE=${BURNER_IMAGE:-127.0.0.1:5000/5bsd/native-burner@sha256:fe8078fd4fa8a6466f8a54eb653553a2e8a082861254ea4539a54a24cee2c950}
 PROBE_IMAGE=${PROBE_IMAGE:-127.0.0.1:5000/5bsd/native-probe@sha256:ea21dcf744d640ec861110001a00579822eb60b67d04d720bca59068abd99515}
@@ -395,8 +395,8 @@ stage_gate() {
 	{
 		echo "--- kern.rdom.features (want CPU bits 0x1/0x8 and memory bit 0x4: 13 or more)"; wssh 'sysctl -n kern.rdom.features'
 		echo "--- ocijail features / rdom check"; wssh 'ocijail features; ocijail rdom check'
-		echo "--- kubelet-rdom-labels CPU and memory output"; wssh '/usr/local/libexec/5bsd/kubelet-rdom-labels'; wssh '/usr/local/libexec/5bsd/kubelet-rdom-labels --pod-quota'
-		echo "--- kubelet environment gate"; wssh 'ps -axeww | grep "[k]ubelet" | tr " " "\n" | grep KUBELET_FREEBSD_POD_CPU_QUOTA | sort -u'
+		echo "--- kubelet-rdom-labels CPU and memory output"; wssh '/usr/local/libexec/5bsd/kubelet-rdom-labels'; wssh '/usr/local/libexec/5bsd/kubelet-rdom-labels --pod-quota'; wssh '/usr/local/libexec/5bsd/kubelet-rdom-labels --pod-memory'
+		echo "--- kubelet environment gates"; wssh 'ps -axeww | grep "[k]ubelet" | tr " " "\n" | grep -E "KUBELET_FREEBSD_POD_(CPU_QUOTA|MEMORY_LIMIT)=" | sort -u'
 		echo "--- node labels"; K "get node $WORKER_NAME --show-labels"
 		echo "--- swap"; wssh 'swapinfo'
 	} > "$E/gate.txt" 2>&1
@@ -426,6 +426,11 @@ stage_gate() {
 	fi
 	if [ "$PROFILE" = combined ]; then
 		grep -q '5bsd.io/memory-limit=enforced-swap-backed' "$E/gate.txt" && verdict G_MEMORY_LABEL PASS "memory-limit=enforced-swap-backed" || verdict G_MEMORY_LABEL FAIL "memory enforcement label absent; see gate.txt"
+		# E5-3 review 2 L-1: the pod memory limit reaches the pod domain only with
+		# the kubelet's gate (K12); without it every J_ verdict could pass while
+		# the pod domain stays unlimited.
+		[ "$(wssh '/usr/local/libexec/5bsd/kubelet-rdom-labels --pod-memory' 2>/dev/null)" = 1 ] && verdict G_POD_MEMORY_CHECK PASS "kubelet-rdom-labels --pod-memory = 1" || verdict G_POD_MEMORY_CHECK FAIL "see gate.txt"
+		grep -q "KUBELET_FREEBSD_POD_MEMORY_LIMIT=1" "$E/gate.txt" && verdict G_POD_MEMORY_ENV PASS "kubelet runs with KUBELET_FREEBSD_POD_MEMORY_LIMIT=1" || verdict G_POD_MEMORY_ENV FAIL "pod memory gate not 1"
 	fi
 	[ -z "$(wssh 'swapinfo | tail -n +2')" ] && verdict G_SWAP_OFF PASS "no swap device active" || verdict G_SWAP_OFF FAIL "swap active"
 	if K "apply --dry-run=server -f -" < "$MANIFESTS/pod-level.yaml" > "$E/pod-level-preflight.log" 2>&1; then
@@ -534,6 +539,11 @@ stage_memory_pod() {
 	mem_limit=$(domfield "$mct" limit); mem_committed=$(domfield "$mct" committed)
 	mem_oom_base=$(domfield "$mct" oomerr_baseline)
 	[ "$mem_limit" = 134217728 ] && verdict J_MEMORY_LIMIT_READBACK PASS "memory.limit=$mem_limit" || verdict J_MEMORY_LIMIT_READBACK FAIL "memory.limit=$mem_limit wanted 134217728"
+	# The pod domain carries the declared-all aggregate (one container: its 128 MiB),
+	# the end-to-end proof of review 1 H2 and of the kubelet gate (review 2 L-1).
+	oc "resources --pod $msb" > "$E/limits-cpu-memory.pod-resources" 2>&1
+	pod_mem_limit=$(domfield "$msb" limit --pod)
+	[ "$pod_mem_limit" = 134217728 ] && verdict J_POD_MEMORY_LIMIT_READBACK PASS "pod domain memory.limit=$pod_mem_limit" || verdict J_POD_MEMORY_LIMIT_READBACK FAIL "pod domain memory.limit=$pod_mem_limit wanted 134217728"
 	[ "$(domfield "$mct" quota_us)" = $((QUOTA_MILLI * 100)) ] && verdict J_CPU_QUOTA_READBACK PASS "quota_us=$(domfield "$mct" quota_us)" || verdict J_CPU_QUOTA_READBACK FAIL "quota_us=$(domfield "$mct" quota_us)"
 	[ "${mem_committed:-0}" -gt 0 ] 2>/dev/null && verdict J_MEMORY_CHARGED PASS "committed=$mem_committed" || verdict J_MEMORY_CHARGED FAIL "committed=$mem_committed"
 	# Preserve the CRI view while the process is alive: CRI-O maps the kernel's
