@@ -127,6 +127,11 @@ do-test:
 		${WRKSRC}/ocijail/rdom_runtime.cpp ${WRKSRC}/ocijail/rdom_apply.cpp \
 		${LDFLAGS} -o ${WRKDIR}/test-rdom-apply
 	${WRKDIR}/test-rdom-apply
+	${CXX} ${CXXFLAGS} -DOCIJAIL_TEST_SKIP_RDOM_POLICY -Wall -Wextra -I${FILESDIR}/tests \
+		${FILESDIR}/tests/rdom-mutation.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
+		${WRKSRC}/ocijail/rdom_runtime.cpp ${WRKSRC}/ocijail/rdom_apply.cpp \
+		${LDFLAGS} -o ${WRKDIR}/test-rdom-mutation
+	${WRKDIR}/test-rdom-mutation
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin

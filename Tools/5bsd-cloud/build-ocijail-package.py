@@ -241,6 +241,16 @@ def main(argv=None):
                      '-I' + str(files / 'tests'), *[str(files / x) if x.startswith('tests/') else x for x in sources],
                      '-o', str(binary)])
                 run(name + '-test', [str(binary)], require=marker)
+            # E5-3 review 2 M-A: the mutation build's rdom_apply.cpp against the fake
+            # (the define reaches only this test program, never the shipped binary).
+            mutation = work / 'rdom-mutation-test'
+            run('rdom-mutation-test-build',
+                ['c++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-DOCIJAIL_TEST_SKIP_RDOM_POLICY',
+                 '-I' + str(wrksrc), '-I' + str(rdom_root), '-isystem', str(headers),
+                 '-I' + str(files / 'tests'), str(files / 'tests/rdom-mutation.cpp'),
+                 str(wrksrc / 'ocijail/rdom_client.cpp'), str(wrksrc / 'ocijail/rdom_runtime.cpp'),
+                 str(wrksrc / 'ocijail/rdom_apply.cpp'), '-o', str(mutation)])
+            run('rdom-mutation-test', [str(mutation)], require='rdom mutation checks')
         run('stage', [*base, 'stage'])
         run('upstream-create-test', ['python3.12', '-B',
             str(wrksrc / 'test/create_test.py')], cwd=wrksrc)

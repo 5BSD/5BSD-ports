@@ -77,7 +77,8 @@ int apply_quota(client& c, const handle& h, uint64_t quota_ns, uint64_t period_n
 
 // The one place a memory limit reaches the kernel on create and update, under
 // the same compile-time mutation define as the CPU quota: the mutation build
-// skips both policy calls, so the guest's memory checks must fail on it too
+// skips both policy calls (and the memory readback comparison,
+// memory_limit_reads_back), so the guest's memory checks must fail on it too
 // (tests/guest-e51.sh MEM_LIMIT_ENFORCED, MEM_OOM_EVIDENCE).  One define, so
 // that one MUT build proves both and the shipped-binary scan has one name to
 // refuse.
@@ -91,6 +92,22 @@ int apply_memory(client& c, const handle& h, uint64_t limit) {
     return 0;
 #else
     return limit == RDOM_MEM_UNLIMITED ? c.clear_memory(h) : c.set_memory(h, limit);
+#endif
+}
+
+// Whether the domain holds the memory limit that apply_memory was asked to set.
+// The mutation build skips the policy call AND this comparison (E5-3 review 2
+// M-A): otherwise every memory-limited create and update would fail with EIO
+// at the readback, and the mutation would prove only that the readback catches
+// a skipped call, not that the guest checks fail on a container that runs
+// unlimited.  The shipped build compares.
+bool memory_limit_reads_back(const domain_info& info, uint64_t want) {
+#ifdef OCIJAIL_TEST_SKIP_RDOM_POLICY
+    (void)info;
+    (void)want;
+    return true;
+#else
+    return info.mem_limit == want;
 #endif
 }
 
@@ -303,7 +320,7 @@ int create_domain(client& c, const handle& root, const domain_target& target,
         if (e == 0) {
             domain_info readback;
             e = c.info(domain, &readback);
-            if (e == 0 && readback.mem_limit != memory_limit) e = EIO;
+            if (e == 0 && !memory_limit_reads_back(readback, memory_limit)) e = EIO;
         }
         if (e != 0) {
             // A new domain has no usage: its EBUSY is the swap rule.
@@ -582,7 +599,7 @@ int update_memory(client& c, json& record, const memory_request& req,
 
     domain_info after;
     e = c.info(h, &after);
-    if (e != 0 || after.mem_limit != want) {
+    if (e != 0 || !memory_limit_reads_back(after, want)) {
         const int read_error = e;
         const int back = apply_memory(c, h, before.mem_limit);
         *msg = "memory limit did not read back: wanted " + std::to_string(want) +

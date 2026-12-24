@@ -526,8 +526,10 @@ run_suite() { # label binary
 	#    a 64 MiB limit: the shipped build must refuse the pages (SIGBUS BUS_OOMERR,
 	#    counted in the domain's mem_oomerr), and the first stopped `state` must
 	#    write rdom-final.json with memory_evidence true and the oom marker
-	#    (design 3.5, option A).  The mutation build skips the policy call, so the
-	#    string completes and these checks MUST fail on it.
+	#    (design 3.5, option A).  The mutation build skips the policy call and the
+	#    memory readback comparison (rdom_apply.cpp memory_limit_reads_back), so
+	#    its container runs unlimited, the string completes, and these checks MUST
+	#    fail on it; a create that failed would prove nothing about enforcement.
 	features=$(sysctl -n kern.rdom.features 2>/dev/null || echo 0)
 	if [ $((features & 4)) -ne 0 ]; then
 		MM=$(newid memhog); BMM=/tmp/e51-b-$LABEL-memhog; rm -rf "$BMM"
@@ -548,11 +550,14 @@ run_suite() { # label binary
 				&& verdict MEM_OOM_EVIDENCE PASS "own-domain oomerr $oe, memory_evidence true, oom marker present" \
 				|| verdict MEM_OOM_EVIDENCE FAIL "evidence ${ev:-none} oomerr ${oe:-none} marker $([ -f "$BMM/oom" ] && echo present || echo absent)"
 		else
+			# Both verdicts on every path (review 2 M-A): the proof greps each.
 			verdict MEM_LIMIT_ENFORCED FAIL "create failed: $(cut -c1-200 "$R/$LABEL.create.$MM.log")"
+			verdict MEM_OOM_EVIDENCE FAIL "create failed"
 		fi
 		down "$MM"
 	else
 		echo "E51_${LABEL}_MEM_LIMIT_ENFORCED=DEFERRED_GUEST_SETUP RDOM_CAP_MEMORY is disabled"
+		echo "E51_${LABEL}_MEM_OOM_EVIDENCE=DEFERRED_GUEST_SETUP RDOM_CAP_MEMORY is disabled"
 	fi
 
 	[ "$LABEL" != REAL ] || extra_cases
@@ -595,6 +600,8 @@ if [ -x "$D/ocijail-mut" ]; then
 	# The memory half (E5-3): judged only where the kernel has RDOM_CAP_MEMORY.
 	if grep -q 'E51_REAL_MEM_LIMIT_ENFORCED=DEFERRED_GUEST_SETUP' "$R/suite-REAL.txt"; then
 		echo "E51_MEMORY_MUTATION_PROOF=DEFERRED_GUEST_SETUP RDOM_CAP_MEMORY is disabled"
+	elif grep -q 'E51_MUT_MEM_LIMIT_ENFORCED=FAIL create failed' "$R/suite-MUT.txt"; then
+		echo "E51_MEMORY_MUTATION_PROOF=FAIL the mutation build failed the create instead of running unlimited"
 	elif grep -q 'E51_MUT_MEM_LIMIT_ENFORCED=FAIL' "$R/suite-MUT.txt" \
 	    && grep -q 'E51_MUT_MEM_OOM_EVIDENCE=FAIL' "$R/suite-MUT.txt" \
 	    && grep -q 'E51_REAL_MEM_LIMIT_ENFORCED=PASS' "$R/suite-REAL.txt" \
