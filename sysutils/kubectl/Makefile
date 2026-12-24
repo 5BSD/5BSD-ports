@@ -1,7 +1,7 @@
 PORTNAME=	kubectl
 PORTVERSION=	1.37.1
 DISTVERSIONPREFIX=	v
-PORTREVISION=	5
+PORTREVISION=	6
 CATEGORIES=	sysutils
 
 MAINTAINER=	danilo@FreeBSD.org
@@ -24,7 +24,7 @@ GO_TESTTARGET=	./staging/src/k8s.io/kubectl/...
 GO_TESTFLAGS+=	-count=1 -timeout=10m -mod=vendor
 GO_BUILDFLAGS=	-ldflags="-X k8s.io/component-base/version.gitMajor=${PORTVERSION:R:R} \
 		-X k8s.io/component-base/version.gitMinor=${PORTVERSION:R:E} \
-		-X k8s.io/component-base/version.buildDate=$$(date +'%Y-%m-%dT%H:%M:%SZ') \
+		-X k8s.io/component-base/version.buildDate=$$(date -u +'%Y-%m-%dT%H:%M:%SZ') \
 		-X k8s.io/component-base/version.gitCommit="" \
 		-X k8s.io/component-base/version.gitVersion=${DISTVERSIONPREFIX}${PORTVERSION} \
 		-X k8s.io/client-go/pkg/version.gitVersion=${DISTVERSIONPREFIX}${PORTVERSION}"
