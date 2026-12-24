@@ -1,0 +1,28 @@
+CNI bridge creation concurrency (revisions 27 and 28)
+
+The FreeBSD bridge plugin creates an anonymous bridge and then renames it.
+An existing destination makes the rename fail but leaves the anonymous bridge.
+Revision 27 serializes cooperating plugin processes by requested bridge name
+with a root-controlled persistent POSIX record lock. The existing-bridge fast
+path avoids waiting for a lock, while creators recheck after acquiring it.
+Different names use different lock files. Do not unlink these files while CNI
+processes may be running. A process death releases its lock.
+
+This does not serialize older plugin versions, administrators or other writers.
+A crash or external collision after anonymous creation may still leave an
+orphan; no unsafe delete-by-name cleanup is attempted. A stuck ifconfig may
+block creation of the same bridge until it exits. These limitations require a
+race-safe kernel/interface ownership design for full resolution. This is not
+proof of CNI conformance, CRI invocation, or production readiness.
+
+Offline focused lock tests and go vet passed. A separate two-vCPU disposable
+guest must qualify the exact revision-27 binary and package; record its receipt
+before treating runtime behavior as qualified. Older r1 source-binary guest
+results do not establish revision-27 package behavior.
+
+Revision 28 also rejects an existing same-name interface unless the kernel
+identifies it as a bridge, and rechecks its index before changing bridge
+filtering. This is not a held-identity guarantee against external replacement
+or index reuse. The r28 package build passed; exact package-binary guest
+qualification remains pending. Separate source-built r4 guest controls
+rejected a loopback collision before side effects and passed valid ADD/DEL.
