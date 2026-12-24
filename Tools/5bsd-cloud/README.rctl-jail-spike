@@ -59,6 +59,16 @@ Source-backed candidate mappings (not measured behavior):
 * kern_racct.c walks prison->pr_parent for charging, but parent limits and
   concurrent children still require this experiment, not a source-only PASS.
 
+Source audit precision: `racctd` checks the prior aggregate jail PCTCPU sample
+while iterating processes, but only sleeps a process when that process has its own
+sampled PCTCPU exceeds `pcpu_threshold`; the current aggregate is refreshed
+after those decisions. The approximately one-second loop and exponential
+smoothing add lag, and `rctl_pcpu_available()` subtracts a safety margin
+(10 percentage points above a 20% limit, otherwise half the limit). Therefore
+multiple individually low-use processes can exceed the jail aggregate without
+being throttled. Treat `pcpu:deny` as an approximate sampled brake only, not a
+hard aggregate cap or Kubernetes quota/period implementation.
+
 Next integration after measurements: apply candidate rules by hand to one
 CRI-O/ocijail pod, compare kubelet/CRI statistics, then batch runtime create,
 update, teardown and restart handling. The CPU weighting, rounding and

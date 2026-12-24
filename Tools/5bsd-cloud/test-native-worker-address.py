@@ -17,7 +17,7 @@ class Address(unittest.TestCase):
   self.assertIn('ifconfig_vtnet1_alias0="inet 172.30.56.3/24"',apply)
  def test_rejects_bad_identity_and_reserved_or_wrong_address(self):
   for host,ip in [('bad;reboot','172.30.56.3'),('worker-qualification-r3','172.30.56.1'),
-                  ('worker-qualification-r3','172.30.55.3'),('worker-qualification-r3','172.30.56.255')]:
+                  ('worker-qualification-r3','172.30.56.2'),('worker-qualification-r3','172.30.55.3'),('worker-qualification-r3','172.30.56.255')]:
    with self.subTest(host=host,ip=ip),self.assertRaises(ValueError):m.render(host,ip)
 
  def test_preflight_failure_never_applies_address(self):

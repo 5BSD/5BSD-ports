@@ -12,6 +12,24 @@ class RotationEvidenceError(ValueError):
     pass
 
 
+def _node_name(node):
+    # Kubernetes node names are DNS subdomains. Restricting them also makes
+    # RFC2253 separators and escapes impossible in the expected CN value.
+    if (not isinstance(node, str) or len(node) > 253 or
+            not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', part)
+                    for part in node.split('.'))):
+        raise RotationEvidenceError('node name must be a DNS subdomain')
+
+
+def _node_subject(subject, node, label):
+    # Do not use substring membership: worker-a-evil and system:nodes-extra
+    # must not be accepted as worker-a and system:nodes.
+    expected = {'CN=system:node:' + node, 'O=system:nodes'}
+    fields = subject.split(',')
+    if len(fields) != 2 or set(fields) != expected:
+        raise RotationEvidenceError(label + ' subject does not match node identity')
+
+
 def _time(value, label):
     if not isinstance(value, str):
         raise RotationEvidenceError(label + " must be an ISO-8601 timestamp")
@@ -130,8 +148,7 @@ def _verify_v2_crypto(evidence, root, openssl, node, new, installed):
     if serial != expected_serial:
         raise RotationEvidenceError("issued leaf serial does not match evidence metadata")
     leaf_subject = parsed.get("subject", "")
-    if "CN=system:node:" + node not in leaf_subject or "O=system:nodes" not in leaf_subject:
-        raise RotationEvidenceError("issued leaf subject does not match node identity")
+    _node_subject(leaf_subject, node, 'issued leaf')
     if parsed.get("issuer") != str(new["issuer"]):
         raise RotationEvidenceError("issued leaf issuer does not match evidence metadata")
     try:
@@ -173,9 +190,9 @@ def _verify_v2_crypto(evidence, root, openssl, node, new, installed):
     # Check the CSR's actual subject, not only the API metadata supplied beside it.
     subject = _openssl(openssl, ["req", "-in", "/dev/stdin", "-noout", "-subject", "-nameopt", "RFC2253"],
                        data=csr, label="CSR subject").decode("utf-8", "replace").strip()
-    expected_cn = "CN=system:node:" + node
-    if expected_cn not in subject or "O=system:nodes" not in subject:
-        raise RotationEvidenceError("cryptographic CSR subject does not match node identity")
+    if not subject.startswith('subject='):
+        raise RotationEvidenceError('cryptographic CSR subject is malformed')
+    _node_subject(subject[len('subject='):], node, 'cryptographic CSR')
     return True
 
 
@@ -192,8 +209,7 @@ def evaluate_rotation(evidence, *, evidence_root=None, openssl="openssl"):
     if version not in (1, 2):
         raise RotationEvidenceError("unsupported evidence version")
     node = evidence.get("node")
-    if not isinstance(node, str) or not node:
-        raise RotationEvidenceError("node name is required")
+    _node_name(node)
     old, old_start, old_end = _cert(evidence.get("before"), "before", node)
     new, new_start, new_end = _cert(evidence.get("after"), "after", node)
     if old["issuer"] != new["issuer"]:

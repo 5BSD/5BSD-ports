@@ -1,0 +1,41 @@
+5BSD CNI portmap short IDs (source qualification)
+================================================
+
+The r33 portmap source accepts valid short CNI container IDs instead of
+panicking when port mappings require an anchor. IDs of at least 32 bytes keep
+the existing first-32-byte anchor name; short IDs use their full name. ADD and
+DEL use the same mapping. Vendored CNI validates ID characters before plugin
+callbacks. Source replay and focused mocked tests are the available evidence;
+package, PF guest and live-cluster behavior require separate qualification.
+
+Anchor names are not ownership tokens. This scoped change assumes the
+`cni-rdr` namespace is exclusively controlled and each container ID has one
+attachment. Multiple network attachments using the same ID share an anchor;
+other users of that namespace can collide. Existing long IDs with the same
+32-byte prefix also collide. This change neither detects nor resolves these
+cases, and it is not an ownership-safe migration.
+
+Revision 34 rejects invalid previous-result interface references and null IP or
+interface entries before installing HostPort rules. DEL does not convert the
+previous result, allowing anchor cleanup when these entries are malformed.
+Focused source tests include legacy versions; this is not a guarantee for all
+malformed JSON or a package, guest PF, or live-cluster qualification.
+
+Revision 35 validates interpolated protocol tokens and, when SNAT is enabled,
+restricts the dynamic-address interface name to 1–15 ASCII characters beginning
+with a letter and followed by letters, digits, underscore, hyphen, or dot.
+This conservative restriction excludes some kernel-valid unusual names; it does
+not prove interface identity. DEL retains cleanup for rejected values. Focused
+source tests and PF parser dry runs are not live PF or guest qualification.
+
+Revision 36 rejects nonempty conditionsV4/conditionsV6 and an explicitly
+supplied externalSetMarkChain on ADD when port mappings are requested. These
+Linux backend options have no PF implementation; DEL remains available for
+cleanup and empty conditions remain accepted. This is a source-tested guard,
+not package or live PF qualification. Explicit markMasqBit is addressed below.
+
+Revision 37 rejects an explicit non-null markMasqBit when SNAT and port
+mappings are enabled: this Linux mark option has no PF equivalent. Omitted or
+null values remain accepted; explicit bits remain accepted when SNAT is off.
+DEL retains cleanup for valid bit values. Source tests do not constitute
+package or live PF qualification.

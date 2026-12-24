@@ -1,5 +1,5 @@
 """Synthetic provenance/oracle fixtures; no package, Go, PF or guest execution."""
-import copy,json,tempfile,unittest,runpy,sys,subprocess
+import copy,hashlib,json,tempfile,unittest,runpy,sys,subprocess
 from pathlib import Path
 from unittest.mock import patch
 import crio_build_provenance as p
@@ -19,7 +19,7 @@ class Qualification(unittest.TestCase):
   g=root/'server.ginkgo.json';g.write_text(json.dumps([{'SuiteSucceeded':True,'SpecReports':[{'ContainerHierarchyTexts':['policy'],'LeafNodeText':'start','State':'passed'}]}]))
   result={'result':'PASS','required_tests':tier['required_tests'],'required_specs':tier['ginkgo'],'log_sha256':p.sha(go),'stderr_sha256':p.sha(err),'ginkgo_report_sha256':p.sha(g)}
   report={n:'PASS' for n in ('result','checksum','patch','stage','check-plist','package')}
-  report.update(port_inputs=record['port_inputs'],package_path=str(archive),package_sha256=p.sha(archive),stage_binary_sha256='fixture',candidate_record_sha256=p.sha(rp),builder_sha256=helpers['build-crio-package.py'],full_source_tiers=[result])
+  report.update(port_inputs=record['port_inputs'],package_path=str(archive),package_sha256=p.sha(archive),stage_binary_sha256=hashlib.sha256(b'staged crio fixture').hexdigest(),candidate_record_sha256=p.sha(rp),builder_sha256=helpers['build-crio-package.py'],full_source_tiers=[result])
   report_path=root/'result.json';report_path.write_text(json.dumps(report))
   item={'build_report':str(report_path),'archive':str(archive),'sha256':p.sha(archive),'candidate_record':str(rp),'candidate_record_sha256':p.sha(rp)}
   return port,item,report,report_path

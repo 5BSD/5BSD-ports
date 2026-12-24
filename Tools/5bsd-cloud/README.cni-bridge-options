@@ -1,0 +1,26 @@
+# FreeBSD CNI bridge option support
+
+The FreeBSD bridge does not implement several upstream bridge options. CNI ADD
+rejects a nonzero `vlan`, nonempty `vlanTrunk`, true `macspoofchk`,
+`portIsolation`, `disableContainerInterface`, `preserveDefaultVlan`,
+`hairpinMode`, `promiscMode`, or `enabledad`, any non-null `groupFwdMask`,
+and non-null `ipMasqBackend` when `ipMasq` is true. This prevents a network
+from being created without the requested behavior or isolation. Explicit false,
+empty trunk and null retain normal behavior. With `ipMasq` off, the backend
+choice has no effect. Field matching is case-insensitive; case-distinct copies
+are checked individually. Exact duplicate spelling follows the Go JSON decoder's
+last-value behavior. Unrelated extension keys remain allowed.
+
+DEL does not apply these new guards, permitting cleanup of already-created
+attachments; existing parsing requirements still apply. Rejection is not
+implementation of these features. Hairpin mode, promiscuous mode and DAD are
+functional restrictions as well as isolation concerns.
+
+The jail command helper invokes ifconfig or route once using `-j` and reports
+an error rather than retrying a potentially partially completed mutation via
+jexec. Current 5BSD tools support `-j` when built with jail support; older or
+jail-disabled tools lacking it are not qualified. A failed first operation can
+still leave partial state and requires normal recovery.
+
+The source patches and focused tests replayed together in ports order. They
+have not been package-built or tested in a guest as of 2026-12-04.
