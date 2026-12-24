@@ -378,6 +378,160 @@ static void test_memory_update_verifies_and_restores() {
     CHECK_EQ(restore_memory(w.c, record, before, memory_snapshot{}, &msg), EINVAL);
 }
 
+static std::optional<uint64_t> one_swap_device() { return uint64_t{1}; }
+static std::optional<uint64_t> no_swap_device() { return uint64_t{0}; }
+static std::optional<uint64_t> unreadable_swap() { return std::nullopt; }
+
+// E5-3 review 1 L6: an EBUSY says which of its two causes it was.
+static void test_memory_busy_names_the_swap_rule() {
+    CHECK(describe_memory_busy(64, true, 2, 0, 0).find("swap is configured (vm.nswapdev 2)") !=
+          std::string::npos);
+    const auto usage = describe_memory_busy(64, false, 2, 100, 7);
+    CHECK(usage.find("swap") == std::string::npos);  // not a first limit: swap is not the cause
+    CHECK(usage.find("committed 100 + reserved 7") != std::string::npos);
+    CHECK(describe_memory_busy(64, true, std::nullopt, 0, 0).find("vm.nswapdev unreadable") !=
+          std::string::npos);
+    CHECK(describe_memory_busy(64, true, 0, 5, 0).find("swap") == std::string::npos);
+
+    // Create: a new domain's first limit while swap is configured.
+    world w;
+    const uint64_t pod_id = w.make_pod();
+    resource_caps memory_caps;
+    memory_caps.memory_limit = true;
+    w.dev.memory_supported = true;
+    w.dev.nswapdev = 1;
+    const unsigned base = w.dev.count();
+    created_domain d;
+    std::string msg;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), cpu_request{}, &d, &msg,
+                           memory_caps, memreq(64 << 20), one_swap_device),
+             EBUSY);
+    CHECK(msg.find("swap is configured") != std::string::npos);
+    CHECK_EQ(w.dev.count(), base);  // retired
+
+    // Update: unlimited to finite while swap is configured.
+    w.dev.nswapdev = 0;
+    CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), cpu_request{}, &d, &msg,
+                           memory_caps), 0);
+    json record = make_intent_record(w.c.boot(), "5bsd-cri/" + POD + "/" + CTR);
+    make_record_ready(record, d.id);
+    w.dev.nswapdev = 1;
+    msg.clear();
+    CHECK_EQ(update_memory(w.c, record, memreq(64 << 20), &msg, nullptr, nullptr, one_swap_device),
+             EBUSY);
+    CHECK(msg.find("swap is configured") != std::string::npos);
+    msg.clear();
+    CHECK_EQ(update_memory(w.c, record, memreq(64 << 20), &msg, nullptr, nullptr, unreadable_swap),
+             EBUSY);
+    CHECK(msg.find("vm.nswapdev unreadable") != std::string::npos);
+    w.dev.nswapdev = 0;
+    CHECK_EQ(update_memory(w.c, record, memreq(64 << 20), &msg, nullptr, nullptr, no_swap_device), 0);
+    // A lowering below the usage is not blamed on swap.
+    auto* live = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
+    live->mem_committed = uint64_t{40} << 20;
+    live->mem_reserved = uint64_t{1} << 20;
+    msg.clear();
+    CHECK_EQ(update_memory(w.c, record, memreq(32 << 20), &msg, nullptr, nullptr, one_swap_device),
+             EBUSY);
+    CHECK(msg.find("swap") == std::string::npos);
+    CHECK(msg.find("committed 41943040 + reserved 1048576") != std::string::npos);
+    // The fake compares committed + reserved, as rdom_mem_set_limit() does (L10).
+    live->mem_committed = uint64_t{32} << 20;
+    CHECK_EQ(update_memory(w.c, record, memreq(32 << 20), &msg), EBUSY);
+    live->mem_reserved = 0;
+    CHECK_EQ(update_memory(w.c, record, memreq(32 << 20), &msg), 0);
+}
+
+// E5-3 review 1 H3: the rollback of a failed update restores each knob on its
+// own and keeps the record saying what the kernel holds.  Red on the review's
+// code: update.cpp assigned the CPU restore's result over the memory restore's,
+// so case "memory EBUSY" returned 0 with "resource policies restored" and saved
+// the record from before (128 MiB) while the kernel kept 256 MiB.
+static void test_rollback_restores_each_knob_independently() {
+    const uint64_t MiB = uint64_t{1} << 20;
+    for (int shape = 0; shape < 4; shape++) {
+        world w;
+        const uint64_t pod_id = w.make_pod();
+        resource_caps caps;
+        caps.cpu_quota = true;
+        caps.memory_limit = true;
+        w.dev.memory_supported = true;
+        created_domain d;
+        std::string msg;
+        CHECK_EQ(create_domain(w.c, w.root, make_target(CTR, POD, pod_id), req(50000, 100000), &d,
+                               &msg, caps, memreq(128 << 20)), 0);
+        json record = make_intent_record(w.c.boot(), "5bsd-cri/" + POD + "/" + CTR);
+        make_record_ready(record, d.id);
+        record.update(cpu_record_fields(req(50000, 100000), false));
+        record.update(memory_record_fields(d.memory_limit));
+        const json before = record;
+        auto* dom = w.dev.find("5bsd-cri/" + POD + "/" + CTR);
+        cpu_snapshot cs;
+        memory_snapshot ms;
+        CHECK_EQ(update_cpu(w.c, record, req(200000, 100000), &msg, nullptr, &cs), 0);
+        CHECK_EQ(update_memory(w.c, record, memreq(256 << 20), &msg, nullptr, &ms), 0);
+        CHECK_EQ(dom->mem_limit, 256 * MiB);
+        if (shape == 1) dom->mem_committed = 200 * MiB;  // the old 128 MiB no longer fits
+        if (shape == 2) w.dev.ule = false;               // the CPU restore fails
+        bool save = false;
+        msg.clear();
+        const int e = rollback_update(w.c, record, before, cs, ms, &msg, &save);
+        switch (shape) {
+            case 0:  // both restored
+                CHECK_EQ(e, 0);
+                CHECK(save);
+                CHECK(record == before);
+                CHECK_EQ(msg, std::string("memory limit restored; CPU quota restored"));
+                CHECK_EQ(dom->mem_limit, 128 * MiB);
+                CHECK_EQ(dom->cpu_quota, uint64_t{50000000});
+                break;
+            case 1:  // memory restore EBUSY (three tries), CPU restored
+                CHECK_EQ(e, EBUSY);
+                CHECK(save);
+                CHECK(msg.find("restoring the memory limit failed") != std::string::npos);
+                CHECK(msg.find("CPU quota restored") != std::string::npos);
+                CHECK(msg.find("the state records it") != std::string::npos);
+                CHECK_EQ(dom->mem_limit, 256 * MiB);  // what the kernel holds...
+                CHECK_EQ(jint(record["mem_limit"]), int64_t(256 * MiB));  // ...the record says
+                CHECK_EQ(jint(record["quota_us"]), int64_t{50000});
+                CHECK_EQ(dom->cpu_quota, uint64_t{50000000});
+                break;
+            case 2:  // CPU restore fails, memory restored
+                CHECK_EQ(e, EOPNOTSUPP);
+                CHECK(save);
+                CHECK(msg.find("memory limit restored") != std::string::npos);
+                CHECK(msg.find("restoring the CPU quota failed") != std::string::npos);
+                CHECK_EQ(dom->mem_limit, 128 * MiB);
+                CHECK_EQ(jint(record["mem_limit"]), int64_t(128 * MiB));
+                CHECK_EQ(jint(record["quota_us"]), int64_t{200000});  // the kernel kept it
+                CHECK_EQ(jint(record["period_us"]), int64_t{100000});
+                break;
+            case 3: {  // the domain is gone: nothing to restore, the state left alone
+                handle rt, ph;
+                w.c.open_key(w.root, runtime_root_key, false, 0, &rt);
+                w.c.open_key(rt, POD, false, 0, &ph);
+                w.c.retire(ph, pod_id);
+                break;
+            }
+        }
+        if (shape == 3) {
+            msg.clear();
+            const int g = rollback_update(w.c, record, before, cs, ms, &msg, &save);
+            CHECK(g != 0);
+            CHECK(!save);
+            CHECK(msg.find("the state file is left as it was") != std::string::npos);
+        }
+    }
+    // Nothing changed (the first knob failed before any change): nothing to undo.
+    world w;
+    json rec = make_intent_record(w.c.boot(), "5bsd-cri/" + POD);
+    make_record_ready(rec, 2);
+    bool save = false;
+    std::string msg;
+    CHECK_EQ(rollback_update(w.c, rec, rec, cpu_snapshot{}, memory_snapshot{}, &msg, &save), 0);
+    CHECK(save);
+}
+
 static void test_create_clamps_and_says_so() {
     world w;
     const uint64_t pod_id = w.make_pod();
@@ -1005,6 +1159,8 @@ int main() {
     test_create_infra_and_container();
     test_create_memory_is_applied_or_fails_closed();
     test_memory_update_verifies_and_restores();
+    test_memory_busy_names_the_swap_rule();
+    test_rollback_restores_each_knob_independently();
     test_create_clamps_and_says_so();
     test_create_failures_leave_nothing();
     test_update();

@@ -1,8 +1,19 @@
---- ocijail/update.cpp.orig
+--- ocijail/update.cpp
 +++ ocijail/update.cpp
-@@ -47,11 +47,13 @@
-     // itself.  If the placement then fails the bandwidth is put back, so a
-     // failed update leaves the container as it was (design 4.2 step 3).
+@@ -42,16 +42,20 @@
+         name = state["parent_jail"].get<std::string>() + "." + name;
+     if (jail::find(name).jid() != jid)
+         throw std::runtime_error("container jail identity changed");
+-    // The CPU bandwidth first: it is verified and reversible, and the
+-    // placement below is one kernel operation that the kernel rolls back
+-    // itself.  If the placement then fails the bandwidth is put back, so a
+-    // failed update leaves the container as it was (design 4.2 step 3).
++    // The CPU bandwidth first, then the memory limit: both are verified and
++    // reversible, and the placement below is one kernel operation that the
++    // kernel rolls back itself.  If a later step fails, the knobs already
++    // changed are put back each on its own (rdom::rollback_update), so a failed
++    // update leaves the container as it was, or says what the kernel now holds
++    // (design 4.2 step 3, 4.4).
      std::optional<nlohmann::json> bandwidth_before;
 -    if (!parsed.cpu.empty()) {
 +    rdom::cpu_snapshot cpu_snapshot;
@@ -16,7 +27,7 @@
                  "were enforced, or with io.5bsd.resources.rdom=off): recreate it");
          int e = 0;
          auto device = rdom::open_real_device(&e);
-@@ -61,34 +63,46 @@
+@@ -61,34 +65,39 @@
          rdom::client client(*device);
          bandwidth_before = record["rdom"];
          std::string msg;
@@ -34,14 +45,14 @@
 -        // The kernel holds the new values; a failed save is reported, not
 -        // hidden (the next `ocijail resources` reads the kernel either way).
 +        if (e != 0) {
++            // Undo whatever changed, each knob on its own, and keep the state
++            // file saying what the kernel holds (design 4.2 step 3, 4.4).
 +            std::string undo;
-+            int rollback = 0;
-+            if (cpu_snapshot.valid)
-+                rollback = rdom::restore_cpu(client, record["rdom"], *bandwidth_before,
-+                                             cpu_snapshot, &undo);
-+            if (cpu_snapshot.valid) state.save();
-+            if (rollback != 0) msg += "; restoring CPU policy failed: " + undo;
-+            throw std::runtime_error(msg);
++            bool save = false;
++            rdom::rollback_update(client, record["rdom"], *bandwidth_before, cpu_snapshot,
++                                  memory_snapshot, &undo, &save);
++            if (save) state.save();
++            throw std::runtime_error(msg + " (" + undo + ")");
 +        }
 +        // Kernel state is authoritative. Save all policy fields together.
          state.save();
@@ -56,21 +67,17 @@
 -                const int u = rdom::restore_cpu(client, record["rdom"], *bandwidth_before,
 -                                                snapshot, &undo);
 -                if (u == 0) state.save();
-+                int rollback = 0;
-+                if (memory_snapshot.valid)
-+                    rollback = rdom::restore_memory(client, record["rdom"], *bandwidth_before,
-+                                                    memory_snapshot, &undo);
-+                if (cpu_snapshot.valid)
-+                    rollback = rdom::restore_cpu(client, record["rdom"], *bandwidth_before,
-+                                                 cpu_snapshot, &undo);
-+                if (rollback == 0) state.save();
-                 throw std::system_error(
-                     placement_errno, std::system_category(),
-                     std::string("updating jail CPU affinity") +
+-                throw std::system_error(
+-                    placement_errno, std::system_category(),
+-                    std::string("updating jail CPU affinity") +
 -                        (u == 0 ? " (CPU quota restored)"
 -                                : " (restoring the CPU quota failed: " + undo + ")"));
-+                        (rollback == 0 ? " (resource policies restored)"
-+                                       : " (restoring a resource policy failed: " + undo + ")"));
++                bool save = false;
++                rdom::rollback_update(client, record["rdom"], *bandwidth_before, cpu_snapshot,
++                                      memory_snapshot, &undo, &save);
++                if (save) state.save();
++                throw std::system_error(placement_errno, std::system_category(),
++                                        "updating jail CPU affinity (" + undo + ")");
              }
          }
 -        // The readback of the domain after the update, as the operation's

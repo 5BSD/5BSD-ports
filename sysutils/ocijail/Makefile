@@ -1,6 +1,6 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	30
+PORTREVISION=	31
 CATEGORIES=	sysutils
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -35,7 +35,8 @@ RDOM_INCLUDE_ROOT?=
 CXXFLAGS+=	-I${RDOM_INCLUDE_ROOT}
 .endif
 # Mutation-check builds only (design 6): the tests of enforcement must FAIL on a
-# binary built with OCIJAIL_TEST_SKIP_RDOM_POLICY.  A build-time define and
+# binary built with OCIJAIL_TEST_SKIP_RDOM_POLICY, which skips the CPU quota and
+# the memory limit policy calls (E5-3: one define for both).  A build-time define and
 # nothing else: no runtime switch exists, and a binary carrying the define's
 # string fails the shipped-binary scan.
 OCIJAIL_TEST_CXXFLAGS?=
@@ -112,6 +113,7 @@ do-test:
 		${LDFLAGS} -o ${WRKDIR}/test-tmpcopyup-directory
 	${WRKDIR}/test-tmpcopyup-directory
 
+	sh ${FILESDIR}/tests/rss-path-removed.sh ${WRKSRC}/ocijail
 	${CXX} ${CXXFLAGS} -Wall -Wextra -I${FILESDIR}/tests \
 		${FILESDIR}/tests/rdom-client.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
 		${LDFLAGS} -o ${WRKDIR}/test-rdom-client

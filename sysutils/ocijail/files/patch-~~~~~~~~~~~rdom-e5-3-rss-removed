@@ -1,0 +1,60 @@
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -441,8 +441,10 @@
+         throw std::runtime_error(
+             "a memory limit needs a resource domain, but io.5bsd.resources.rdom is off");
+     const bool want_domain = (rdom_caps.cpu_quota || rdom_caps.memory_limit) && !rdom_off;
+-    const auto memory_limit = rss_limit(config);
+-    const auto memory_rule = rss_rule(std::get<std::string>(jconf.at("name")), memory_limit);
++    // E5-3 removed the sampled-RSS RCTL limit (design O4): a memory limit is
++    // linux.resources.memory.limit, enforced by the resource domain.  The old
++    // annotation is refused, never accepted and dropped.
++    refuse_rss_annotation(config);
+ 
+     // Unit tests for config validation stop here.
+     if (app_.get_test_mode() == test_mode::VALIDATION) {
+@@ -658,7 +660,6 @@
+         rdom::fault_point(state.get_state_dir().parent_path(), id_, "post");
+ #endif
+         state["jid"] = owned_jail->jid();
+-        if (!memory_rule.empty()) state["rss_rule"] = memory_rule;
+         state.save();
+         if (mkfifo(start_wait.c_str(), 0600) < 0)
+             throw std::system_error(errno, std::system_category(),
+@@ -723,7 +724,6 @@
+             state.load();
+             if (state["jid"].get<int>() != j.jid())
+                 throw std::runtime_error("container identity changed during create cleanup");
+-            remove_rss_rule(memory_rule);
+             j.remove();
+             retire_domain();
+             if (config_mounts.is_array()) {
+@@ -758,8 +758,6 @@
+                     j.jid(), sizeof(*cpu_mask), &*cpu_mask) < 0)
+                 throw std::system_error(errno, std::system_category(),
+                                         "setting initial jail CPU affinity");
+-            // Install before entering the jail; inability to enforce fails create.
+-            add_rss_rule(memory_rule);
+             // Our part of create: execute any hooks, enter the jail and
+             // validate process args.
+ 
+--- ocijail/features.cpp
++++ ocijail/features.cpp
+@@ -72,12 +72,13 @@
+         "bind",
+     };
+ 
+-    features["annotations"]["io.5bsd.resources.rss.max"] = "1";
+     // The resource-domain client: what this binary can do and what the kernel
+     // it runs on has.  "enforce" lists the controls applied through domains on
+-    // THIS kernel (E5-1: cpu.quota when the kernel has RDOM_CAP_CPU_BANDWIDTH;
+-    // memory and nested quotas stay rejected).  CRI-O reads this key (the
+-    // handshake) and the node-label check reads it too.
++    // THIS kernel (cpu.quota with RDOM_CAP_CPU_BANDWIDTH, cpu.nested with
++    // RDOM_CAP_CPU_NESTED too, memory.limit with RDOM_CAP_MEMORY).  CRI-O reads
++    // this key (the handshake) and the node-label check reads it too.  The
++    // RCTL RSS annotation (resource.h) is no longer advertised (E5-3,
++    // design O5): create refuses it.
+     features["annotations"]["io.5bsd.resources.rdom"] =
+         rdom::features_json(rdom::current_features()).dump();
+     features["ociVersionMin"] = "1.0.0";

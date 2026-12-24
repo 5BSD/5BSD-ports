@@ -100,7 +100,10 @@ std::string format_cpu_ranges(const std::vector<int>& cpus);
 struct chain_entry {
     domain_info info;
     std::optional<uint64_t> failcnt_baseline;
-    std::optional<uint64_t> oomerr;  // the E4a counter; null until it exists
+    // Option A's evidence (design 3.5): the own domain's mem_oomerr +
+    // mem_oomerr_foreign, set by read_chain/read_pod_chain on the first entry
+    // only (an ancestor's count belongs to its own processes).
+    std::optional<uint64_t> oomerr;
     std::optional<uint64_t> oomerr_baseline;
 };
 

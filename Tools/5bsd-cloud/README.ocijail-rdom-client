@@ -49,13 +49,11 @@ ocijail now applies linux.resources.cpu.quota/period (microseconds, converted to
 nanoseconds) through a per-container resource domain, when the running kernel has
 RDOM_CAP_CPU_BANDWIDTH (rdom::current_caps(), read from kern.rdom.features).  On any other
 kernel the E5-0 behaviour is unchanged: the quota is rejected, never accepted and dropped.
-Memory limits stay rejected in the production runtime until the E5-3 create,
-update, readback and OOM-reporting paths are integrated. The parser now has
-feature-gated memory-limit cases for that slice, but `current_caps()` does not
-advertise memory yet. Nested quotas (RDOM_CAP_CPU_NESTED), CPU weight, realtime,
-idle and burst stay rejected here.
+Memory limits are enforced exactly when the running kernel advertises RDOM_CAP_MEMORY (0x4,
+owner-held: no published kernel sets it yet) and are rejected otherwise; see "E5-3" below.
+CPU weight, realtime, idle and burst stay rejected here; nested quotas are E5-2.
 
-  rdom/rdom_cpu.h        cpu_request, resource_caps (header only)
+  rdom/rdom_cpu.h        cpu_request, memory_request, resource_caps (header only)
   patch-ocijail_update_resources.h
                          parse_create_resources/parse_update_resources(json, caps): the gate
                          O1-O3; update_cpu_mask/create_cpu_mask keep the strict (no-capability)
@@ -209,3 +207,42 @@ because the guest's own ticks showed a starved host; `FAIL` carries the count to
     The guest code is that of cd2c5727570: b75df39a597 and f4bc4bd3376 change only this README.
     The guest binaries themselves were not hashed out of the guest image; the hashes are of the staged inputs.
     Serials: evidence/guest/run-e51s-{f1b,e2n}-serial.log in the work dir /usr/obj/5BSD-e52-wrk.
+
+E5-3: memory limits (design kubernetes-e5-runtime-enforcement.md rev 5, slice E5-3; ocijail r31)
+-----------------------------------------------------------------------------------------------
+Enforced exactly when kern.rdom.features has RDOM_CAP_MEMORY (0x4); every positive memory.limit is
+refused on any other kernel (parser, create_domain, update parser), before any domain is made.
+
+  create         linux.resources.memory.limit > 0 is set after the CPU bandwidth and read back; any
+                 failure retires the new domain.  An infra container's limit is the pod domain's (CRI-O
+                 sends the kubelet's declared-all aggregate or nothing).  EBUSY at create is the swap rule:
+                 the message names vm.nswapdev ("memory limits need swap off", rdom(4)).
+  update         update_memory: absent/0 no change, -1 clear, a positive value the new limit; EBUSY gets
+                 three immediate retries, then a message with the live committed + reserved bytes, or the
+                 swap rule for a first limit.  A failed update or a failed cpuset placement is undone by
+                 rollback_update: the memory limit, then the CPU bandwidth, each restored on its own (memory
+                 also with three EBUSY retries); both restored -> the state is the one from before; one failed
+                 -> the state is rewritten from the live domain and the error names both outcomes; the domain
+                 unreadable -> the state is left alone (review 1 H3).
+  OOM (option A) read_chain sets the own domain's oomerr = mem_oomerr + mem_oomerr_foreign (saturating; the
+                 kernel counts each BUS_OOMERR delivery to a process of the domain in exactly one of the two,
+                 the second for a refused object another domain owns); ancestors carry none.  The first
+                 stopped `ocijail state` writes rdom-final.json with memory_evidence and creates <bundle>/oom
+                 when the own count rose since the start (a fresh domain: baseline 0) (review 1 H1).  CRI-O
+                 then also requires a non-zero exit and no requested stop.
+  readback       memory.chain[i] carries oomerr (decision value, first entry only), oomerr_own and
+                 oomerr_foreign (the raw counters of every level).
+  RCTL removed   the sampled-RSS limit (annotation io.5bsd.resources.rss.max, an RCTL memoryuse rule) is gone:
+                 create refuses the annotation, `features` no longer advertises it, delete still removes a
+                 pre-E5-3 container's recorded rule.  tests/rss-path-removed.sh is the static invariant (port
+                 do-test and the builder) (review 1 M4, design O4/O5).
+  mutation       OCIJAIL_TEST_SKIP_RDOM_POLICY skips both policy calls (CPU and memory); the separate
+                 OCIJAIL_TEST_SKIP_RDOM_MEMORY_POLICY of r30 is gone and stays in the shipped-binary scan
+                 (review 1 M2).  guest-e51.sh section 6 (MEM_LIMIT_ENFORCED, MEM_OOM_EVIDENCE) must pass on
+                 the shipped build and fail on the mutation build (E51_MEMORY_MUTATION_PROOF); without the bit
+                 both print DEFERRED_GUEST_SETUP.
+
+Tests: rdom-runtime.cpp (oomerr read from the device, option-A finalize marker), rdom-apply.cpp (swap and usage
+EBUSY messages, rollback partial failures), rdom-conformance.cpp S12 (memory rows; one "deferred" line until the
+bit exists), guest-e51.sh section 6.  No guest evidence exists for any memory behaviour yet: the claim of r31 is
+"fail-closed when the bit is absent".

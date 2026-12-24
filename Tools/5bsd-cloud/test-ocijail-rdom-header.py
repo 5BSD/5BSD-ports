@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import tempfile
+import re
 import unittest
 from unittest.mock import patch
 
@@ -60,6 +61,22 @@ class RdomHeader(unittest.TestCase):
             clean.write_bytes(b'ELF ' + marker + b' ELF')
             with self.assertRaisesRegex(ValueError, 'test-build code'):
                 b.scan_shipped_binary(clean)
+
+    def test_every_test_define_of_the_port_is_scanned(self):
+        # Red before E5-3 review 1 M2: OCIJAIL_TEST_SKIP_RDOM_MEMORY_POLICY was in
+        # rdom_apply.cpp and not in FORBIDDEN_IN_SHIPPED.
+        files = Path(__file__).resolve().parents[2] / 'sysutils/ocijail/files'
+        sources = [*sorted((files / 'rdom').iterdir()), *sorted(files.glob('patch-*')),
+                   files.parent / 'Makefile']
+        defines = set()
+        for source in sources:
+            defines.update(re.findall(rb'OCIJAIL_TEST_[A-Z0-9_]+', source.read_bytes()))
+        # The environment variables the fault-point build reads are not defines.
+        defines -= {b'OCIJAIL_TEST_RDOM_FAULT', b'OCIJAIL_TEST_RETIRE_FAIL_ONCE',
+                    b'OCIJAIL_TEST_CXXFLAGS'}
+        missing = sorted(d.decode() for d in defines if d not in b.FORBIDDEN_IN_SHIPPED)
+        self.assertEqual(missing, [])
+        self.assertIn(b'OCIJAIL_TEST_SKIP_RDOM_MEMORY_POLICY', b.FORBIDDEN_IN_SHIPPED)
 
 
 if __name__ == '__main__':

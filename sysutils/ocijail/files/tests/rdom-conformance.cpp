@@ -247,6 +247,8 @@ struct runner {
         t.tag = "S10";
         scenario_e51(b);
         scenario_e52(b);
+        t.tag = "S12";
+        scenario_e53_memory(b);
         // Clean up the private key.
         domain_info d;
         c.info(b, &d);
@@ -694,6 +696,47 @@ struct runner {
         t.add("retire pod -> %s", errname(e));
     }
 
+    // E5-3 (review 1 L10): the memory-knob rows the runtime depends on, ready
+    // for the RDOM_CAP_MEMORY flip.  Until the kernel has the bit, both sides
+    // print the same one "deferred" line; with it they run the sequence the
+    // runtime uses (create with a limit, raise, lower, clear, out of range, the
+    // two oomerr counters of a fresh domain) and are diffed like every scenario.
+    // A refusal below the usage needs charged pages, so it is the guest
+    // suite's (guest-e51.sh MEM_LIMIT_ENFORCED), not a row here.
+    void scenario_e53_memory(const handle& b) {
+        if (!ev.memory_supported()) {
+            t.add("memory rows deferred: the kernel has no RDOM_CAP_MEMORY");
+            return;
+        }
+        handle m;
+        if (open(b, "e53mem", true, 0, &m) != 0) return;
+        auto show = [&](const char* what) {
+            domain_info d;
+            if (c.info(m, &d) != 0) return;
+            t.add("%s mem_limit=%s committed=%ju reserved=%ju failcnt=%ju oomerr=%ju "
+                  "oomerr_foreign=%ju",
+                  what, d.mem_limit == RDOM_MEM_UNLIMITED ? "none"
+                                                          : std::to_string(d.mem_limit).c_str(),
+                  (uintmax_t)d.mem_committed, (uintmax_t)d.mem_reserved,
+                  (uintmax_t)d.mem_failcnt, (uintmax_t)d.mem_oomerr,
+                  (uintmax_t)d.mem_oomerr_foreign);
+        };
+        show("fresh");
+        t.add("set 64 MiB -> %s", errname(c.set_memory(m, uint64_t{64} << 20)));
+        show("limited");
+        t.add("raise to 128 MiB -> %s", errname(c.set_memory(m, uint64_t{128} << 20)));
+        t.add("lower to 32 MiB (no usage) -> %s", errname(c.set_memory(m, uint64_t{32} << 20)));
+        t.add("same value again -> %s", errname(c.set_memory(m, uint64_t{32} << 20)));
+        t.add("above RDOM_MEM_MAX -> %s", errname(c.set_memory(m, RDOM_MEM_MAX + 1)));
+        show("after the refusal");
+        t.add("clear -> %s", errname(c.clear_memory(m)));
+        t.add("clear again -> %s", errname(c.clear_memory(m)));
+        show("cleared");
+        domain_info d;
+        c.info(m, &d);
+        t.add("retire -> %s", errname(c.retire(m, d.id)));
+    }
+
     void scenario_badfd() {
         rdom_info req = make_info_request(987);
         t.add("info on a closed fd -> %s", errname(dev.ioctl(RDOM_INFO, &req)));
@@ -707,10 +750,12 @@ struct runner {
 // `bits` are the kernel's kern.rdom.features that the fake takes on (a stand-alone
 // `fake` run models the E2N kernel).
 std::vector<std::string> run_fake(bool memory_supported = false,
-                                  uint64_t bits = RDOM_CAP_CPU_BANDWIDTH | RDOM_CAP_CPU_NESTED) {
+                                  uint64_t bits = RDOM_CAP_CPU_BANDWIDTH | RDOM_CAP_CPU_NESTED,
+                                  unsigned nswapdev = 0) {
     fake_device dev;
     dev.features = bits;
     dev.memory_supported = memory_supported;
+    dev.nswapdev = nswapdev;
     fake_env ev(dev);
     transcript t;
     runner r(dev, ev, t);
@@ -800,7 +845,12 @@ int main(int argc, char** argv) {
     uint64_t bits = 0;
     size_t blen = sizeof(bits);
     sysctlbyname("kern.rdom.features", &bits, &blen, nullptr, 0);
-    auto fake = run_fake((bits & RDOM_CAP_MEMORY) != 0, bits);
+    // The fake takes on the guest's swap state too: the first memory limit is
+    // EBUSY while swap is configured (rdom_mem_set_limit).
+    int nswap = 0;
+    size_t nlen = sizeof(nswap);
+    if (sysctlbyname("vm.nswapdev", &nswap, &nlen, nullptr, 0) != 0) nswap = 0;
+    auto fake = run_fake((bits & RDOM_CAP_MEMORY) != 0, bits, nswap > 0 ? unsigned(nswap) : 0u);
     int diffs = 0;
     for (size_t i = 0; i < std::max(real.size(), fake.size()); i++) {
         const std::string r = i < real.size() ? real[i] : "<missing>";

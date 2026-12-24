@@ -73,6 +73,14 @@ struct domain_info {
     uint32_t depth{};
     std::string key;
     uint64_t members{};
+    // SIGBUS BUS_OOMERR deliveries to processes of this domain (E4a), counted
+    // on the faulting process's own domain and never on its ancestors, whichever
+    // limit on the chain refused the page.  mem_oomerr counts the faults on an
+    // object owned by a domain that contains the process, mem_oomerr_foreign
+    // those on an object another domain owns (a shared object); the kernel counts
+    // each delivery in exactly one of the two (kern_rdom.c rdom_mem_oomerr).
+    uint64_t mem_oomerr{};
+    uint64_t mem_oomerr_foreign{};
     uint64_t mem_limit{};  // RDOM_MEM_UNLIMITED if none
     uint64_t mem_committed{};
     uint64_t mem_reserved{};

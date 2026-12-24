@@ -40,7 +40,6 @@ void unmount_volumes(App&,State&,fs::path,json&){action("unmount");}
 void require_unmounted_tree(fs::path,bool){action("require-unmounted");}
 int unmount(const char*,int){action("unmount-root");return 0;}
 #define MNT_FORCE 1
-void remove_rss_rule(std::string){action("remove-rss");}
 void test(const std::string& mode){
  App app_;State state;json config_hooks=json::object(),config_mounts=json::array();
  fs::path root_path="/fixture";bool root_readonly=false;
@@ -55,7 +54,6 @@ void test(const std::string& mode){
  // Parent hooks already completed before child createContainer can fail.
  poststop_on_failure=true;
  auto& j=*owned_jail;
- std::string memory_rule="fixture";
  struct stat original_lock;
  assert(fstat(lockfd,&original_lock)==0);
  if(fail=="generation")original_lock.st_ino++;
@@ -71,14 +69,14 @@ int main(){
   for(auto x:{"channel-close","stop/reap","remove-jail","unmount","remove-state","poststop"})expected.push_back(x);
   assert(calls==expected);
  }
- for(auto error:{"", "remove-jail", "unmount", "remove-state", "poststop", "generation", "identity", "stop/reap", "lock", "load", "remove-rss"}){
+ for(auto error:{"", "remove-jail", "unmount", "remove-state", "poststop", "generation", "identity", "stop/reap", "lock", "load"}){
   fail=error;calls.clear();bool threw=false;
   try{test("child");}catch(const std::runtime_error&){threw=true;}
   bool hook=std::find(calls.begin(),calls.end(),"poststop")!=calls.end();
   assert(hook==(fail.empty()||fail=="poststop"));
   assert(threw==(!fail.empty()&&fail!="poststop"));
   if(hook){auto rm=std::find(calls.begin(),calls.end(),"remove-state");assert(rm<std::find(calls.begin(),calls.end(),"poststop"));}
-  if(fail=="generation"||fail=="identity"||fail=="stop/reap"||fail=="lock"||fail=="load"||fail=="remove-rss")assert(std::find(calls.begin(),calls.end(),"remove-jail")==calls.end());
+  if(fail=="generation"||fail=="identity"||fail=="stop/reap"||fail=="lock"||fail=="load")assert(std::find(calls.begin(),calls.end(),"remove-jail")==calls.end());
  }
  fail="";calls.clear();test("step2");assert((calls==std::vector<std::string>{"remove-jail","unmount","remove-state"}));
  fail="save";calls.clear();try{test("parent");assert(false);}catch(const std::runtime_error&){}

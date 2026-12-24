@@ -278,8 +278,9 @@ json build_readback(const std::string& id, const json& state,
     }
     for (const auto& e : chain) {
         // The baselines are the values recorded at this container's start.
-        // Present, and not used for a decision, until E5-1 (failcnt) and E5-3
-        // (the E4a counter).
+        // "oomerr" is the decision value of option A, set for the own domain
+        // only (the first entry); "oomerr_own" and "oomerr_foreign" are the two
+        // kernel counters of every level, for a reader who wants to see why.
         mem["chain"].push_back(
             {{"key", e.info.key},
              {"id", e.info.id},
@@ -288,6 +289,8 @@ json build_readback(const std::string& id, const json& state,
              {"failcnt_baseline",
               e.failcnt_baseline ? json(*e.failcnt_baseline) : json(nullptr)},
              {"oomerr", e.oomerr ? json(*e.oomerr) : json(nullptr)},
+             {"oomerr_own", e.info.mem_oomerr},
+             {"oomerr_foreign", e.info.mem_oomerr_foreign},
              {"oomerr_baseline",
               e.oomerr_baseline ? json(*e.oomerr_baseline) : json(nullptr)}});
     }
@@ -381,6 +384,18 @@ int read_path_chain(client& c, const std::vector<std::string>& parts,
         up = &hs.back();
     }
     out->assign(rev.rbegin(), rev.rend());  // container first
+    // The OOM evidence of option A (design 3.5) is the own domain's count of
+    // BUS_OOMERR deliveries, read from the first entry only: an ancestor's count
+    // is its own processes' (a sibling's SIGBUS at the pod limit raises the
+    // sibling's domain, never this one).  Both kernel counters are this domain's
+    // processes taking the signal, whether the refused page's object belonged to
+    // a domain containing them or to another (a shared object at the pod limit),
+    // so the evidence is their sum.
+    if (!out->empty()) {
+        const auto& own = out->front().info;
+        const uint64_t sum = own.mem_oomerr + own.mem_oomerr_foreign;
+        out->front().oomerr = sum < own.mem_oomerr ? UINT64_MAX : sum;
+    }
     return 0;
 }
 
@@ -418,8 +433,9 @@ bool memory_evidence(const chain_t& chain, oom_rule rule) {
     if (chain.empty()) return false;
     if (rule == oom_rule::oomerr) {
         // Option A: the count of BUS_OOMERR deliveries to this container's own
-        // domain since its start.  The kernel has no such counter before E4a:
-        // an absent counter is "no evidence", never a guess.
+        // domain since its start (read_path_chain sets it from the kernel's
+        // mem_oomerr + mem_oomerr_foreign).  An entry without the count (a chain
+        // built by hand, or none read) is "no evidence", never a guess.
         const auto& own = chain.front();
         return own.oomerr && own.oomerr_baseline &&
                *own.oomerr > *own.oomerr_baseline;

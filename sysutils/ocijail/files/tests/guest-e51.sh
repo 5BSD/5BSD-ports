@@ -6,7 +6,8 @@
 #
 # The suite runs twice: with the shipped ocijail (label REAL), which must
 # pass, and with the mutation build (label MUT, OCIJAIL_TEST_SKIP_RDOM_POLICY,
-# compile-time only), which must FAIL the enforcement checks (design 6).
+# compile-time only, which skips the CPU and the memory policy call), which must
+# FAIL the enforcement checks (design 6).
 D=/root/vm-extra.d
 R=/tmp/kyua-results/e51
 mkdir -p "$R"
@@ -128,7 +129,7 @@ extra_cases() {
 			echo '{"cpu":{"quota":200000,"period":100000,"cpus":"100"}}' | "$O" --root "$DB" update "$M" --resources - > "$R/$LABEL.m2-$shape.log" 2>&1
 			s=$?
 			got=$(field "$M" quota_us)
-			[ "$s" != 0 ] && [ "$got" = "$want" ] && grep -q "resource policies restored" "$R/$LABEL.m2-$shape.log" \
+			[ "$s" != 0 ] && [ "$got" = "$want" ] && grep -q "CPU quota restored" "$R/$LABEL.m2-$shape.log" \
 				&& verdict M2_PLACEMENT_FAILURE_RESTORES_$shape PASS "update refused (exit $s), quota back to $want" \
 				|| verdict M2_PLACEMENT_FAILURE_RESTORES_$shape FAIL "exit $s quota_us=$got want $want: $(cut -c1-200 "$R/$LABEL.m2-$shape.log")"
 		else
@@ -145,7 +146,7 @@ extra_cases() {
 		if up "$M" "$BM"; then
 			echo '{"cpu":{"quota":200000,"period":100000,"cpus":"100"},"memory":{"limit":268435456}}' | "$O" --root "$DB" update "$M" --resources - > "$R/$LABEL.m2-memory.log" 2>&1
 			s=$?; got_cpu=$(field "$M" quota_us); got_mem=$(field "$M" limit)
-			[ "$s" != 0 ] && [ "$got_cpu" = 50000 ] && [ "$got_mem" = 134217728 ] && grep -q "resource policies restored" "$R/$LABEL.m2-memory.log" \
+			[ "$s" != 0 ] && [ "$got_cpu" = 50000 ] && [ "$got_mem" = 134217728 ] && grep -q "memory limit restored; CPU quota restored" "$R/$LABEL.m2-memory.log" \
 				&& verdict M2_PLACEMENT_FAILURE_RESTORES_CPU_AND_MEMORY PASS "quota=$got_cpu memory.limit=$got_mem" \
 				|| verdict M2_PLACEMENT_FAILURE_RESTORES_CPU_AND_MEMORY FAIL "exit $s quota=$got_cpu memory.limit=$got_mem: $(cut -c1-200 "$R/$LABEL.m2-memory.log")"
 		else
@@ -520,6 +521,40 @@ run_suite() { # label binary
 	[ "$leak" = 0 ] && [ "$(count)" = "$base" ] && verdict LEAK_CYCLES PASS "100 create/delete cycles, count back to $base" \
 		|| verdict LEAK_CYCLES FAIL "failures=$leak count $(count) base $base"
 
+	# 6. memory (E5-3), on a kernel with RDOM_CAP_MEMORY only.  The main process
+	#    doubles a shell string (user-space copies into fresh pages) to 128 MiB under
+	#    a 64 MiB limit: the shipped build must refuse the pages (SIGBUS BUS_OOMERR,
+	#    counted in the domain's mem_oomerr), and the first stopped `state` must
+	#    write rdom-final.json with memory_evidence true and the oom marker
+	#    (design 3.5, option A).  The mutation build skips the policy call, so the
+	#    string completes and these checks MUST fail on it.
+	features=$(sysctl -n kern.rdom.features 2>/dev/null || echo 0)
+	if [ $((features & 4)) -ne 0 ]; then
+		MM=$(newid memhog); BMM=/tmp/e51-b-$LABEL-memhog; rm -rf "$BMM"
+		# No double quote in the command: mkbundle puts it into a JSON string as is.
+		SPINCMD='x=a; i=0; while [ $i -lt 27 ]; do x=$x$x; i=$((i + 1)); done; exit 0'
+		MEMORY_JSON='{"limit":67108864}'; mkbundle "$BMM" '{"shares":2}'; MEMORY_JSON=; SPINCMD=
+		if up "$MM" "$BMM"; then
+			mpid=$("$O" --root "$DB" state "$MM" 2>/dev/null | grep -o '"pid":[0-9]*' | head -1 | cut -d: -f2)
+			# The exit of the container's process is the event (pwait, bounded).
+			[ -n "$mpid" ] && pwait -t 120 "$mpid" > /dev/null 2>&1
+			"$O" --root "$DB" state "$MM" > "$R/$LABEL.memhog.state.json" 2>&1
+			ev=$(grep -o '"memory_evidence":[a-z]*' "$BMM/rdom-final.json" 2>/dev/null | head -1 | cut -d: -f2)
+			oe=$(grep -o '"oomerr":[0-9]*' "$BMM/rdom-final.json" 2>/dev/null | head -1 | cut -d: -f2)
+			fc=$(grep -o '"failcnt":[0-9]*' "$BMM/rdom-final.json" 2>/dev/null | head -1 | cut -d: -f2)
+			[ "${fc:-0}" -gt 0 ] && verdict MEM_LIMIT_ENFORCED PASS "the 64 MiB limit refused pages (failcnt $fc)" \
+				|| verdict MEM_LIMIT_ENFORCED FAIL "failcnt ${fc:-none}: $(cut -c1-300 "$BMM/rdom-final.json" 2>/dev/null)"
+			[ "$ev" = true ] && [ "${oe:-0}" -gt 0 ] && [ -f "$BMM/oom" ] \
+				&& verdict MEM_OOM_EVIDENCE PASS "own-domain oomerr $oe, memory_evidence true, oom marker present" \
+				|| verdict MEM_OOM_EVIDENCE FAIL "evidence ${ev:-none} oomerr ${oe:-none} marker $([ -f "$BMM/oom" ] && echo present || echo absent)"
+		else
+			verdict MEM_LIMIT_ENFORCED FAIL "create failed: $(cut -c1-200 "$R/$LABEL.create.$MM.log")"
+		fi
+		down "$MM"
+	else
+		echo "E51_${LABEL}_MEM_LIMIT_ENFORCED=DEFERRED_GUEST_SETUP RDOM_CAP_MEMORY is disabled"
+	fi
+
 	[ "$LABEL" != REAL ] || extra_cases
 
 	# A gate the guest's starved ticks made unjudgeable is counted here, so a starved guest never reads
@@ -556,6 +591,17 @@ if [ -x "$D/ocijail-mut" ]; then
 		echo "E51_MUTATION_PROOF=PASS the shipped build enforces and the mutation build does not"
 	else
 		echo "E51_MUTATION_PROOF=FAIL"
+	fi
+	# The memory half (E5-3): judged only where the kernel has RDOM_CAP_MEMORY.
+	if grep -q 'E51_REAL_MEM_LIMIT_ENFORCED=DEFERRED_GUEST_SETUP' "$R/suite-REAL.txt"; then
+		echo "E51_MEMORY_MUTATION_PROOF=DEFERRED_GUEST_SETUP RDOM_CAP_MEMORY is disabled"
+	elif grep -q 'E51_MUT_MEM_LIMIT_ENFORCED=FAIL' "$R/suite-MUT.txt" \
+	    && grep -q 'E51_MUT_MEM_OOM_EVIDENCE=FAIL' "$R/suite-MUT.txt" \
+	    && grep -q 'E51_REAL_MEM_LIMIT_ENFORCED=PASS' "$R/suite-REAL.txt" \
+	    && grep -q 'E51_REAL_MEM_OOM_EVIDENCE=PASS' "$R/suite-REAL.txt"; then
+		echo "E51_MEMORY_MUTATION_PROOF=PASS the shipped build limits memory and reports the OOM, the mutation build does neither"
+	else
+		echo "E51_MEMORY_MUTATION_PROOF=FAIL"
 	fi
 fi
 echo "E51_END"

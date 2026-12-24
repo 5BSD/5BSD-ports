@@ -3,7 +3,9 @@
 // programs and never into the shipped ocijail (the shipped-binary scan checks
 // for its symbols).
 //
-// It models the dev kernel (kern_rdom.c, kern_rdom_cpu.c, slices E0-E2):
+// It models the dev kernel (kern_rdom.c, kern_rdom_cpu.c, slices E0-E2) and,
+// with memory_supported, the E4a memory knob (EBUSY below committed + reserved,
+// the oomerr counters a test sets):
 // request validation, keys, identities that are never reused, recursive
 // retire, the one-quota-per-chain rule, the entry and per-uid limits, and the
 // states a test needs to set from outside (members, jails, charged pages).  Where
@@ -40,7 +42,12 @@ class fake_device final : public device {
         uint64_t charges{};
         uint64_t mem_failcnt{};
         uint64_t mem_committed{};
+        uint64_t mem_reserved{};
         uint64_t mem_limit{RDOM_MEM_UNLIMITED};
+        // The E4a SIGBUS BUS_OOMERR counters of the domain's own processes
+        // (a test raises them as a refused fault would).
+        uint64_t mem_oomerr{};
+        uint64_t mem_oomerr_foreign{};
         bool cpu_has{};
         uint64_t cpu_quota{RDOM_CPU_UNLIMITED};
         uint64_t cpu_period{};
@@ -56,6 +63,9 @@ class fake_device final : public device {
     bool ule{true};
     uint64_t features{RDOM_CAP_CPU_BANDWIDTH};
     bool memory_supported{false};  // dev before E4a: EOPNOTSUPP
+    // vm.nswapdev: the first limit of a domain is EBUSY while swap is
+    // configured (rdom_mem_set_limit), whatever the usage.
+    unsigned nswapdev{0};
     bool privileged{true};         // PRIV_RDOM_CREATE
     // The kernel's RDOM_CPU_NEST_MAX (E2N): at most this many limited domains
     // on one chain when features has RDOM_CAP_CPU_NESTED.
@@ -204,7 +214,10 @@ class fake_device final : public device {
         st->members = d->members;
         st->mem_limit = d->mem_limit;
         st->mem_committed = d->mem_committed;
+        st->mem_reserved = d->mem_reserved;
         st->mem_failcnt = d->mem_failcnt;
+        st->mem_oomerr = d->mem_oomerr;
+        st->mem_oomerr_foreign = d->mem_oomerr_foreign;
         st->charges = d->charges;
         st->cpu_quota = d->cpu_has ? d->cpu_quota : RDOM_CPU_UNLIMITED;
         st->cpu_period = d->cpu_has ? d->cpu_period : 0;
@@ -321,7 +334,14 @@ class fake_device final : public device {
                 if (!memory_supported) return EOPNOTSUPP;
                 if (r->value != RDOM_MEM_UNLIMITED && r->value > RDOM_MEM_MAX)
                     return EINVAL;
-                if (r->value != RDOM_MEM_UNLIMITED && d->mem_committed > r->value)
+                // rdom_mem_set_limit(): the first limit while swap is
+                // configured is EBUSY; a lowering below committed + reserved is
+                // EBUSY; a limit not below the old one is always accepted.
+                if (d->mem_limit == RDOM_MEM_UNLIMITED &&
+                    r->value != RDOM_MEM_UNLIMITED && nswapdev != 0)
+                    return EBUSY;
+                if (r->value != RDOM_MEM_UNLIMITED && r->value < d->mem_limit &&
+                    d->mem_committed + d->mem_reserved > r->value)
                     return EBUSY;
                 d->mem_limit = r->value;
                 return 0;

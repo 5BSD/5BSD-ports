@@ -263,11 +263,36 @@ static void test_readback_and_evidence() {
           rb["cpu"].contains("throttled_ns") && rb["cpu"].contains("clamped"));
     CHECK_EQ(rb["memory"]["limit"].get<int64_t>(), int64_t{-1});
     CHECK_EQ(rb["memory"]["chain"].size(), size_t{2});
-    // The baseline fields exist; the oomerr counter does not exist in the
-    // kernel yet, so it reads null rather than a made-up zero.
-    CHECK(rb["memory"]["chain"][0]["oomerr"].is_null());
-    CHECK(rb["memory"]["chain"][0]["oomerr_baseline"].is_number() ||
-          rb["memory"]["chain"][0]["oomerr_baseline"].is_null());
+    // E5-3 review 1 H1: the own domain's oomerr is read from the kernel's two
+    // counters (mem_oomerr + mem_oomerr_foreign), on the first entry only.  Red
+    // before the fix: read_chain never set it, so it read null.
+    CHECK_EQ(jint(rb["memory"]["chain"][0]["oomerr"]), int64_t{0});
+    CHECK_EQ(jint(rb["memory"]["chain"][0]["oomerr_baseline"]), int64_t{0});
+    CHECK(rb["memory"]["chain"][1]["oomerr"].is_null());  // an ancestor's is not ours
+    {
+        auto* own = dev.find(std::string(runtime_root_key) + "/" + POD + "/" + CTR);
+        auto* pod = dev.find(std::string(runtime_root_key) + "/" + POD);
+        own->mem_oomerr = 2;
+        own->mem_oomerr_foreign = 3;
+        pod->mem_oomerr = 40;  // a sibling's or the pod's own processes'
+        chain_t oc;
+        CHECK_EQ(read_chain(c, st["rdom"], &oc), 0);
+        CHECK(oc[0].oomerr && *oc[0].oomerr == 5);
+        CHECK(!oc[1].oomerr);
+        json orb = build_readback("ctr", st, oc, std::nullopt, "live");
+        CHECK_EQ(jint(orb["memory"]["chain"][0]["oomerr"]), int64_t{5});
+        CHECK_EQ(jint(orb["memory"]["chain"][0]["oomerr_own"]), int64_t{2});
+        CHECK_EQ(jint(orb["memory"]["chain"][0]["oomerr_foreign"]), int64_t{3});
+        CHECK_EQ(jint(orb["memory"]["chain"][1]["oomerr_own"]), int64_t{40});
+        CHECK(memory_evidence(oc, oom_rule::oomerr));
+        // Saturating sum: never wraps to "no evidence".
+        own->mem_oomerr = UINT64_MAX;
+        own->mem_oomerr_foreign = 1;
+        CHECK_EQ(read_chain(c, st["rdom"], &oc), 0);
+        CHECK(oc[0].oomerr && *oc[0].oomerr == UINT64_MAX);
+        own->mem_oomerr = own->mem_oomerr_foreign = 0;
+        pod->mem_oomerr = 0;
+    }
     CHECK_EQ(rb["memory"]["chain"][1]["failcnt_baseline"].get<int>(), 4);
     CHECK_EQ(rb["cpus"].get<std::string>(), std::string("0-3"));
     CHECK(rb["stop_requested"].is_null());
@@ -322,8 +347,14 @@ static void test_readback_and_evidence() {
         dev.find(std::string(runtime_root_key) + "/" + POD)->mem_failcnt = 4;
         dev.find(std::string(runtime_root_key) + "/" + POD + "/" + CTR)->mem_failcnt = 1;
     }
-    // Option A needs the E4a counter; with none, never evidence.
+    // Option A: zero own-domain refusals read from the kernel are no evidence,
+    // and an entry without the count (a chain made by hand) is none either.
     CHECK(!memory_evidence(chain, oom_rule::oomerr));
+    {
+        chain_t bare = chain;
+        bare[0].oomerr.reset();
+        CHECK(!memory_evidence(bare, oom_rule::oomerr));
+    }
     chain[0].oomerr = 3;
     chain[0].oomerr_baseline = 3;
     CHECK(!memory_evidence(chain, oom_rule::oomerr));
@@ -340,6 +371,42 @@ static void test_readback_and_evidence() {
 }
 
 // ---- final readback ----
+
+// E5-3 review 1 H1: option A end to end through the device.  The fake's own
+// counters are raised as a refused user fault would raise the kernel's; the
+// first stopped `state` must then write memory_evidence true and the oom
+// marker.  Red before the fix: read_chain never set oomerr, so the evidence was
+// always false and no marker was made.
+static void test_finalize_option_a(const fs::path& tmp) {
+    for (int foreign = 0; foreign < 2; foreign++) {
+        fake_device dev;
+        client c(dev);
+        uint64_t pod_id, ctr_id;
+        make_chain(dev, c, &pod_id, &ctr_id);
+        const fs::path bundle = tmp / (foreign ? "bundle-a-foreign" : "bundle-a");
+        fs::create_directories(bundle);
+        json st = {{"status", "stopped"}, {"id", "ctr"}, {"jid", 3}};
+        st["rdom"] = make_intent_record(c.boot(), std::string("5bsd-cri/") + POD + "/" + CTR);
+        make_record_ready(st["rdom"], ctr_id);  // oom_rule absent: option A
+        chain_source src = [&](const json& rec, chain_t* out) { return read_chain(c, rec, out); };
+        // A sibling's (the pod domain's) SIGBUS is not this container's evidence.
+        dev.find(std::string(runtime_root_key) + "/" + POD)->mem_oomerr = 7;
+        json quiet = st;
+        CHECK(finalize_first_stop(quiet, "ctr", bundle, src, 20));
+        CHECK(!fs::exists(bundle / "oom"));
+        CHECK(!quiet["rdom"]["final"]["memory_evidence"].get<bool>());
+        // This container's own process took the signal.
+        auto* own = dev.find(std::string(runtime_root_key) + "/" + POD + "/" + CTR);
+        (foreign ? own->mem_oomerr_foreign : own->mem_oomerr) = 1;
+        CHECK(finalize_first_stop(st, "ctr", bundle, src, 21));
+        CHECK(fs::exists(bundle / "oom"));
+        CHECK(st["rdom"]["final"]["memory_evidence"].get<bool>());
+        json rb;
+        std::ifstream(bundle / "rdom-final.json") >> rb;
+        CHECK(rb["memory_evidence"].is_boolean() && rb["memory_evidence"].get<bool>());
+        CHECK_EQ(jint(rb["memory"]["chain"][0]["oomerr"]), int64_t{1});
+    }
+}
 
 static void test_finalize(const fs::path& tmp) {
     fake_device dev;
@@ -722,6 +789,7 @@ int main() {
     test_readback_and_evidence();
     test_readback_pod_level_cpu();
     test_finalize(tmp);
+    test_finalize_option_a(tmp);
     test_sweep(tmp);
     test_probe(tmp);
     std::error_code ec;

@@ -71,9 +71,14 @@ def verify_source_headers(wrksrc, headers, cli_headers, expected):
 DEFAULT_RDOM_INCLUDE_ROOT = Path('/usr/obj/usr/src/amd64.amd64/tmp/usr/include')
 RDOM_SOURCE_HEADER = Path('/usr/src/sys/sys/rdom.h')
 # What a shipped ocijail must never contain: test-build defines and the fake
-# kernel backend (design 6, review N8 and review 4 L5).
+# kernel backend (design 6, review N8 and review 4 L5).  Every OCIJAIL_TEST_*
+# define of the port's sources is listed (test-ocijail-rdom-header.py checks
+# that against files/rdom and files/patch-*); OCIJAIL_TEST_SKIP_RDOM_MEMORY_POLICY
+# was E5-3's first, separate memory knob (now OCIJAIL_TEST_SKIP_RDOM_POLICY
+# skips both policy calls) and stays listed so it cannot come back unscanned.
 FORBIDDEN_IN_SHIPPED = (b'fake_device', b'OCIJAIL_TEST_RDOM_FAULT_POINT',
-                        b'OCIJAIL_TEST_SKIP_RDOM_POLICY', b'OCIJAIL_TEST_FAKE_RDOM',
+                        b'OCIJAIL_TEST_SKIP_RDOM_POLICY',
+                        b'OCIJAIL_TEST_SKIP_RDOM_MEMORY_POLICY', b'OCIJAIL_TEST_FAKE_RDOM',
                         b'rdom-conformance')
 
 
@@ -211,6 +216,9 @@ def main(argv=None):
              '-o', str(parser_binary)])
         run('resource-test', [str(parser_binary)],
             require='PASS 63 resource validation cases (no jail syscalls)')
+        # E5-3 (design O4, 6.1): the RCTL memory path stays removed.
+        run('rss-path-removed', ['sh', str(root / 'sysutils/ocijail/files/tests/rss-path-removed.sh'),
+                                 str(wrksrc / 'ocijail')], require='PASS rss path removed')
         if rdom_root is not None:
             # The header the build used is the one validated (recorded by the port).
             used = (wrksrc.parent / 'rdom-header.sha256')

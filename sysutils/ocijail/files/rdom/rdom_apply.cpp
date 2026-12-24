@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include <cstdio>
@@ -74,13 +75,19 @@ int apply_quota(client& c, const handle& h, uint64_t quota_ns, uint64_t period_n
 #endif
 }
 
+// The one place a memory limit reaches the kernel on create and update, under
+// the same compile-time mutation define as the CPU quota: the mutation build
+// skips both policy calls, so the guest's memory checks must fail on it too
+// (tests/guest-e51.sh MEM_LIMIT_ENFORCED, MEM_OOM_EVIDENCE).  One define, so
+// that one MUT build proves both and the shipped-binary scan has one name to
+// refuse.
 int apply_memory(client& c, const handle& h, uint64_t limit) {
-#ifdef OCIJAIL_TEST_SKIP_RDOM_MEMORY_POLICY
+#ifdef OCIJAIL_TEST_SKIP_RDOM_POLICY
     (void)c;
     (void)h;
     (void)limit;
     std::fprintf(stderr, "%s: the memory policy call is skipped\n",
-                 "OCIJAIL_TEST_SKIP_RDOM_MEMORY_POLICY");
+                 "OCIJAIL_TEST_SKIP_RDOM_POLICY");
     return 0;
 #else
     return limit == RDOM_MEM_UNLIMITED ? c.clear_memory(h) : c.set_memory(h, limit);
@@ -177,9 +184,36 @@ json memory_record_fields(uint64_t limit) {
     return json{{"mem_limit", limit == RDOM_MEM_UNLIMITED ? json(-1) : json(limit)}};
 }
 
+std::optional<uint64_t> read_nswapdev() {
+    int n = 0;
+    size_t len = sizeof(n);
+    if (::sysctlbyname("vm.nswapdev", &n, &len, nullptr, 0) != 0 || len != sizeof(n) || n < 0)
+        return std::nullopt;
+    return static_cast<uint64_t>(n);
+}
+
+std::string describe_memory_busy(uint64_t want, bool first_limit,
+                                 std::optional<uint64_t> nswapdev,
+                                 uint64_t committed, uint64_t reserved) {
+    const std::string limit = "memory limit " + std::to_string(want) + " bytes";
+    if (first_limit && nswapdev && *nswapdev != 0)
+        return limit + " refused: swap is configured (vm.nswapdev " +
+               std::to_string(*nswapdev) +
+               "), and memory limits need swap off (rdom(4)) (errno " +
+               std::to_string(EBUSY) + ")";
+    std::string why = limit + " is below the domain's usage (committed " +
+                      std::to_string(committed) + " + reserved " +
+                      std::to_string(reserved) + " bytes) or raced a charge";
+    if (first_limit && !nswapdev)
+        why += ", or swap is configured (vm.nswapdev unreadable; memory limits "
+               "need swap off)";
+    return why + " (errno " + std::to_string(EBUSY) + ", after three immediate tries)";
+}
+
 int create_domain(client& c, const handle& root, const domain_target& target,
                   const cpu_request& cpu, created_domain* out, std::string* msg,
-                  const resource_caps& caps, const memory_request& memory) {
+                  const resource_caps& caps, const memory_request& memory,
+                  swap_reader swap) {
     if (target.path.size() < 2 || target.path.size() > 3 ||
         target.path[0] != runtime_root_key) {
         *msg = "malformed resource domain path";
@@ -272,7 +306,10 @@ int create_domain(client& c, const handle& root, const domain_target& target,
             if (e == 0 && readback.mem_limit != memory_limit) e = EIO;
         }
         if (e != 0) {
-            *msg = describe_error(e, "setting the memory limit");
+            // A new domain has no usage: its EBUSY is the swap rule.
+            *msg = e == EBUSY ? "setting the memory limit: " +
+                                    describe_memory_busy(memory_limit, true, swap(), 0, 0)
+                              : describe_error(e, "setting the memory limit");
             const int r = c.retire(domain, id);
             if (r != 0 && r != ENOENT && r != ESTALE)
                 *msg += "; retiring the new domain failed too: " + describe_error(r, "retire") +
@@ -494,7 +531,8 @@ int restore_cpu(client& c, json& record, const json& record_before,
 }
 
 int update_memory(client& c, json& record, const memory_request& req,
-                  std::string* msg, const handle* base, memory_snapshot* snapshot) {
+                  std::string* msg, const handle* base, memory_snapshot* snapshot,
+                  swap_reader swap) {
     if (req.empty() || *req.limit_bytes == 0) return 0;
     if (*req.limit_bytes < -1 ||
         (*req.limit_bytes > 0 && uint64_t(*req.limit_bytes) > RDOM_MEM_MAX)) {
@@ -531,11 +569,11 @@ int update_memory(client& c, json& record, const memory_request& req,
     if (e != 0) {
         if (e == EBUSY) {
             domain_info live;
-            const uint64_t committed = c.info(h, &live) == 0 ? live.mem_committed
-                                                              : before.mem_committed;
-            *msg = "memory limit " + std::to_string(want) +
-                   " bytes is below or races committed usage " +
-                   std::to_string(committed) + " bytes";
+            if (c.info(h, &live) != 0) live = before;
+            const bool first = before.mem_limit == RDOM_MEM_UNLIMITED;
+            *msg = "updating the memory limit: " +
+                   describe_memory_busy(want, first, first ? swap() : std::nullopt,
+                                        live.mem_committed, live.mem_reserved);
         } else {
             *msg = describe_error(e, "updating the memory limit");
         }
@@ -579,9 +617,28 @@ int restore_memory(client& c, json& record, const json& record_before,
         return e;
     }
     if (now.mem_limit != snap.limit) {
-        e = apply_memory(c, h, snap.limit);
+        // Raw calls, not apply_memory: a restore is not the enforcement under
+        // test.  The usage may have grown above the old limit since the update
+        // raised it: EBUSY gets the update's three immediate tries.
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            e = snap.limit == RDOM_MEM_UNLIMITED ? c.clear_memory(h)
+                                                 : c.set_memory(h, snap.limit);
+            if (e != EBUSY) break;
+        }
         if (e != 0) {
-            *msg = describe_error(e, "restoring the memory limit");
+            if (e == EBUSY) {
+                domain_info live;
+                if (c.info(h, &live) != 0) live = now;
+                *msg = "restoring the memory limit to " +
+                       (snap.limit == RDOM_MEM_UNLIMITED ? std::string("unlimited")
+                                                         : std::to_string(snap.limit) + " bytes") +
+                       ": the domain's usage is above it (committed " +
+                       std::to_string(live.mem_committed) + " + reserved " +
+                       std::to_string(live.mem_reserved) +
+                       " bytes) (errno " + std::to_string(e) + ", after three immediate tries)";
+            } else {
+                *msg = describe_error(e, "restoring the memory limit");
+            }
             return e;
         }
         e = c.info(h, &now);
@@ -593,6 +650,74 @@ int restore_memory(client& c, json& record, const json& record_before,
     }
     record = record_before;
     return 0;
+}
+
+int rollback_update(client& c, json& record, const json& record_before,
+                    const cpu_snapshot& cpu, const memory_snapshot& memory,
+                    std::string* msg, bool* save, const handle* base) {
+    *save = false;
+    if (!cpu.valid && !memory.valid) {
+        *msg = "no resource policy was changed";
+        *save = true;
+        record = record_before;
+        return 0;
+    }
+    // Memory first: it was applied last (design 4.1).  The two restores are
+    // independent; each keeps its own result and message.
+    int mem_e = 0, cpu_e = 0;
+    std::string mem_msg, cpu_msg;
+    json scratch = record;
+    if (memory.valid) mem_e = restore_memory(c, scratch, record_before, memory, &mem_msg, base);
+    if (cpu.valid) cpu_e = restore_cpu(c, scratch, record_before, cpu, &cpu_msg, base);
+    auto outcome = [](bool valid, int e, const std::string& m, const char* knob) {
+        if (!valid) return std::string(knob) + " not changed";
+        return e == 0 ? std::string(knob) + " restored"
+                      : std::string("restoring the ") + knob + " failed: " + m;
+    };
+    *msg = outcome(memory.valid, mem_e, mem_msg, "memory limit") + "; " +
+           outcome(cpu.valid, cpu_e, cpu_msg, "CPU quota");
+    if (mem_e == 0 && cpu_e == 0) {
+        record = record_before;
+        *save = true;
+        return 0;
+    }
+    // A restore failed: the kernel holds something else than record_before for
+    // that knob.  Say what it holds and make the record say the same, so that
+    // the state file never claims a value the kernel does not enforce (4.4).
+    handle h;
+    uint64_t id = 0;
+    std::string open_msg;
+    int e = open_record_domain(c, record_before, &h, &id, &open_msg, base);
+    domain_info live;
+    if (e == 0) e = c.info(h, &live);
+    if (e != 0) {
+        *msg += "; reading the domain after the failed restore failed too (" +
+                (open_msg.empty() ? describe_error(e, "read") : open_msg) +
+                "): the state file is left as it was";
+        return e;
+    }
+    json fixed = record_before;
+    if (mem_e != 0) fixed.update(memory_record_fields(live.mem_limit));
+    if (cpu_e != 0) {
+        const bool finite = live.cpu_quota != RDOM_CPU_UNLIMITED;
+        fixed["quota_us"] = finite ? json(static_cast<int64_t>(live.cpu_quota / 1000)) : json(-1);
+        if (finite) fixed["period_us"] = live.cpu_period / 1000;
+        // The clamp flag belongs to the value the update applied; the kernel
+        // holds that value when the restore of it failed with no change.
+        const bool same_as_update = record.contains("quota_us") && record["quota_us"] == fixed["quota_us"];
+        fixed["clamped"] = same_as_update && record.value("clamped", false);
+    }
+    *msg += "; the kernel now holds quota " +
+            (live.cpu_quota == RDOM_CPU_UNLIMITED ? std::string("unlimited")
+                                                  : std::to_string(live.cpu_quota) + "/" +
+                                                        std::to_string(live.cpu_period) + " ns") +
+            ", memory limit " +
+            (live.mem_limit == RDOM_MEM_UNLIMITED ? std::string("unlimited")
+                                                  : std::to_string(live.mem_limit) + " bytes") +
+            ", and the state records it";
+    record = fixed;
+    *save = true;
+    return mem_e != 0 ? mem_e : cpu_e;
 }
 
 #ifdef OCIJAIL_TEST_RDOM_FAULT_POINT

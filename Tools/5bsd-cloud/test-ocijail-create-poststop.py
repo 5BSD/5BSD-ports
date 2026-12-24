@@ -13,4 +13,4 @@ with tempfile.TemporaryDirectory(prefix='ocijail-poststop-') as d:
  w=Path(d);(w/'test.cpp').write_text(t)
  subprocess.run(['nice','-n','20',args.cxx,'-std=c++20','-Wall','-Wextra','-Werror','-isystem',j,str(w/'test.cpp'),'-o',str(w/'test')],check=True,timeout=120)
  subprocess.run([str(w/'test')],check=True,timeout=20)
- print('15 actual create cleanup/order/state-report groups PASS')
+ print('14 actual create cleanup/order/state-report groups PASS')

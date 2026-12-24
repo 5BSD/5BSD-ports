@@ -68,6 +68,8 @@ domain_info to_info(const rdom_state& st) {
     d.key.assign(reinterpret_cast<const char*>(st.key),
                  st.key_len > RDOM_KEY_MAX ? RDOM_KEY_MAX : st.key_len);
     d.members = st.members;
+    d.mem_oomerr = st.mem_oomerr;
+    d.mem_oomerr_foreign = st.mem_oomerr_foreign;
     d.mem_limit = st.mem_limit;
     d.mem_committed = st.mem_committed;
     d.mem_reserved = st.mem_reserved;
