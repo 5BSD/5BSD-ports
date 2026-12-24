@@ -185,7 +185,8 @@
  })
 --- internal/oci/resource_config_freebsd.go
 +++ internal/oci/resource_config_freebsd.go
-@@ -8,20 +8,58 @@
+@@ -7,21 +7,59 @@
+ 	"fmt"
  	"os"
  	"path/filepath"
 +	"strings"
@@ -221,25 +222,25 @@
 -		return fmt.Errorf("invalid CPU set: %w", err)
 +	fields := map[string]any{}
 +	if cpu := resources.CPU; cpu != nil {
-+	if cpu.Cpus != "" {
-+		if _, err := cpuset.Parse(cpu.Cpus); err != nil {
-+			return fmt.Errorf("invalid CPU set: %w", err)
++		if cpu.Cpus != "" {
++			if _, err := cpuset.Parse(cpu.Cpus); err != nil {
++				return fmt.Errorf("invalid CPU set: %w", err)
++			}
++			fields["cpu.cpus"] = cpu.Cpus
 +		}
-+		fields["cpu.cpus"] = cpu.Cpus
++		if cpu.Shares != nil && *cpu.Shares != 0 {
++			if *cpu.Shares < 2 || *cpu.Shares > 262144 {
++				return fmt.Errorf("invalid CPU shares")
++			}
++			fields["cpu.shares"] = *cpu.Shares
++		}
++		if cpu.Quota != nil && *cpu.Quota != 0 {
++			fields["cpu.quota"] = *cpu.Quota
++		}
++		if cpu.Period != nil && *cpu.Period != 0 {
++			fields["cpu.period"] = *cpu.Period
++		}
  	}
-+	if cpu.Shares != nil && *cpu.Shares != 0 {
-+		if *cpu.Shares < 2 || *cpu.Shares > 262144 {
-+			return fmt.Errorf("invalid CPU shares")
-+		}
-+		fields["cpu.shares"] = *cpu.Shares
-+	}
-+	if cpu.Quota != nil && *cpu.Quota != 0 {
-+		fields["cpu.quota"] = *cpu.Quota
-+	}
-+	if cpu.Period != nil && *cpu.Period != 0 {
-+		fields["cpu.period"] = *cpu.Period
-+	}
-+	}
 +	if resources.Memory != nil && resources.Memory.Limit != nil {
 +		fields["memory.limit"] = *resources.Memory.Limit
 +	}
@@ -250,8 +251,12 @@
  	info, err := os.Lstat(path)
  	if err != nil {
  		return err
-@@ -43,7 +81,8 @@
+@@ -40,11 +78,11 @@
+ 	if root == nil {
+ 		return fmt.Errorf("OCI configuration is null")
+ 	}
 -	var update func(map[string]json.RawMessage, []string) error
+-	update = func(object map[string]json.RawMessage, keys []string) error {
 +	var updateResource func(map[string]json.RawMessage, []string, any) error
 +	updateResource = func(object map[string]json.RawMessage, keys []string, value any) error {
  		key := keys[0]
@@ -261,7 +266,14 @@
  			return err
  		}
  		child := map[string]json.RawMessage{}
-@@ -62,8 +101,29 @@
+@@ -56,15 +94,36 @@
+ 				return fmt.Errorf("OCI %s is null", key)
+ 			}
+ 		}
+-		if err := update(child, keys[1:]); err != nil {
++		if err := updateResource(child, keys[1:], value); err != nil {
+ 			return err
+ 		}
  		object[key], err = json.Marshal(child)
  		return err
  	}
@@ -272,7 +284,7 @@
 +		if err := updateResource(root, keys, value); err != nil {
 +			return err
 +		}
-+	}
+ 	}
 +	if len(annotations) != 0 {
 +		values := map[string]string{}
 +		if raw, ok := root["annotations"]; ok {
@@ -290,9 +302,10 @@
 +		if err != nil {
 +			return err
 +		}
- 	}
++	}
  	data, err = json.Marshal(root)
  	if err != nil {
+ 		return err
 --- /dev/null
 +++ internal/oci/resource_cpu_config_freebsd_test.go
 @@ -0,0 +1,55 @@

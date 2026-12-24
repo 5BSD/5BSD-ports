@@ -1,5 +1,50 @@
 --- internal/oci/runtime_oci.go
 +++ internal/oci/runtime_oci.go
-@@ -1305,1 +1305,1 @@
+@@ -1247,6 +1247,8 @@
+ 				log.Errorf(ctx, "Failed to read exit file for %s after wait: %v", c.ID(), err)
+ 				c.state.Finished = time.Now()
+ 				c.state.ExitCode = new(int32(255))
++			} else if platformOOMKilled(ctx, c, true) {
++				markOOMKilled(c)
+ 			}
+ 
+ 			return nil, true, nil
+@@ -1300,16 +1302,11 @@
+ 
+ 		log.Debugf(ctx, "Found exit code for %s: %d", c.ID(), *c.state.ExitCode)
+ 	}
+-
+-	oomFilePath := filepath.Join(c.bundlePath, "oom")
 -	if _, err = os.Stat(oomFilePath); err == nil {
-+	if _, err = os.Stat(oomFilePath); err == nil && platformOOMQualifies(c) {
+-		c.state.OOMKilled = true
+ 
+-		// Collect total metric
+-		metrics.Instance().MetricContainersOOMTotalInc()
+-
+-		// Collect metric by container name
+-		metrics.Instance().MetricContainersOOMCountTotalInc(c.Name())
++	// The OOM decision is the platform's (oom_platform_*.go): upstream's
++	// <bundle>/oom marker, plus the FreeBSD memory-evidence rule.
++	if platformOOMKilled(ctx, c, false) {
++		markOOMKilled(c)
+ 	}
+ 	// If this container had a node level PID namespace, then any children processes will be leaked to init.
+ 	// Eventually, the processes will get cleaned up when the pod cgroup is cleaned by the kubelet,
+@@ -1319,6 +1316,17 @@
+ 	}
+ 
+ 	return nil
++}
++
++// markOOMKilled records an OOM kill and counts it.
++func markOOMKilled(c *Container) {
++	c.state.OOMKilled = true
++
++	// Collect total metric
++	metrics.Instance().MetricContainersOOMTotalInc()
++
++	// Collect metric by container name
++	metrics.Instance().MetricContainersOOMCountTotalInc(c.Name())
+ }
+ 
+ // waitForExitFile waits for the container's exit file to appear using

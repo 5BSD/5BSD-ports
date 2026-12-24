@@ -1,10 +1,26 @@
---- internal/lib/statsserver/stats_server_freebsd.go.orig
+--- internal/lib/statsserver/stats_server_freebsd.go
 +++ internal/lib/statsserver/stats_server_freebsd.go
-@@ -128,2 +128,7 @@
+@@ -72,6 +72,7 @@
+ 		}
+ 		// Convert cgroups stats to CRI stats.
+ 		cStats := containerCRIStats(ctrStats, c, ctrStats.SystemNano)
++		ss.applyRDOMMemory(c, cStats, ctrStats.SystemNano)
+ 		ss.populateWritableLayer(cStats, c)
+ 
+ 		if oldcStats, ok := ss.ctrStats[c.ID()]; ok {
+@@ -87,6 +88,7 @@
+ 		containerMetrics = append(containerMetrics, cMetrics)
+ 	}
+ 
++	ss.applyRDOMPodMemory(sb, sandboxStats)
+ 	sandboxStats.Linux.Containers = containerStats
+ 	sandboxMetrics.metric.ContainerMetrics = containerMetrics
+ 
+@@ -128,6 +130,7 @@
+ 	}
+ 
  	cStats := containerCRIStats(cgstats, c, cgstats.SystemNano)
-+	if committed, limit, enforced, err := c.RDOMMemoryStatus(); err != nil {
-+		logrus.Debugf("failed to read memory resource status for %s: %v", c.ID(), err)
-+	} else if enforced {
-+		cStats.Memory = criMemoryUsageWithRDOM(cStats.Memory, cgstats.SystemNano, committed, limit)
-+	}
++	ss.applyRDOMMemory(c, cStats, cgstats.SystemNano)
  	ss.populateWritableLayer(cStats, c)
+ 
+ 	if oldcStats, ok := ss.ctrStats[c.ID()]; ok {

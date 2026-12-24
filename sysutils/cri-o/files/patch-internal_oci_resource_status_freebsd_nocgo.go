@@ -10,6 +10,6 @@
 +	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 +)
 +
-+func (c *Container) ResourceStatus() (*types.ContainerResources, error) {
++func (r *Runtime) ContainerResourceStatus(_ *Container) (*types.ContainerResources, error) {
 +	return nil, fmt.Errorf("FreeBSD resource status requires cgo")
 +}

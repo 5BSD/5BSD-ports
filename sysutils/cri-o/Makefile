@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	70
+PORTREVISION=	71
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -11,7 +11,7 @@ LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
 RUN_DEPENDS=	conmon>=2.2.1_11:sysutils/conmon \
-		ocijail>=0.6.1.20261016_4:sysutils/ocijail \
+		ocijail>=0.6.1.20261016_31:sysutils/ocijail \
 		containernetworking-plugins>=0.6_21:net/containernetworking-plugins \
 		container-libs-common>=0:sysutils/containers-common
 USES=		go:1.26,modules
@@ -56,21 +56,34 @@ do-test-resource-cpu:
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
 		-run '^(TestFreeBSDCPUBandwidthRule|TestFreeBSDCreateWithCapabilityKeepsTheOtherGates|TestFreeBSDUpdateWithCapability|TestFreeBSDPodQuotaStaysRejectedInE51|TestFreeBSDPodCPUBandwidthRule|TestFreeBSDPodCPUWithNestedQuota|TestFreeBSDPodUpdateValidationWithNestedQuota|TestPodSandboxCPUUsesTheRuntimeHandlersCapabilities|TestValidatePlatformResourceUpdate|TestFreeBSDPodCPUComposition|TestFreeBSDPodCPUGenerator)$$' ./server)
 
-# E5-3: memory capability gating, live-resource parsing, persisted updates,
-# and fail-closed OOM qualification from final ocijail evidence.
+# E5-3: memory capability gating, live-resource parsing and readback target,
+# persisted updates, the pod memory limit, the removed RCTL path, both CRI stats
+# paths, and fail-closed OOM qualification from final ocijail evidence.
 do-test-resource-memory:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^(Test5BSDRDOMMemoryCapMatrix|TestParseRDOMResources|TestParseRDOMResourcesUnlimitedAndMalformed|TestPersistOCIResourceConfigFields|TestPersistOCIResourceConfigLeavesAbsentFieldsAlone|TestPersistCPUQuotaWeightConfig|TestPlatformOOMRequiresMemoryEvidenceAndNoStop)$$' ./internal/oci)
+		-run '^(Test5BSDRDOMMemoryCapMatrix|TestParseRDOMResources|TestParseRDOMResourcesUnlimitedAndMalformed|TestApplyRDOMReadbackMapsUnlimitedMemoryToUnset|TestRDOMTargetUsesTheHandlersPathAndRoot|TestPersistOCIResourceConfigFields|TestPersistOCIResourceConfigLeavesAbsentFieldsAlone|TestPersistCPUQuotaWeightConfig|TestPlatformOOMRequiresMemoryEvidenceAndNoStop|TestPlatformOOMKilledMarkerAndEarlyReturn|Test5BSDRemovedRSSAnnotationRefused)$$' ./internal/oci)
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^(Test5BSDMemoryCreateGate|Test5BSDMemoryUpdateGate)$$' ./server)
+		-run '^(Test5BSDMemoryCreateGate|Test5BSDMemoryUpdateGate|TestFreeBSDPodMemoryReachesThePodDomain|TestFreeBSDPodMemoryUpdateSection|Test5BSDMemoryResourcesPreserveStandardOCIAndClearLegacyRSS)$$' ./server)
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^(TestRDOMMemoryUsageHasCommittedBytesAndFiniteHeadroom|TestRDOMMemoryUsageOmitsUnlimitedHeadroom)$$' ./internal/lib/statsserver)
+		-run '^TestServer$$' ./server -ginkgo.focus='FreeBSD pod memory updates')
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestFreeBSDResourceSpecPreservesHardMemoryForCapabilityPreflight)$$' ./internal/factory/container)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestVerifyMemoryIsEnough)$$' ./internal/config/cgmgr)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub,criostats_test \
+		-run '^(TestRDOMMemoryUsageHasCommittedBytesAndFiniteHeadroom|TestRDOMMemoryUsageOmitsUnlimitedHeadroom|TestRDOMMemoryStatsOnBothCRIPaths)$$' ./internal/lib/statsserver)
 
 # E5-1 review 1 M4: the OCI CPU section CRI-O writes for the kubelet's requests.
 do-test-oci-json:
@@ -81,8 +94,8 @@ do-test-oci-json:
 
 do-test: do-test-resource-cpu do-test-resource-memory do-test-oci-json
 
-# E5-1 review 1 L1: go vet on both platforms and gofmt of what E5-1 added.  Prints;
-# the gate script keeps only diagnostics in E5-1 files.
+# E5-1 review 1 L1: go vet on both platforms and gofmt of what E5-1 and E5-3
+# added.  Prints; the gate script keeps only diagnostics in those files.
 do-vet-e51:
 	-(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} vet -tags=test,containers_image_openpgp,containers_image_ostree_stub \
@@ -96,7 +109,16 @@ do-vet-e51:
 		internal/oci/rdom_caps_freebsd_test.go internal/oci/rdom_sweep_freebsd.go internal/oci/rdom_sweep_freebsd_test.go \
 		server/rdom_caps.go server/rdom_sweep.go server/resource_cpu_freebsd.go server/resource_cpu_freebsd_test.go \
 		server/resource_create_freebsd.go server/resource_update_freebsd.go server/resource_update_other.go \
-		server/platform_guards_linux.go internal/factory/container/oci_cpu_json_test.go; echo GOFMT_DONE)
+		server/platform_guards_linux.go internal/factory/container/oci_cpu_json_test.go \
+		internal/oci/oom_platform_freebsd.go internal/oci/oom_platform_freebsd_test.go internal/oci/oom_platform_other.go \
+		internal/oci/rdom_target_freebsd.go internal/oci/resource_rdom_readback_freebsd.go \
+		internal/oci/resource_rdom_readback_freebsd_test.go internal/oci/resource_memory_status_freebsd.go \
+		internal/oci/resource_status_freebsd.go internal/oci/runtime_rss_freebsd.go internal/oci/runtime_rss_freebsd_test.go \
+		internal/oci/resource_config_freebsd.go internal/oci/resource_config_resource_fields_freebsd_test.go \
+		internal/lib/statsserver/rdom_memory_stats_freebsd.go internal/lib/statsserver/rdom_memory_stats_freebsd_test.go \
+		internal/lib/statsserver/rdom_memory_paths_freebsd_test.go internal/factory/container/resource_spec_freebsd_test.go \
+		server/resource_memory_gating_freebsd_test.go server/sandbox_memory_update_freebsd_test.go \
+		server/sandbox_cpu_freebsd.go server/sandbox_resource_update_freebsd.go; echo GOFMT_DONE)
 
 do-test-ocicni:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
@@ -184,7 +206,7 @@ do-test-pod-resource-update:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^TestServer$$' ./server -ginkgo.focus='FreeBSD (pod CPU ancestor updates|recovered pod memory limits)')
+		-run '^TestServer$$' ./server -ginkgo.focus='FreeBSD (pod CPU ancestor updates|recovered pod memory limits|pod memory updates)')
 
 do-test: do-test-pod-resource-update
 

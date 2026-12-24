@@ -43,11 +43,10 @@
  
 --- internal/oci/rdom_caps_freebsd_test.go
 +++ internal/oci/rdom_caps_freebsd_test.go
-@@ -92,3 +92,34 @@
- 		t.Fatal("an unknown handler enabled the quota")
+@@ -93,12 +93,43 @@
  	}
  }
-+
+ 
 +// E5-2: nested quotas (a pod quota above its containers' quotas) are enforced
 +// only when the runtime lists "cpu.nested" AND the kernel has BOTH
 +// RDOM_CAP_CPU_BANDWIDTH (0x1) and RDOM_CAP_CPU_NESTED (0x8): a kernel with one
@@ -78,6 +77,24 @@
 +		t.Fatal("an old runtime without the key enabled nesting")
 +	}
 +}
++
+ func Test5BSDRDOMMemoryCapMatrix(t *testing.T) {
+ 	for _, tc := range []struct {
+-		name string
+-		f RDOMFeatures
++		name    string
++		f       RDOMFeatures
+ 		present bool
+-		want bool
++		want    bool
+ 	}{
+ 		{"runtime and kernel enforce memory", rdomCapsFeatures([]string{"memory.limit"}, rdomCapsU64(0x4)), true, true},
+ 		{"kernel bit without runtime enforcement", rdomCapsFeatures(nil, rdomCapsU64(0x4)), true, false},
+@@ -112,4 +143,3 @@
+ 		})
+ 	}
+ }
+-
 --- server/resource_cpu_freebsd.go
 +++ server/resource_cpu_freebsd.go
 @@ -41,3 +41,16 @@
@@ -260,9 +277,16 @@
 +}
 --- server/resource_update_freebsd.go
 +++ server/resource_update_freebsd.go
-@@ -50,6 +50,12 @@
- // value while changing CPU. The sandbox transaction separately verifies that
- // the effective resource limit matches persisted state before applying anything.
+@@ -48,10 +48,16 @@
+ 	return validateFreeBSDCPUBandwidth(r.GetCpuQuota(), r.GetCpuPeriod(), caps, false)
+ }
+ 
+-// Pod resource updates may carry an unchanged, already-acknowledged memory
+-// value while changing CPU. The sandbox transaction separately verifies that
+-// the effective RSS limit matches persisted state before applying anything.
++// Pod resource inputs: a positive memory limit is accepted only where the
++// runtime enforces memory limits (E5-3), and the sandbox transaction then
++// applies it to the pod domain with the CPU.
  func validatePlatformPodResourceInputs(r *types.LinuxContainerResources, windows *types.WindowsContainerResources) error {
 +	return validatePlatformPodResourceInputsWith(r, windows, oci.RDOMCaps{})
 +}
@@ -273,37 +297,38 @@
  	if r == nil {
  		if windows != nil {
  			return fmt.Errorf("Windows resource updates are unsupported on FreeBSD")
-@@ -72,12 +78,10 @@
+@@ -74,12 +80,10 @@
  		return fmt.Errorf("NUMA memory-node affinity updates are unsupported on FreeBSD")
  	case r.GetCpuShares() != 0 && r.GetCpuShares() != 2:
  		return fmt.Errorf("FreeBSD CPU weight enforcement is unsupported")
-+	case r.MemoryLimitInBytes < 0:
-+		return fmt.Errorf("negative FreeBSD memory limit: %d", r.MemoryLimitInBytes)
-+	case r.MemoryLimitInBytes > 0 && !caps.MemoryLimit:
-+		return fmt.Errorf("FreeBSD hard memory limits are unsupported")
 -	case r.GetCpuQuota() < -1:
 -		return fmt.Errorf("invalid FreeBSD CPU quota: %d", r.GetCpuQuota())
 -	case r.GetCpuQuota() > 0:
 -		return fmt.Errorf("FreeBSD CPU quota enforcement is unsupported")
 -	case r.GetCpuPeriod() != 0 && r.GetCpuPeriod() != 100000:
 -		return fmt.Errorf("FreeBSD CPU period enforcement is unsupported")
++	case r.MemoryLimitInBytes < 0:
++		return fmt.Errorf("negative FreeBSD memory limit: %d", r.MemoryLimitInBytes)
++	case r.MemoryLimitInBytes > 0 && !caps.MemoryLimit:
++		return fmt.Errorf("FreeBSD hard memory limits are unsupported")
  	}
 -	return nil
 +	return validateFreeBSDPodCPUBandwidth(r.GetCpuQuota(), r.GetCpuPeriod(), caps, false)
  }
 --- server/sandbox_cpu_freebsd.go
 +++ server/sandbox_cpu_freebsd.go
-@@ -3,7 +3,9 @@
+@@ -3,7 +3,10 @@
  package server
  
  import (
 +	"context"
  	"fmt"
 +	"github.com/cri-o/cri-o/internal/oci"
++	specs "github.com/opencontainers/runtime-spec/specs-go"
  	"github.com/opencontainers/runtime-tools/generate"
  	types "k8s.io/cri-api/pkg/apis/runtime/v1"
  	"math"
-@@ -13,11 +15,25 @@
+@@ -13,11 +16,25 @@
  // therefore describe the pod aggregate, not merely the pause process. The latter
  // consumes this same aggregate entitlement; it has no separate child group.
  func freeBSDPodCPU(resources, overhead *types.LinuxContainerResources) (*types.LinuxContainerResources, error) {
@@ -330,7 +355,7 @@
  			return nil, err
  		}
  		if r.CpusetMems != "" || r.CpusetCpus != "" {
-@@ -41,6 +57,12 @@
+@@ -41,6 +58,12 @@
  	shares := int64(2)
  	period := int64(100000)
  	quota := int64(-1)
@@ -343,10 +368,45 @@
  	memory := resources.GetMemoryLimitInBytes()
  	if memory > 0 {
  		if memory > math.MaxInt64-overhead.GetMemoryLimitInBytes() {
-@@ -61,3 +83,10 @@
+@@ -52,6 +75,12 @@
+ }
+ 
+ // Called by runPodSandbox after preflight composition, before runtime creation.
++// The pod memory limit (E5-3, design 3.3, C25) is the composed aggregate
++// freeBSDPodCPUWith returned: the kubelet's declared-all limit plus overhead, or
++// 0 (no pod limit).  A positive one is the infra container's OCI memory.limit,
++// which ocijail applies to the pod domain; it reached here only if the
++// handler's runtime and kernel enforce memory limits (refused before, never
++// dropped: review 1 H2).
+ func applyFreeBSDPodCPU(g *generate.Generator, cpu *types.LinuxContainerResources) error {
+ 	if err := applyPlatformResourceLimits(g, &types.ContainerConfig{Linux: &types.LinuxContainerConfig{Resources: cpu}}); err != nil {
+ 		return err
+@@ -59,5 +88,32 @@
+ 	g.SetLinuxResourcesCPUShares(uint64(cpu.CpuShares))
+ 	g.SetLinuxResourcesCPUQuota(cpu.CpuQuota)
  	g.SetLinuxResourcesCPUPeriod(uint64(cpu.CpuPeriod))
++	if cpu.MemoryLimitInBytes > 0 {
++		g.SetLinuxResourcesMemoryLimit(cpu.MemoryLimitInBytes)
++	}
  	return nil
  }
++
++// podMemoryUpdate is the OCI memory section of a pod update (E5-3, review 1 H2):
++// the composed limit when there is one; -1 (clear, resolved by ocijail against
++// the live pod domain, a no-op when it has none) when the pod now has no limit
++// and the runtime enforces memory limits; nothing on a runtime that does not
++// (ocijail refuses any memory value there, and the composition already refused
++// a positive one).
++func podMemoryUpdate(limit int64, caps oci.RDOMCaps) *specs.LinuxMemory {
++	switch {
++	case limit > 0:
++		return &specs.LinuxMemory{Limit: &limit}
++	case caps.MemoryLimit:
++		unlimited := int64(-1)
++		return &specs.LinuxMemory{Limit: &unlimited}
++	}
++	return &specs.LinuxMemory{}
++}
 +
 +// podSandboxCPU is the pod aggregate of a RunPodSandbox request, for the
 +// capabilities of the REQUEST's runtime handler.
@@ -356,8 +416,11 @@
 +}
 --- server/sandbox_resource_update_freebsd.go
 +++ server/sandbox_resource_update_freebsd.go
-@@ -15,8 +15,8 @@
- 	"strconv"
+@@ -12,11 +12,10 @@
+ 	specs "github.com/opencontainers/runtime-spec/specs-go"
+ 	"google.golang.org/protobuf/proto"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+-	"strconv"
  )
  
 -func validatePlatformPodResourceUpdate(resources, overhead *types.LinuxContainerResources) error {
@@ -367,7 +430,7 @@
  	return err
  }
  func clonePodCPU(r *types.LinuxContainerResources) *types.LinuxContainerResources {
-@@ -48,6 +48,7 @@
+@@ -48,6 +47,7 @@
  	if c == nil || c.Spoofed() {
  		return fmt.Errorf("pod has no actual infra jail for aggregate resources")
  	}
@@ -375,7 +438,7 @@
  	requested, requestedOverhead := clonePodCPU(req.GetResources()), clonePodCPU(req.GetOverhead())
  	var resources, overhead *types.LinuxContainerResources
  	var update *specs.LinuxResources
-@@ -72,7 +73,7 @@
+@@ -72,30 +72,21 @@
  				return nil, fmt.Errorf("cannot update pod resources: acknowledged pod overhead unavailable")
  			}
  		}
@@ -384,6 +447,38 @@
  		if err != nil {
  			return nil, err
  		}
+-		// A recorded RSS annotation is not evidence of a hard memory limit.
+-		// Do not acknowledge a CRI memory limit until the runtime can enforce it.
+-		if cpu.MemoryLimitInBytes > 0 {
+-			return nil, fmt.Errorf("pod hard memory limits are unsupported on FreeBSD")
++		// A pod made before E5-3 may carry the removed RCTL RSS annotation; its
++		// rule lives on the infra jail until the pod is deleted and no update can
++		// change or clear it (design O4/C20).  Refused, never silently kept.
++		if _, legacy := c.Spec().Annotations["io.5bsd.resources.rss.max"]; legacy {
++			return nil, fmt.Errorf("pod RSS limit resize is unsupported: the pod was created with the removed RCTL RSS limit (io.5bsd.resources.rss.max); recreate it")
+ 		}
+-		// This legacy annotation does not prove enforcement. If present, refuse
+-		// an update that would clear or change it without a safe transaction.
+-		previous := int64(0)
+-		if value, ok := c.Spec().Annotations["io.5bsd.resources.rss.max"]; ok {
+-			var err error
+-			previous, err = strconv.ParseInt(value, 10, 64)
+-			if err != nil || previous <= 0 {
+-				return nil, fmt.Errorf("invalid persisted pod RSS limit")
+-			}
+-		}
+-		if cpu.MemoryLimitInBytes != previous {
+-			return nil, fmt.Errorf("pod RSS limit resize is unsupported by the selected resource transaction")
+-		}
++		// The pod memory limit is the pod domain's (E5-3, review 1 H2): sent to
++		// the runtime with the CPU, applied by ocijail with rollback, refused
++		// (EBUSY) below the pod's committed bytes.
+ 		update = toOCIResources(cpu)
+-		update.Memory = &specs.LinuxMemory{}
++		update.Memory = podMemoryUpdate(cpu.MemoryLimitInBytes, caps)
+ 		r, err := json.Marshal(resources)
+ 		if err != nil {
+ 			return nil, err
 --- server/sandbox_resource_update_other.go
 +++ server/sandbox_resource_update_other.go
 @@ -5,10 +5,13 @@
