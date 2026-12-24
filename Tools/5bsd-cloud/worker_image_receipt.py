@@ -5,6 +5,13 @@ build-worker.py removes the image outputs before it writes a new inputs.json
 writes image-receipt.json atomically after mkimg.  worker_image_provenance.py
 verifies the receipt against inputs.json, guest.img and the kernel (E5-3
 review 1 M3).
+
+Trust boundary (review 2 L-6): the receipt says which bytes this builder wrote
+for which inputs; nothing compares the image's contents with the staging root
+(the root kernel the verifier hashes is the copy in work/root, not one read
+out of the UFS image).  The receipt and the image are written by the same
+builder in the same work directory, so whoever can rewrite the image can
+rewrite the receipt: it detects stale and half-finished builds, not tampering.
 """
 import hashlib
 import json
