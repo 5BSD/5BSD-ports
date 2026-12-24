@@ -9,6 +9,7 @@ for name in ('work', 'control-plane', 'worker'):
     p.add_argument('--' + name, type=Path, required=True)
 p.add_argument('--label', required=True)
 p.add_argument('--ssh-port', type=int, default=22241, help='marked disposable worker SSH port')
+p.add_argument('--ssh-key', type=Path, help='worker SSH key; defaults to control-plane/id_ed25519')
 p.add_argument('--standalone-worker', action='store_true', help='require kubelet absent before/after; never start or stop it')
 p.add_argument('--probe-timeout-seconds', type=int, default=30, help='preflight crictl connection/probe budget, 5..120; upstream spec deadlines unchanged')
 p.add_argument('--suite', choices=('host-network-port-forward', 'security-identity-rootfs', 'security-nonewprivs', 'security-groups-policy', 'runtime-info', 'sandbox', 'idempotence-no-image', 'idempotence-existing-container', 'container-basic', 'multi-container', 'container-volume-log', 'streaming-dns-hostname', 'networking-port-forward', 'image-management', 'pod-container-benchmark', 'full-functional'), default='sandbox')
@@ -18,6 +19,7 @@ p.add_argument('--web-image', help='digest-pinned cached web fixture, required o
 p.add_argument('--hostnet-image', help='digest-pinned cached host-network web fixture, required only for full-functional')
 p.add_argument('--test-image', help='digest-pinned utility image, required for container-basic')
 p.add_argument('--image-storage-budget-bytes', type=int, help='conservative additional image/unpack/container storage budget; required for uncached utility images')
+p.add_argument('--minimum-storage-reserve-bytes', type=int, help='explicit free-space reserve after image budget (minimum 256 MiB); default 20 percent')
 p.add_argument('--critest-sha256', required=True)
 p.add_argument('--critest-binary', type=Path, required=True, help='local pinned binary used to verify test selection before guest changes')
 p.add_argument('--suite-timeout-seconds', type=int, default=540, help='overall selected-suite wall-clock budget, 60..3600 seconds; upstream assertions and RPC deadlines unchanged')
@@ -36,6 +38,8 @@ if (a.suite in ('image-management', 'full-functional')) != (a.image_inventory is
     p.error('--image-inventory is required for image-management and full-functional only')
 if a.image_storage_budget_bytes is not None and ((not a.test_image and a.suite not in ('image-management', 'full-functional')) or not 1 <= a.image_storage_budget_bytes <= 32 * 1024**3):
     p.error('image storage budget requires a container image or image-management suite, and 1 byte..32 GiB')
+if a.minimum_storage_reserve_bytes is not None and (a.image_storage_budget_bytes is None or not 256 * 1024**2 <= a.minimum_storage_reserve_bytes <= 32 * 1024**3):
+    p.error('explicit reserve requires an image storage budget and must be 256 MiB..32 GiB')
 if a.suite in ('image-management', 'full-functional') and a.image_storage_budget_bytes is None:
     p.error('image suites require --image-storage-budget-bytes for fixture pulls')
 w = a.work.resolve()
@@ -170,10 +174,11 @@ if a.suite == 'pod-container-benchmark':
 def spec_name(spec):
     return ' '.join(spec.get('ContainerHierarchyTexts', []) + [spec['LeafNodeText']])
 ssh = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=120', '-o', 'StrictHostKeyChecking=yes',
-       '-o', 'UserKnownHostsFile=' + str(a.worker / 'known_hosts'), '-i', str(a.control_plane / 'id_ed25519'),
+       '-o', 'UserKnownHostsFile=' + str(a.worker / 'known_hosts'), '-i', str(a.ssh_key or a.control_plane / 'id_ed25519'),
        '-p', str(a.ssh_port), 'root@127.0.0.1']
 report = {'result': 'RUNNING', 'scope': 'selected unchanged upstream CRI specs; not full CRI conformance or Kubernetes recovery',
-          'suite': a.suite, 'test_image': a.test_image, 'image_storage_budget_bytes': a.image_storage_budget_bytes, 'stream_transport': a.stream_transport,
+          'suite': a.suite, 'test_image': a.test_image, 'image_storage_budget_bytes': a.image_storage_budget_bytes,
+          'minimum_storage_reserve_bytes': a.minimum_storage_reserve_bytes, 'stream_transport': a.stream_transport,
           'guest_evidence': guest, 'critest_sha256': a.critest_sha256, 'focus': focus,
           'suite_timeout_seconds': a.suite_timeout_seconds,
           'process_timeout_seconds': a.suite_timeout_seconds + 60,
@@ -229,6 +234,7 @@ exit "$code"
 '''.replace('EXPECTED', shlex.quote(a.critest_sha256)).replace('GUEST', shlex.quote(guest)).replace('FOCUS', shlex.quote(focus)).replace('PROCESS_TIMEOUT', str(a.suite_timeout_seconds + 60)).replace('SUITE_TIMEOUT', str(a.suite_timeout_seconds))
 image_preflight = ''
 image_option = ''
+reserve = str(a.minimum_storage_reserve_bytes) if a.minimum_storage_reserve_bytes is not None else '$(( ($2 * 1024 + 4) / 5 ))'
 if a.test_image:
     image_key = {'networking-port-forward': 'webServerTestImage', 'host-network-port-forward': 'hostNetWebServerTestImage'}.get(a.suite, 'defaultTestContainerImage')
     image_config = image_key + ': ' + a.test_image + '\n'
@@ -242,7 +248,7 @@ if a.test_image:
     image_preflight += "\nif [ \"$cached\" = 0 ] && [ " + str(budget) + " -eq 0 ]; then echo 'uncached image requires --image-storage-budget-bytes' >&2; exit 66; fi"
     image_preflight += "\ndf -Pk /var/db/containers/storage > " + shlex.quote(guest + '/image-disk-before.txt')
     image_preflight += "\nset -- $(tail -1 " + shlex.quote(guest + '/image-disk-before.txt') + ")"
-    image_preflight += "\nif [ \"$(( $4 * 1024 - " + str(budget) + " ))\" -lt \"$(( ($2 * 1024 + 4) / 5 ))\" ]; then echo 'image storage budget breaches 20 percent reserve' >&2; exit 66; fi"
+    image_preflight += "\nif [ \"$(( $4 * 1024 - " + str(budget) + " ))\" -lt \"" + reserve + "\" ]; then echo 'image storage budget breaches reserve' >&2; exit 66; fi"
     image_preflight += "\ntimeout -k 5 300 crictl --timeout " + str(a.probe_timeout_seconds) + "s --runtime-endpoint unix:///var/run/crio/crio.sock pull " + shlex.quote(a.test_image) + " > " + shlex.quote(guest + '/image-pull.log') + " 2>&1"
     if a.suite == 'full-functional':
         for image in (a.web_image, a.hostnet_image):
@@ -253,7 +259,7 @@ elif a.suite in ('image-management', 'full-functional'):
     # before stopping kubelet, just as for explicitly supplied utility images.
     image_preflight = "df -Pk /var/db/containers/storage > " + shlex.quote(guest + '/image-disk-before.txt')
     image_preflight += "\nset -- $(tail -1 " + shlex.quote(guest + '/image-disk-before.txt') + ")"
-    image_preflight += "\nif [ \"$(( $4 * 1024 - " + str(a.image_storage_budget_bytes) + " ))\" -lt \"$(( ($2 * 1024 + 4) / 5 ))\" ]; then echo 'image storage budget breaches 20 percent reserve' >&2; exit 66; fi"
+    image_preflight += "\nif [ \"$(( $4 * 1024 - " + str(a.image_storage_budget_bytes) + " ))\" -lt \"" + reserve + "\" ]; then echo 'image storage budget breaches reserve' >&2; exit 66; fi"
 script = script.replace('IMAGE_PREFLIGHT', image_preflight).replace('IMAGE_OPTION', image_option).replace('STREAM_OPTIONS', shlex.join(suite_flags))
 if a.suite in ('networking-port-forward', 'host-network-port-forward', 'multi-container', 'full-functional'):
     cni_paths = ' '.join('/usr/local/libexec/cni/'+name for name in ('bridge', 'firewall', 'host-local', 'loopback', 'portmap', 'static', 'tuning'))
@@ -423,9 +429,12 @@ try:
     if a.stage_test_binary:
         # A unique directory and exclusive creation prevent overwriting guest files.
         size = binary.stat().st_size
+        # Staging a test executable is not an image pull: keep a fixed reserve
+        # and account for the exact payload instead of reserving 20% of root.
+        stage_reserve = max(256 * 1024 * 1024, size)
         stage = ('set -eu; test -f /tests/5bsd-cloud-disposable; '
                  'set -- $(df -k /tmp | tail -1); '
-                 'test "$(( $4 * 1024 - ' + str(size) + ' ))" -ge "$(( $2 * 1024 / 5 ))"; '
+                 'test "$(( $4 * 1024 - ' + str(size) + ' ))" -ge ' + str(stage_reserve) + '; '
                  'mkdir -m 700 ' + shlex.quote(guest) + '; umask 077; set -C; cat > ' + shlex.quote(test_binary) +
                  '; test "$(sha256 -q ' + shlex.quote(test_binary) + ')" = ' + shlex.quote(a.critest_sha256) +
                  '; chmod 500 ' + shlex.quote(test_binary))

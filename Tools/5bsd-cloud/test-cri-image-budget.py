@@ -53,6 +53,44 @@ try:
         assert z.returncode == code, (label, z.returncode, z.stderr)
         assert ('ACCEPTED' in z.stdout) == (code == 0)
         r['checks'].append(label)
+    for label, reserve_value in [('reserve-too-small', 256 * 1024**2 - 1), ('reserve-too-large', 32 * 1024**3 + 1)]:
+        dest = w / label
+        z = subprocess.run(base + ['--work', str(dest), '--image-storage-budget-bytes', str(budget), '--minimum-storage-reserve-bytes', str(reserve_value)], capture_output=True, text=True, timeout=30)
+        assert z.returncode == 2 and not dest.exists(), label
+        r['checks'].append(label)
+    dest = w / 'explicit-reserve'
+    explicit_reserve = 256 * 1024**2
+    z = subprocess.run(base + ['--work', str(dest), '--image-storage-budget-bytes', str(budget), '--minimum-storage-reserve-bytes', str(explicit_reserve)], capture_output=True, text=True, timeout=60)
+    result = json.loads((dest / 'result.json').read_text())
+    assert z.returncode != 0 and result['error'] == 'local test binary hash mismatch'
+    assert result['minimum_storage_reserve_bytes'] == explicit_reserve
+    script = (dest / 'run.sh').read_text()
+    start = script.index('df -Pk /var/db/containers/storage')
+    end = script.index('\ntimeout -k 5 45 crictl', start)
+    guard = script[start:end].replace('/tmp/5bsd-critest-budget-test/image-disk-before.txt', str(w / 'df.txt'))
+    minimum = (budget + explicit_reserve + 1023) // 1024
+    for label, free, code in [('explicit-below-reserve', minimum - 1, 66), ('explicit-at-reserve', minimum, 0)]:
+        mock = "df() { printf '%s\\n' 'Filesystem 1K-blocks Used Avail Capacity Mounted' '/dev/test " + str(total) + ' 0 ' + str(free) + " 0% /'; }\n"
+        z = subprocess.run(['sh', '-c', 'set -eu\n' + mock + guard + '\necho ACCEPTED'], capture_output=True, text=True, timeout=10)
+        assert z.returncode == code and (('ACCEPTED' in z.stdout) == (code == 0)), (label, z.returncode, z.stderr)
+        r['checks'].append(label)
+    # Exercise the independent guard emitted for digest-pinned workload images.
+    image_base = [sys.executable, str(runner), '--control-plane', '/usr/obj/unused-control', '--worker', '/usr/obj/unused-worker',
+                  '--label', 'budget-test', '--suite', 'networking-port-forward', '--test-image', 'localhost/test@sha256:' + '1' * 64,
+                  '--critest-binary', str(a.critest_binary), '--critest-sha256', '0' * 64,
+                  '--image-storage-budget-bytes', str(budget), '--minimum-storage-reserve-bytes', str(explicit_reserve)]
+    dest = w / 'workload-image-reserve'
+    z = subprocess.run(image_base + ['--work', str(dest)], capture_output=True, text=True, timeout=60)
+    result = json.loads((dest / 'result.json').read_text())
+    assert z.returncode != 0 and result['error'] == 'local test binary hash mismatch'
+    lines = (dest / 'run.sh').read_text().splitlines()
+    guard_lines = [line for line in lines if "image storage budget breaches reserve" in line]
+    assert len(guard_lines) == 1
+    for label, free, code in [('workload-below-reserve', minimum - 1, 66), ('workload-at-reserve', minimum, 0)]:
+        setup = 'set -- /dev/test ' + str(total) + ' 0 ' + str(free) + '\n'
+        z = subprocess.run(['sh', '-c', 'set -eu\n' + setup + guard_lines[0] + '\necho ACCEPTED'], capture_output=True, text=True, timeout=10)
+        assert z.returncode == code and (('ACCEPTED' in z.stdout) == (code == 0)), (label, z.returncode, z.stderr)
+        r['checks'].append(label)
     r['result'] = 'PASS'
 except Exception as error:
     r.update(result='FAIL', error=str(error))
