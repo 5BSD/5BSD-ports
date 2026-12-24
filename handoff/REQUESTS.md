@@ -1,0 +1,36 @@
+# Kernel requests from the ports machine
+
+The ports machine adds an entry here (on branch `handoff/second-machine` of
+5BSD-ports) when a port needs a kernel or base change, a build artifact, or a
+record from the kernel machine. The kernel machine answers under the entry
+and lands base changes on src `dev` through its integration batches; the ports
+machine never merges into src `dev`.
+
+Do not describe an unfixed security defect here (the repository is public):
+write "security-sensitive, details sent privately" and give the issue a short
+neutral name.
+
+Entry form:
+
+```
+## R<n> (<date>) <short title>
+Port: <port/branch>
+Need: <what, and why the port needs it>
+Blocks: <slice>
+Status: open | taken (<branch>) | landed (<dev merge hash>) | declined (<why>)
+```
+
+## Already owned by the kernel machine (no entry needed)
+
+- KB1 `kern/rdom-e4a-1b`, KB2 `fix/vm-provider-knob-batch`, KB3 memory flip
+  (amd64 only), KB4 rctl picks, KB5/KB6 tests: into p5 or later.
+- NS0/NS1 (`test/netstack-ns0`, `kern/netstack-ns1`, pins, eth-unr fix):
+  int/2026-12-23-p4, evidence running.
+- `kern/capprotect-cp1`: next batch.
+- SPIRE base slices: SP-B1 (SwitchBoard skips an invalid exec-only Apps
+  entry), SP-B4 `LOCAL_PEERTOKEN`, SP-B2 daemon `--protect` (design first,
+  after CP1).
+- `fix/hwpmc-amd-v2-bhyve` in the guest stages (unblocks bhyve guests on AMD
+  Zen 4+ hosts, needed for the Envoy clean build there).
+- OpenStack broker/VIF base slices (NS2..NS6, NB0-NB2, SB1, BV1) on
+  `openstack/fabric-provider`.
