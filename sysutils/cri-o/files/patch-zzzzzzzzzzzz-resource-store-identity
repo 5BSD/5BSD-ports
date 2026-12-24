@@ -1,0 +1,15 @@
+--- internal/lib/container_server.go
++++ internal/lib/container_server.go
+@@ -961,9 +961,10 @@
+ 		maps.Copy(updatedSpec.Linux.Resources.Unified, resources.Unified)
+ 	}
+ 
++	// The stores retain the container pointer. Publishing the new spec on that
++	// pointer is sufficient; adding it again can resurrect a removed container
++	// or place an infra container in the workload store.
+ 	ctr.SetSpec(&updatedSpec)
+-
+-	c.state.containers.Add(ctr.ID(), ctr)
+ }
+ 
+ func ShutdownWasUnclean(config *libconfig.Config) bool {

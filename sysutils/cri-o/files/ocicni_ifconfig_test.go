@@ -3,9 +3,12 @@
 package ocicni
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestIfconfigParsing(t *testing.T) {
@@ -64,12 +67,81 @@ ether) printf 'epair0b: flags=1 mtu 1500\n\tlladdr 02:00:00:00:00:01\n';;
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	ip, mac, err := getContainerDetails(nil, "sandbox", "epair0b", "-4")
+	ip, mac, err := getContainerDetails(context.Background(), nil, "sandbox", "epair0b", "-4")
 	if err != nil || ip.String() != "192.0.2.4/24" || mac.String() != "02:00:00:00:00:01" {
 		t.Fatalf("got %v %v %v", ip, mac, err)
 	}
-	ip, mac, err = getContainerDetails(nil, "sandbox", "epair0b", "-6")
+	ip, mac, err = getContainerDetails(context.Background(), nil, "sandbox", "epair0b", "-6")
 	if err != nil || ip.String() != "2001:db8::4/64" || mac.String() != "02:00:00:00:00:01" {
 		t.Fatalf("IPv6 got %v %v %v", ip, mac, err)
 	}
+}
+
+func TestGetContainerDetailsCanceled(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "started")
+	script := "#!/bin/sh\necho started > " + marker + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "ifconfig"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, err := getContainerDetails(ctx, nil, "sandbox", "epair0b", "-4")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want canceled", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("canceled command started: %v", err)
+	}
+}
+
+func testGetContainerDetailsCancelAfterStart(t *testing.T, duringMAC bool) {
+	t.Helper()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "started")
+	var script string
+	if duringMAC {
+		script = "#!/bin/sh\nif [ \"$6\" = inet ]; then printf 'epair0b: flags=1\\n\\tinet 192.0.2.4/24\\n'; else : > \"$MARKER\"; exec /bin/sleep 30; fi\n"
+	} else {
+		script = "#!/bin/sh\n: > \"$MARKER\"\nexec /bin/sleep 30\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ifconfig"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("MARKER", marker)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, _, err := getContainerDetails(ctx, nil, "sandbox", "epair0b", "-4"); done <- err }()
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("lookup returned before selected subprocess started: %v", err)
+		case <-deadline.C:
+			t.Fatal("selected subprocess did not start")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("lookup did not return after cancellation")
+	}
+}
+func TestGetContainerDetailsCancelInFlight(t *testing.T) { testGetContainerDetailsCancelAfterStart(t, false) }
+func TestGetContainerDetailsCancelDuringMAC(t *testing.T) {
+	testGetContainerDetailsCancelAfterStart(t, true)
 }
