@@ -46,3 +46,12 @@ Go/package work remains unrun.
 The normal ports targets remain authoritative. Base build-bsd frontend/backend,
 staging/signing/publication and verified-boot policy are unaffected; no edit to
 those base build interfaces is required for this ports qualification helper.
+
+Revision 7 (E5-3 review 1 M4, 2026-12-24): the port adds pkg/validate/container_freebsd.go, the
+FreeBSD sibling of the Linux-only OOM spec (design kubernetes-e5-runtime-enforcement.md 3.5, 6.2):
+"Container OOM (FreeBSD resource domain) ... should terminate with a non-zero exit code and reason
+OOMKilled", no swap field, user-space touching, exit code non-zero (never 137).  This builder still
+qualifies revision 6 only (PKGNAME cri-tools-1.36.0_6, prior67 + exact 2 inventory); a revision-7
+qualification (prior69 + exactly that one name) is a named follow-up before any critest evidence
+from revision 7.  The spec needs a node with RDOM_CAP_MEMORY; on any other node it fails at
+CreateContainer (memory limit refused), which the critest difference catalogue must record.
