@@ -1,12 +1,17 @@
 --- /dev/null
 +++ internal/oci/resource_rdom_readback_freebsd_test.go
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,151 @@
 +package oci
 +
 +import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
 +	"testing"
 +
 +	"github.com/cri-o/cri-o/pkg/config"
++	rspec "github.com/opencontainers/runtime-spec/specs-go"
 +	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 +)
 +
@@ -99,5 +104,51 @@
 +	got = r.rdomTarget(&Container{runtimeHandler: "plain", runtimePath: "/opt/ocijail"})
 +	if got.path != "/opt/ocijail" || got.root != config.DefaultRuntimeRoot {
 +		t.Fatalf("platform path, default root: %+v", got)
++	}
++}
++
++// E5-3 review 2 M-B: "enforced" is false only when it is known that memory is
++// not enforced; a probe error or an unresolved runtime is a failed readback, so
++// the stats paths withhold the numbers instead of reporting RSS.  Red on the
++// review-1 code: both cases returned enforced=false with no error (RSS).
++func TestRDOMMemoryStatusNeverFallsBackOnAnUnknown(t *testing.T) {
++	old := probeRDOM
++	defer func() { probeRDOM = old }()
++	probeFails := true
++	probeRDOM = func(_ context.Context, _ string) (RDOMFeatures, bool, error) {
++		if probeFails {
++			return RDOMFeatures{}, false, errors.New("features probe failed")
++		}
++		return RDOMFeatures{}, false, nil // an old runtime: nothing enforced
++	}
++	running := func() *Container {
++		return &Container{state: &ContainerState{State: rspec.State{Status: ContainerStateRunning}}}
++	}
++	dir := t.TempDir()
++	if _, _, enforced, err := running().rdomMemoryStatus(rdomTarget{root: "/var/run/ocijail"}); !enforced || err == nil {
++		t.Fatalf("unresolved runtime: enforced=%v err=%v, want a failed readback", enforced, err)
++	}
++	failing := rdomTarget{path: filepath.Join(dir, "probe-fails"), root: "/var/run/ocijail"}
++	if _, _, enforced, err := running().rdomMemoryStatus(failing); !enforced || err == nil {
++		t.Fatalf("probe error: enforced=%v err=%v, want a failed readback", enforced, err)
++	}
++	probeFails = false
++	oldRuntime := rdomTarget{path: filepath.Join(dir, "old-runtime"), root: "/var/run/ocijail"}
++	if _, _, enforced, err := running().rdomMemoryStatus(oldRuntime); enforced || err != nil {
++		t.Fatalf("known not enforced: enforced=%v err=%v", enforced, err)
++	}
++	// A container whose spec carries a limit is enforced whatever the probe
++	// says; its readback is the runtime's answer.
++	probeFails = true
++	script := filepath.Join(dir, "ocijail")
++	if err := os.WriteFile(script, []byte("#!/bin/sh\necho '{\"memory\":{\"limit\":67108864,\"committed\":4096}}'\n"), 0o700); err != nil {
++		t.Fatal(err)
++	}
++	limit := int64(64 << 20)
++	c := running()
++	c.spec = &rspec.Spec{Linux: &rspec.Linux{Resources: &rspec.LinuxResources{Memory: &rspec.LinuxMemory{Limit: &limit}}}}
++	committed, lim, enforced, err := c.rdomMemoryStatus(rdomTarget{path: script, root: "/var/run/ocijail"})
++	if err != nil || !enforced || committed != 4096 || lim == nil || *lim != 64<<20 {
++		t.Fatalf("limited container: %d %v %v %v", committed, lim, enforced, err)
 +	}
 +}

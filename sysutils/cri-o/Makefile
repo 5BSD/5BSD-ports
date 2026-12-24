@@ -63,7 +63,7 @@ do-test-resource-memory:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
-		-run '^(Test5BSDRDOMMemoryCapMatrix|TestParseRDOMResources|TestParseRDOMResourcesUnlimitedAndMalformed|TestApplyRDOMReadbackMapsUnlimitedMemoryToUnset|TestRDOMTargetUsesTheHandlersPathAndRoot|TestPersistOCIResourceConfigFields|TestPersistOCIResourceConfigLeavesAbsentFieldsAlone|TestPersistCPUQuotaWeightConfig|TestPlatformOOMRequiresMemoryEvidenceAndNoStop|TestPlatformOOMKilledMarkerAndEarlyReturn|Test5BSDRemovedRSSAnnotationRefused)$$' ./internal/oci)
+		-run '^(Test5BSDRDOMMemoryCapMatrix|TestParseRDOMResources|TestParseRDOMResourcesUnlimitedAndMalformed|TestApplyRDOMReadbackMapsUnlimitedMemoryToUnset|TestRDOMTargetUsesTheHandlersPathAndRoot|TestRDOMMemoryStatusNeverFallsBackOnAnUnknown|TestPersistOCIResourceConfigFields|TestPersistOCIResourceConfigLeavesAbsentFieldsAlone|TestPersistCPUQuotaWeightConfig|TestPlatformOOMRequiresMemoryEvidenceAndNoStop|TestPlatformOOMKilledMarkerAndEarlyReturn|Test5BSDRemovedRSSAnnotationRefused)$$' ./internal/oci)
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
 		-tags=test,containers_image_openpgp,containers_image_ostree_stub \

@@ -12,7 +12,7 @@
  }
 --- internal/oci/rdom_caps_freebsd.go
 +++ internal/oci/rdom_caps_freebsd.go
-@@ -7,9 +7,13 @@
+@@ -7,8 +7,12 @@
  	"github.com/cri-o/cri-o/internal/log"
  )
  
@@ -27,8 +27,7 @@
  const rdomCapMemory uint64 = 0x4
  
  // capsFromRDOMFeatures decides per control: a limit is enforced only if the
- // runtime lists it AND the kernel the runtime runs on has the bit it needs
-@@ -17,7 +22,11 @@
+@@ -18,6 +22,10 @@
  func capsFromRDOMFeatures(f RDOMFeatures, present bool) RDOMCaps {
  	return RDOMCaps{
  		CPUQuota: present && f.Enforces("cpu.quota") && f.KernelHas(rdomCapCPUBandwidth),
@@ -36,9 +35,55 @@
 +		// per chain is never taken for one that nests.
 +		CPUNested: present && f.Enforces("cpu.quota") && f.Enforces("cpu.nested") &&
 +			f.KernelHas(rdomCapCPUBandwidth|rdomCapCPUNested),
--		MemoryLimit: present && f.Enforces("memory.limit") && f.KernelHas(rdomCapMemory),
-+		MemoryLimit: present && f.Enforces("memory.limit") && f.KernelHas(rdomCapMemory),
+ 		MemoryLimit: present && f.Enforces("memory.limit") && f.KernelHas(rdomCapMemory),
  	}
+ }
+@@ -30,28 +38,39 @@
+ 	rdomCapsByPath = map[string]RDOMCaps{}
+ )
+ 
+-// rdomCapsForPath probes the runtime once per process and path: the answer
++// rdomCapsProbe probes the runtime once per process and path: the answer
+ // changes only when the runtime or the kernel is replaced, which restarts
+ // CRI-O (a downgrade between restarts is caught by ocijail itself, which
+-// refuses what its kernel cannot apply).  A failed probe is not cached and
+-// reports no capability, so a limit is rejected rather than accepted on a
+-// guess.
+-func rdomCapsForPath(ctx context.Context, path string) RDOMCaps {
++// refuses what its kernel cannot apply).  A failed probe is not cached and is
++// returned as an error.
++func rdomCapsProbe(ctx context.Context, path string) (RDOMCaps, error) {
+ 	rdomCapsMu.Lock()
+ 	caps, ok := rdomCapsByPath[path]
+ 	rdomCapsMu.Unlock()
+ 	if ok {
+-		return caps
++		return caps, nil
+ 	}
+ 	f, present, err := probeRDOM(ctx, path)
+ 	if err != nil {
+-		log.Warnf(ctx, "Resource-domain probe of runtime %s failed; CPU limits stay rejected: %v", path, err)
+-		return RDOMCaps{}
++		return RDOMCaps{}, err
+ 	}
+ 	caps = capsFromRDOMFeatures(f, present)
+ 	rdomCapsMu.Lock()
+ 	rdomCapsByPath[path] = caps
+ 	rdomCapsMu.Unlock()
++	return caps, nil
++}
++
++// rdomCapsForPath is rdomCapsProbe for the admission paths: a failed probe
++// reports no capability, so a limit is rejected rather than accepted on a
++// guess.  (The memory statistics do not use it: a failed probe withholds them,
++// RDOMMemoryStatus.)
++func rdomCapsForPath(ctx context.Context, path string) RDOMCaps {
++	caps, err := rdomCapsProbe(ctx, path)
++	if err != nil {
++		log.Warnf(ctx, "Resource-domain probe of runtime %s failed; resource limits (CPU quota, memory) are rejected until a probe succeeds: %v", path, err)
++		return RDOMCaps{}
++	}
+ 	return caps
  }
  
 --- internal/oci/rdom_caps_freebsd_test.go
