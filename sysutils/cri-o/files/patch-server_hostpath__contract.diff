@@ -1,0 +1,41 @@
+--- server/container_create_freebsd.go
++++ server/container_create_freebsd.go
+@@ -121,32 +121,13 @@
+ 		src := filepath.Join(s.config.BindMountPrefix, m.HostPath)
+ 
+ 		resolvedSrc, err := resolveSymbolicLink(s.config.BindMountPrefix, src)
+-		if err == nil {
+-			src = resolvedSrc
+-		} else {
+-			if !os.IsNotExist(err) {
+-				return nil, nil, nil, fmt.Errorf("failed to resolve symlink %q: %w", src, err)
+-			}
+-			for _, toReject := range s.config.AbsentMountSourcesToReject {
+-				if filepath.Clean(src) == toReject {
+-					// special-case /etc/hostname, as we don't want it to be created as a directory
+-					// This can cause issues with node reboot.
+-					return nil, nil, nil, fmt.Errorf("cannot mount %s: path does not exist and will cause issues as a directory", toReject)
+-				}
+-			}
+-			if !ctr.Restore() {
+-				// Although this would also be really helpful for restoring containers
+-				// it is problematic as during restore external bind mounts need to be
+-				// a file if the destination is a file. Unfortunately it is not easy
+-				// to tell if the destination is a file or a directory. Especially if
+-				// the destination is a nested bind mount. For now we will just not
+-				// create the missing bind mount source for restore and return an
+-				// error to the user.
+-				if err = os.MkdirAll(src, 0o755); err != nil {
+-					return nil, nil, nil, fmt.Errorf("failed to mkdir %s: %s", src, err)
+-				}
+-			}
++		if err != nil {
++			return nil, nil, nil, fmt.Errorf("failed to resolve mount source %q: %w", src, err)
+ 		}
++		if _, err := os.Stat(resolvedSrc); err != nil {
++			return nil, nil, nil, fmt.Errorf("failed to stat mount source %q: %w", resolvedSrc, err)
++		}
++		src = resolvedSrc
+ 
+ 		options := []string{"rw"}
+ 		if m.Readonly {
