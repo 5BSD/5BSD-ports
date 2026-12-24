@@ -1,0 +1,68 @@
+--- /dev/null
++++ pkg/hostpath/guest_unpublish_recovery_freebsd_test.go
+@@ -0,0 +1,65 @@
++//go:build freebsd && csiguest
++
++package hostpath
++
++import (
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"golang.org/x/sys/unix"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++)
++
++// Test an interrupted unpublish where the mount is already gone but an
++// unexpected file has appeared in the target. The target must not be removed
++// recursively, and the recorded publication must survive a server restart.
++func TestFreeBSDCSIGuestUnpublishPreservesUnexpectedContents(t *testing.T) {
++	f := newCSIGuestFixture(t)
++	v := f.create("unpublish-contents")
++	target := filepath.Join(f.root, "unpublish-contents-target")
++	f.publish(v, target, false)
++	if err := unix.Unmount(target, 0); err != nil {
++		t.Fatal(err)
++	}
++	// Keep the target registered for fixture cleanup until the RPC succeeds.
++	data := []byte("unowned target contents must survive\n")
++	unexpected := filepath.Join(target, "unexpected")
++	if err := os.WriteFile(unexpected, data, 0600); err != nil {
++		t.Fatal(err)
++	}
++	ctx, cancel := f.context()
++	_, err := f.node.NodeUnpublishVolume(ctx, &csi.NodeUnpublishVolumeRequest{VolumeId: v.id, TargetPath: target})
++	cancel()
++	if status.Code(err) != codes.Internal {
++		t.Fatalf("unpublish of nonempty target: got %v, want Internal", err)
++	}
++	got, err := os.ReadFile(unexpected)
++	if err != nil || !reflect.DeepEqual(got, data) {
++		t.Fatalf("unpublish changed unexpected contents: %q %v", got, err)
++	}
++	f.stop()
++	f.start()
++	vol, err := f.hp.state.GetVolumeByID(v.id)
++	if err != nil || !vol.Published.Has(target) {
++		t.Fatalf("failed unpublish lost durable publication: %+v %v", vol, err)
++	}
++	if err := os.Remove(unexpected); err != nil {
++		t.Fatal(err)
++	}
++	f.unpublish(v, target)
++	ctx, cancel = f.context()
++	defer cancel()
++	if _, err := f.node.NodeUnstageVolume(ctx, &csi.NodeUnstageVolumeRequest{VolumeId: v.id, StagingTargetPath: v.stage}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.controller.DeleteVolume(ctx, &csi.DeleteVolumeRequest{VolumeId: v.id}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Lstat(v.source); !os.IsNotExist(err) {
++		t.Fatalf("deleted volume source still present: %v", err)
++	}
++}

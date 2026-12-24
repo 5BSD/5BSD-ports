@@ -1,0 +1,157 @@
+Disposable kube-proxy replacement
+================================
+deploy-kube-proxy-package-lab.py prepares a reviewable script by default.
+--execute performs the scoped lab mutation. This helper has offline tests only;
+no deployment or rollback has been exercised by its implementation agent.
+
+It accepts a completed build-kube-proxy-package.py result.json, verifies every
+required build/test stage and log, builder/port input hashes, archive/staged
+binary/payload hashes, package identity and allowed paths. No host packages are
+installed. Package verification uses local tar reads; it is not signature or
+verified-boot validation, nor protection against compromised root.
+
+The current joined worker uses a staged binary and manual daemon, without an
+installed pkg tool. Its intended explicit mode is install_mode=payload and
+start_mode=daemon. That mode extracts ONLY the verified kube-proxy binary,
+backs up the old binary, atomically replaces it while the exact old process is
+stopped, and preserves rc configuration and package database. It does not claim
+that the package is registered/installed. No pkg bootstrap is attempted.
+
+Example config (replace all identities with independent observations):
+  {"hostuuid":"<observed sysctl kern.hostuuid>",
+   "hostname":"5bsd-pf-worker","node":"5bsd-pf-worker",
+   "current_binary_sha256":"<observed 64 lowercase hex digits>",
+   "install_mode":"payload","start_mode":"daemon",
+   "ssh_port":22247,"key":"/usr/obj/<lab-key>",
+   "known_hosts":"/usr/obj/<worker-lab>/known_hosts",
+   "kubectl":{"mode":"stage","path":"/usr/obj/<verified-build>/kubectl",
+              "sha256":"<independently verified binary SHA256>"}}
+
+The script requires /tests/5bsd-cloud-disposable, exact hostname/hostuuid,
+MAC capability enforcement=1, enabled PF, a running kubelet and exactly one
+kube-proxy matching the recorded hash, PID file and exact established argv:
+  /usr/local/bin/kube-proxy --config=/usr/local/etc/kubernetes/kube-proxy.yaml \
+    --hostname-override=<node> --v=2
+It checks existing proxy credentials with read-only Service/EndpointSlice API
+lists before stopping the process and again afterward. An explicit pinned kubectl tool and the existing
+proxy kubeconfig must work on the worker (private staging is supported below). It creates no API objects,
+exports no credentials and neither grants RBAC nor refreshes tokens. Existing
+short-lived credentials may require the maintained lab refresher before use.
+
+Preparation:
+  python3.12 deploy-kube-proxy-package-lab.py \
+    --build-report /usr/obj/<proxy-build>/result.json \
+    --ports /usr/obj/5BSD-ports-kubernetes \
+    --config /usr/obj/<deployment-config.json> --work /usr/obj/<new-review-dir>
+Inspect deploy.sh/result.json. Execute the same options with a NEW evidence
+directory and --execute after scheduling the maintenance window. No live
+execution was performed during this source batch.
+
+Strict host-key verification and explicit SSH identities target root on the
+specified loopback-forwarded worker port. A fresh mode-0700 guest evidence
+directory is created only after identity checks. An atomic mkdir lock prevents
+concurrent invocations of this helper; it does not coordinate unrelated manual
+proxy/token maintenance, which must remain idle during deployment.
+
+Before mutation, config hashes/copies, unified root PF filter/translation rules and kubelet
+PID/start/command identity are recorded. Credential-bearing config backups stay
+ONLY in the root-private guest directory. The script sends TERM only to the
+exact verified proxy PID and refuses replacement while any proxy remains. It
+never stops kubelet, rewrites root PF, flushes PF state or changes proxy flags.
+Successful replacement rechecks root PF/config hashes and kubelet identity.
+Proxy child anchors can legitimately change during normal reconciliation.
+
+Success is INSTALLED_AUTHENTICATED_PROCESS_STARTED, with
+synchronization_verified=false and traffic_verified=false. API lists prove the
+existing credentials can read required resource kinds; they do not prove this
+proxy consumed/reconciled those resources. PF's SyncProxyRules complete message
+and latency observations are deferred even on failure; healthz is also updated
+before successful reconciliation. None is treated as a successful-sync oracle.
+Run the maintained UID-owned UDP qualification afterward before claiming
+forwarding acceptance. Package mode alone sets package_database_updated=true.
+
+Failures after stopping attempt scoped restoration of the old binary/package
+and original start method, then repeat preservation checks. Remote status is
+DEPLOY_FAILED plus ROLLED_BACK_PROCESS_STARTED or ROLLBACK_FAILED_INSPECT.
+Even successful rollback is NOT a successful deployment or sync qualification.
+Failures/timeouts return FAIL_INSPECT_BEFORE_RETRY locally. The script may still
+be running after an SSH timeout, so the caller must inspect the recorded guest
+status/rollback.log and lock before retry; no blind reconnect or broad kill is
+performed. Power loss/SIGKILL can prevent rollback and leave the lock present.
+Automatic rollback never restores root PF or credential/config files over
+concurrent changes: preservation failure remains an explicit inspection task.
+
+Optional install_mode=package additionally requires an already installed,
+caller-pinned pkg-static path/hash and a registered kube-proxy with no package
+dependencies. Add pkg_path and pkg_sha256 to config. The old registered package
+is recreated and its binary verified before stopping. Package add uses -I,
+REPOS_DIR=/nonexistent and HANDLE_RC_SCRIPTS=false; no repository fetch/bootstrap
+or automatic service hooks. This optional path is not usable on the currently
+observed staged worker without separately established prerequisites.
+Optional start_mode=rc requires effective rc configuration matching the same
+config path and exact --hostname-override=<node> --v=2 flags. It never enables or
+rewrites rc configuration. Existing daemon mode preserves the known invocation.
+
+Twenty test-deploy-kube-proxy-package-lab.py cases pass using mocked transport and
+archive reads; sh -n parses every generated mode without executing it. Checks
+cover identity/mode validation, package provenance/payload scope, transport and
+completion failures, truthful result scope, backup/preservation/rollback script
+structure and strict SSH options. The actual generated payload transaction also
+runs in isolated temporary paths with fake process, daemon, PF and API commands.
+It exercises failed stop, failed first start, failed install, partial binary
+replacement, preservation mismatch and successful rollback. Recoverable failures
+restore old binary/start; root-PF mismatch remains an inspection failure even
+after binary restoration. These tests exercise traps and set -e behavior, but
+do not establish live daemon/PF/API behavior or guest rollback proof.
+
+For local failure-evidence retrieval, inspect ONLY the recorded guest directory's
+status and rollback.log with the same strict SSH identity options and host guards;
+save their output in the local run directory. Do not copy the backup directory or
+kubeconfig/token files. Status may be absent/incomplete while deployment is still
+running. This helper intentionally does not reconnect after a transport deadline
+and launch another mutation or infer completed rollback from partial output.
+  python3.12 test-deploy-kube-proxy-package-lab.py
+
+build-bsd.c reviewed: this disposable guest application deployment changes no
+base build, staging, signing, validation or publication contract. No frontend
+or maintained base backend changes are required; no host upgrade is authorized.
+
+PF preservation correction after deployment r1
+---------------------------------------------
+The first live attempt rejected pfctl -sn before backup/stop. Modern maintained
+PF has no separate show-nat modifier: showopt_list in
+/usr/src/contrib/openbsd-pf/sbin/pfctl/pfctl.c:279 lists rules but no nat, and
+SHOWOPT_RULES at line3367 calls the unified rule renderer. The manual describes
+the root/default anchor in pfctl.8:103; pf.conf.5:205 describes sticky translation
+options on match rules. pfctl_parser.c:1228 prints nat-to and rdr-to from these
+same rule objects. Thus root-rules.before/after now retain exact pfctl -sr output
+including filter and translation actions; the full outputs must compare equal.
+There is no ignored-command fallback or reduced success check. Child proxy
+anchors remain separately observed and are allowed to reconcile normally.
+
+Offline PF stubs now reject -sn and unknown forms. A translation-only change
+must fail preservation despite unchanged filter rules; a fault-injected initial
+-sn snapshot failure must leave the old process/binary untouched, avoid install,
+record DEPLOY_FAILED and release the helper's lock. Fifteen tests pass. The
+corrected source has not been live deployed by this implementation agent.
+
+Explicit kubectl provenance/staging after deployment r2
+------------------------------------------------------
+r2 found no kubectl on the worker and failed before stopping the old proxy.
+Config now requires a kubectl object with mode, absolute path and SHA256. In
+mode=stage the caller supplies an independently verified /usr/obj build artifact.
+The helper checks its hash before any transport and again before transfer, stages
+it as <private-guest-directory>/kubectl, verifies the remote hash and applies mode
+0700. Every API check uses this explicit path; PATH lookup is no longer used.
+No download, package bootstrap, host installation or worker global installation
+occurs. The caller retains responsibility for choosing a qualified binary; an
+explicit path/hash pins bytes but does not itself attest a build or API version
+compatibility. Record the originating build report with the deployment inputs.
+
+mode=installed instead requires an explicit existing worker path and expected
+hash. It verifies the hash/executable bit without modifying the tool. There is
+no auto-detection or fallback between modes. Staged binaries remain in the
+private evidence directory for inspection; they are not service configuration.
+Twenty offline tests pass, including a generated-shell deployment with no global
+kubectl and a tampered remote tool that fails before stopping the proxy. The
+corrected staged-tool path still requires independent live qualification.

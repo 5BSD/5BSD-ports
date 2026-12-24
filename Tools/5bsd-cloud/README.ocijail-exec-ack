@@ -1,0 +1,52 @@
+OCI exec acknowledgement, maintained revision 10.
+
+The new process_exec_watch.h uses existing kqueue EVFILT_PROC NOTE_EXEC|NOTE_EXIT.
+Registration occurs before releasing a held child; it does not reconstruct past
+exec events. NOTE_EXEC wins over aggregated NOTE_EXIT: successful fast programs
+are not reported as failure merely because they already exited. EXIT without
+EXEC fails. There is no guessed runtime timeout: configured hook deadlines apply,
+and an unconfigured trusted hook can still wait indefinitely.
+
+Detached exec registers its owned child before channel.send; existing setup
+acknowledgement is followed by actual image-installation acknowledgement. Errors
+retain existing owned-child stop/reap cleanup. Foreground exec remains direct.
+Start holds the state lock and validates created state, positive init PID, exact
+named jail/JID and actual sysctl PID/prison. It brackets watch registration with
+process start-time/prison checks, then checks named jail again before release.
+The watcher itself attaches to a process knote and does not follow PID reuse.
+Runtime lock does not serialize privileged external jail removal/renaming or
+state/FIFO replacement: no compromised-root/atomic jail handle claim.
+
+Start opens its FIFO O_WRONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC, validates its type,
+and writes exactly one byte with EINTR handling. No self-reader masks absent
+init. SIGPIPE is temporarily ignored in this single-threaded CLI and restored
+before waiting/hooks; closed-reader failure is an error. Only NOTE_EXEC permits
+running state save and poststart. This acknowledges kernel image installation,
+not application readiness, successful loader initialization or exit status.
+Start failure does not kill an arbitrary saved PID or remove container resources;
+the existing delete path owns cleanup. Failures after exec (e.g. state.save)
+can still report an error with a running process; no transaction rollback claim.
+
+Source evidence: /usr/src/sys/kern/kern_exec.c NOTE_EXEC after image install;
+kern_event.c filt_procattach p_cansee and locked proc knote registration;
+filt_proc ORs flags, EXIT detaches but retains prior EXEC. Linux execve/execveat
+call linux_common_execve in compat/linux/linux_emul.c, which calls kern_execve;
+image activation shares the notification. Native real tests performed, no live
+Linux binary/jail qualification claimed.
+
+Tests:
+ python3.12 test-ocijail-exec-ack.py --source WRKSRC --json-include WRKDIR/headers/include
+ python3.12 test-ocijail-exec.py --source WRKSRC --json-include WRKDIR/headers/include
+Seven real fork/exec/kqueue groups include success/failure before or after exit
+collection, invalid PIDs and already-exited registration. Caller tests extract
+actual exec::run and start::run plus actual start helpers: real fork/channel,
+FIFO/kqueue/exec. Jail/config/state interfaces are fixtures; sysctl reads real
+child process records but replaces prison only for this jail-free test. Tests
+cover wrong named jail/prison, changed start identity, absent FIFO reader,
+non-FIFO path, closed pipe SIGPIPE restoration and poststart/state ordering.
+Test alarms are orphan safety, never performance assertions.
+
+Build integration: add private header to existing ocijail/BUILD. Ports-only
+runtime change; no build-bsd frontend/backend, staging, signing or publication
+contract change. No kernel ABI, new kernel code, heavy build or guest changes.
+Existing createContainer context and failed-create poststop gaps remain separate.

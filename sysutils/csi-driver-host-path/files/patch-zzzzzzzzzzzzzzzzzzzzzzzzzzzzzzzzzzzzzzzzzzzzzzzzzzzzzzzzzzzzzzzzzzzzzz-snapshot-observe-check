@@ -1,0 +1,112 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -902,6 +902,9 @@
+ 	}
+ 	response := &csi.ListSnapshotsResponse{}
+ 	for _, snapshot := range filtered[start:end] {
++		if err := hp.validateReadySnapshot(snapshot); err != nil {
++			return nil, err
++		}
+ 		response.Entries = append(response.Entries, &csi.ListSnapshotsResponse_Entry{Snapshot: &csi.Snapshot{
+ 			SnapshotId: snapshot.Id, SourceVolumeId: snapshot.VolID, CreationTime: snapshot.CreationTime,
+ 			SizeBytes: snapshot.SizeBytes, ReadyToUse: snapshot.ReadyToUse, GroupSnapshotId: snapshot.GroupSnapshotID,
+@@ -933,6 +936,10 @@
+ 	snapshot, err := hp.state.GetSnapshotByID(snapshotID)
+ 	if err != nil {
+ 		return nil, status.Errorf(codes.NotFound, "Snapshot with ID %q not found: %v", snapshotID, err)
++	}
++
++	if err := hp.validateReadySnapshot(snapshot); err != nil {
++		return nil, err
+ 	}
+ 
+ 	return &csi.GetSnapshotResponse{
+--- pkg/hostpath/groupcontrollerserver.go
++++ pkg/hostpath/groupcontrollerserver.go
+@@ -300,6 +300,10 @@
+ 			return nil, err
+ 		}
+ 
++		if err := hp.validateReadySnapshot(snapshot); err != nil {
++			return nil, err
++		}
++
+ 		snapshots[i] = &csi.Snapshot{
+ 			SizeBytes:       snapshot.SizeBytes,
+ 			SnapshotId:      snapshotID,
+--- /dev/null
++++ pkg/hostpath/snapshot_observation_missing_test.go
+@@ -0,0 +1,73 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestSnapshotObservationsRejectMissingArtifacts(t *testing.T) {
++	root := t.TempDir()
++	cfg := Config{StateDir: root, Endpoint: "unix://unused", DriverName: "test", NodeID: "n", EnableListSnapshots: true}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	source := filepath.Join(root, "src")
++	if err = os.Mkdir(source, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err = os.WriteFile(filepath.Join(source, "data"), []byte("payload"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolPath: source, VolAccessType: state.MountAccess}); err != nil {
++		t.Fatal(err)
++	}
++	single, err := hp.CreateSnapshot(context.Background(), &csi.CreateSnapshotRequest{Name: "single", SourceVolumeId: "v"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	group, err := hp.CreateVolumeGroupSnapshot(context.Background(), &csi.CreateVolumeGroupSnapshotRequest{Name: "group", SourceVolumeIds: []string{"v"}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	singleID := single.Snapshot.SnapshotId
++	groupID := group.GroupSnapshot.GroupSnapshotId
++	childID := group.GroupSnapshot.Snapshots[0].SnapshotId
++	if got, e := hp.GetSnapshot(context.Background(), &csi.GetSnapshotRequest{SnapshotId: singleID}); e != nil || !got.Snapshot.ReadyToUse {
++		t.Fatalf("intact get: %v", e)
++	}
++	if got, e := hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{SnapshotId: singleID}); e != nil || len(got.Entries) != 1 || !got.Entries[0].Snapshot.ReadyToUse {
++		t.Fatalf("intact list: %v", e)
++	}
++	if got, e := hp.GetVolumeGroupSnapshot(context.Background(), &csi.GetVolumeGroupSnapshotRequest{GroupSnapshotId: groupID, SnapshotIds: []string{childID}}); e != nil || !got.GroupSnapshot.ReadyToUse {
++		t.Fatalf("intact group: %v", e)
++	}
++	if err = os.Remove(hp.getSnapshotPath(singleID)); err != nil {
++		t.Fatal(err)
++	}
++	if err = os.Remove(hp.getSnapshotPath(childID)); err != nil {
++		t.Fatal(err)
++	}
++	hp, err = NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, err = hp.GetSnapshot(context.Background(), &csi.GetSnapshotRequest{SnapshotId: singleID})
++	if status.Code(err) != codes.FailedPrecondition {
++		t.Errorf("get snapshot: %v", err)
++	}
++	_, err = hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{SnapshotId: singleID})
++	if status.Code(err) != codes.FailedPrecondition {
++		t.Errorf("list snapshot: %v", err)
++	}
++	_, err = hp.GetVolumeGroupSnapshot(context.Background(), &csi.GetVolumeGroupSnapshotRequest{GroupSnapshotId: groupID, SnapshotIds: []string{childID}})
++	if status.Code(err) != codes.FailedPrecondition {
++		t.Errorf("get group: %v", err)
++	}
++}

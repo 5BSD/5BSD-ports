@@ -22,7 +22,6 @@
     SUBDIR += Nanosaur
     SUBDIR += OpenLara
     SUBDIR += OpenLoco
-    SUBDIR += OpenTomb
     SUBDIR += SRB2
     SUBDIR += SpaceCadetPinball
     SUBDIR += SpaceCadetPinball-devel
@@ -98,7 +97,6 @@
     SUBDIR += blackjackclient
     SUBDIR += blackshadeselite
     SUBDIR += blinken
-    SUBDIR += blinkensisters
     SUBDIR += blobby
     SUBDIR += blobwars
     SUBDIR += block
@@ -112,7 +110,6 @@
     SUBDIR += bomber
     SUBDIR += bomberclone
     SUBDIR += bombherman
-    SUBDIR += bomns
     SUBDIR += bovo
     SUBDIR += braincurses
     SUBDIR += brainparty
@@ -211,7 +208,6 @@
     SUBDIR += doom-wolfendoom
     SUBDIR += doomlegacy
     SUBDIR += doomsday
-    SUBDIR += dreamchess
     SUBDIR += duel
     SUBDIR += dunelegacy
     SUBDIR += dungeon
@@ -301,7 +297,6 @@
     SUBDIR += fretsonfire
     SUBDIR += fretsonfire-data
     SUBDIR += frikqcc
-    SUBDIR += frobtads
     SUBDIR += frotz
     SUBDIR += frozen-bubble
     SUBDIR += fs2open
@@ -689,7 +684,6 @@
     SUBDIR += nwndata
     SUBDIR += nxengine
     SUBDIR += oblige
-    SUBDIR += odamex
     SUBDIR += oldrunner
     SUBDIR += omega
     SUBDIR += oneko-sakura
@@ -712,7 +706,6 @@
     SUBDIR += openbubbles
     SUBDIR += openbve
     SUBDIR += opencity
-    SUBDIR += openclaw
     SUBDIR += openclonk
     SUBDIR += openenroth
     SUBDIR += openfodder
@@ -778,7 +771,6 @@
     SUBDIR += pipewalker
     SUBDIR += pmars
     SUBDIR += pmars-sdl
-    SUBDIR += polyglot
     SUBDIR += pongix
     SUBDIR += ponscripter-07th-mod
     SUBDIR += popstar
@@ -985,7 +977,6 @@
     SUBDIR += toycars
     SUBDIR += trackballs
     SUBDIR += tractorgen
-    SUBDIR += traingame
     SUBDIR += tremulous
     SUBDIR += trenchbroom
     SUBDIR += trigger-rally
@@ -1024,8 +1015,6 @@
     SUBDIR += urbanterror-data
     SUBDIR += vamos
     SUBDIR += vanilla-conquer
-    SUBDIR += vavoom
-    SUBDIR += vavoom-extras
     SUBDIR += vcmi
     SUBDIR += vectoroids
     SUBDIR += veloren-weekly

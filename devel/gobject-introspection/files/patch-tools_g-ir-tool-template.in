@@ -1,0 +1,13 @@
+Resolve tool aliases before finding the relocatable Python modules and data.
+
+--- tools/g-ir-tool-template.in.orig
++++ tools/g-ir-tool-template.in
+@@ -43,7 +43,7 @@
+ 
+ # Detect and set datadir, pylibdir, etc as applicable
+ # Similar to the method used in gdbus-codegen
+-filedir = os.path.dirname(__file__)
++filedir = os.path.dirname(os.path.realpath(__file__))
+ 
+ # Try using relative paths first so that the installation prefix is relocatable
+ datadir = os.path.abspath(os.path.join(filedir, '..', 'share'))

@@ -1,0 +1,8 @@
+Native FreeBSD build of Kubernetes' agnhost end-to-end test binary, using
+all commands from the pinned upstream source, and its companion k8s-nnp
+effective-UID test program. This package contains static binaries; it is not the upstream Linux container image and does not
+include its external utilities, certificates or registry fixture data.
+Individual commands and native OCI images require separate qualification.
+
+The k8s-nnp program is installed with ordinary executable permissions. Its
+set-user-ID fixture mode belongs in the separately built test OCI image.

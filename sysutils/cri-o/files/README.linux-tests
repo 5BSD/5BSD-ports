@@ -1,0 +1,15 @@
+CRI-O Linux build compatibility checks
+
+After extracting and patching this port, run `make do-test-linux-compile` to
+cross-compile the Linux amd64 server test binary with CGO disabled. Run
+`make do-test-linux-run` to compile and execute the selected portable-address
+and Linux guard tests. Execution requires an amd64 Linux host or an enabled,
+working Linux compatibility environment on the 5BSD build host. Neither target
+installs software. These optional checks are not included in the FreeBSD-only
+`do-test` target.
+
+These tests exercise the server test binary and selected resource guard and
+address-validation functions. They do not start CRI-O, exercise real CRI or
+NRI resources, prove Linux cgroup enforcement, or qualify a Linux cluster.
+The static CGO-disabled build does not cover native C dependencies or all
+Linux build configurations.

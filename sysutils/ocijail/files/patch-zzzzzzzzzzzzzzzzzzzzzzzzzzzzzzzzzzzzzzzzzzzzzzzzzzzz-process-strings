@@ -1,0 +1,28 @@
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -53,6 +53,9 @@
+         malformed_config("process.cwd must be a string");
+     }
+     cwd_ = process_json_cwd;
++    if (cwd_.find('\0') != std::string::npos) {
++        malformed_config("process.cwd must not contain NUL");
++    }
+ 
+     if (!process_json.contains("args")) {
+         malformed_config("no process.args");
+@@ -68,7 +71,14 @@
+         if (!arg.is_string()) {
+             malformed_config("process.args must be an array of strings");
+         }
+-        args_.push_back(arg.get<std::string>());
++        auto value = arg.get<std::string>();
++        if (value.find('\0') != std::string::npos) {
++            malformed_config("process.args must not contain NUL");
++        }
++        args_.push_back(std::move(value));
++    }
++    if (args_[0].empty()) {
++        malformed_config("process.args executable must not be empty");
+     }
+ 
+     if (process_json.contains("user")) {

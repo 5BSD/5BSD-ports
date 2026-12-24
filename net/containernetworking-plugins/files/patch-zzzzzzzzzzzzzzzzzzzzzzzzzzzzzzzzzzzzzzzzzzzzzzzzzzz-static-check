@@ -1,0 +1,49 @@
+--- plugins/ipam/static/main.go.orig
++++ plugins/ipam/static/main.go
+@@ -15,6 +15,7 @@
+ package main
+ 
+ import (
++	"bytes"
+ 	"encoding/json"
+ 	"fmt"
+ 	"net"
+@@ -105,21 +106,26 @@
+ 		return err
+ 	}
+ 
+-	// Each configured IP should be found in result.IPs
+-	for _, rangeset := range ipamConf.Addresses {
+-		for _, ips := range result.IPs {
+-			// Ensure values are what we expect
+-			if rangeset.Address.IP.Equal(ips.Address.IP) {
+-				if rangeset.Gateway == nil {
+-					break
+-				} else if rangeset.Gateway.Equal(ips.Gateway) {
+-					break
+-				}
+-				return fmt.Errorf("static: Failed to match addr %v on interface %v", ips.Address.IP, args.IfName)
++	return checkAddresses(ipamConf.Addresses, result.IPs, result.Interfaces, args.IfName, args.Netns)
++}
++
++// checkAddresses verifies every configured address exists with its gateway.
++func checkAddresses(addresses []Address, ips []*current.IPConfig, interfaces []*current.Interface, ifname, netns string) error {
++	for _, configured := range addresses {
++		found := false
++		for _, actual := range ips {
++			if actual != nil && configured.Address.IP.Equal(actual.Address.IP) &&
++				bytes.Equal(configured.Address.Mask, actual.Address.Mask) &&
++				(actual.Interface == nil || (*actual.Interface >= 0 && *actual.Interface < len(interfaces) && interfaces[*actual.Interface] != nil && interfaces[*actual.Interface].Name == ifname && (netns == "" || interfaces[*actual.Interface].Sandbox == "" || interfaces[*actual.Interface].Sandbox == netns))) &&
++				(configured.Gateway == nil || configured.Gateway.Equal(actual.Gateway)) {
++				found = true
++				break
+ 			}
+ 		}
++		if !found {
++			return fmt.Errorf("static: address %v and gateway %v not found on interface %v", configured.Address.IP, configured.Gateway, ifname)
++		}
+ 	}
+-
+ 	return nil
+ }
+ 

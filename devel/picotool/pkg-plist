@@ -1,0 +1,15 @@
+bin/picotool
+lib/cmake/picotool/picotoolConfig.cmake
+lib/cmake/picotool/picotoolConfigVersion.cmake
+lib/cmake/picotool/picotoolTargets-release.cmake
+lib/cmake/picotool/picotoolTargets.cmake
+share/picotool/enc_bootloader.elf
+share/picotool/enc_bootloader_mbedtls.elf
+share/picotool/licenses/clipp.txt
+share/picotool/licenses/littlefs.txt
+share/picotool/licenses/mbedtls.txt
+share/picotool/licenses/nlohmann-json.txt
+share/picotool/licenses/oofatfs.txt
+share/picotool/licenses/whereami.txt
+share/picotool/rp2350_otp_contents.json
+share/picotool/xip_ram_perms.elf

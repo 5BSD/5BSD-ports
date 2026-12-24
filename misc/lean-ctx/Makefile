@@ -1,7 +1,6 @@
 PORTNAME=	lean-ctx
 DISTVERSIONPREFIX=	v
-DISTVERSION=	3.12.0
-PORTREVISION=	0
+DISTVERSION=	3.12.17
 CATEGORIES=	misc # machine-learning
 
 MAINTAINER=	yuri@FreeBSD.org
@@ -30,6 +29,7 @@ USE_GITHUB=	yes
 GH_ACCOUNT=	yvgude
 
 WRKSRC_SUBDIR=	rust
+CARGO_INSTALL_PATH=	crates/lean-ctx
 
 CARGO_CRATES=	adler2-2.0.1 \
 		adobe-cmap-parser-0.4.1 \
@@ -40,7 +40,6 @@ CARGO_CRATES=	adler2-2.0.1 \
 		aho-corasick-1.1.5 \
 		alloca-0.4.0 \
 		allocator-api2-0.2.21 \
-		android_system_properties-0.1.6 \
 		anes-0.1.6 \
 		anstream-1.0.0 \
 		anstyle-1.0.14 \
@@ -86,8 +85,6 @@ CARGO_CRATES=	adler2-2.0.1 \
 		chacha20-0.9.1 \
 		chacha20-0.10.2 \
 		chacha20poly1305-0.10.1 \
-		chrono-0.4.45 \
-		chrono-tz-0.10.4 \
 		ciborium-0.2.2 \
 		ciborium-io-0.2.2 \
 		ciborium-ll-0.2.2 \
@@ -107,7 +104,7 @@ CARGO_CRATES=	adler2-2.0.1 \
 		const-oid-0.10.2 \
 		constant_time_eq-0.4.2 \
 		constant_time_eq-0.6.1 \
-		cookie-0.18.2 \
+		cookie-0.18.3 \
 		cookie_store-0.22.0 \
 		core-foundation-0.9.4 \
 		core-foundation-0.10.1 \
@@ -130,9 +127,9 @@ CARGO_CRATES=	adler2-2.0.1 \
 		ctutils-0.4.6 \
 		curve25519-dalek-4.1.3 \
 		curve25519-dalek-derive-0.1.1 \
-		darling-0.23.0 \
-		darling_core-0.23.0 \
-		darling_macro-0.23.0 \
+		darling-0.24.1 \
+		darling_core-0.24.1 \
+		darling_macro-0.24.1 \
 		dashmap-6.2.1 \
 		data-encoding-2.11.1 \
 		dbus-0.9.12 \
@@ -180,7 +177,7 @@ CARGO_CRATES=	adler2-2.0.1 \
 		foldhash-0.2.0 \
 		foreign-types-0.3.2 \
 		foreign-types-shared-0.1.1 \
-		form_urlencoded-1.2.2 \
+		form_urlencoded-1.2.3 \
 		fraction-0.15.4 \
 		fs2-0.4.3 \
 		fs_extra-1.3.0 \
@@ -207,7 +204,7 @@ CARGO_CRATES=	adler2-2.0.1 \
 		hashbrown-0.15.5 \
 		hashbrown-0.16.1 \
 		hashbrown-0.17.1 \
-		hashlink-0.11.1 \
+		hashlink-0.12.2 \
 		heapless-0.7.17 \
 		heck-0.5.0 \
 		hex-0.4.3 \
@@ -222,8 +219,6 @@ CARGO_CRATES=	adler2-2.0.1 \
 		hyper-1.11.0 \
 		hyper-rustls-0.27.9 \
 		hyper-util-0.1.20 \
-		iana-time-zone-0.1.65 \
-		iana-time-zone-haiku-0.1.2 \
 		icu_collections-2.1.1 \
 		icu_locale_core-2.1.1 \
 		icu_normalizer-2.1.1 \
@@ -243,6 +238,11 @@ CARGO_CRATES=	adler2-2.0.1 \
 		is_terminal_polyfill-1.70.2 \
 		itertools-0.13.0 \
 		itoa-1.0.18 \
+		jiff-0.2.43 \
+		jiff-core-0.1.5 \
+		jiff-static-0.2.43 \
+		jiff-tzdb-0.1.9 \
+		jiff-tzdb-platform-0.1.3 \
 		jni-0.22.4 \
 		jni-macros-0.22.4 \
 		jni-sys-0.4.1 \
@@ -261,7 +261,7 @@ CARGO_CRATES=	adler2-2.0.1 \
 		libloading-0.9.0 \
 		libm-0.2.16 \
 		libredox-0.1.19 \
-		libsqlite3-sys-0.37.0 \
+		libsqlite3-sys-0.39.1 \
 		libyaml-rs-0.3.0 \
 		linux-raw-sys-0.12.1 \
 		litemap-0.8.2 \
@@ -297,7 +297,6 @@ CARGO_CRATES=	adler2-2.0.1 \
 		num-iter-0.1.46 \
 		num-rational-0.4.2 \
 		num-traits-0.2.19 \
-		oauth2-5.0.0 \
 		once_cell-1.21.4 \
 		once_cell_polyfill-1.70.2 \
 		oorandom-11.1.5 \
@@ -320,9 +319,7 @@ CARGO_CRATES=	adler2-2.0.1 \
 		pbkdf2-0.13.0 \
 		pdf-extract-0.12.0 \
 		percent-encoding-2.3.2 \
-		phf-0.12.1 \
-		phf_shared-0.12.1 \
-		pin-project-lite-0.2.17 \
+		pin-project-lite-0.2.19 \
 		pkcs8-0.10.2 \
 		pkcs8-0.11.0 \
 		pkg-config-0.3.33 \
@@ -342,14 +339,14 @@ CARGO_CRATES=	adler2-2.0.1 \
 		primefield-0.14.0 \
 		primeorder-0.14.0 \
 		proc-macro2-1.0.107 \
-		process-wrap-9.1.0 \
+		process-wrap-10.0.1 \
 		proptest-1.11.0 \
 		psl-types-2.0.11 \
 		publicsuffix-2.3.0 \
 		quick-error-1.2.3 \
 		quinn-0.11.11 \
 		quinn-proto-0.11.19 \
-		quinn-udp-0.5.15 \
+		quinn-udp-0.5.16 \
 		quote-1.0.47 \
 		r-efi-5.3.0 \
 		r-efi-6.0.0 \
@@ -381,10 +378,10 @@ CARGO_CRATES=	adler2-2.0.1 \
 		rpassword-7.5.4 \
 		rsqlite-vfs-0.1.1 \
 		rtoolbox-0.0.5 \
-		rusqlite-0.39.0 \
+		rusqlite-0.41.1 \
 		rustc-hash-2.1.3 \
 		rustc_version-0.4.1 \
-		rustix-1.1.4 \
+		rustix-1.1.6 \
 		rustls-0.23.46 \
 		rustls-native-certs-0.8.4 \
 		rustls-pki-types-1.15.1 \
@@ -404,11 +401,11 @@ CARGO_CRATES=	adler2-2.0.1 \
 		security-framework-3.7.0 \
 		security-framework-sys-2.17.0 \
 		semver-1.0.28 \
-		serde-1.0.229 \
-		serde_core-1.0.229 \
-		serde_derive-1.0.229 \
+		serde-1.0.230 \
+		serde_core-1.0.230 \
+		serde_derive-1.0.230 \
 		serde_derive_internals-0.30.0 \
-		serde_json-1.0.151 \
+		serde_json-1.0.157 \
 		serde_path_to_error-0.1.20 \
 		serde_repr-0.1.21 \
 		serde_spanned-1.1.1 \
@@ -430,7 +427,6 @@ CARGO_CRATES=	adler2-2.0.1 \
 		simdutf8-0.1.5 \
 		similar-2.7.0 \
 		similar-3.1.2 \
-		siphasher-1.0.4 \
 		slab-0.4.12 \
 		smallvec-1.15.2 \
 		socket2-0.6.5 \
@@ -531,12 +527,14 @@ CARGO_CRATES=	adler2-2.0.1 \
 		unicode-ident-1.0.24 \
 		unicode-normalization-0.1.25 \
 		unicode-properties-0.1.4 \
+		unicode-script-0.5.8 \
+		unicode-security-0.1.3 \
 		unicode-width-0.2.2 \
 		universal-hash-0.5.1 \
 		untrusted-0.9.0 \
 		ureq-3.4.0 \
 		ureq-proto-0.6.1 \
-		url-2.5.8 \
+		url-2.5.9 \
 		urlencoding-2.1.3 \
 		utf8-zero-0.8.1 \
 		utf8_iter-1.0.4 \

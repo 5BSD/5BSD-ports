@@ -1,5 +1,6 @@
 PORTNAME=	mod_wsgi4
 DISTVERSION=	4.9.4
+PORTREVISION=	1
 CATEGORIES=	www python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${APACHE_PKGNAMEPREFIX}${PYTHON_PKGNAMEPREFIX}
@@ -10,6 +11,9 @@ COMMENT=	Python WSGI 4.9.x adapter module for Apache
 WWW=		https://www.modwsgi.org/
 
 LICENSE=	APACHE20
+
+DEPRECATED=	Uses expired lang/python27
+EXPIRATION_DATE=	2026-11-01
 
 USES=		apache autoreconf cpe python:2.7
 USE_PYTHON=	flavors

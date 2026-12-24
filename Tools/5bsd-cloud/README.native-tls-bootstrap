@@ -1,0 +1,284 @@
+Native rc-managed control plane: bootstrap and certificate lifecycle
+=================================================================
+
+This is the operator continuation of prepare-native-cluster-pki.py,
+prepare-native-control-config.py and prepare-native-worker-bootstrap.py in
+Tools/5bsd-cloud. Those helpers prepare private files; they do not apply API
+objects. Run the following steps only on the intended control plane after
+explicit deployment. They are standard kubeadm operations, not a custom CSR
+approver. Do not run a second full kubeadm init: native control-plane services
+are managed by rc, not static pods.
+
+Existing evidence, not a new deployment claim
+-------------------------------------------
+/usr/obj/5BSD-kubernetes-upstream/native-bootstrap-phases-r1 and -r2 both
+record PASS/exit 0. Their stdout records kubeadm-config and kubelet-config
+uploads, bootstrap CSR authorization, client-rotation authorization and
+cluster-info discovery. The maintained README also records the subsequent
+stock Linux worker join and native controller client-certificate issuance.
+This guide closes the operator-documentation gap; those historical phases
+were not missing. Historical issuance does not prove later client rotation
+or serving-certificate renewal.
+
+Prepare and apply the standard phases
+-------------------------------------
+Use the existing helpers with fresh private /usr/obj work directories. The
+worker helper targets the native lab endpoint 172.30.56.1:6443. Its default
+worker is linux-native-worker; `--worker-os 5bsd` prepares a 5BSD worker named
+5bsd-native-worker unless `--node-name` and `--node-ip` override the lab
+defaults. Its bootstrap.yaml contains the InitConfiguration/ClusterConfiguration
+and a one-hour token. Its join.yaml contains the token and CA public-key pin.
+Never print either file, pass a token on a command line, enable shell tracing,
+or copy super-admin.conf/CA private keys to a worker. Keep private files and
+logs mode 0600 and their containing directory 0700. Transfer using the existing
+verified private deployment path; do not reuse historical expired tokens.
+
+For a fresh 5BSD worker bootstrap bundle, run the same helper with
+`--worker-os 5bsd --node-ip 172.30.56.3` (and a new private output directory).
+It selects CRI-O's socket, the FreeBSD node taint, and the 5BSD kubelet path
+patch with PodAndContainerStatsFromCRI. It does not skip the PF preflight or
+perform a join. The worker still needs the matching 5BSD kernel/base, kubelet,
+CRI-O/conmon/ocijail packages, network reachability, and a verified private
+transfer. A separate native-control-plane runner now exists, but only its
+mocked orchestration has been tested; no native-control-plane/5BSD-worker join
+is qualified yet. Fresh images built by `build-worker.py` leave kubelet
+disabled until a successful join creates its configuration; the join runners
+then enable and start the rc service. Do not start kubelet against a pre-join
+image with no `/var/db/kubelet/config.yaml`.
+
+On the intended native control plane, set BOOTSTRAP to the privately deployed
+bootstrap.yaml from this invocation. Verify its hash against the helper's
+result.json before use. The configuration must describe this cluster; do not
+upload another cluster's configuration or overwrite deliberate shared kubelet
+configuration without reviewing the change.
+
+    set -eu
+    umask 077
+    : "${BOOTSTRAP:?absolute path to this invocation's private bootstrap.yaml}"
+    export KUBECONFIG=/usr/local/etc/kubernetes/admin.conf
+    /usr/local/bin/kubectl get --raw=/readyz
+    /usr/local/bin/kubeadm init phase upload-config all \
+        --config "$BOOTSTRAP" --kubeconfig "$KUBECONFIG"
+    /usr/local/bin/kubeadm init phase bootstrap-token --skip-token-print \
+        --config "$BOOTSTRAP" --kubeconfig "$KUBECONFIG"
+
+The bootstrap-token phase normally prints the token; --skip-token-print keeps
+it out of terminal output and captured logs.
+Stop on any command failure. API readiness alone does not establish signing:
+confirm the packaged kube-controller-manager is running with its generated
+cluster-signing certificate/key and root CA configuration. External-CA mode
+without a configured signer needs the cluster's external issuance process.
+The generated configuration enables bootstrapsigner/tokencleaner; do not add
+an approver that bypasses Kubernetes CSR identity checks.
+
+Check the standard objects without disclosing bootstrap Secret contents:
+
+    kubectl -n kube-system get configmap kubeadm-config kubelet-config
+    kubectl -n kube-public get configmap cluster-info -o name
+    kubectl get clusterrolebinding kubeadm:kubelet-bootstrap \
+        kubeadm:node-autoapprove-bootstrap kubeadm:node-autoapprove-certificate-rotation
+
+On the intended Linux worker, deploy the helper's per-node patch at
+/etc/kubernetes/5bsd-lab-linux-patches/kubeletconfiguration0+merge.yaml and
+use its private JoinConfiguration with stock kubeadm join --config. The patch
+changes only native control-plane path defaults to Linux paths. On a native
+5BSD worker, use the generated native JoinConfiguration and patch from a fresh
+`--worker-os 5bsd` bundle with the packaged kubeadm; do not apply the Linux
+patch. The native kubelet rc service reads
+/var/db/kubelet/config.yaml and /var/db/kubelet/kubeadm-flags.env, uses
+/usr/local/etc/kubernetes/{bootstrap-kubelet.conf,kubelet.conf}, and stores
+rotating certificates under /var/db/kubelet/pki. Do not require the bootstrap
+kubeconfig to remain after kubeadm has completed the join.
+
+Client rotation acceptance (separate live qualification)
+--------------------------------------------------------
+Kubeadm defaults rotateCertificates=true. Check the actual node configuration
+and rc arguments for overrides. On the target native worker, collect only
+public certificate metadata before rotation:
+
+    openssl x509 -in /var/db/kubelet/pki/kubelet-client-current.pem \
+        -noout -serial -subject -issuer -dates -fingerprint -sha256
+
+Use /var/lib/kubelet/pki on a stock Linux worker. Never cat the combined PEM:
+it includes the private key. From the administrator context inspect CSRs:
+
+    kubectl get csr -o custom-columns='NAME:.metadata.name,SIGNER:.spec.signerName,USER:.spec.username,CONDITIONS:.status.conditions[*].type'
+    kubectl get node NODE -o wide
+
+Observe the normal renewal window, or use a separately configured disposable
+cluster with a short supported signing lifetime. Do not delete a production
+node's certificate, change the host clock, or shorten a shared cluster's signer
+lifetime merely to speed this check. Acceptance needs a new client CSR signed
+by kubernetes.io/kube-apiserver-client-kubelet, the correct node identity and
+usages, a changed installed certificate with later validity, and continued
+successful authenticated node updates. Record a kubelet restart using the
+new certificate without relying on the original bootstrap token. A Ready
+node or an approved CSR alone does not prove certificate installation/rotation.
+
+The offline evidence checker in `kubelet_client_rotation_evidence.py` keeps
+version 1's metadata-only contract and adds version 2 cryptographic checks.
+Both versions accept CSR identity/signer/usages and approval, the replacement
+certificate fingerprint observed on a subsequent authenticated node update,
+and a kubelet restart record showing the same fingerprint without the bootstrap
+credential. Version 2 additionally references hash-pinned public PEM artifacts
+for the signed CSR, issued leaf certificate and trust CA bundle, plus an
+optional intermediate bundle. Paths are relative to a caller-selected evidence
+root; symlinks, escapes, hash mismatches and private-key PEM blocks are rejected.
+OpenSSL verifies the CSR signature, CSR/leaf public-key match, leaf identity,
+SHA-256 fingerprint and serial, and client-auth chain validity at
+`installed_at`. The artifacts must contain public certificates/CSRs only; never
+include a private key or bootstrap token. Its synthetic positive and negative
+tests are run with
+
+For v2, set `"version": 2` and provide `"crypto"` entries of this form (the
+hash is lowercase hexadecimal SHA-256 over the exact file bytes):
+
+    "crypto": {
+      "csr": {"path": "public/rotation.csr", "sha256": "<64 hex digits>"},
+      "leaf_certificate": {"path": "public/rotation.pem", "sha256": "<64 hex digits>"},
+      "trust_bundle": {"path": "public/cluster-ca.pem", "sha256": "<64 hex digits>"},
+      "intermediates": {"path": "public/intermediates.pem", "sha256": "<64 hex digits>"}
+    }
+
+`intermediates` is optional when the leaf chains directly to a trusted CA in
+`trust_bundle`. The caller supplies the evidence root to `evaluate_rotation`;
+it is not inferred from an evidence-file path.
+
+    python3.12 Tools/5bsd-cloud/test-kubelet-client-rotation-evidence.py \
+        --work /usr/obj/<new-evidence-directory>
+
+For version 1, the checker validates metadata shape and event ordering only.
+Version 2 adds offline cryptographic checks over referenced public artifacts,
+but neither version collects cluster evidence or establishes that kubelet
+rotated a credential. The caller must select the evidence root explicitly; a
+live collector must derive receipt fields from the API and local certificate
+state, retain public artifacts only, and then use this evaluator. The acceptance
+requirements above remain authoritative.
+
+Serving certificates: explicit opt-in and separate authorization
+----------------------------------------------------------------
+serverTLSBootstrap is independent of client rotation. Enable it deliberately
+in the worker's KubeletConfiguration using normal kubeadm configuration/patch
+handling; preserve OS-specific paths. Keep RotateKubeletServerCertificate
+enabled. Default Kubernetes approvers do not automatically approve serving
+CSRs. A cluster administrator must validate each requested DNS/IP SAN against
+that exact node's authoritative addresses, node identity, signer
+kubernetes.io/kubelet-serving and server-auth usages before approving that
+specific CSR through the cluster's existing policy. Do not bulk approve CSR
+lists or treat a node-controlled CSR request as authoritative proof of SANs.
+
+    kubectl get csr CSR_NAME -o jsonpath='{.spec.request}' | openssl base64 -d -A | openssl req -noout -text
+    kubectl get node NODE -o json
+    # Only after independent policy validation:
+    kubectl certificate approve CSR_NAME
+
+Verify the installed kubelet-server certificate and the actual TLS endpoint
+using the cluster CA and an approved SAN, then qualify renewal separately.
+Client issuance/rotation does not imply serving CSR approval or metrics/logs
+TLS qualification. See the upstream kubelet TLS bootstrapping and kubeadm
+certificate-management documentation for the standard policy:
+https://kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/
+https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/
+https://kubernetes.io/docs/tasks/tls/certificate-rotation/
+
+Build and validation scope
+--------------------------
+`join-native-5bsd-worker.py` applies a prepared private bundle to the marked
+disposable native lab guests. It checks guest markers, API readiness and CA
+identity before writing bootstrap data, runs the ordinary kubeadm upload and
+join phases, then waits for an API-observed Ready FreeBSD node with the expected
+IP. It sends credential files over SSH stdin and removes only its transient
+files. It refuses reused work directories and reports cleanup failures for
+inspection. Use distinct unprivileged SSH ports and a fresh private work
+directory under /usr/obj:
+
+    python3.12 Tools/5bsd-cloud/join-native-5bsd-worker.py \
+        --control-plane 127.0.0.1 --worker 127.0.0.1 \
+        --control-plane-port 24031 --worker-port 24032 \
+        --configuration /usr/obj/PRIVATE/native-worker \
+        --work /usr/obj/PRIVATE/native-worker-join
+
+The helper has not been run against guests: the currently retained native
+control-plane lab is unhealthy. Its focused mock test covers stage
+failures, bootstrap endpoint/token/CA binding, CA and node identity checks,
+cleanup and credential redaction. Run it with a fresh evidence directory:
+
+    python3.12 -B Tools/5bsd-cloud/test-native-5bsd-worker-join.py \
+        --work /usr/obj/5BSD-kubernetes-upstream/native-5bsd-join-mock-test-NEW
+
+The test uses mocked SSH and never contacts a guest or cluster. A mock
+`NODE_READY` result is not live cluster qualification.
+
+This guide uses maintained packages, rc services and existing preparation
+helpers. No changes to build-bsd.c, backend build targets, staging, signing,
+verification or publication are required. It neither qualifies verified boot
+nor protects credentials against a compromised root. No commands above were
+executed against a cluster during this documentation audit. Normal native and
+Linux client/serving rotation remain live acceptance work.
+Read-only evidence collection contract
+---------------------------------------
+`collect-kubelet-client-rotation.py` implements the live read-only collection
+step. Run it on the worker after a real renewal and successful kubelet restart,
+with an administrator kubeconfig that has GET access to CSRs and the named
+Node. It invokes only `kubectl get csr` and `kubectl get node NODE`; it does not
+create, approve, patch, or delete API objects. The kubeconfig is passed by
+path to kubectl and is never opened, printed, copied, or included in the
+receipt. The collector reads the installed `kubelet-client-current.pem` using
+`openssl x509` only, so it extracts public certificate metadata without
+copying the combined PEM's private key.
+
+Before the rotation, preserve a public-only `before.json` with the evaluator's
+certificate metadata fields (`serial`, `fingerprint_sha256`, `subject_cn`,
+`subject_orgs`, `issuer`, `not_before`, `not_after`). Record the actual
+installation time from trusted local kubelet/service telemetry. After renewal,
+the collector selects the approved CSR whose issued public certificate has
+the same fingerprint as the installed certificate; prior rotation CSRs may
+remain in the API. It verifies that the CSR request is public, signature-valid,
+and has the expected node subject. It writes the public CSR, issued leaf, and
+trust bundle beneath a new mode-0700 output directory, hash-pins them, and
+passes the resulting version-2 receipt through `evaluate_rotation` before
+returning success. It refuses an existing output directory and removes partial
+output on failure.
+
+The API audit input must be newline-delimited Kubernetes audit events from a
+trusted audit source. It must include a successful `update` of that Node's
+`status`, authenticated as `system:node:NODE`, with annotation
+`5bsd.io/tls-client-cert-sha256` equal to the installed replacement
+certificate's SHA-256 fingerprint. Kubernetes' standard audit event does not
+normally contain the TLS peer certificate fingerprint. Therefore a standard
+audit log without a trusted TLS/audit integration that adds this binding is
+insufficient and collection fails closed; matching username and time alone
+is not treated as proof of the client certificate used.
+
+The restart receipt is a sanitized JSON record produced from trusted
+service-manager telemetry, with `source` (`systemd-journal` or
+`rc-service-log`), `service: kubelet`, `event: started`, positive `pid`,
+`at`, `certificate_fingerprint_sha256`, and `bootstrap_credential_used: false`.
+That source must establish that kubelet restarted after installation and used
+the replacement certificate, without a bootstrap credential. The collector
+does not restart kubelet or inspect bootstrap token contents. Do not hand-write
+this receipt from memory: an operator assertion is not runtime evidence. The
+collector's PASS means the supplied source records satisfy the offline
+contract; it does not independently authenticate the audit or service-manager
+source, establish resistance to compromised root, or replace the live
+acceptance review.
+
+Example (paths and telemetry files are operator-provided; never put a token
+or key in shell arguments):
+
+    python3.12 Tools/5bsd-cloud/collect-kubelet-client-rotation.py \
+        --node NODE --kubeconfig /path/to/admin.conf \
+        --before /path/to/before.json \
+        --current-certificate /var/db/kubelet/pki/kubelet-client-current.pem \
+        --installed-at '2026-12-01T12:00:00Z' \
+        --api-audit-jsonl /path/to/trusted-audit.jsonl \
+        --restart-receipt /path/to/service-restart-receipt.json \
+        --trust-bundle /usr/local/etc/kubernetes/ca.crt \
+        --output /usr/obj/rotation-evidence-NEW
+
+Use `/var/lib/kubelet/pki/kubelet-client-current.pem` on Linux. Keep the
+output under `/usr/obj`, then run the existing evidence checker documented
+above. The collector itself is tested with mocked kubectl and synthetic
+certificates only; no live cluster, audit backend, or worker was contacted in
+its qualification. A PASS from the synthetic suite is not live rotation
+acceptance.

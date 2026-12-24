@@ -1,0 +1,12 @@
+--- pkg/kubelet/stats/provider_test.go.orig
++++ pkg/kubelet/stats/provider_test.go
+@@ -173,6 +173,9 @@
+ }
+ 
+ func TestHasDedicatedImageFs(t *testing.T) {
++	if runtime.GOOS == "freebsd" {
++		t.Skip("FreeBSD determines image filesystem identity from CRI mountpoints and statfs; see containerfs_freebsd_test.go")
++	}
+ 	tCtx := ktesting.Init(t)
+ 	imageStatsExpected := &statsapi.FsStats{AvailableBytes: ptr.To[uint64](1)}
+ 

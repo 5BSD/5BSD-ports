@@ -1,0 +1,88 @@
+Maintained storage recovery qualification successor r3.
+Offline tested; NOT guest-qualified. Use this explicit successor for new runs;
+the original checker remains untouched for historical and queued provenance.
+Source archive: /usr/obj/5BSD-kubernetes-upstream/k8s-storage-successor-r3
+Source review and usage notes follow (isolated refers to the archived batch).
+
+Isolated storage qualification successor; not deployed or guest-qualified.
+
+Concrete defect fixed: old check-storage-recovery.py accepted any changed
+containerID with restartCount>0, including missing IDs, and recorded no original
+Pod UID/node/container-name/restart count for resume. Fixed per-kind bytes could
+match prior runs. This could misidentify unrelated replacement as recovery.
+The old scripts' acceptance asserts also disappear under python -O.
+
+Successor requires exact single-container observed identity, same Pod UID/node/name,
+nonempty canonical cri-o://64hex IDs, exactly one increased restart count, and
+lastState.terminated.containerID equal to the stopped ID. Unknown formats fail
+closed; it does not strip prefixes from predecessor comparisons. Historical
+storage-after-api-timeout.json confirms the prefixed lastState representation
+in this lab; extracted evidence/hash retained in historical-id-evidence.json.
+Missing/empty observed container status or runtime ID remains pending after strict
+Pod UID/node/declared-name checks. Contradictory observed names/counts still fail; predecessor checks await an
+observed runtime ID; absent runtime status never passes. Persistent unavailability exhausts
+the same 180-second deadline and reports INCONCLUSIVE.
+
+Unique per-run/per-kind value is written and checked before disruption. Stop
+intent (identity/count/value) is atomically written and fsynced, including parent
+directory, before crictl stop. Resume requires an externally retained prior-file
+SHA256 and matching endpoint/host-key/key/cluster/node ownership and manifest.
+It does not repeat a stop, including when previous stop outcome was unobserved.
+Resume without an intent for a previously touched kind fails closed. A fresh
+untouched second kind can run normally. Failed/ambiguous old-format evidence
+cannot be upgraded into PASS. Exact read removes the one newline emitted by
+workload-probe.go fmt.Println, not arbitrary whitespace.
+
+SSH ports are explicit required arguments, never inferred from directory names.
+The old 22240/22241 defaults are removed. Caller supplies pinned known_hosts and
+key, expected kube-system namespace UID, and worker nodeName. Before stopping,
+the worker's CRI inspect must identify the exact container ID, Pod UID and name;
+a fresh API identity check must still match. Fresh runs create rather than apply,
+so pre-existing named resources are not overwritten. Partial creation on failure
+may leave resources; evidence is preserved, no automatic deletion is attempted.
+
+Required CLI additions:
+ --ssh-key /usr/obj/.../id_ed25519
+ --control-plane-port <owned-CP-port> --worker-port <owned-worker-port>
+ --node-name <exact-worker-name> --cluster-uid <expected-kube-system-UID>
+Existing --control-plane/--worker are directories containing pinned known_hosts;
+--probe-images contains native-pod.json/linux-pod.json. --output is a new JSON file
+under /usr/obj. Optional --resume-from requires --resume-sha256.
+Do not guess active endpoints or issue this command without current owned-lab
+identity preflight. This candidate has not been run against any guest.
+
+Offline validation: 23 tests pass both normal Python and python -O. Includes
+replacement UID, wrong node/name, empty/wrong runtime IDs, wrong count/predecessor,
+sidecar ambiguity, not-ready observations, missing/duplicate/tampered resume,
+external resume hash mismatch, complete runner with mocked SSH, exact readback
+failure, and timeout preserving durable intent. Mock tests explicitly relax
+/usr/obj path policy only inside temporary fixtures; production checks remain.
+Readiness has one 180-second monotonic budget; each SSH observation and sleep is
+capped to remaining time, including rejection of a late successful response.
+Budget test observes timeout sequence 60,60,54 with two 3-second sleeps. SSH uses
+-F /dev/null and IdentitiesOnly=yes. No SSH, VM operations, package or kernel
+builds occurred.
+
+Scope remains ConfigMap EROFS and disk emptyDir retention through one container
+restart. The case name no longer claims observed nonroot UID: /probe read/write
+does not report UID, and merely trusting fixture securityContext is insufficient.
+No hostPath, persistent volume, CSI provisioning/attach/mount, reboot durability,
+quota or general storage conformance is established. test-storage-worker-evidence
+checks extraction-process cleanup inventory, a separate concern with no PV claim.
+Current README explicitly leaves CSI/persistent volumes open.
+
+Build-bsd review: lab qualification only; no base inputs, kernel ABI, package,
+staging, signing or publication contract change. No frontend/backend edits needed.
+Candidate remains isolated so pinned shared qualification inputs are unchanged.
+
+Revision 2 preserves frozen r1. Added unavailable-status/ID observation semantics,
+contradiction negatives, mocked absent-status -> empty-status -> missing-ID ->
+valid restart for both workloads, and persistent absence -> deadline without PASS.
+No timeout extension or weaker final count/predecessor requirement was introduced.
+
+Revision 3 preserves frozen r2. While runtime ID is unavailable, lastState may
+legitimately retain the OLD instance's predecessor from an earlier restart.
+Defer predecessor validation until replacement identity is observed. Regression
+starts at count3/predecessorZ, observes missingID/count3/predecessorZ (pending),
+then newID/count4/predecessorOld (PASS); newID/count4/predecessorZ still rejects.
+UID/node/name and intermediate count bounds remain strict. No other scope change.

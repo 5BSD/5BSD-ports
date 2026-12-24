@@ -1,0 +1,5 @@
+TIMESTAMP = 1797046246
+SHA256 (idf_component_manager-3.1.3.tar.gz) = 4408a6efeeb3fe9e05853740ad0c3ab5f9649da0813cdea87e71ff59bed23334
+SIZE (idf_component_manager-3.1.3.tar.gz) = 216426
+SHA256 (espressif-idf-component-manager-5716974434a3757c556f4a32465cf3d478573334_GH0.tar.gz) = 2f730575c79c9fe7644479745b282f61ee8fd04b0e0558807f0ac08df128c0bc
+SIZE (espressif-idf-component-manager-5716974434a3757c556f4a32465cf3d478573334_GH0.tar.gz) = 432424

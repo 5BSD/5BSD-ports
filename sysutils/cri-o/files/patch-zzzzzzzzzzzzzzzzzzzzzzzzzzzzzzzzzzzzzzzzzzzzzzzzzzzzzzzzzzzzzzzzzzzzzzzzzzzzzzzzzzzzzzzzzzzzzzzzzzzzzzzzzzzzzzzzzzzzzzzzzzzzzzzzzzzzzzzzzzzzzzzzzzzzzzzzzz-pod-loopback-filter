@@ -1,0 +1,22 @@
+--- server/sandbox_network.go
++++ server/sandbox_network.go
+@@ -100,6 +100,9 @@
+ 	// iterate over each IP and add the portmap if needed
+ 	for _, podIPConfig := range network.IPs {
+ 		ip := podIPConfig.Address.IP
++		if runtime.GOOS == "freebsd" && ip.IsLoopback() {
++			continue
++		}
+ 		podIPs = append(podIPs, ip.String())
+ 
+ 		// the pod has host-ports defined
+@@ -161,6 +164,9 @@
+ 
+ 	podIPs := make([]string, 0, len(res.IPs))
+ 	for _, podIPConfig := range res.IPs {
++		if runtime.GOOS == "freebsd" && podIPConfig.Address.IP.IsLoopback() {
++			continue
++		}
+ 		podIPs = append(podIPs, podIPConfig.Address.IP.String())
+ 	}
+ 

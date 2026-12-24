@@ -1,0 +1,10 @@
+--- server/container_security_freebsd_test.go
++++ server/container_security_freebsd_test.go
+@@ -1,6 +1,7 @@
+ package server
+ 
+ import (
++	"strings"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ 	"testing"
+ )

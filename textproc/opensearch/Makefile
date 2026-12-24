@@ -1,5 +1,5 @@
 PORTNAME=	opensearch
-DISTVERSION=	3.8.0
+DISTVERSION=	3.10.1
 DISTVERSIONSUFFIX=	-linux-${OPENSEARCH_ARCH}
 CATEGORIES=	textproc java devel
 MASTER_SITES=	https://artifacts.opensearch.org/releases/bundle/${PORTNAME}/${DISTVERSION}/

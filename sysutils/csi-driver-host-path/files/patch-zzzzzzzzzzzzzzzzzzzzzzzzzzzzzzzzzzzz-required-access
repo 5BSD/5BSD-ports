@@ -1,0 +1,156 @@
+--- pkg/hostpath/access_mode.go
++++ pkg/hostpath/access_mode.go
+@@ -38,3 +38,20 @@
+ 	}
+ 	return status.Error(codes.InvalidArgument, "capability access type does not match existing volume")
+ }
++
++// requireAccessType validates the oneof without dereferencing typed-nil wrappers.
++func requireAccessType(cap *csi.VolumeCapability) error {
++	if cap != nil {
++		switch x := cap.GetAccessType().(type) {
++		case *csi.VolumeCapability_Mount:
++			if x != nil && x.Mount != nil {
++				return nil
++			}
++		case *csi.VolumeCapability_Block:
++			if x != nil && x.Block != nil {
++				return nil
++			}
++		}
++	}
++	return status.Error(codes.InvalidArgument, "volume access type is missing")
++}
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -106,6 +106,9 @@
+ 		}
+ 		if !supported {
+ 			return nil, status.Error(codes.InvalidArgument, "access mode is not supported for node-local host-path storage")
++		}
++		if err := requireAccessType(cap); err != nil {
++			return nil, err
+ 		}
+ 		if err := validatePlatformCapability(cap); err != nil {
+ 			return nil, err
+@@ -517,6 +520,9 @@
+ 	// Capacity must describe volumes satisfying every requested capability.
+ 	// Platform-rejected access types or flags cannot be provisioned here.
+ 	for _, capability := range req.GetVolumeCapabilities() {
++		if err := requireAccessType(capability); err != nil {
++			return nil, err
++		}
+ 		modeSupported, err := assessAccessMode(capability)
+ 		if err != nil {
+ 			return nil, err
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -40,6 +40,9 @@
+ )
+ 
+ func (hp *hostPath) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
++	if err := requireAccessType(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
+ 	if err := validatePlatformCapability(req.GetVolumeCapability()); err != nil {
+ 		return nil, err
+ 	}
+--- /dev/null
++++ pkg/hostpath/missing_access_test.go
+@@ -0,0 +1,96 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestMissingAccessTypeDoesNotCreateOrPublish(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: root, MaxVolumeSize: 4096})
++	if err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	_, err = hp.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "missing", VolumeCapabilities: []*csi.VolumeCapability{cap}})
++	if status.Code(err) != codes.InvalidArgument {
++		t.Errorf("create missing type: %v", err)
++	}
++	if _, err := hp.state.GetVolumeByName("missing"); err == nil {
++		t.Error("create mutated state")
++	}
++	vol := state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess, Staged: state.Strings{filepath.Join(root, "stage")}}
++	if err := hp.state.UpdateVolume(vol); err != nil {
++		t.Fatal(err)
++	}
++	target := filepath.Join(root, "target")
++	_, err = hp.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: target, StagingTargetPath: vol.Staged[0], VolumeCapability: cap})
++	if status.Code(err) != codes.InvalidArgument {
++		t.Errorf("publish missing type: %v", err)
++	}
++	if _, err := os.Stat(target); !os.IsNotExist(err) {
++		t.Errorf("target touched: %v", err)
++	}
++	got, err := hp.state.GetVolumeByID("v")
++	if err != nil || !got.Published.Empty() {
++		t.Errorf("publish mutated state: %+v %v", got, err)
++	}
++}
++
++func TestAccessTypeValidation(t *testing.T) {
++	mode := &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}
++	cases := []struct {
++		name string
++		cap  *csi.VolumeCapability
++		ok   bool
++	}{
++		{"nil", nil, false},
++		{"absent", &csi.VolumeCapability{AccessMode: mode}, false},
++		{"nil-mount-wrapper", &csi.VolumeCapability{AccessMode: mode, AccessType: (*csi.VolumeCapability_Mount)(nil)}, false},
++		{"nil-block-wrapper", &csi.VolumeCapability{AccessMode: mode, AccessType: (*csi.VolumeCapability_Block)(nil)}, false},
++		{"nil-mount", &csi.VolumeCapability{AccessMode: mode, AccessType: &csi.VolumeCapability_Mount{}}, false},
++		{"nil-block", &csi.VolumeCapability{AccessMode: mode, AccessType: &csi.VolumeCapability_Block{}}, false},
++		{"mount", &csi.VolumeCapability{AccessMode: mode, AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}}, true},
++		{"block", &csi.VolumeCapability{AccessMode: mode, AccessType: &csi.VolumeCapability_Block{Block: &csi.VolumeCapability_BlockVolume{}}}, true},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			err := requireAccessType(tc.cap)
++			if (err == nil) != tc.ok {
++				t.Fatalf("unexpected validation: %v", err)
++			}
++		})
++	}
++}
++
++func TestCapacityRejectsMissingAccessType(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: t.TempDir(), MaxVolumeSize: 4096})
++	if err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}, AccessType: (*csi.VolumeCapability_Mount)(nil)}
++	if _, err := hp.GetCapacity(context.Background(), &csi.GetCapacityRequest{VolumeCapabilities: []*csi.VolumeCapability{cap}}); status.Code(err) != codes.InvalidArgument {
++		t.Fatalf("got %v", err)
++	}
++}
++
++func TestTypedNilAccessTypeOnRPCs(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: root, MaxVolumeSize: 4096})
++	if err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}, AccessType: (*csi.VolumeCapability_Mount)(nil)}
++	if _, err := hp.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "v", VolumeCapabilities: []*csi.VolumeCapability{cap}}); status.Code(err) != codes.InvalidArgument {
++		t.Fatalf("create: %v", err)
++	}
++	if _, err := hp.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: filepath.Join(root, "target"), VolumeCapability: cap}); status.Code(err) != codes.InvalidArgument {
++		t.Fatalf("publish: %v", err)
++	}
++}

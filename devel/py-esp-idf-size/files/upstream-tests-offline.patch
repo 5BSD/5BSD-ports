@@ -1,0 +1,19 @@
+--- test/conftest.py.orig
++++ test/conftest.py
+@@ -1,6 +1,7 @@
+ # SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
+ # SPDX-License-Identifier: Apache-2.0
+ import json
++import shutil
+ from pathlib import Path
+ from subprocess import run
+ from tempfile import TemporaryDirectory
+@@ -30,7 +31,7 @@
+     ctx['tmpdir'] = tmp_dir
+ 
+     url = pytestconfig.getoption('url')
+-    run(['git', 'clone', '--quiet', '--depth', '1', '--single-branch', url, tmp_dir_path], check=True)
++    shutil.copytree(url, tmp_dir_path, dirs_exist_ok=True)
+ 
+     artifacts_path = tmp_dir_path / 'test_memmap'
+     targets = utils.targets()

@@ -1,0 +1,345 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -95,6 +95,13 @@
+ 	var accessTypeMount, accessTypeBlock bool
+ 
+ 	for _, cap := range caps {
++		supported, err := assessAccessMode(cap)
++		if err != nil {
++			return nil, err
++		}
++		if !supported {
++			return nil, status.Error(codes.InvalidArgument, "access mode is not supported for node-local host-path storage")
++		}
+ 		if err := validatePlatformCapability(cap); err != nil {
+ 			return nil, err
+ 		}
+@@ -303,6 +310,13 @@
+ 	}
+ 
+ 	for _, cap := range req.GetVolumeCapabilities() {
++		supported, err := assessAccessMode(cap)
++		if err != nil {
++			return nil, err
++		}
++		if !supported {
++			return &csi.ValidateVolumeCapabilitiesResponse{Message: "access mode is not supported for node-local host-path storage"}, nil
++		}
+ 		if err := validatePlatformCapability(cap); err != nil {
+ 			return &csi.ValidateVolumeCapabilitiesResponse{Message: err.Error()}, nil
+ 		}
+@@ -341,6 +355,13 @@
+ 	}
+ 	if req.VolumeCapability == nil {
+ 		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities cannot be empty")
++	}
++
++	if err := requireAccessMode(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
++	if req.GetVolumeCapability().GetAccessMode().GetMode() == csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY && !req.GetReadonly() {
++		return nil, status.Error(codes.InvalidArgument, "reader-only volume requires readonly publish")
+ 	}
+ 
+ 	if req.NodeId != hp.config.NodeID {
+@@ -465,6 +486,13 @@
+ 	// Capacity must describe volumes satisfying every requested capability.
+ 	// Platform-rejected access types or flags cannot be provisioned here.
+ 	for _, capability := range req.GetVolumeCapabilities() {
++		modeSupported, err := assessAccessMode(capability)
++		if err != nil {
++			return nil, err
++		}
++		if !modeSupported {
++			available = 0
++		}
+ 		supported, err := capacitySupportsCapability(capability)
+ 		if err != nil {
+ 			return nil, err
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -43,9 +43,16 @@
+ 	if err := validatePlatformCapability(req.GetVolumeCapability()); err != nil {
+ 		return nil, err
+ 	}
++	if err := requireAccessMode(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
++
+ 	// Check arguments
+ 	if req.GetVolumeCapability() == nil {
+ 		return nil, status.Error(codes.InvalidArgument, "Volume capability missing in request")
++	}
++	if req.GetVolumeCapability().GetAccessMode().GetMode() == csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY && !req.GetReadonly() {
++		return nil, status.Error(codes.InvalidArgument, "reader-only volume requires readonly publish")
+ 	}
+ 	if len(req.GetVolumeId()) == 0 {
+ 		return nil, status.Error(codes.InvalidArgument, "Volume ID missing in request")
+@@ -289,6 +296,10 @@
+ 
+ func (hp *hostPath) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
+ 	if err := validatePlatformCapability(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
++
++	if err := requireAccessMode(req.GetVolumeCapability()); err != nil {
+ 		return nil, err
+ 	}
+ 
+--- pkg/hostpath/capacity_check_freebsd.go
++++ pkg/hostpath/capacity_check_freebsd.go
+@@ -12,9 +12,5 @@
+ 	if cap == nil || (cap.GetMount() == nil && cap.GetBlock() == nil) || cap.GetAccessMode() == nil {
+ 		return false, status.Error(codes.InvalidArgument, "capacity capability must include access type and mode")
+ 	}
+-	mode := cap.GetAccessMode().GetMode()
+-	if mode < csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER || mode > csi.VolumeCapability_AccessMode_SINGLE_NODE_MULTI_WRITER {
+-		return false, status.Error(codes.InvalidArgument, "invalid capacity capability access mode")
+-	}
+ 	return validatePlatformCapability(cap) == nil, nil
+ }
+--- pkg/hostpath/capacity_platform_freebsd_test.go
++++ pkg/hostpath/capacity_platform_freebsd_test.go
+@@ -27,9 +27,9 @@
+ 		{"missing mode", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}}}, 0, true},
+ 		{"single writer", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER}}}, 80, false},
+ 		{"single multi writer", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_MULTI_WRITER}}}, 80, false},
+-		{"multi-node", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER}}}, 80, false},
++		{"multi-node", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER}}}, 0, false},
+ 		{"reader", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY}}}, 80, false},
+-		{"unknown mode", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: 999}}}, 0, true},
++		{"unknown mode", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: 999}}}, 0, false},
+ 		{"explicit fs type", []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{FsType: "ext4"}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}, 80, false},
+ 		{"block", []*csi.VolumeCapability{block}, 0, false}, {"flags", []*csi.VolumeCapability{flags}, 0, false},
+ 		{"all capabilities", []*csi.VolumeCapability{mount, block}, 0, false},
+--- /dev/null
++++ pkg/hostpath/access_mode.go
+@@ -0,0 +1,32 @@
++package hostpath
++
++import (
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++)
++
++// assessAccessMode distinguishes malformed capability input from valid modes
++// that node-local host-path storage cannot serve across nodes.
++func assessAccessMode(cap *csi.VolumeCapability) (bool, error) {
++	if cap.GetAccessMode() == nil || cap.GetAccessMode().GetMode() == csi.VolumeCapability_AccessMode_UNKNOWN {
++		return false, status.Error(codes.InvalidArgument, "capability access mode is missing or unknown")
++	}
++	switch cap.GetAccessMode().GetMode() {
++	case csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER, csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY, csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER, csi.VolumeCapability_AccessMode_SINGLE_NODE_MULTI_WRITER:
++		return true, nil
++	default:
++		return false, nil
++	}
++}
++
++func requireAccessMode(cap *csi.VolumeCapability) error {
++	supported, err := assessAccessMode(cap)
++	if err != nil {
++		return err
++	}
++	if !supported {
++		return status.Error(codes.InvalidArgument, "access mode is not supported for node-local host-path storage")
++	}
++	return nil
++}
+--- /dev/null
++++ pkg/hostpath/validate_mode_test.go
+@@ -0,0 +1,110 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"testing"
++)
++
++func TestValidateVolumeAccessMode(t *testing.T) {
++	hp, e := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096})
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess}); e != nil {
++		t.Fatal(e)
++	}
++	for _, tt := range []struct {
++		name      string
++		mode      *csi.VolumeCapability_AccessMode
++		want      codes.Code
++		confirmed bool
++	}{
++		{"absent", nil, codes.InvalidArgument, false},
++		{"unknown", &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_UNKNOWN}, codes.InvalidArgument, false},
++		{"future", &csi.VolumeCapability_AccessMode{Mode: 999}, codes.OK, false},
++		{"single-node-writer", &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}, codes.OK, true},
++		{"single-node-reader", &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY}, codes.OK, true},
++		{"single-node-single-writer", &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER}, codes.OK, true},
++		{"single-node-multi-writer", &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_MULTI_WRITER}, codes.OK, true},
++		{"multi-node-reader", &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_MULTI_NODE_READER_ONLY}, codes.OK, false},
++		{"multi-node-single-writer", &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_MULTI_NODE_SINGLE_WRITER}, codes.OK, false},
++		{"multi-node-multi-writer", &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER}, codes.OK, false},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			req := &csi.ValidateVolumeCapabilitiesRequest{VolumeId: "v", VolumeCapabilities: []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: tt.mode}}}
++			r, e := hp.ValidateVolumeCapabilities(context.Background(), req)
++			if status.Code(e) != tt.want {
++				t.Fatalf("result %v, error %v, expected %v", r, e, tt.want)
++			}
++			if e == nil && (r.Confirmed != nil) != tt.confirmed {
++				t.Fatalf("confirmed %v, expected %v", r, tt.confirmed)
++			}
++		})
++	}
++	req := &csi.ValidateVolumeCapabilitiesRequest{VolumeId: "v", VolumeCapabilities: []*csi.VolumeCapability{nil}}
++	if _, e = hp.ValidateVolumeCapabilities(context.Background(), req); status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("nil capability: %v", e)
++	}
++}
++
++func TestUnsupportedModeAcrossVolumeRPCs(t *testing.T) {
++	hp, e := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096})
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess}); e != nil {
++		t.Fatal(e)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER}}
++	v, e := hp.ValidateVolumeCapabilities(context.Background(), &csi.ValidateVolumeCapabilitiesRequest{VolumeId: "v", VolumeCapabilities: []*csi.VolumeCapability{cap}})
++	if e != nil || v.Confirmed != nil {
++		t.Fatalf("validation %v %v", v, e)
++	}
++	c, e := hp.GetCapacity(context.Background(), &csi.GetCapacityRequest{VolumeCapabilities: []*csi.VolumeCapability{cap}})
++	if e != nil || c.AvailableCapacity != 0 {
++		t.Fatalf("capacity %v %v", c, e)
++	}
++	_, e = hp.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "bad", VolumeCapabilities: []*csi.VolumeCapability{cap}})
++	if status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("create: %v", e)
++	}
++	if len(hp.state.GetVolumes()) != 1 {
++		t.Fatal("unsupported create changed state")
++	}
++	c, e = hp.GetCapacity(context.Background(), &csi.GetCapacityRequest{})
++	if e != nil || c.AvailableCapacity != 4096 {
++		t.Fatalf("optional capabilities %v %v", c, e)
++	}
++}
++
++func TestUnsupportedModeRejectedByPublishAndStage(t *testing.T) {
++	root := t.TempDir()
++	hp, e := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", EnableAttach: true})
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess}); e != nil {
++		t.Fatal(e)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER}}
++	_, e = hp.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{VolumeId: "v", NodeId: "n", VolumeCapability: cap})
++	if status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("controller publish: %v", e)
++	}
++	_, e = hp.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: "v", StagingTargetPath: root, VolumeCapability: cap})
++	if status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("stage: %v", e)
++	}
++	_, e = hp.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: root, VolumeCapability: cap})
++	if status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("node publish: %v", e)
++	}
++	v, e := hp.state.GetVolumeByID("v")
++	if e != nil || v.Attached || !v.Staged.Empty() || !v.Published.Empty() {
++		t.Fatalf("state changed: %+v %v", v, e)
++	}
++}
+--- /dev/null
++++ pkg/hostpath/node_reader_mode_test.go
+@@ -0,0 +1,80 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++)
++
++func TestNodePublishReaderRequiresReadonly(t *testing.T) {
++	root := t.TempDir()
++	hp, e := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n"})
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess}); e != nil {
++		t.Fatal(e)
++	}
++	req := &csi.NodePublishVolumeRequest{VolumeId: "v", TargetPath: filepath.Join(root, "target"), VolumeCapability: &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY}}}
++	before, e := hp.state.GetVolumeByID("v")
++	if e != nil {
++		t.Fatal(e)
++	}
++	_, e = hp.NodePublishVolume(context.Background(), req)
++	if status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("writable reader request: %v", e)
++	}
++	if _, err := os.Lstat(req.TargetPath); !os.IsNotExist(err) {
++		t.Fatalf("target changed: %v", err)
++	}
++	after, err := hp.state.GetVolumeByID("v")
++	if err != nil || !reflect.DeepEqual(before, after) {
++		t.Fatalf("volume state changed: %+v %+v %v", before, after, err)
++	}
++	req.Readonly = true
++	_, e = hp.NodePublishVolume(context.Background(), req)
++	if status.Code(e) != codes.FailedPrecondition {
++		t.Fatalf("readonly request should reach staging check: %v", e)
++	}
++}
++
++func TestControllerPublishReaderRequiresReadonlyAndRetries(t *testing.T) {
++	hp, e := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", EnableAttach: true})
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess}); e != nil {
++		t.Fatal(e)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY}}
++	req := &csi.ControllerPublishVolumeRequest{VolumeId: "v", NodeId: "n", VolumeCapability: cap}
++	if _, e = hp.ControllerPublishVolume(context.Background(), req); status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("writable reader: %v", e)
++	}
++	v, e := hp.state.GetVolumeByID("v")
++	if e != nil || v.Attached {
++		t.Fatalf("rejected request changed state: %+v %v", v, e)
++	}
++	req.Readonly = true
++	for i := 0; i < 2; i++ {
++		if _, e = hp.ControllerPublishVolume(context.Background(), req); e != nil {
++			t.Fatalf("readonly publish attempt %d: %v", i, e)
++		}
++	}
++	v, e = hp.state.GetVolumeByID("v")
++	if e != nil || !v.Attached || !v.ReadOnlyAttach {
++		t.Fatalf("readonly attachment: %+v %v", v, e)
++	}
++	if _, e = hp.ControllerUnpublishVolume(context.Background(), &csi.ControllerUnpublishVolumeRequest{VolumeId: "v", NodeId: "n"}); e != nil {
++		t.Fatalf("unpublish: %v", e)
++	}
++	if _, e = hp.ControllerUnpublishVolume(context.Background(), &csi.ControllerUnpublishVolumeRequest{VolumeId: "v", NodeId: "n"}); e != nil {
++		t.Fatalf("unpublish retry: %v", e)
++	}
++}

@@ -1,0 +1,125 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -374,6 +374,10 @@
+ 	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+ 	if err != nil {
+ 		return nil, status.Error(codes.NotFound, err.Error())
++	}
++
++	if err := requireVolumeAccessType(req.GetVolumeCapability(), vol.VolAccessType); err != nil {
++		return nil, err
+ 	}
+ 
+ 	// Check to see if the volume is already published.
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -325,6 +325,10 @@
+ 
+ 	vol, err := hp.state.GetVolumeByID(req.VolumeId)
+ 	if err != nil {
++		return nil, err
++	}
++
++	if err := requireVolumeAccessType(req.GetVolumeCapability(), vol.VolAccessType); err != nil {
+ 		return nil, err
+ 	}
+ 
+--- pkg/hostpath/access_mode.go
++++ pkg/hostpath/access_mode.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
+ 	"google.golang.org/grpc/codes"
+ 	"google.golang.org/grpc/status"
+ )
+@@ -30,3 +31,10 @@
+ 	}
+ 	return nil
+ }
++
++func requireVolumeAccessType(cap *csi.VolumeCapability, access state.AccessType) error {
++	if cap.GetMount() != nil && access == state.MountAccess || cap.GetBlock() != nil && access == state.BlockAccess {
++		return nil
++	}
++	return status.Error(codes.InvalidArgument, "capability access type does not match existing volume")
++}
+--- /dev/null
++++ pkg/hostpath/stage_existing_access_test.go
+@@ -0,0 +1,75 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"testing"
++)
++
++func TestStageAndControllerPublishRejectWrongAccess(t *testing.T) {
++	root := t.TempDir()
++	hp, e := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", EnableAttach: true})
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.BlockAccess}); e != nil {
++		t.Fatal(e)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	_, e = hp.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{VolumeId: "v", NodeId: "n", VolumeCapability: cap})
++	if status.Code(e) != codes.InvalidArgument {
++		t.Errorf("controller publish: %v", e)
++	}
++	hp.config.EnableAttach = false
++	_, e = hp.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: "v", StagingTargetPath: root, VolumeCapability: cap})
++	if status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("stage: %v", e)
++	}
++	v, e := hp.state.GetVolumeByID("v")
++	if e != nil || v.Attached || !v.Staged.Empty() {
++		t.Fatalf("changed state %+v %v", v, e)
++	}
++}
++
++func TestStageAndControllerPublishAccessRetries(t *testing.T) {
++	root := t.TempDir()
++	hp, e := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", EnableAttach: true})
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess}); e != nil {
++		t.Fatal(e)
++	}
++	mode := &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}
++	empty := &csi.VolumeCapability{AccessMode: mode}
++	_, e = hp.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{VolumeId: "v", NodeId: "n", VolumeCapability: empty})
++	if status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("missing type controller: %v", e)
++	}
++	_, e = hp.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: "v", StagingTargetPath: root, VolumeCapability: empty})
++	if status.Code(e) != codes.InvalidArgument {
++		t.Fatalf("missing type stage: %v", e)
++	}
++	v, e := hp.state.GetVolumeByID("v")
++	if e != nil || v.Attached || !v.Staged.Empty() {
++		t.Fatalf("invalid requests changed state: %+v %v", v, e)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: mode}
++	cp := &csi.ControllerPublishVolumeRequest{VolumeId: "v", NodeId: "n", VolumeCapability: cap}
++	stage := &csi.NodeStageVolumeRequest{VolumeId: "v", StagingTargetPath: root, VolumeCapability: cap}
++	for i := 0; i < 2; i++ {
++		if _, e = hp.ControllerPublishVolume(context.Background(), cp); e != nil {
++			t.Fatalf("controller retry %d: %v", i, e)
++		}
++		if _, e = hp.NodeStageVolume(context.Background(), stage); e != nil {
++			t.Fatalf("stage retry %d: %v", i, e)
++		}
++	}
++	v, e = hp.state.GetVolumeByID("v")
++	if e != nil || !v.Attached || len(v.Staged) != 1 || !v.Staged.Has(root) {
++		t.Fatalf("expected one stage: %+v %v", v, e)
++	}
++}

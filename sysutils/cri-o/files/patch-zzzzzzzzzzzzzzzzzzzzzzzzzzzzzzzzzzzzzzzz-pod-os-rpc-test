@@ -1,0 +1,66 @@
+--- /dev/null
++++ server/pod_os_grpc_freebsd_test.go
+@@ -0,0 +1,63 @@
++package server_test
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"os"
++	"path/filepath"
++	"time"
++
++	"github.com/cri-o/cri-o/pkg/config"
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++	"go.opentelemetry.io/otel/trace/noop"
++	"google.golang.org/grpc"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	criclient "k8s.io/cri-client/pkg"
++)
++
++var _ = t.Describe("Pod OS real CRI transport", func() {
++	BeforeEach(func() {
++		beforeEach()
++		serverConfig.Runtimes["linux-jail"] = &config.RuntimeHandler{RequiredImageOS: "linux", RuntimePath: "/bin/echo"}
++		setupSUT()
++	})
++	AfterEach(afterEach)
++	It("negotiates capability and enforces handler policy over a Unix socket", func() {
++		dir, err := os.MkdirTemp("/tmp", "cri-os-")
++		Expect(err).NotTo(HaveOccurred())
++		DeferCleanup(os.RemoveAll, dir)
++		sock := filepath.Join(dir, "s")
++		listener, err := net.Listen("unix", sock)
++		Expect(err).NotTo(HaveOccurred())
++		g := grpc.NewServer()
++		types.RegisterRuntimeServiceServer(g, sut)
++		done := make(chan error, 1)
++		go func() { done <- g.Serve(listener) }()
++		DeferCleanup(func() { g.Stop(); <-done })
++		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
++		defer cancel()
++		client, err := criclient.NewRemoteRuntimeService(ctx, "unix://"+sock, 5*time.Second, noop.NewTracerProvider(), false)
++		Expect(err).NotTo(HaveOccurred())
++		DeferCleanup(func() { Expect(client.Close(context.Background())).To(Succeed()) })
++		status, err := client.Status(ctx, true)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(status.Status.Conditions).To(HaveLen(2))
++		Expect(status.Info["io.5bsd.cri.requested-pod-os-capability"]).To(Equal(`"v1"`))
++		status, err = client.Status(ctx, false)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(status.Info).To(BeEmpty())
++		for _, tc := range []struct{ name, handler, want string }{
++			{"default native", "", "requires an explicitly configured matching image OS policy"},
++			{"named native", serverConfig.DefaultRuntime, "requires an explicitly configured matching image OS policy"},
++			{"unknown", "unknown-handler", "unknown runtime handler"},
++			{"linux", "linux-jail", "pod sysctls are unsupported"},
++		} {
++			cfg := &types.PodSandboxConfig{Annotations: map[string]string{"io.5bsd.cri.requested-pod-os": "linux"}, Linux: &types.LinuxPodSandboxConfig{Sysctls: map[string]string{"probe": "1"}}}
++			_, err = client.RunPodSandbox(ctx, cfg, tc.handler)
++			Expect(err).To(HaveOccurred(), fmt.Sprintf("%s unexpectedly created sandbox", tc.name))
++			Expect(err.Error()).To(ContainSubstring(tc.want), tc.name)
++		}
++	})
++})

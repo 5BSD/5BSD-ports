@@ -245,13 +245,13 @@
     SUBDIR += libfakekey
     SUBDIR += libfm
     SUBDIR += libfm-extra
-    SUBDIR += libfm-qt
     SUBDIR += libfm-qt6
     SUBDIR += libgnomekbd
     SUBDIR += libinput
     SUBDIR += libmatekbd
     SUBDIR += libsx
     SUBDIR += libsynaptics
+    SUBDIR += libvibrant
     SUBDIR += libwacom
     SUBDIR += libwinpos
     SUBDIR += libxcb
@@ -493,6 +493,7 @@
     SUBDIR += sxmo-wayout
     SUBDIR += sxpc
     SUBDIR += tabbed
+    SUBDIR += tabby
     SUBDIR += tecla
     SUBDIR += temperature.app
     SUBDIR += terminal.app
@@ -529,6 +530,7 @@
     SUBDIR += wcm
     SUBDIR += wdisplays
     SUBDIR += wdm
+    SUBDIR += weltschmerz
     SUBDIR += wev
     SUBDIR += wezterm
     SUBDIR += wf-shell
@@ -630,6 +632,7 @@
     SUBDIR += xfce4-goodies
     SUBDIR += xfce4-screensaver
     SUBDIR += xfce4-screenshooter-plugin
+    SUBDIR += xfce4-sweaters
     SUBDIR += xfce4-taskmanager
     SUBDIR += xfce4-terminal
     SUBDIR += xfce4-verve-plugin

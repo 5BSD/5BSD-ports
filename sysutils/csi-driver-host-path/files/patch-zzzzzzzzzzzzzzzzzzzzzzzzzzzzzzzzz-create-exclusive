@@ -1,0 +1,172 @@
+--- pkg/hostpath/hostpath.go
++++ pkg/hostpath/hostpath.go
+@@ -211,7 +211,7 @@
+ 
+ 	switch volAccessType {
+ 	case state.MountAccess:
+-		err := os.MkdirAll(path, 0777)
++		err := os.Mkdir(path, 0777)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -87,7 +87,7 @@
+ 			// Configurable size would be nice. For now we use a small, fixed volume size of 100Mi.
+ 			volSize := int64(100 * 1024 * 1024)
+ 			vol, err := hp.createVolume(req.GetVolumeId(), volName, volSize, state.MountAccess, ephemeralVolume, kind)
+-			if err != nil && !os.IsExist(err) {
++			if err != nil {
+ 				klog.Error("ephemeral mode failed to create volume: ", err)
+ 				return nil, err
+ 			}
+--- /dev/null
++++ pkg/hostpath/create_collision_test.go
+@@ -0,0 +1,34 @@
++package hostpath
++
++import (
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestCreateVolumeRejectsExistingDirectory(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: root, MaxVolumeSize: 4096})
++	if err != nil {
++		t.Fatal(err)
++	}
++	dir := filepath.Join(root, "existing")
++	if err := os.Mkdir(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	marker := filepath.Join(dir, "keep")
++	if err := os.WriteFile(marker, []byte("unowned"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := hp.createVolume("existing", "requested", 1, state.MountAccess, false, ""); err == nil {
++		t.Fatal("existing directory was adopted")
++	}
++	data, err := os.ReadFile(marker)
++	if err != nil || string(data) != "unowned" {
++		t.Fatalf("marker changed %q %v", data, err)
++	}
++	if _, err := hp.state.GetVolumeByID("existing"); err == nil {
++		t.Fatal("collision reserved in state")
++	}
++}
+--- /dev/null
++++ pkg/hostpath/ephemeral_collision_test.go
+@@ -0,0 +1,110 @@
++package hostpath
++
++import (
++	"context"
++	"errors"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestEphemeralCreateExistingFileReturnsError(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: root, MaxVolumeSize: 200 * 1024 * 1024})
++	if err != nil {
++		t.Fatal(err)
++	}
++	collision := filepath.Join(root, "collision")
++	if err := os.WriteFile(collision, []byte("keep"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	req := &csi.NodePublishVolumeRequest{VolumeId: "collision", TargetPath: filepath.Join(root, "target"), VolumeContext: map[string]string{"csi.storage.k8s.io/ephemeral": "true"}, VolumeCapability: &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}
++	if _, err := hp.NodePublishVolume(context.Background(), req); err == nil {
++		t.Fatal("expected error")
++	} else {
++		t.Logf("error: %v", err)
++	}
++	data, err := os.ReadFile(collision)
++	if err != nil || string(data) != "keep" {
++		t.Fatalf("collision changed: %q %v", data, err)
++	}
++	if _, err := os.Stat(req.TargetPath); !os.IsNotExist(err) {
++		t.Fatalf("target unexpectedly touched: %v", err)
++	}
++	if _, err := hp.state.GetVolumeByID("collision"); err == nil {
++		t.Fatal("unexpected state")
++	}
++}
++
++func TestEphemeralCreateExistingDirectoryReturnsError(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: root, MaxVolumeSize: 200 * 1024 * 1024})
++	if err != nil {
++		t.Fatal(err)
++	}
++	dir := filepath.Join(root, "collision")
++	if err := os.Mkdir(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	marker := filepath.Join(dir, "keep")
++	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	req := &csi.NodePublishVolumeRequest{VolumeId: "collision", TargetPath: filepath.Join(root, "target"), VolumeContext: map[string]string{"csi.storage.k8s.io/ephemeral": "true"}, VolumeCapability: &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}
++	if _, err := hp.NodePublishVolume(context.Background(), req); err == nil {
++		t.Fatal("collision accepted")
++	}
++	data, err := os.ReadFile(marker)
++	if err != nil || string(data) != "keep" {
++		t.Fatalf("marker changed: %q %v", data, err)
++	}
++	if _, err := os.Stat(req.TargetPath); !os.IsNotExist(err) {
++		t.Fatalf("target touched: %v", err)
++	}
++	if _, err := hp.state.GetVolumeByID("collision"); err == nil {
++		t.Fatal("state changed")
++	}
++}
++
++type failVolumeState struct{ state.State }
++
++func (s failVolumeState) UpdateVolume(state.Volume) error {
++	return errors.New("injected state write failure")
++}
++
++func TestEphemeralFailedStateWriteRetryPreservesOrphan(t *testing.T) {
++	root := t.TempDir()
++	cfg := Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: root, MaxVolumeSize: 200 * 1024 * 1024}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	hp.state = failVolumeState{hp.state}
++	req := &csi.NodePublishVolumeRequest{VolumeId: "orphan", TargetPath: filepath.Join(root, "target"), VolumeContext: map[string]string{"csi.storage.k8s.io/ephemeral": "true"}, VolumeCapability: &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}
++	if _, err := hp.NodePublishVolume(context.Background(), req); err == nil {
++		t.Fatal("injected error was ignored")
++	}
++	marker := filepath.Join(root, "orphan", "keep")
++	if err := os.WriteFile(marker, []byte("orphan"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	hp, err = NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := hp.NodePublishVolume(context.Background(), req); err == nil {
++		t.Fatal("retry adopted orphan")
++	}
++	data, err := os.ReadFile(marker)
++	if err != nil || string(data) != "orphan" {
++		t.Fatalf("orphan changed: %q %v", data, err)
++	}
++	if _, err := os.Stat(req.TargetPath); !os.IsNotExist(err) {
++		t.Fatalf("target touched: %v", err)
++	}
++	if _, err := hp.state.GetVolumeByID("orphan"); err == nil {
++		t.Fatal("retry reserved orphan")
++	}
++}

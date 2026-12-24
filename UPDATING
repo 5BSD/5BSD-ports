@@ -5,6 +5,221 @@ they are unavoidable.
 You should get into the habit of checking this file for changes each time
 you update your ports collection, before attempting any port upgrades.
 
+20261208:
+  AFFECTS: users of www/remark42
+  AUTHOR: delphij@FreeBSD.org
+
+  remark42 has been updated to 1.19.0, which has incompatible changes.
+  Back up your data (service remark backup) and read the upstream
+  upgrade notes before restarting the service:
+
+    https://github.com/umputun/remark42/releases/tag/v1.19.0
+
+  Most notably, comments with links are now held for admin approval by
+  default (set remark_premoderation="none" to keep the old behaviour),
+  and email sign-in and notifications are disabled unless
+  remark_auth_email_from and remark_notify_email_from are set.
+
+  The rc script now stores a generated secret in /var/db/remark42/secret
+  when remark_secret is unset, instead of making a new one on every start.
+
+20261206:
+  AFFECTS: users of net/xrdp
+  AUTHOR: meta@FreeBSD.org
+
+  xrdp no longer supports running xrdp daemon process with root privileges
+  as of 0.10.7 to enhance security.
+
+  When upgrading from xrdp prior to 0.10.7, please review the following
+  settings (uncomment if they are commented out) to ensure xrdp runs with
+  non-root privileges (the _xrdp user and group are created by this package).
+
+  In xrdp.ini (see also xrdp.ini.sample):
+    runtime_user=_xrdp
+    runtime_group=_xrdp
+
+  In sesman.ini (see also sesman.ini.sample):
+    SessionSockdirGroup=_xrdp
+
+  If you use your own key and certificate, make them readable by runtime_group
+  as well. There is a also script, %%PREFIX%%/share/xrdp/xrdp-chkpriv, that
+  shows you what needs to be changed.
+
+20261127:
+  AFFECTS: users of mail/mutt
+  AUTHOR: dereks@lifeofadishwasher.com
+
+  mail/mutt now depends on databases/lmdb for header cache for the HCACHE_LMDB.
+  See 0cea189105efe0 or pkg info --pkg-message lmdb database migration
+  otherwise mutt will auto recrate the cache.
+
+20261124:
+  AFFECTS: users of print/texlive-texmf
+  AUTHOR: jrm@FreeBSD.org
+
+  The Fandol Chinese fonts have been removed from print/texlive-texmf.
+
+  On FreeBSD, ctex (ctexart, ctexbook, etc.) uses Fandol unless a font set
+  is selected, and xeCJK falls back to Fandol when no CJK font is set.
+  XeLaTeX and LuaLaTeX users can install replacement fonts:
+
+    # pkg install noto-sc zh-arphicttf
+
+  and select them with \documentclass[fontset=ubuntu]{ctexart}, or set
+  fonts directly with \setCJKmainfont and related commands.  upLaTeX and
+  dvipdfmx users must configure CJK fonts manually.
+
+20261122:
+  AFFECTS: users of devel/gerrit
+  AUTHOR: delphij@FreeBSD.org
+
+  Gerrit 3.15 requires Java 25 and needs a schema migration and a
+  changes index rebuild.  If gerrit_java_home is set in rc.conf, point
+  it at a Java 25 runtime, then run:
+
+    # service gerrit stop
+    # su -m gerrit -c "/usr/local/openjdk25/bin/java -jar /usr/local/share/gerrit/gerrit.war init --batch -d /var/db/gerrit --no-auto-start"
+    # su -m gerrit -c "/usr/local/openjdk25/bin/java -jar /usr/local/share/gerrit/gerrit.war reindex --index changes -d /var/db/gerrit"
+    # service gerrit start
+
+  The rc.d script now keeps its pidfile in /var/run/gerrit.  A stale
+  /var/db/gerrit/logs/gerrit.pid from an earlier version can be removed.
+
+20261120:
+  AFFECTS: users of www/samdruckerserver and sysutils/samdruckerclientshell
+  AUTHOR: dvl@FreeBSD.org
+
+  SamDrucker 0.3.0 records every pkg repository a host uses, as with
+  pkgbase, and which repository each package came from. This changes
+  the database.
+
+  Upgrade the server first. After installing the new
+  www/samdruckerserver, back up the database, then run these scripts,
+  in this order, as the owner of the tables (replace samdrucker with
+  the name of your database):
+
+    # cd /usr/local/share/samdrucker/PostgreSQL
+    # psql samdrucker -f updates-2026.11.19.sql
+    # psql samdrucker -f procedures.sql
+
+  If you are upgrading from a release before 0.2.4, run
+  updates-2020.08.28.sql first.
+
+  Until this is done, check-ins from 0.3.0 clients are still accepted,
+  but their repositories are not recorded.
+
+  The 0.3.0 client, sysutils/samdruckerclientshell, now reports failed
+  check-ins on stderr and to syslog. To do this it needs the server's
+  reply, so it ignores any --output in CURL_OPTIONS in
+  /usr/local/etc/samdrucker/samdrucker.conf. You can remove
+  "--output /dev/null" from that file. The client now requires
+  /usr/libexec/flua, which is in the base system; on pkgbase hosts it
+  is in the FreeBSD-flua package.
+
+20261117:
+  AFFECTS: users of editors/vscode
+  AUTHOR: tagattie@FreeBSD.org
+
+  GitHub Copilot chat and other agent-related features require
+  additional settings to operate. Users who wish to continue using
+  those features should add the following settings via settings UI or
+  directly editing settings.json.
+  {
+    "chat.defaultToCopilotHarness": false,
+    "chat.editor.preferCopilotHarness": false
+  }
+
+  VSCode has migrated its agent harness implementation from the Local
+  harness to the Copilot harness. The latter depends on Copilot
+  SDK/CLI, which is closed source and does not support FreeBSD
+  (yet). The settings above make it switch back to use the Local
+  harness. Please be advised that the Local harness is deprecated and
+  will be removed by Feb 2027.
+
+  For more details on agent harnesses and the deprecation of the Local
+  harness, please visit the following URLs:
+
+  https://code.visualstudio.com/docs/agents/run/agent-harnesses
+  https://code.visualstudio.com/updates/v1_146#_copilot-harness-and-deprecation-of-the-local-harness
+
+20261111:
+  AFFECTS: users of net-mgmt/netbox
+  AUTHOR: kai@FreeBSD.org
+
+  1. The NetBox 4.7 release contains some breaking changes, so the following
+     items should be checked before upgrading:
+
+     * NetBox now requires PostgreSQL 15 or later: The upgrade script will
+       abort when connected to an earlier release.  (NetBox v4.6 reported
+       this as a warning.)
+
+     * The PostgreSQL database must support the "ltree" extension. This is a
+       trusted module which ships with the PostgreSQL contrib utilities
+       (e.g. postgresql-contrib18 for PostgreSQL 18) and does not require
+       superuser permission to activate.
+
+       The following command can be used to check whether the "ltree"
+       extension is available:
+
+       => SELECT * FROM pg_available_extensions WHERE name = 'ltree';
+
+     * Redis 5.x is no longer supported. NetBox now requires Redis 6.0 or
+       later.
+
+     * The py-netbox-secrets plugin v3.1.2 is not yet compatible with
+       NetBox 4.7 and can no longer be used after upgrading.
+
+  2. Please also check the pkg-message and the changelogs for further info.
+
+20261109:
+  AFFECTS: users of chinese/gcin
+  AUTHOR: vanilla@FreeBSD.org
+
+  The ANTHY option of chinese/gcin has been removed. The Anthy input
+  method module is now built by a separate slave port,
+  chinese/gcin-anthy, which depends on chinese/gcin.
+
+  If you built chinese/gcin with the ANTHY option, the old package
+  contains the files now installed by gcin-anthy. Remove it first,
+  then install the new port:
+
+    # pkg delete gcin
+    # pkg install gcin-anthy
+
+  or, when building from ports:
+
+    # pkg delete gcin
+    # cd /usr/ports/chinese/gcin-anthy && make install clean
+
+  chinese/gcin is installed again as a dependency of gcin-anthy.
+  Then restart gcin.
+
+20261107:
+  AFFECTS: users of net/rustdesk-server
+  AUTHOR: madpilot@madpilot.net
+
+  Rustdesk-server requires the HOME environment variable to point to its
+  DB directory to store configuration.
+  In port versions lower than 1.1.16_4 the user created by the port was
+  missing such home directory setting.
+  If you install the port with no existing rustdesk user, now the user
+  will be created with the appropriate setting.
+  If you are updating or installing on a system where the rustdesk user
+  already exists, please modify your passwd file and add
+  "/var/db/rustdesk-server" as the home directory for the user.
+
+20261107:
+  AFFECTS: users of mail/stalwart
+  AUTHOR: samm@os2.kiev.ua
+
+  mail/stalwart has been updated to 1.0.3.  The 1.0 data store layout is
+  not compatible with 0.16 and cannot be upgraded in place.  Users of
+  0.16 must migrate their data to a new 1.x store with
+  mail/stalwart-migrate; the previous 0.16.27 version is available as
+  mail/stalwart016.  Keep mail/stalwart016 installed until the migration
+  is complete.  mail/stalwart016 is deprecated and scheduled for removal
+  on 2027-11-02.
+
 20261101:
   AFFECTS: users of devel/subversion
   AUTHOR: michaelo@apache.org
@@ -140,7 +355,7 @@ you update your ports collection, before attempting any port upgrades.
   The default is lmdb0 for now.
 
   If you want/need to use lmdb1, you will need to build the package
-  with apropriate lmdb version selected.
+  with appropriate lmdb version selected.
 
 20261002:
   AFFECTS: users of www/nginx-devel

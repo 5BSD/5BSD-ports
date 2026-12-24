@@ -1,0 +1,5 @@
+TIMESTAMP = 1797046362
+SHA256 (esp_idf_kconfig-3.15.0.tar.gz) = 0f3ab984cd40e1d0f7124dceb4878f70e741fc138051f6015b695e2bc153e55e
+SIZE (esp_idf_kconfig-3.15.0.tar.gz) = 220216
+SHA256 (espressif-esp-idf-kconfig-3ce06d595d01518ce9930fa3f8b7b8b449d1dba8_GH0.tar.gz) = 7d602b06dd6a3aaf1b02cd2406e1948e1340013b68f969cc15580dcb46aca5bb
+SIZE (espressif-esp-idf-kconfig-3ce06d595d01518ce9930fa3f8b7b8b449d1dba8_GH0.tar.gz) = 566286

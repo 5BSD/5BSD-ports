@@ -1,6 +1,6 @@
---- chrome/browser/ui/browser_window/internal/browser_window_features.cc.orig	2026-10-31 12:09:36 UTC
+--- chrome/browser/ui/browser_window/internal/browser_window_features.cc.orig	2026-12-02 00:03:02 UTC
 +++ chrome/browser/ui/browser_window/internal/browser_window_features.cc
-@@ -220,7 +220,7 @@
+@@ -222,7 +222,7 @@
  #include "chrome/browser/ui/startup/default_browser_prompt/pin_infobar/pin_infobar_controller.h"
  #endif
  
@@ -9,7 +9,7 @@
  #include "chrome/browser/ui/views/session_restore_infobar/session_restore_infobar_controller.h"
  #endif
  
-@@ -500,7 +500,7 @@ void BrowserWindowFeatures::Init(BrowserWindowInterfac
+@@ -492,7 +492,7 @@ void BrowserWindowFeatures::Init(BrowserWindowInterfac
                                                                   browser);
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
  

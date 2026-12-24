@@ -1,0 +1,12 @@
+--- plugins/freebsd/meta/portmap/portmap.go
++++ plugins/freebsd/meta/portmap/portmap.go
+@@ -140,6 +140,9 @@
+ // rule for a requested host address family.
+ func validateForwardTargets(config *PortMapConf) error {
+ 	for _, mapping := range config.RuntimeConfig.PortMaps {
++		if mapping.HostPort > 65535 || mapping.ContainerPort > 65535 {
++			return fmt.Errorf("port out of range: host=%d container=%d", mapping.HostPort, mapping.ContainerPort)
++		}
+ 		if mapping.Protocol == "" {
+ 			return fmt.Errorf("empty protocol for host port %d", mapping.HostPort)
+ 		}

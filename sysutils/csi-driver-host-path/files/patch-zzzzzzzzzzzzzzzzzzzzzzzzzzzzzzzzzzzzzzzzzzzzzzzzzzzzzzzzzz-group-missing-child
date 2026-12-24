@@ -1,0 +1,100 @@
+--- pkg/hostpath/groupcontrollerserver.go
++++ pkg/hostpath/groupcontrollerserver.go
+@@ -219,6 +219,17 @@
+ 		if err != nil && status.Code(err) != codes.NotFound {
+ 			return nil, err
+ 		}
++		if status.Code(err) == codes.NotFound {
++			// A missing record is safe to skip only when its artifact is absent.
++			// An existing path has unknown ownership and must not be removed.
++			_, statErr := os.Lstat(hp.getSnapshotPath(snapshotID))
++			if statErr == nil {
++				return nil, status.Error(codes.FailedPrecondition, "missing snapshot record with remaining artifact")
++			}
++			if !os.IsNotExist(statErr) {
++				return nil, status.Errorf(codes.Internal, "inspect missing snapshot artifact: %v", statErr)
++			}
++		}
+ 		if err == nil && snapshot.GroupSnapshotID != groupSnapshotID {
+ 			return nil, status.Error(codes.FailedPrecondition, "snapshot belongs to another group")
+ 		}
+--- /dev/null
++++ pkg/hostpath/group_delete_missing_record_test.go
+@@ -0,0 +1,64 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"testing"
++)
++
++func TestGroupDeleteMissingChildRecord(t *testing.T) {
++	for _, present := range []bool{true, false} {
++		t.Run(map[bool]string{true: "artifact_present", false: "artifact_absent"}[present], func(t *testing.T) {
++			hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n"})
++			if err != nil {
++				t.Fatal(err)
++			}
++			g := state.GroupSnapshot{Id: "group", Name: "group", SnapshotIDs: []string{"known", "missing"}}
++			if err = hp.state.UpdateGroupSnapshot(g); err != nil {
++				t.Fatal(err)
++			}
++			known := hp.getSnapshotPath("known")
++			missing := hp.getSnapshotPath("missing")
++			if err = os.WriteFile(known, []byte("known data"), 0600); err != nil {
++				t.Fatal(err)
++			}
++			if err = hp.state.UpdateSnapshot(state.Snapshot{Id: "known", GroupSnapshotID: "group", Path: known}); err != nil {
++				t.Fatal(err)
++			}
++			if present {
++				if err = os.WriteFile(missing, []byte("unknown ownership"), 0600); err != nil {
++					t.Fatal(err)
++				}
++			}
++			_, err = hp.DeleteVolumeGroupSnapshot(context.Background(), &csi.DeleteVolumeGroupSnapshotRequest{GroupSnapshotId: "group"})
++			if present {
++				if status.Code(err) != codes.FailedPrecondition {
++					t.Fatalf("expected refusal; got %v", err)
++				}
++				if data, e := os.ReadFile(missing); e != nil || string(data) != "unknown ownership" {
++					t.Fatalf("untracked artifact altered: %q %v", data, e)
++				}
++				if _, e := os.Stat(known); e != nil {
++					t.Fatalf("removed sibling before preflight: %v", e)
++				}
++				if _, e := hp.state.GetGroupSnapshotByID("group"); e != nil {
++					t.Fatalf("group discarded: %v", e)
++				}
++			} else {
++				if err != nil {
++					t.Fatalf("safe resumed deletion: %v", err)
++				}
++				if _, e := os.Lstat(known); !os.IsNotExist(e) {
++					t.Fatalf("known artifact remains: %v", e)
++				}
++				if _, e := hp.state.GetGroupSnapshotByID("group"); status.Code(e) != codes.NotFound {
++					t.Fatalf("group remains: %v", e)
++				}
++			}
++		})
++	}
++}
+--- pkg/hostpath/path_safety_test.go
++++ pkg/hostpath/path_safety_test.go
+@@ -112,8 +112,8 @@
+ 	if err = hp.state.UpdateGroupSnapshot(state.GroupSnapshot{Id: "g", SnapshotIDs: []string{"missing"}}); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if _, err = hp.DeleteVolumeGroupSnapshot(context.Background(), &csi.DeleteVolumeGroupSnapshotRequest{GroupSnapshotId: "g"}); err != nil {
+-		t.Fatal(err)
++	if _, err = hp.DeleteVolumeGroupSnapshot(context.Background(), &csi.DeleteVolumeGroupSnapshotRequest{GroupSnapshotId: "g"}); status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("expected retained group for unknown artifact: %v", err)
+ 	}
+ 	if _, err = os.Stat(path); err != nil {
+ 		t.Fatalf("unowned path removed: %v", err)

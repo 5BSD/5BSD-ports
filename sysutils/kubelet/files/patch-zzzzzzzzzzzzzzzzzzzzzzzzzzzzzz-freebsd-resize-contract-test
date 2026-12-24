@@ -1,0 +1,26 @@
+--- /dev/null
++++ pkg/kubelet/allocation/features_unsupported_freebsd_test.go
+@@ -0,0 +1,23 @@
++//go:build freebsd
++
++package allocation
++
++import (
++	"testing"
++
++	v1 "k8s.io/api/core/v1"
++)
++
++func TestFreeBSDInPlaceResizeRemainsUnsupported(t *testing.T) {
++	for name, check := range map[string]func(*v1.Pod) (bool, string, string){
++		"container resize": IsInPlacePodVerticalScalingAllowed,
++		"pod-level resize": IsInPlacePodLevelResourcesVerticalScalingAllowed,
++	} {
++		t.Run(name, func(t *testing.T) {
++			allowed, message, reason := check(&v1.Pod{})
++			if allowed || reason != "unsupported_platform" || message == "" {
++				t.Fatalf("resize decision = (%v, %q, %q), want denied with unsupported_platform", allowed, message, reason)
++			}
++		})
++	}
++}

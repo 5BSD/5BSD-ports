@@ -1,0 +1,1106 @@
+--- pkg/hostpath/guest_publish_freebsd_test.go.orig
++++ pkg/hostpath/guest_publish_freebsd_test.go
+@@ -0,0 +1,434 @@
++//go:build freebsd && csiguest
++
++package hostpath
++
++import (
++	"context"
++	"crypto/rand"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"net"
++	"os"
++	"path/filepath"
++	"reflect"
++	"sort"
++	"strings"
++	"syscall"
++	"testing"
++	"time"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"golang.org/x/sys/unix"
++	"google.golang.org/grpc"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/credentials/insecure"
++	"google.golang.org/grpc/status"
++	"k8s.io/mount-utils"
++)
++
++const csiGuestUUID = "b87581b3-caf9-4964-ba6a-86f7f5ae6ce9"
++
++func requireCSIGuest(t *testing.T) {
++	t.Helper()
++	if os.Geteuid() != 0 || os.Getenv("FIVEBSD_CSI_GUEST_TEST") != csiGuestUUID {
++		t.Fatal("requires explicit owned-guest opt-in and root")
++	}
++	for name, want := range map[string]string{"kern.hostuuid": csiGuestUUID, "kern.hostname": "5bsd-ks1-r1"} {
++		got, err := unix.Sysctl(name)
++		if err != nil || strings.TrimSpace(got) != want {
++			t.Fatalf("guest guard %s: %q %v", name, got, err)
++		}
++	}
++	for name, want := range map[string]uint32{"security.jail.jailed": 0, "hw.ncpu": 2} {
++		got, err := unix.SysctlUint32(name)
++		if err != nil || got != want {
++			t.Fatalf("guest guard %s: %d %v", name, got, err)
++		}
++	}
++	st, err := os.Lstat("/tests/5bsd-cloud-disposable")
++	if err != nil {
++		t.Fatal(err)
++	}
++	native, ok := st.Sys().(*syscall.Stat_t)
++	if !ok || !st.Mode().IsRegular() || native.Uid != 0 || st.Mode().Perm()&0022 != 0 {
++		t.Fatal("untrusted disposable marker")
++	}
++}
++
++type guestVolume struct{ id, source, stage string }
++type csiGuestFixture struct {
++	t          *testing.T
++	root       string
++	cfg        Config
++	hp         *hostPath
++	server     *grpc.Server
++	conn       *grpc.ClientConn
++	node       csi.NodeClient
++	controller csi.ControllerClient
++	volumes    []guestVolume
++	targets    map[string]guestVolume
++	initial    []mount.MountPoint
++	sentinel   []byte
++}
++
++func (f *csiGuestFixture) context() (context.Context, context.CancelFunc) {
++	return context.WithTimeout(context.Background(), 2*time.Minute)
++}
++func (f *csiGuestFixture) inventory(label string) []mount.MountPoint {
++	f.t.Helper()
++	points, err := mount.New("").List()
++	if err != nil {
++		f.t.Fatal(err)
++	}
++	sort.Slice(points, func(i, j int) bool { return points[i].Path < points[j].Path })
++	data, err := json.MarshalIndent(points, "", "  ")
++	if err != nil {
++		f.t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(f.root, label+".json"), data, 0600); err != nil {
++		f.t.Fatal(err)
++	}
++	return points
++}
++func (f *csiGuestFixture) start() {
++	f.t.Helper()
++	hp, err := NewHostPathDriver(f.cfg)
++	if err != nil {
++		f.t.Fatal(err)
++	}
++	socket := filepath.Join(f.root, "rpc")
++	listener, err := net.Listen("unix", socket)
++	if err != nil {
++		f.t.Fatal(err)
++	}
++	// Stop must join handlers: client cancellation does not cancel mount(8).
++	server := grpc.NewServer(grpc.WaitForHandlers(true))
++	csi.RegisterControllerServer(server, hp)
++	csi.RegisterNodeServer(server, hp)
++	csi.RegisterIdentityServer(server, hp)
++	go server.Serve(listener)
++	conn, err := grpc.NewClient("unix://"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
++	if err != nil {
++		server.Stop()
++		f.t.Fatal(err)
++	}
++	f.hp = hp
++	f.server = server
++	f.conn = conn
++	f.node = csi.NewNodeClient(conn)
++	f.controller = csi.NewControllerClient(conn)
++}
++func (f *csiGuestFixture) stop() {
++	if f.conn != nil {
++		f.conn.Close()
++		f.conn = nil
++	}
++	if f.server != nil {
++		f.server.Stop()
++		f.server = nil
++	}
++}
++func newCSIGuestFixture(t *testing.T) *csiGuestFixture {
++	t.Helper()
++	requireCSIGuest(t) // Before any fixture write, driver startup or mount.
++	root, err := os.MkdirTemp("/tmp", "csig-")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Chmod(root, 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Logf("retained guest evidence: %s", root)
++	f := &csiGuestFixture{t: t, root: root, targets: make(map[string]guestVolume)}
++	f.cfg = Config{DriverName: "hostpath.csi.k8s.io", Endpoint: "unix://" + filepath.Join(root, "rpc"), NodeID: "5bsd-ks1-r1", StateDir: filepath.Join(root, "data"), MaxVolumeSize: 1048576, EnableTopology: true, CheckVolumeLifecycle: true}
++	f.initial = f.inventory("mounts-before")
++	f.sentinel = make([]byte, 32)
++	if _, err := rand.Read(f.sentinel); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(root, "outside-volume"), f.sentinel, 0600); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(f.cleanup)
++	f.start()
++	return f
++}
++func guestMountCapability() *csi.VolumeCapability {
++	return &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++}
++func (f *csiGuestFixture) create(name string) guestVolume {
++	f.t.Helper()
++	ctx, cancel := f.context()
++	defer cancel()
++	reply, err := f.controller.CreateVolume(ctx, &csi.CreateVolumeRequest{Name: name, CapacityRange: &csi.CapacityRange{RequiredBytes: 4096}, VolumeCapabilities: []*csi.VolumeCapability{guestMountCapability()}})
++	if err != nil {
++		f.t.Fatal(err)
++	}
++	id := reply.GetVolume().GetVolumeId()
++	if id == "" || filepath.Base(id) != id {
++		f.t.Fatal("invalid volume ID")
++	}
++	v := guestVolume{id, f.hp.getVolumePath(id), filepath.Join(f.root, "stage-"+name)}
++	f.volumes = append(f.volumes, v)
++	if _, err := f.node.NodeStageVolume(ctx, &csi.NodeStageVolumeRequest{VolumeId: id, StagingTargetPath: v.stage, VolumeCapability: guestMountCapability()}); err != nil {
++		f.t.Fatal(err)
++	}
++	return v
++}
++func (f *csiGuestFixture) publishRequest(v guestVolume, target string, ro bool) *csi.NodePublishVolumeRequest {
++	return &csi.NodePublishVolumeRequest{VolumeId: v.id, StagingTargetPath: v.stage, TargetPath: target, Readonly: ro, VolumeCapability: guestMountCapability()}
++}
++func (f *csiGuestFixture) publish(v guestVolume, target string, ro bool) {
++	f.t.Helper()
++	f.targets[target] = v // Include possible mount-before-error for guarded cleanup.
++	ctx, cancel := f.context()
++	defer cancel()
++	if _, err := f.node.NodePublishVolume(ctx, f.publishRequest(v, target, ro)); err != nil {
++		f.t.Fatal(err)
++	}
++	f.checkMount(v, target, ro)
++}
++func (f *csiGuestFixture) checkMount(v guestVolume, target string, ro bool) unix.Fsid {
++	f.t.Helper()
++	var st unix.Statfs_t
++	if err := unix.Statfs(target, &st); err != nil {
++		f.t.Fatal(err)
++	}
++	if unix.ByteSliceToString(st.Fstypename[:]) != "nullfs" || unix.ByteSliceToString(st.Mntonname[:]) != target || unix.ByteSliceToString(st.Mntfromname[:]) != v.source || (st.Flags&unix.MNT_RDONLY != 0) != ro {
++		f.t.Fatalf("wrong mounted filesystem at %s: %+v", target, st)
++	}
++	return st.Fsid
++}
++func (f *csiGuestFixture) unpublish(v guestVolume, target string) {
++	f.t.Helper()
++	ctx, cancel := f.context()
++	defer cancel()
++	if _, err := f.node.NodeUnpublishVolume(ctx, &csi.NodeUnpublishVolumeRequest{VolumeId: v.id, TargetPath: target}); err != nil {
++		f.t.Fatal(err)
++	}
++	for _, p := range f.inventory("mounts-unpublish-" + filepath.Base(target)) {
++		if p.Path == target {
++			f.t.Fatal("unpublish left target mounted")
++		}
++	}
++	delete(f.targets, target)
++}
++func (f *csiGuestFixture) cleanup() {
++	// RPC deadlines are not completion acknowledgements for external mount tools.
++	// Drain every handler before direct safety cleanup or final inventory. If a
++	// handler hangs, the outer test deadline ends this run INCOMPLETE; do not
++	// race it with unmount, state injection, a replacement server or another test.
++	if f.node != nil {
++		for target, v := range f.targets {
++			ctx, cancel := f.context()
++			_, err := f.node.NodeUnpublishVolume(ctx, &csi.NodeUnpublishVolumeRequest{VolumeId: v.id, TargetPath: target})
++			cancel()
++			if err != nil {
++				f.t.Errorf("RPC cleanup: %v", err)
++			}
++		}
++	}
++	f.stop() // WaitForHandlers(true): no server mutation can follow this return.
++	for target, v := range f.targets {
++		points, err := mount.New("").List()
++		if err != nil {
++			f.t.Error(err)
++			continue
++		}
++		var matches []mount.MountPoint
++		for _, p := range points {
++			if p.Path == target {
++				matches = append(matches, p)
++			}
++		}
++		if len(matches) == 0 {
++			continue
++		}
++		f.t.Errorf("RPC left target mounted: %s", target)
++		if len(matches) != 1 || matches[0].Type != "nullfs" || matches[0].Device != v.source {
++			f.t.Errorf("refusing cleanup of changed or ambiguous mount %s", target)
++			continue
++		}
++		if err := unix.Unmount(target, 0); err != nil {
++			f.t.Errorf("safety cleanup: %v", err)
++		}
++	}
++	after := f.inventory("mounts-after-cleanup")
++	if !reflect.DeepEqual(f.initial, after) {
++		f.t.Error("mount inventory differs after cleanup")
++	}
++	got, err := os.ReadFile(filepath.Join(f.root, "outside-volume"))
++	if err != nil || !reflect.DeepEqual(got, f.sentinel) {
++		f.t.Errorf("outside-volume sentinel changed: %v", err)
++	}
++}
++
++func TestFreeBSDCSIGuestFilesystemLifecycle(t *testing.T) {
++	f := newCSIGuestFixture(t)
++	v := f.create("lifecycle")
++	rw := filepath.Join(f.root, "rw")
++	ro := filepath.Join(f.root, "ro")
++	f.publish(v, rw, false)
++	id := f.checkMount(v, rw, false)
++	nonce := make([]byte, 32)
++	if _, err := rand.Read(nonce); err != nil {
++		t.Fatal(err)
++	}
++	data := []byte(hex.EncodeToString(nonce) + "\n")
++	if err := os.WriteFile(filepath.Join(rw, "proof"), data, 0600); err != nil {
++		t.Fatal(err)
++	}
++	got, err := os.ReadFile(filepath.Join(v.source, "proof"))
++	if err != nil || !reflect.DeepEqual(got, data) {
++		t.Fatalf("publish did not reach volume: %q %v", got, err)
++	}
++	f.inventory("mounts-published")
++	f.stop()
++	f.start() // Actual fresh server and state.New reread same file.
++	persisted, err := f.hp.state.GetVolumeByID(v.id)
++	if err != nil || !persisted.Published.Has(rw) || !persisted.Staged.Has(v.stage) {
++		t.Fatalf("reload lost lifecycle state: %+v %v", persisted, err)
++	}
++	held, err := os.Open(filepath.Join(rw, "proof"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer held.Close()
++	f.publish(v, rw, false)
++	if f.checkMount(v, rw, false) != id {
++		t.Fatal("same-target retry replaced mounted filesystem")
++	}
++	got, err = os.ReadFile(filepath.Join(rw, "proof"))
++	if err != nil || !reflect.DeepEqual(got, data) {
++		t.Fatalf("reload lost data: %q %v", got, err)
++	}
++	if err := held.Close(); err != nil {
++		t.Fatal(err)
++	}
++	f.publish(v, ro, true)
++	got, err = os.ReadFile(filepath.Join(ro, "proof"))
++	if err != nil || !reflect.DeepEqual(got, data) {
++		t.Fatalf("readonly view data: %q %v", got, err)
++	}
++	if err := os.WriteFile(filepath.Join(ro, "denied"), []byte("must not persist"), 0600); !errors.Is(err, unix.EROFS) {
++		t.Fatalf("readonly write returned %v, require EROFS", err)
++	}
++	if _, err := os.Stat(filepath.Join(v.source, "denied")); !os.IsNotExist(err) {
++		t.Fatalf("readonly write changed source: %v", err)
++	}
++	f.unpublish(v, ro)
++	f.unpublish(v, rw)
++	f.unpublish(v, rw)
++	ctx, cancel := f.context()
++	defer cancel()
++	if _, err := f.node.NodeUnstageVolume(ctx, &csi.NodeUnstageVolumeRequest{VolumeId: v.id, StagingTargetPath: v.stage}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.controller.DeleteVolume(ctx, &csi.DeleteVolumeRequest{VolumeId: v.id}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Stat(v.source); !os.IsNotExist(err) {
++		t.Fatalf("deleted volume still present: %v", err)
++	}
++	f.stop()
++	f.start()
++	if _, err := f.hp.state.GetVolumeByID(v.id); status.Code(err) != codes.NotFound {
++		t.Fatalf("deleted volume reappeared: %v", err)
++	}
++}
++
++func TestFreeBSDCSIGuestOccupiedTargetRefusal(t *testing.T) {
++	f := newCSIGuestFixture(t)
++	a := f.create("a")
++	b := f.create("b")
++	target := filepath.Join(f.root, "owned-a")
++	f.publish(a, target, false)
++	before := f.checkMount(a, target, false)
++	ctx, cancel := f.context()
++	defer cancel()
++	for i, req := range []*csi.NodePublishVolumeRequest{f.publishRequest(b, target, false), f.publishRequest(a, target, true)} {
++		want := codes.FailedPrecondition
++		if i == 1 {
++			want = codes.AlreadyExists
++		}
++		if _, err := f.node.NodePublishVolume(ctx, req); status.Code(err) != want {
++			t.Errorf("occupied conflicting target must be refused, got %v", err)
++		}
++		if f.checkMount(a, target, false) != before {
++			t.Error("conflict changed mounted target")
++		}
++	}
++	if _, err := f.node.NodeUnpublishVolume(ctx, &csi.NodeUnpublishVolumeRequest{VolumeId: b.id, TargetPath: target}); status.Code(err) != codes.FailedPrecondition {
++		t.Errorf("foreign-volume unpublish must refuse, got %v", err)
++	}
++	if f.checkMount(a, target, false) != before {
++		t.Error("foreign unpublish changed mount")
++	}
++	f.unpublish(a, target)
++	for _, v := range []guestVolume{a, b} {
++		if _, err := f.node.NodeUnstageVolume(ctx, &csi.NodeUnstageVolumeRequest{VolumeId: v.id, StagingTargetPath: v.stage}); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := f.controller.DeleteVolume(ctx, &csi.DeleteVolumeRequest{VolumeId: v.id}); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := os.Stat(v.source); !os.IsNotExist(err) {
++			t.Fatalf("conflict fixture volume retained: %v", err)
++		}
++	}
++}
++
++func TestFreeBSDCSIGuestOrphanPublicationRecovery(t *testing.T) {
++	f := newCSIGuestFixture(t)
++	v := f.create("recovery")
++	target := filepath.Join(f.root, "recovery")
++	f.publish(v, target, false)
++	id := f.checkMount(v, target, false)
++	// Model the durable mount-before-state-write gap using real state persistence.
++	// This is recovery-state injection, not a claim of an actual process crash.
++	forget := func(clearStage bool) {
++		f.stop()
++		vol, err := f.hp.state.GetVolumeByID(v.id)
++		if err != nil {
++			t.Fatal(err)
++		}
++		vol.Published = nil
++		if clearStage {
++			vol.Staged = nil
++		}
++		if err := f.hp.state.UpdateVolume(vol); err != nil {
++			t.Fatal(err)
++		}
++		f.start()
++	}
++	forget(true)
++	ctx, cancel := f.context()
++	defer cancel()
++	if _, err := f.controller.DeleteVolume(ctx, &csi.DeleteVolumeRequest{VolumeId: v.id}); status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("live orphan mount delete must refuse: %v", err)
++	}
++	if _, err := f.node.NodeStageVolume(ctx, &csi.NodeStageVolumeRequest{VolumeId: v.id, StagingTargetPath: v.stage, VolumeCapability: guestMountCapability()}); err != nil {
++		t.Fatal(err)
++	}
++	f.publish(v, target, false)
++	if f.checkMount(v, target, false) != id {
++		t.Fatal("publication repair replaced mount")
++	}
++	f.stop()
++	f.start()
++	vol, err := f.hp.state.GetVolumeByID(v.id)
++	if err != nil || !vol.Published.Has(target) {
++		t.Fatalf("publication repair not durable: %v", err)
++	}
++	forget(false)
++	f.unpublish(v, target)
++	ctx2, cancel2 := f.context()
++	defer cancel2()
++	if _, err := f.node.NodeUnstageVolume(ctx2, &csi.NodeUnstageVolumeRequest{VolumeId: v.id, StagingTargetPath: v.stage}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.controller.DeleteVolume(ctx2, &csi.DeleteVolumeRequest{VolumeId: v.id}); err != nil {
++		t.Fatal(err)
++	}
++}
+--- pkg/hostpath/hostpath.go.orig
++++ pkg/hostpath/hostpath.go
+@@ -253,6 +253,10 @@
+ 	if err != nil {
+ 		// Return OK if the volume is not found.
+ 		return nil
++	}
++
++	if err := hp.platformCheckDeleteVolume(vol); err != nil {
++		return err
+ 	}
+ 
+ 	if vol.VolAccessType == state.BlockAccess {
+--- pkg/hostpath/nodeserver.go.orig
++++ pkg/hostpath/nodeserver.go
+@@ -152,6 +152,9 @@
+ 			return nil, status.Error(codes.InvalidArgument, "cannot publish a non-mount volume as mount volume")
+ 		}
+ 
++		if err := hp.platformValidatePublishTarget(vol, targetPath); err != nil {
++			return nil, err
++		}
+ 		notMnt, err := mount.IsNotMountPoint(mounter, targetPath)
+ 		if err != nil {
+ 			if os.IsNotExist(err) {
+@@ -165,6 +168,9 @@
+ 		}
+ 
+ 		if !notMnt {
++			if err := hp.platformReusePublishedVolume(vol, targetPath, req.GetReadonly(), mounter); err != nil {
++				return nil, err
++			}
+ 			return &csi.NodePublishVolumeResponse{}, nil
+ 		}
+ 
+@@ -187,7 +193,10 @@
+ 		if readOnly {
+ 			options = append(options, "ro")
+ 		}
+-		path := hp.getVolumePath(volumeId)
++		path, err := hp.platformPublishSource(vol)
++		if err != nil {
++			return nil, err
++		}
+ 
+ 		if err := mounter.Mount(path, targetPath, "", options); err != nil {
+ 			var errList strings.Builder
+@@ -229,6 +238,13 @@
+ 	vol, err := hp.state.GetVolumeByID(volumeID)
+ 	if err != nil {
+ 		return nil, err
++	}
++
++	if handled, err := hp.platformUnpublishVolume(vol, targetPath, mount.New("")); handled {
++		if err != nil {
++			return nil, err
++		}
++		return &csi.NodeUnpublishVolumeResponse{}, nil
+ 	}
+ 
+ 	if !vol.Published.Has(targetPath) {
+--- pkg/hostpath/platform_freebsd.go.orig
++++ pkg/hostpath/platform_freebsd.go
+@@ -7,6 +7,10 @@
+ 	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
+ 	"google.golang.org/grpc/codes"
+ 	"google.golang.org/grpc/status"
++	"k8s.io/mount-utils"
++	"os"
++	"path/filepath"
++	"strings"
+ )
+ 
+ func validatePlatformCapability(cap *csi.VolumeCapability) error {
+@@ -24,3 +28,194 @@
+ 	}
+ 	return nil
+ }
++
++// The driver owns StateDir and serializes operations with hp.mutex. Native
++// mount inventory, unlike cross-nullfs SameFile, identifies the mounted source.
++// This does not authorize replacing mounts owned by a privileged host actor.
++func (hp *hostPath) freeBSDVolumePaths(vol state.Volume, target string) (string, string, error) {
++	if vol.VolID == "" || filepath.Base(vol.VolID) != vol.VolID || vol.VolID == "." || vol.VolID == ".." {
++		return "", "", status.Error(codes.FailedPrecondition, "invalid stored volume identity")
++	}
++	source, err := hp.freeBSDVolumeSource(vol, false)
++	if err != nil {
++		return "", "", err
++	}
++	if !filepath.IsAbs(target) || filepath.Clean(target) != target {
++		return "", "", status.Error(codes.InvalidArgument, "target must be a canonical absolute path")
++	}
++	resolved, err := filepath.EvalSymlinks(target)
++	if os.IsNotExist(err) {
++		parent, e := filepath.EvalSymlinks(filepath.Dir(target))
++		if e != nil {
++			return "", "", status.Error(codes.FailedPrecondition, e.Error())
++		}
++		resolved = filepath.Join(parent, filepath.Base(target))
++		err = nil
++	}
++	if err != nil || resolved != target {
++		return "", "", status.Error(codes.FailedPrecondition, "target contains an unresolved or symlink component")
++	}
++	return source, target, nil
++}
++func freeBSDPublishedMount(mounter mount.Interface, source, target string) (bool, bool, error) {
++	points, err := mounter.List()
++	if err != nil {
++		return false, false, status.Errorf(codes.Internal, "inspect published mount: %v", err)
++	}
++	count := 0
++	readonly := false
++	for _, point := range points {
++		if point.Path != target {
++			continue
++		}
++		count++
++		if count != 1 || point.Type != "nullfs" || point.Device != source {
++			return false, false, status.Error(codes.FailedPrecondition, "target is occupied by an unrelated or ambiguous mount")
++		}
++		if len(point.Opts) != 1 || (point.Opts[0] != "ro" && point.Opts[0] != "rw") {
++			return false, false, status.Error(codes.FailedPrecondition, "unknown target mount options")
++		}
++		readonly = point.Opts[0] == "ro"
++	}
++	return count == 1, readonly, nil
++}
++func (hp *hostPath) platformReusePublishedVolume(vol state.Volume, target string, readonly bool, mounter mount.Interface) error {
++	source, target, err := hp.freeBSDVolumePaths(vol, target)
++	if err != nil {
++		return err
++	}
++	mounted, actualReadonly, err := freeBSDPublishedMount(mounter, source, target)
++	if err != nil {
++		return err
++	}
++	if !mounted {
++		return status.Error(codes.FailedPrecondition, "target is no longer mounted")
++	}
++	if actualReadonly != readonly {
++		return status.Error(codes.AlreadyExists, "volume already published with incompatible read-only access")
++	}
++	vol.NodeID = hp.config.NodeID
++	if !vol.Published.Has(target) {
++		vol.Published.Add(target)
++	}
++	// UpdateVolume can change memory before a failed disk write. Always persist
++	// again, even if an earlier failed attempt added the in-memory membership.
++	return hp.state.UpdateVolume(vol)
++}
++func (hp *hostPath) platformUnpublishVolume(vol state.Volume, target string, mounter mount.Interface) (bool, error) {
++	source, target, err := hp.freeBSDVolumePaths(vol, target)
++	if err != nil {
++		return true, err
++	}
++	mounted, _, err := freeBSDPublishedMount(mounter, source, target)
++	if err != nil {
++		return true, err
++	}
++	wasPublished := vol.Published.Has(target)
++	if mounted {
++		if err := mounter.Unmount(target); err != nil {
++			return true, status.Errorf(codes.Internal, "unmount published volume: %v", err)
++		}
++		remains, _, err := freeBSDPublishedMount(mounter, source, target)
++		if err != nil {
++			return true, err
++		}
++		if remains {
++			return true, status.Error(codes.Internal, "published target remains mounted")
++		}
++	}
++	if mounted || wasPublished {
++		// Never delete a file, symlink or recursively remove unexpected contents
++		// exposed after unmount. Only an actual empty directory is eligible.
++		info, err := os.Lstat(target)
++		if err != nil && !os.IsNotExist(err) {
++			return true, status.Errorf(codes.Internal, "inspect empty target: %v", err)
++		}
++		if err == nil && !info.IsDir() {
++			return true, status.Error(codes.FailedPrecondition, "unpublished target is not a directory")
++		}
++		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
++			return true, status.Errorf(codes.Internal, "remove empty target: %v", err)
++		}
++	}
++	if vol.Ephemeral && (mounted || wasPublished) {
++		return true, hp.deleteVolume(vol.VolID)
++	}
++	for vol.Published.Has(target) {
++		vol.Published.Remove(target)
++	}
++	// Also reconcile a prior failed state write when this process already removed
++	// the membership. With neither mount nor record, no target path is removed.
++	return true, hp.state.UpdateVolume(vol)
++}
++
++func (hp *hostPath) platformValidatePublishTarget(vol state.Volume, target string) error {
++	_, _, err := hp.freeBSDVolumePaths(vol, target)
++	return err
++}
++
++func (hp *hostPath) freeBSDVolumeSource(vol state.Volume, allowMissing bool) (string, error) {
++	if vol.VolID == "" || filepath.Base(vol.VolID) != vol.VolID || vol.VolID == "." || vol.VolID == ".." {
++		return "", status.Error(codes.FailedPrecondition, "invalid stored volume identity")
++	}
++	base, err := filepath.Abs(hp.config.StateDir)
++	if err != nil {
++		return "", status.Error(codes.Internal, err.Error())
++	}
++	base, err = filepath.EvalSymlinks(base)
++	if err != nil {
++		return "", status.Error(codes.Internal, err.Error())
++	}
++	expected := filepath.Join(base, vol.VolID)
++	source, err := filepath.EvalSymlinks(hp.getVolumePath(vol.VolID))
++	if os.IsNotExist(err) && allowMissing {
++		// Only absence of the final owned directory is accepted, not a dangling link.
++		if _, e := os.Lstat(expected); os.IsNotExist(e) {
++			return expected, nil
++		}
++	}
++	if err != nil {
++		return "", status.Error(codes.FailedPrecondition, err.Error())
++	}
++	if source != expected {
++		return "", status.Error(codes.FailedPrecondition, "volume source escapes driver state directory")
++	}
++	info, err := os.Lstat(source)
++	if err != nil || !info.IsDir() {
++		return "", status.Error(codes.FailedPrecondition, "volume source is not a directory")
++	}
++	return source, nil
++}
++func (hp *hostPath) platformPublishSource(vol state.Volume) (string, error) {
++	return hp.freeBSDVolumeSource(vol, false)
++}
++func nativePathWithin(path, base string) bool {
++	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
++		return false
++	}
++	relative, err := filepath.Rel(base, path)
++	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
++}
++func (hp *hostPath) freeBSDCheckDeleteVolume(vol state.Volume, mounter mount.Interface) error {
++	source, err := hp.freeBSDVolumeSource(vol, true)
++	if err != nil {
++		return err
++	}
++	points, err := mounter.List()
++	if err != nil {
++		return status.Errorf(codes.Internal, "inspect volume before delete: %v", err)
++	}
++	for _, point := range points {
++		if !filepath.IsAbs(point.Path) || filepath.Clean(point.Path) != point.Path || point.Type == "" || point.Device == "" ||
++			(point.Type == "nullfs" && (!filepath.IsAbs(point.Device) || filepath.Clean(point.Device) != point.Device)) {
++			return status.Error(codes.FailedPrecondition, "cannot establish volume absence from malformed mount inventory")
++		}
++		if nativePathWithin(point.Path, source) || (point.Type == "nullfs" && nativePathWithin(point.Device, source)) {
++			return status.Error(codes.FailedPrecondition, "volume still has a mounted target or contains a mounted filesystem")
++		}
++	}
++	return nil
++}
++func (hp *hostPath) platformCheckDeleteVolume(vol state.Volume) error {
++	return hp.freeBSDCheckDeleteVolume(vol, mount.New(""))
++}
+--- pkg/hostpath/platform_mount_freebsd_test.go.orig
++++ pkg/hostpath/platform_mount_freebsd_test.go
+@@ -0,0 +1,372 @@
++//go:build freebsd
++
++package hostpath
++
++import (
++	"context"
++	"errors"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"k8s.io/mount-utils"
++)
++
++type nativeInventoryMounter struct {
++	*mount.FakeMounter
++	listErr, errorUnmount error
++	unmounts              int
++	afterUnmount          func(string) error
++}
++
++func (m *nativeInventoryMounter) List() ([]mount.MountPoint, error) {
++	if m.listErr != nil {
++		return nil, m.listErr
++	}
++	return m.FakeMounter.List()
++}
++func (m *nativeInventoryMounter) Unmount(p string) error {
++	m.unmounts++
++	if m.errorUnmount != nil {
++		return m.errorUnmount
++	}
++	err := m.FakeMounter.Unmount(p)
++	if err == nil && m.afterUnmount != nil {
++		return m.afterUnmount(p)
++	}
++	return err
++}
++
++type nativeWriteState struct {
++	state.State
++	fail   bool
++	writes int
++	path   string
++}
++
++func (s *nativeWriteState) UpdateVolume(v state.Volume) error {
++	s.writes++
++	if s.fail {
++		if err := os.Rename(s.path, s.path+".prior"); err != nil {
++			return err
++		}
++		if err := os.Mkdir(s.path, 0700); err != nil {
++			return err
++		}
++		err := s.State.UpdateVolume(v)
++		removeErr := os.Remove(s.path)
++		restoreErr := os.Rename(s.path+".prior", s.path)
++		if removeErr != nil {
++			return removeErr
++		}
++		if restoreErr != nil {
++			return restoreErr
++		}
++		return err
++	}
++	return s.State.UpdateVolume(v)
++}
++func nativePublishFixture(t *testing.T) (*hostPath, state.Volume, string, *nativeInventoryMounter, *nativeWriteState) {
++	t.Helper()
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{DriverName: "hostpath.csi.k8s.io", NodeID: "native-node", Endpoint: "unix://unused", StateDir: filepath.Join(root, "state")})
++	if err != nil {
++		t.Fatal(err)
++	}
++	v := state.Volume{VolID: "volume-a", VolPath: hp.getVolumePath("volume-a"), VolAccessType: state.MountAccess}
++	if err := os.Mkdir(v.VolPath, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err := hp.state.UpdateVolume(v); err != nil {
++		t.Fatal(err)
++	}
++	target := filepath.Join(root, "target")
++	if err := os.Mkdir(target, 0700); err != nil {
++		t.Fatal(err)
++	}
++	m := &nativeInventoryMounter{FakeMounter: mount.NewFakeMounter([]mount.MountPoint{{Device: v.VolPath, Path: target, Type: "nullfs", Opts: []string{"rw"}}})}
++	st := &nativeWriteState{State: hp.state, path: filepath.Join(hp.config.StateDir, "state.json")}
++	hp.state = st
++	return hp, v, target, m, st
++}
++func TestFreeBSDCSIPublishedTargetIdentity(t *testing.T) {
++	for _, kind := range []string{"source", "type", "ro", "missing-options", "unknown-option", "ambiguous-options", "duplicate", "missing", "list-error"} {
++		t.Run(kind, func(t *testing.T) {
++			hp, v, target, m, st := nativePublishFixture(t)
++			points, _ := m.List()
++			switch kind {
++			case "source":
++				points[0].Device += "-other"
++			case "type":
++				points[0].Type = "ufs"
++			case "ro":
++				points[0].Opts = []string{"ro"}
++			case "missing-options":
++				points[0].Opts = nil
++			case "unknown-option":
++				points[0].Opts = []string{"unknown"}
++			case "ambiguous-options":
++				points[0].Opts = []string{"rw", "ro"}
++			case "duplicate":
++				points = append(points, points[0])
++			case "missing":
++				points = nil
++			case "list-error":
++				m.listErr = errors.New("inventory unavailable")
++			}
++			m.FakeMounter = mount.NewFakeMounter(points)
++			want := codes.FailedPrecondition
++			if kind == "ro" {
++				want = codes.AlreadyExists
++			}
++			if kind == "list-error" {
++				want = codes.Internal
++			}
++			if err := hp.platformReusePublishedVolume(v, target, false, m); status.Code(err) != want {
++				t.Fatalf("reuse refusal code: got %v want %v", err, want)
++			}
++			if st.writes != 0 || m.unmounts != 0 {
++				t.Fatal("refusal mutated publication/mount")
++			}
++		})
++	}
++}
++func TestFreeBSDCSIPublishRepairAndWriteRetry(t *testing.T) {
++	hp, v, target, m, st := nativePublishFixture(t)
++	st.fail = true
++	if err := hp.platformReusePublishedVolume(v, target, false, m); status.Code(err) != codes.Internal {
++		t.Fatalf("state failure hidden: %v", err)
++	}
++	retry, err := hp.state.GetVolumeByID(v.VolID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !retry.Published.Has(target) {
++		t.Fatal("fixture failed to simulate memory-before-dump")
++	}
++	st.fail = false
++	if err := hp.platformReusePublishedVolume(retry, target, false, m); err != nil {
++		t.Fatal(err)
++	}
++	if st.writes != 2 || m.unmounts != 0 {
++		t.Fatalf("retry skipped persistence or unmounted: writes%d unmounts%d", st.writes, m.unmounts)
++	}
++	reloaded, err := state.New(filepath.Join(hp.config.StateDir, "state.json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	got, err := reloaded.GetVolumeByID(v.VolID)
++	if err != nil || len(got.Published) != 1 || !got.Published.Has(target) || got.NodeID != "native-node" {
++		t.Fatalf("bad reconciled state: %+v %v", got, err)
++	}
++}
++func TestFreeBSDCSIUnpublishMissingStateAndRetry(t *testing.T) {
++	hp, v, target, m, st := nativePublishFixture(t)
++	st.fail = true
++	handled, err := hp.platformUnpublishVolume(v, target, m)
++	if !handled || status.Code(err) != codes.Internal || m.unmounts != 1 {
++		t.Fatalf("missing publication recovery: %v %v %d", handled, err, m.unmounts)
++	}
++	if _, err := os.Stat(target); !os.IsNotExist(err) {
++		t.Fatalf("target not removed: %v", err)
++	}
++	st.fail = false
++	retry, err := hp.state.GetVolumeByID(v.VolID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := hp.platformUnpublishVolume(retry, target, m); err != nil {
++		t.Fatal(err)
++	}
++	if st.writes != 2 || m.unmounts != 1 {
++		t.Fatal("retry did not reconcile absent mount/state")
++	}
++}
++func TestFreeBSDCSIUnpublishRefusalPreservesPath(t *testing.T) {
++	for _, kind := range []string{"foreign", "duplicate", "list-error", "unmount-error", "unrecorded-directory", "nonempty-recorded-directory"} {
++		t.Run(kind, func(t *testing.T) {
++			hp, v, target, m, st := nativePublishFixture(t)
++			sentinel := filepath.Join(target, "sentinel")
++			if err := os.WriteFile(sentinel, []byte("keep"), 0600); err != nil {
++				t.Fatal(err)
++			}
++			points, _ := m.List()
++			switch kind {
++			case "foreign":
++				points[0].Device += "foreign"
++			case "duplicate":
++				points = append(points, points[0])
++			case "list-error":
++				m.listErr = errors.New("list failure")
++			case "unmount-error":
++				m.errorUnmount = errors.New("unmount failure")
++			case "unrecorded-directory":
++				points = nil
++			case "nonempty-recorded-directory":
++				points = nil
++				v.Published.Add(target)
++			}
++			m.FakeMounter = mount.NewFakeMounter(points)
++			_, err := hp.platformUnpublishVolume(v, target, m)
++			if kind == "unrecorded-directory" {
++				if err != nil {
++					t.Fatal(err)
++				}
++			} else if err == nil {
++				t.Fatal("unsafe unpublish accepted")
++			}
++			if data, e := os.ReadFile(sentinel); e != nil || string(data) != "keep" {
++				t.Fatalf("unpublish mutated unrelated data: %v", e)
++			}
++			if kind != "unrecorded-directory" && st.writes != 0 {
++				t.Fatal("failed operation persisted state")
++			}
++			if kind != "unmount-error" && m.unmounts != 0 {
++				t.Fatal("refusal unmounted")
++			}
++		})
++	}
++}
++func TestFreeBSDCSIVolumePathContainment(t *testing.T) {
++	hp, v, target, m, st := nativePublishFixture(t)
++	if err := os.Remove(v.VolPath); err != nil {
++		t.Fatal(err)
++	}
++	outside := t.TempDir()
++	if err := os.Symlink(outside, v.VolPath); err != nil {
++		t.Fatal(err)
++	}
++	if err := hp.platformValidatePublishTarget(v, target); status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("escaped source admitted: %v", err)
++	}
++	if err := hp.platformReusePublishedVolume(v, target, false, m); err == nil {
++		t.Fatal("escaped source reuse admitted")
++	}
++	if st.writes != 0 || m.unmounts != 0 {
++		t.Fatal("escape mutated state")
++	}
++}
++
++func TestFreeBSDCSIDeleteMountGuard(t *testing.T) {
++	for _, kind := range []string{"published-missing-state", "source-subdirectory", "nested-mount", "source-mount", "malformed-path", "malformed-source", "list-error", "sibling-boundary", "absent-source"} {
++		t.Run(kind, func(t *testing.T) {
++			hp, v, target, m, _ := nativePublishFixture(t)
++			points, _ := m.List()
++			switch kind {
++			case "source-subdirectory":
++				points[0].Device = filepath.Join(v.VolPath, "child")
++			case "nested-mount":
++				points[0].Device = "tmpfs"
++				points[0].Type = "tmpfs"
++				points[0].Path = filepath.Join(v.VolPath, "nested")
++			case "source-mount":
++				points[0].Device = "tmpfs"
++				points[0].Type = "tmpfs"
++				points[0].Path = v.VolPath
++			case "malformed-path":
++				points[0].Path = "relative"
++			case "malformed-source":
++				points[0].Device = "relative"
++			case "list-error":
++				m.listErr = errors.New("inventory unavailable")
++			case "sibling-boundary":
++				points[0].Device = v.VolPath + "-other"
++			case "absent-source":
++				points = nil
++				if err := os.Remove(v.VolPath); err != nil {
++					t.Fatal(err)
++				}
++			}
++			m.FakeMounter = mount.NewFakeMounter(points)
++			err := hp.freeBSDCheckDeleteVolume(v, m)
++			allowed := kind == "sibling-boundary" || kind == "absent-source"
++			if (err == nil) != allowed {
++				t.Fatalf("delete admission: %v", err)
++			}
++			if _, err := os.Stat(target); err != nil || m.unmounts != 0 {
++				t.Fatal("guard mutated target")
++			}
++		})
++	}
++}
++func TestFreeBSDCSICanonicalInitialPublishSource(t *testing.T) {
++	hp, v, target, m, _ := nativePublishFixture(t)
++	alias := hp.config.StateDir + "-alias"
++	if err := os.Symlink(hp.config.StateDir, alias); err != nil {
++		t.Fatal(err)
++	}
++	hp.config.StateDir = alias
++	source, err := hp.platformPublishSource(v)
++	if err != nil || source != v.VolPath {
++		t.Fatalf("initial source alias not canonical: %q %v", source, err)
++	}
++	if err := hp.platformReusePublishedVolume(v, target, false, m); err != nil {
++		t.Fatalf("canonical initial mount cannot be reused: %v", err)
++	}
++}
++
++func TestFreeBSDCSIUnpublishUnexpectedTargetType(t *testing.T) {
++	for _, kind := range []string{"recorded-file", "recorded-symlink", "post-unmount-file", "post-unmount-symlink"} {
++		t.Run(kind, func(t *testing.T) {
++			hp, v, target, m, st := nativePublishFixture(t)
++			v.Published.Add(target)
++			outside := filepath.Join(filepath.Dir(target), "outside-proof")
++			if err := os.WriteFile(outside, []byte("outside intact"), 0600); err != nil {
++				t.Fatal(err)
++			}
++			change := func(path string) error {
++				if err := os.Remove(path); err != nil {
++					return err
++				}
++				if kind == "recorded-symlink" || kind == "post-unmount-symlink" {
++					return os.Symlink(outside, path)
++				}
++				return os.WriteFile(path, []byte("target intact"), 0600)
++			}
++			if kind == "recorded-file" || kind == "recorded-symlink" {
++				m.FakeMounter = mount.NewFakeMounter(nil)
++				if err := change(target); err != nil {
++					t.Fatal(err)
++				}
++			} else {
++				m.afterUnmount = change
++			}
++			_, err := hp.platformUnpublishVolume(v, target, m)
++			if status.Code(err) != codes.FailedPrecondition {
++				t.Fatalf("unexpected target not refused: %v", err)
++			}
++			info, err := os.Lstat(target)
++			if err != nil {
++				t.Fatal("target was removed", err)
++			}
++			if kind == "recorded-symlink" || kind == "post-unmount-symlink" {
++				if info.Mode()&os.ModeSymlink == 0 {
++					t.Fatal("symlink changed")
++				}
++			} else if data, err := os.ReadFile(target); err != nil || string(data) != "target intact" {
++				t.Fatal("target bytes changed", err)
++			}
++			if data, err := os.ReadFile(outside); err != nil || string(data) != "outside intact" {
++				t.Fatal("outside bytes changed", err)
++			}
++			if st.writes != 0 {
++				t.Fatal("unexpected target persisted completion")
++			}
++		})
++	}
++}
++
++func TestFreeBSDCSIUnknownVolumeUnpublish(t *testing.T) {
++	hp, _, target, _, st := nativePublishFixture(t)
++	_, err := hp.NodeUnpublishVolume(context.Background(), &csi.NodeUnpublishVolumeRequest{VolumeId: "missing", TargetPath: target})
++	if status.Code(err) != codes.NotFound {
++		t.Fatalf("unknown volume behavior changed: %v", err)
++	}
++	if _, err := os.Stat(target); err != nil || st.writes != 0 {
++		t.Fatal("unknown volume mutated target/state")
++	}
++}
+--- pkg/hostpath/platform_other.go.orig
++++ pkg/hostpath/platform_other.go
+@@ -5,7 +5,22 @@
+ import (
+ 	"github.com/container-storage-interface/spec/lib/go/csi"
+ 	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"k8s.io/mount-utils"
+ )
+ 
+ func validatePlatformCapability(cap *csi.VolumeCapability) error { return nil }
+ func validatePlatformAccess(access state.AccessType) error       { return nil }
++
++func (hp *hostPath) platformReusePublishedVolume(vol state.Volume, target string, readonly bool, mounter mount.Interface) error {
++	return nil
++}
++func (hp *hostPath) platformUnpublishVolume(vol state.Volume, target string, mounter mount.Interface) (bool, error) {
++	return false, nil
++}
++
++func (hp *hostPath) platformValidatePublishTarget(vol state.Volume, target string) error { return nil }
++
++func (hp *hostPath) platformPublishSource(vol state.Volume) (string, error) {
++	return hp.getVolumePath(vol.VolID), nil
++}
++func (hp *hostPath) platformCheckDeleteVolume(vol state.Volume) error { return nil }

@@ -1,0 +1,154 @@
+Current proxy9 lifecycle policy (2026-11-22)
+==========================================
+Both runner APIs share retained_phase and retained_snapshot. Supply required
+--state-collector /tmp/5bsd-pf-state-<owned-id>/collector and
+--state-collector-sha256 <verified digest>, along with the existing pinned
+worker/fixture/scoped-credential arguments. No K1 kernel extension is required.
+
+Sequence: establish A; empty retains SAME A state/replies while fresh traffic
+is dropped with counter progress; restore A and establish a second tuple;
+delete retains both A mappings while fresh traffic times out; recreate same
+frontend/new UID with UDP B and require both old tuples plus fresh traffic B.
+Then unready-but-serving B plus ready A must retain established B and send fresh
+traffic A; marking B nonserving must switch both old tuples to A. Direct UDP,
+same-port TCP, independent persistent TCP connection/state and UID ownership
+checks remain mandatory. Missing replies, wrong tags and changed retained
+identities fail. Controls use each Service's own returned spec, and confirmed
+old deleted UIDs cannot be confused with recreated objects.
+
+68 offline checks passed (50 base including continuous-flow and typed inventory,
+18 lifecycle). No live qualification of this corrected sequence yet.
+TRAFFIC_PASS_NATIVE_ACK_SEPARATE distinguishes traffic from acknowledged native
+state deletion; state_invalidation_verified remains false. No absence-as-proof.
+NodePort remains in the base runner and does not prove external reachability.
+
+Historical r2 description below records the former experimental semantics and
+K1 proposal. It is superseded by the policy above; no old receipt was rewritten.
+
+UDP lifecycle qualification extension r2 — maintained experimental tooling
+=============================================================
+
+Promoted from reviewed udp-lifecycle-qualification-source-r2. Python checks pass;
+Go compilation, fixture image rebuild and live qualification have NOT run.
+check-udp-service-lifecycle-lab.py is a separate ClusterIP IPv4 traffic tier that
+uses the existing runner's explicit fixture, scoped control-plane kubeconfig,
+SSH host pins, worker proxy digest, Pod/Node UIDs, and typed collector arguments.
+Invoke it with the same required arguments as check-udp-service-lab.py; it also
+REQUIRES --state-collector and --state-collector-sha256. The static Go fixture now needs a NEW build/image digest and fresh Pods. Existing
+images do not implement persistent TCP and must fail the capability preflight. Normal runner remains
+A->empty->B. Support deltas allow B-tag warmup, parameterized snapshot tuple/protocol,
+per-call runner-class selection and explicit client mode. Credentials unchanged.
+
+New concrete traffic sequence
+-----------------------------
+1. Existing persistent A -> empty -> B, with fresh tuples, before/after direct
+   A/B UDP and direct/same-Service TCP controls and aggregate PF drop counters.
+2. Start a second continuously active tuple AFTER B convergence. It is a new
+   B flow, not evidence that an old-rule in-flight packet created a late state.
+3. Snapshot both B mappings. Delete only the exact owned Service UID, observe
+   absence, and delete its exact owned EndpointSlice UIDs. Wait boundedly for
+   frontend rules to disappear. Both persistent tuples and a fresh tuple must
+   receive no reply. Direct UDP A/B and TCP controls remain required.
+4. Recreate the same Service name AND explicit ClusterIP/ports, require a new
+   Service UID, and create new EndpointSlice UIDs selecting A. API allocation
+   races fail; the harness never substitutes a new frontend. Both old tuples
+   and fresh controls must reach A. Old-B typed identity continuity causes FAIL.
+5. Keep both continuous owners running for another requested 70 seconds (two
+   32-second reconciliation periods plus margin), probe both, retain control
+   evidence, then snapshot both tuples again. This is bounded observation, NOT
+   deterministic old-rule creation or quiescence proof. Wall-clock operation
+   deadlines remain those of each command; IO overhead may exceed 70 seconds.
+6. Stop all clients and UID-delete every remaining object created by this run.
+   An old same-name record is skipped only after its UID-conditioned deletion
+   and observed absence; replacement records are independently retained/cleaned.
+
+A separate owned TCP control Service stays alive while the tested Service is
+absent. Removing the tested Service necessarily removes its TCP frontend, so no
+same-Service TCP success is expected in that interval. The deleted frontend has
+no empty-endpoint drop rule: do NOT demand or fabricate a per-probe PF drop delta.
+Before deletion, counter attribution remains aggregate because concurrent flows
+also contribute. Controls use real backend replies; timeout alone cannot pass.
+The new fixture adds tcp-persistent-client: one dial, no reconnect/resynchronization,
+JSON-lines reply probes with stable connection ID, monotonic sequence, exact source/
+peer tuples, and final summary. Its continuous owner is stopped before ordinary
+registered-client cleanup. Any EOF, token failure, identity/sequence reset or failed
+summary makes the run fail. The separate TCP Service reaches backend A on the SAME
+backend port as the UDP Service, so broad endpoint kills are observable.
+The server refreshes a 30-second idle deadline while retaining an absolute1800s
+lifetime,65536byte limit and16connection concurrency cap. One-shot TCP/UDP modes
+remain; short-lived TCP fixture unit helper retains its30s hard limit. Existing
+serve now allows active long-lived TCP connections within these explicit bounds.
+Both client and backendA must expose tcp-persistent-v1 capabilities before testing.
+At establishment and every UDP snapshot boundary (including deletion, recreation
+and late observation), typed protocol6 snapshots require a unique exact tuple,
+backendA translation, nonzero expiry, and same ID/creator/direction/wire+stack keys/
+interface with intersecting creation intervals. Missing/ambiguous/replaced state
+fails even if a new TCP connection could send successfully. Raw inventories and
+source identities are retained. This is observation evidence, not atomic PF proof.
+A socket_error/ICMP response is conservatively a failed timeout phase; the runner
+does not silently treat transport failures as proof that stale replies stopped.
+
+Acceptance boundary
+-------------------
+A traffic PASS is NOT fix acceptance. fix_acceptance is always NOT_QUALIFIED and
+state_invalidation_verified is always false in this source batch. Revision8 is
+observe-only, with delete hard-disabled. To accept the actual fix still requires:
+- matching candidate kernel/header/helper identities and destructive K1 ATF
+  qualification, including ownership/fence mismatch and unrelated state controls;
+- reviewed enabled proxy deletion path, with exact state ID/creator/keys/retired
+  token/current fence and acknowledged DELETED evidence associated with these
+  transitions (aggregate journal counts/Scanned or absence alone are insufficient);
+- revalidated source ordering proof for the actual kernel snapshot, plus
+  periodic pending revalidation and restart cases. The reviewed PF_LOCK spans
+  ordinary local UDP rule selection, insertion and retained-owner assignment;
+  anchor commit takes the same exclusive lock. Thus that old-rule insertion
+  cannot occur after commit. Imported states lack retained ownership and must
+  remain unresolved unsupported work. Already translated packet delivery is
+  separate. New post-convergence traffic does not prove any insertion race;
+- native/Linux fixtures, broader supported policies, and LIVE preservation of
+  unrelated direct UDP and established TCP state identities under actual deletion.
+There is intentionally no switch accepting a caller-provided PASS receipt as
+proof of those missing requirements. Raw state absence cannot enable acceptance.
+
+Offline validation
+------------------
+13 lifecycle offline tests pass: old/new tuple lifecycle order, retained backend reply,
+missing controls, UID-conditioned delete, foreign/replaced ownership rejection,
+replacement race, cleanup after same-name reuse, exact-IP/newUID recreation,
+bounded observation with explicit non-proof, and preflight mode/collector gates.
+5 additional TCP evidence tests pass: retained identity, replacement/reconnection,
+absence/ambiguity/translation change, client connection/sequence changes, and UDP
+versus TCP distinction.49 existing runner tests pass with support deltas.
+4 new Go tests are PREPARED but UNRUN: single-connection/sequence/summary,
+broken-stream terminal behavior, byte/deadline bounds and idle/hard deadline math.
+Gofmt parsing/format checks pass, NOT typecheck/compile or Go execution.
+No network/PF tests run. Existing probe-image builder must run full Go tests and
+publish new immutable images; prior fixture image receipts do not qualify these
+changed bytes. No builder/base build contract change is required.
+Tests mock all API/client operations; continuous timing tests use deterministic
+clocks where relevant. The historical live regression receipts are untouched.
+
+Build-bsd assessment
+--------------------
+No new base build inputs, security policy, staging, packaging or publication
+contract. /usr/src/usr.sbin/bsd-build/build-bsd.c remains unchanged; future K1
+kernel/world qualification still uses its maintained matching build/stage route.
+
+Fixture image test gate
+-----------------------
+The maintained build-probe-images.py --with-udp now requires the exact reviewed
+16-test inventory and go test -json execution evidence before building images.
+Missing, duplicate, skipped or failing tests and incomplete package execution
+reject the build even if the process exits zero. Raw command logs, the source
+inventory and successful gate evidence are retained with the build. Ten offline
+builder tests pass, including rejected zero-exit event streams. These mock Go
+execution; actual Go tests, rebuilt images and guest qualification remain pending.
+Evidence: /usr/obj/5BSD-kubernetes-upstream/udp-probe-test-gate-source-r1.
+
+PF insertion ordering evidence
+------------------------------
+Source audit: /usr/obj/5BSD-kubernetes-upstream/pf-udp-inflight-lock-audit-r1.
+The audit pins the compatibility lock mapping, packet path, commit, import and
+K1 source. It is not destructive guest qualification or complete state inventory
+proof. Revalidate those hashes/paths against the eventual matched kernel build.
+No proxy deletion or scan-completion flag is enabled by this source evidence.

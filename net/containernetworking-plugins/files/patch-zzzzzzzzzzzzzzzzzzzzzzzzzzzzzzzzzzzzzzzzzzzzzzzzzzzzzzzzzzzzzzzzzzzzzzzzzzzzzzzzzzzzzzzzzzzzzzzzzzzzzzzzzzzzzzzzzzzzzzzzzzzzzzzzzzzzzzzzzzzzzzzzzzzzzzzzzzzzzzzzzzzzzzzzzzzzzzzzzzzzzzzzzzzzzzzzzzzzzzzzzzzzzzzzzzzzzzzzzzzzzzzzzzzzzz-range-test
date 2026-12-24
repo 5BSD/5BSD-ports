@@ -1,0 +1,138 @@
+--- /dev/null
++++ plugins/freebsd/meta/portmap/port_range_test.go
+@@ -0,0 +1,135 @@
++package main
++
++import (
++	"fmt"
++	"github.com/containernetworking/cni/pkg/skel"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestPortRangeAddAndDelete(t *testing.T) {
++	for _, tc := range []struct {
++		host, container int
++		valid           bool
++	}{{1, 1, true}, {65535, 65535, true}, {65536, 80, false}, {8080, 65536, false}, {999999999, 80, false}} {
++		t.Run(fmt.Sprintf("%d-%d", tc.host, tc.container), func(t *testing.T) {
++			d := t.TempDir()
++			marker := filepath.Join(d, "called")
++			p := filepath.Join(d, "pfctl")
++			if err := os.WriteFile(p, []byte("#!/bin/sh\n: > \"$PF_MARKER\"\n/bin/cat >/dev/null\n"), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", d)
++			t.Setenv("PF_MARKER", marker)
++			if err := exec.Command(p).Run(); err != nil {
++				t.Fatal(err)
++			}
++			if _, err := os.Stat(marker); err != nil {
++				t.Fatal(err)
++			}
++			if err := os.Remove(marker); err != nil {
++				t.Fatal(err)
++			}
++			cfg := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":%d,"containerPort":%d,"protocol":"tcp"}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail"}],"ips":[{"address":"10.0.0.2/24","interface":0}]}}`, tc.host, tc.container)
++			args := &skel.CmdArgs{ContainerID: "range-test", IfName: "eth0", StdinData: []byte(cfg)}
++			err := cmdAdd(args)
++			if (err == nil) != tc.valid {
++				t.Fatalf("ADD valid=%v err=%v", tc.valid, err)
++			}
++			_, err = os.Stat(marker)
++			if tc.valid {
++				if err != nil {
++					t.Fatal(err)
++				}
++				if err = os.Remove(marker); err != nil {
++					t.Fatal(err)
++				}
++			} else if !os.IsNotExist(err) {
++				t.Fatalf("invalid ADD touched PF: %v", err)
++			}
++			if err = cmdDel(args); err != nil {
++				t.Fatalf("DEL: %v", err)
++			}
++			if _, err = os.Stat(marker); err != nil {
++				t.Fatalf("DEL didn't flush: %v", err)
++			}
++		})
++	}
++}
++func TestProtocolTokenChecksRemain(t *testing.T) {
++	for _, protocol := range []string{"tcp", "udp", "sctp"} {
++		c := &PortMapConf{}
++		c.ContIPv4.IP = []byte{10, 0, 0, 2}
++		c.RuntimeConfig.PortMaps = []PortMapEntry{{HostPort: 1, ContainerPort: 65535, Protocol: protocol}}
++		f := false
++		c.SNAT = &f
++		if err := validateForwardTargets(c); err != nil {
++			t.Fatalf("%s: %v", protocol, err)
++		}
++	}
++	c := &PortMapConf{}
++	c.ContIPv4.IP = []byte{10, 0, 0, 2}
++	c.RuntimeConfig.PortMaps = []PortMapEntry{{HostPort: 1, ContainerPort: 80, Protocol: "tcp;pass"}}
++	f := false
++	c.SNAT = &f
++	if err := validateForwardTargets(c); err == nil || !strings.Contains(err.Error(), "invalid protocol") {
++		t.Fatalf("err=%v", err)
++	}
++}
++
++func TestPortRangeInheritedNonpositiveAndMixed(t *testing.T) {
++	for _, tc := range []struct {
++		name, mappings string
++		delFails       bool
++	}{
++		{"host zero", `[{"hostPort":0,"containerPort":80,"protocol":"tcp"}]`, true},
++		{"host negative", `[{"hostPort":-1,"containerPort":80,"protocol":"tcp"}]`, true},
++		{"container zero", `[{"hostPort":8080,"containerPort":0,"protocol":"tcp"}]`, true},
++		{"container negative", `[{"hostPort":8080,"containerPort":-1,"protocol":"tcp"}]`, true},
++		{"valid then too large", `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"},{"hostPort":65536,"containerPort":80,"protocol":"tcp"}]`, false},
++		{"too large then valid", `[{"hostPort":8080,"containerPort":65536,"protocol":"tcp"},{"hostPort":8081,"containerPort":81,"protocol":"tcp"}]`, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			d := t.TempDir()
++			marker := filepath.Join(d, "called")
++			p := filepath.Join(d, "pfctl")
++			if err := os.WriteFile(p, []byte("#!/bin/sh\n: > \"$PF_MARKER\"\n/bin/cat >/dev/null\n"), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", d)
++			t.Setenv("PF_MARKER", marker)
++			if err := exec.Command(p).Run(); err != nil {
++				t.Fatal(err)
++			}
++			if _, err := os.Stat(marker); err != nil {
++				t.Fatal(err)
++			}
++			if err := os.Remove(marker); err != nil {
++				t.Fatal(err)
++			}
++			cfg := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":%s},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"eth0","sandbox":"jail"}],"ips":[{"address":"10.0.0.2/24","interface":0}]}}`, tc.mappings)
++			args := &skel.CmdArgs{ContainerID: "range-test", IfName: "eth0", StdinData: []byte(cfg)}
++			if err := cmdAdd(args); err == nil {
++				t.Fatal("invalid ADD accepted")
++			}
++			if _, err := os.Stat(marker); !os.IsNotExist(err) {
++				t.Fatalf("PF called on rejected ADD: %v", err)
++			}
++			err := cmdDel(args)
++			if (err != nil) != tc.delFails {
++				t.Fatalf("DEL err=%v want failure=%v", err, tc.delFails)
++			}
++			_, statErr := os.Stat(marker)
++			if tc.delFails {
++				if !os.IsNotExist(statErr) {
++					t.Fatalf("PF touched on inherited parse failure: %v", statErr)
++				}
++			} else if statErr != nil {
++				t.Fatalf("DEL did not call PF: %v", statErr)
++			}
++		})
++	}
++}

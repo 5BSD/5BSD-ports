@@ -1,6 +1,6 @@
 PORTNAME=	orthanc
 DISTVERSION=	${ORTHANC_VER}	# version.mk
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	science
 MASTER_SITES=	https://orthanc.uclouvain.be/downloads/sources/orthanc/
 DISTNAME=	Orthanc-${PORTVERSION}
@@ -25,7 +25,9 @@ LIB_DEPENDS=	libboost_atomic.so:devel/boost-libs \
 		libpugixml.so:textproc/pugixml \
 		libuuid.so:misc/libuuid
 
-USES=		cmake gnome iconv jpeg lua python:build sqlite ssl
+USES=		cmake cpe gnome iconv jpeg lua python:build sqlite ssl
+
+CPE_VENDOR=	orthanc-server
 
 USE_RC_SUBR=	orthanc
 

@@ -1,0 +1,93 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -817,8 +817,7 @@
+ 
+ func (hp *hostPath) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsRequest) (*csi.ListSnapshotsResponse, error) {
+ 	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS); err != nil {
+-		klog.V(3).Infof("invalid list snapshot req: %v", req)
+-		return nil, err
++		return nil, status.Error(codes.Unimplemented, "ListSnapshots is not enabled")
+ 	}
+ 
+ 	// Lock before acting on global state. A production-quality
+@@ -1117,7 +1116,6 @@
+ 			csi.ControllerServiceCapability_RPC_GET_VOLUME,
+ 			csi.ControllerServiceCapability_RPC_GET_CAPACITY,
+ 			csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT,
+-			csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS,
+ 			csi.ControllerServiceCapability_RPC_GET_SNAPSHOT,
+ 			csi.ControllerServiceCapability_RPC_LIST_VOLUMES,
+ 			csi.ControllerServiceCapability_RPC_CLONE_VOLUME,
+--- pkg/hostpath/list_pagination_test.go
++++ pkg/hostpath/list_pagination_test.go
+@@ -51,6 +51,7 @@
+ }
+ func TestListSnapshotFilteredPaginationAndBounds(t *testing.T) {
+ 	hp := newTestHostPath(t)
++	hp.config.EnableListSnapshots = true
+ 	for _, v := range []state.Snapshot{{Id: "a", Name: "a", VolID: "v"}, {Id: "b", Name: "b", VolID: "v"}, {Id: "c", Name: "c", VolID: "other"}} {
+ 		if err := hp.state.UpdateSnapshot(v); err != nil {
+ 			t.Fatal(err)
+@@ -93,6 +94,7 @@
+ 	for _, change := range []string{"delete", "insert"} {
+ 		t.Run(change, func(t *testing.T) {
+ 			hp := newTestHostPath(t)
++			hp.config.EnableListSnapshots = true
+ 			ctx := context.Background()
+ 			for _, id := range []string{"b", "c", "d"} {
+ 				if err := hp.state.UpdateVolume(state.Volume{VolID: id, VolName: id}); err != nil {
+--- /dev/null
++++ pkg/hostpath/list_snapshot_capability_test.go
+@@ -0,0 +1,52 @@
++package hostpath
++
++import (
++	"context"
++	"fmt"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"testing"
++)
++
++func TestListSnapshotsCapabilityHonorsConfiguration(t *testing.T) {
++	for _, enabled := range []bool{false, true} {
++		t.Run(fmt.Sprintf("enabled=%v", enabled), func(t *testing.T) {
++			hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: t.TempDir(), EnableListSnapshots: enabled})
++			if err != nil {
++				t.Fatal(err)
++			}
++			result, err := hp.ControllerGetCapabilities(context.Background(), &csi.ControllerGetCapabilitiesRequest{})
++			if err != nil {
++				t.Fatal(err)
++			}
++			count := 0
++			getCount := 0
++			for _, cap := range result.GetCapabilities() {
++				if cap.GetRpc().GetType() == csi.ControllerServiceCapability_RPC_GET_SNAPSHOT {
++					getCount++
++				}
++				if cap.GetRpc().GetType() == csi.ControllerServiceCapability_RPC_LIST_SNAPSHOTS {
++					count++
++				}
++			}
++			if getCount != 1 {
++				t.Errorf("GET_SNAPSHOT count %d", getCount)
++			}
++			expected := 0
++			if enabled {
++				expected = 1
++			}
++			if count != expected {
++				t.Errorf("LIST_SNAPSHOTS advertised %d times, want %d", count, expected)
++			}
++			_, err = hp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{})
++			if enabled && err != nil {
++				t.Errorf("enabled list: %v", err)
++			}
++			if !enabled && status.Code(err) != codes.Unimplemented {
++				t.Errorf("disabled list: %v", err)
++			}
++		})
++	}
++}

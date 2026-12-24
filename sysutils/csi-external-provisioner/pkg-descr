@@ -1,0 +1,4 @@
+Unmodified upstream CSI external-provisioner, packaged for native host operation.
+The included rc service uses upstream node deployment for local CSI storage and
+an explicitly configured service-account kubeconfig. Paired host-path CSI remains
+a sample backend; this port does not enforce physical storage quotas.

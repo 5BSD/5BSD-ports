@@ -1,0 +1,11 @@
+--- pkg/kubelet/stats/cadvisor_stats_provider_test.go.orig
++++ pkg/kubelet/stats/cadvisor_stats_provider_test.go
+@@ -105,7 +105,7 @@
+ 	expectedInfoKeys := []string{"pod0-i-terminated-1", "pod0-c0-terminated-1", "pod0-i-terminated-2", "pod0-c0-terminated-2", "pod0-i", "pod0-c0"}
+ 	// NOTE: on Windows, IsSystemdStyleName will return false, which means that the Container Info will
+ 	// not be assembled by cgroup key.
+-	if runtime.GOOS != "windows" {
++	if runtime.GOOS != "windows" && runtime.GOOS != "freebsd" {
+ 		expectedInfoKeys = append(expectedInfoKeys, "c1")
+ 	} else {
+ 		expectedInfoKeys = append(expectedInfoKeys, "pod1-c1.slice")

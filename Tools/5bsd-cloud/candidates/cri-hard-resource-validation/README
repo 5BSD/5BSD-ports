@@ -1,0 +1,37 @@
+UNPROMOTED CANDIDATE: not part of active port builds.
+
+This rejects standard nonzero memory limits, CPU quota/period and shares,
+including kubelet minimum shares=2. Ordinary kubelet pod creation would fail.
+Do not install or copy these files into the active revision14 port.
+Rejection is not completion of resource enforcement.
+
+The candidate validates original CRI input before server/config/storage access,
+and original CRI plus resulting OCI resources after NRI and before runtime
+creation. It removes standard memory-to-periodic-RSS-sigkill translation.
+Direct ocijail experimental annotation support remains unchanged; the CRI
+annotation-clearing boundary remains. Tests cover early rejection using a nil
+Server, conversion loss, NRI-added limits, cpuset acceptance and unchanged
+spec on failure. gofmt parsed sources; the create patch applied in a dry run.
+Go tests have NOT run. No build, install, revision or guest changes occurred.
+
+Integration prerequisites: true kernel jail CPU bandwidth/weighted scheduling
+and memory charging/enforcement, runtime capability discovery/application/
+readback, persistence and OOM attribution. Permit only actually implemented
+semantics; never treat shares=2 as enforced without a controller. Retain early
+CRI and final post-NRI validation and extend to the complete resource contract.
+Replace the three corresponding patches and add the two resource_create
+patches only in a coordinated revision bump with maintained build/test runners.
+Select Test5BSDCreateResource*; this replaces Test5BSDRSSResourceAnnotation.
+Run actual Go tests and clean patch/build/stage/package validation, then native
+and Linux CRI tests plus ordinary kubelet workload/resource tests. The pinned
+Linux-tagged upstream OOM test requests 15 MiB memory and is rejected by this
+candidate; it does not predict FreeBSD-built 67-case suite outcomes.
+
+Restoration preserved these candidate files and reversed only this agent's
+create-call-site insertion. RSS helper/test pre-task bytes were reconstructed
+from the qualified CRI14 source and verified against the complete pre-edit
+reads (23/46 lines). No checkout/reset was used. Restored hashes are recorded.
+
+No build-bsd contract change arises from this isolated candidate. Future kernel
+work must integrate ABI headers, options, tests and manuals into maintained
+base targets and build-bsd backend validation where applicable.

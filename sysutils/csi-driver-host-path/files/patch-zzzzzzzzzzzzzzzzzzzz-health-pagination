@@ -1,0 +1,145 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -926,6 +926,9 @@
+ }
+ 
+ func (hp *hostPath) ControllerListVolumeHealth(ctx context.Context, req *csi.ControllerListVolumeHealthRequest) (*csi.ControllerListVolumeHealthResponse, error) {
++	if req.GetMaxEntries() < 0 {
++		return nil, status.Error(codes.InvalidArgument, "negative max_entries")
++	}
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+@@ -946,34 +949,31 @@
+ 	}
+ 	sort.Strings(volIDs)
+ 
+-	// Pagination mirrors ListVolumes: StartingToken is a 1-based integer
+-	// offset, MaxEntries bounds the page size. See ListVolumes at line ~442.
+-	startIdx := int64(1)
+-	if req.GetStartingToken() != "" {
+-		s, err := strconv.ParseInt(req.GetStartingToken(), 10, 64)
+-		if err != nil || s < 1 {
+-			return nil, status.Error(codes.Aborted, "The type of startingToken should be a positive integer")
+-		}
+-		startIdx = s
+-	}
+-
+-	total := int64(len(volIDs))
+-	if req.GetStartingToken() != "" && startIdx > total {
+-		return nil, status.Error(codes.Aborted, "startingToken is invalid")
+-	}
+-
+-	maxLength := int64(req.GetMaxEntries())
+-	if maxLength > total || maxLength <= 0 {
+-		maxLength = total
++	// Continue after the last returned ID despite removals on earlier pages.
++	start := 0
++	total := len(volIDs)
++	if token := req.GetStartingToken(); token != "" {
++		if strings.HasPrefix(token, "id:") {
++			id, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, "id:"))
++			if err != nil || len(id) == 0 {
++				return nil, status.Error(codes.Aborted, "invalid starting token")
++			}
++			start = sort.Search(total, func(i int) bool { return volIDs[i] > string(id) })
++		} else {
++			v, err := strconv.ParseInt(token, 10, 64)
++			if err != nil || v < 1 || v > int64(total) {
++				return nil, status.Error(codes.Aborted, "invalid starting token")
++			}
++			start = int(v - 1)
++		}
+ 	}
+-
+-	endIdx := startIdx - 1 + maxLength
+-	if endIdx > total {
+-		endIdx = total
++	end := total
++	if req.GetMaxEntries() > 0 && int64(req.GetMaxEntries()) < int64(end-start) {
++		end = start + int(req.GetMaxEntries())
+ 	}
+ 
+-	entries := make([]*csi.VolumeHealth, 0, endIdx-(startIdx-1))
+-	for i := startIdx - 1; i < endIdx; i++ {
++	entries := make([]*csi.VolumeHealth, 0, end-start)
++	for i := start; i < end; i++ {
+ 		volID := volIDs[i]
+ 		marker := markers[volID].EffectiveForController()
+ 		entries = append(entries, &csi.VolumeHealth{
+@@ -985,8 +985,8 @@
+ 	resp := &csi.ControllerListVolumeHealthResponse{
+ 		Entries: entries,
+ 	}
+-	if endIdx < total {
+-		resp.NextToken = strconv.FormatInt(endIdx+1, 10)
++	if end < total {
++		resp.NextToken = "id:" + base64.RawURLEncoding.EncodeToString([]byte(volIDs[end-1]))
+ 	}
+ 	return resp, nil
+ }
+--- pkg/hostpath/volumehealth_test.go
++++ pkg/hostpath/volumehealth_test.go
+@@ -223,7 +223,7 @@
+ 	require.Len(t, resp.GetEntries(), 2)
+ 	assert.Equal(t, "v1", resp.GetEntries()[0].GetVolumeId())
+ 	assert.Equal(t, "v2", resp.GetEntries()[1].GetVolumeId())
+-	assert.Equal(t, "3", resp.GetNextToken())
++	assert.NotEmpty(t, resp.GetNextToken())
+ 
+ 	// Second page.
+ 	resp, err = hp.ControllerListVolumeHealth(context.TODO(), &csi.ControllerListVolumeHealthRequest{MaxEntries: 2, StartingToken: resp.GetNextToken()})
+@@ -271,5 +271,53 @@
+ 		marker, err := ReadVolumeHealthMarker(hp.config.StateDir, "vol-del", scope)
+ 		require.NoError(t, err)
+ 		assert.Nil(t, marker, "scope %s marker should be removed after volume deletion", scope)
++	}
++}
++
++func TestHealthPageContinuesAfterPriorMarkerRemoved(t *testing.T) {
++	hp := newTestHostPath(t)
++	for _, id := range []string{"v1", "v2", "v3"} {
++		mustCreateVolume(t, hp, id)
++		require.NoError(t, WriteVolumeHealthMarker(hp.config.StateDir, id, ScopeBoth, VolumeHealthMarker{Status: "DEGRADED"}))
++	}
++	first, err := hp.ControllerListVolumeHealth(context.Background(), &csi.ControllerListVolumeHealthRequest{MaxEntries: 1})
++	require.NoError(t, err)
++	require.Len(t, first.Entries, 1)
++	require.NotEmpty(t, first.NextToken)
++	require.NoError(t, ClearVolumeHealthMarker(hp.config.StateDir, "v1", ScopeBoth))
++	second, err := hp.ControllerListVolumeHealth(context.Background(), &csi.ControllerListVolumeHealthRequest{MaxEntries: 1, StartingToken: first.NextToken})
++	require.NoError(t, err)
++	require.Len(t, second.Entries, 1)
++	assert.Equal(t, "v2", second.Entries[0].VolumeId)
++	legacy, err := hp.ControllerListVolumeHealth(context.Background(), &csi.ControllerListVolumeHealthRequest{StartingToken: "2"})
++	require.NoError(t, err)
++	require.Len(t, legacy.Entries, 1)
++	assert.Equal(t, "v3", legacy.Entries[0].VolumeId)
++}
++
++func TestHealthPageTokensAndMutation(t *testing.T) {
++	hp := newTestHostPath(t)
++	for _, id := range []string{"10", "2", "z"} {
++		mustCreateVolume(t, hp, id)
++		require.NoError(t, WriteVolumeHealthMarker(hp.config.StateDir, id, ScopeBoth, VolumeHealthMarker{Status: "DEGRADED"}))
+ 	}
++	first, err := hp.ControllerListVolumeHealth(context.Background(), &csi.ControllerListVolumeHealthRequest{MaxEntries: 1})
++	require.NoError(t, err)
++	require.Equal(t, "10", first.Entries[0].VolumeId)
++	mustCreateVolume(t, hp, "15")
++	require.NoError(t, WriteVolumeHealthMarker(hp.config.StateDir, "15", ScopeBoth, VolumeHealthMarker{Status: "DEGRADED"}))
++	require.NoError(t, ClearVolumeHealthMarker(hp.config.StateDir, "10", ScopeBoth))
++	next, err := hp.ControllerListVolumeHealth(context.Background(), &csi.ControllerListVolumeHealthRequest{StartingToken: first.NextToken})
++	require.NoError(t, err)
++	require.Len(t, next.Entries, 3)
++	assert.Equal(t, []string{"15", "2", "z"}, []string{next.Entries[0].VolumeId, next.Entries[1].VolumeId, next.Entries[2].VolumeId})
++	legacy, err := hp.ControllerListVolumeHealth(context.Background(), &csi.ControllerListVolumeHealthRequest{StartingToken: "2"})
++	require.NoError(t, err)
++	assert.Equal(t, "2", legacy.Entries[0].VolumeId)
++	for _, tok := range []string{"id:", "id:!", "0", "-1", "garbage", "999999999999999999999"} {
++		_, err := hp.ControllerListVolumeHealth(context.Background(), &csi.ControllerListVolumeHealthRequest{StartingToken: tok})
++		assert.Equal(t, codes.Aborted, status.Code(err), "token %q", tok)
++	}
++	_, err = hp.ControllerListVolumeHealth(context.Background(), &csi.ControllerListVolumeHealthRequest{MaxEntries: -1})
++	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+ }

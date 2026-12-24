@@ -1,0 +1,264 @@
+--- pkg/hostpath/hostpath.go
++++ pkg/hostpath/hostpath.go
+@@ -20,6 +20,7 @@
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"math"
+ 	"os"
+ 	"path"
+ 	"path/filepath"
+@@ -175,32 +176,35 @@
+ 	if err := validatePlatformAccess(volAccessType); err != nil {
+ 		return nil, err
+ 	}
+-	// Check for maximum available capacity
+-	if cap > hp.config.MaxVolumeSize {
+-		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", cap, hp.config.MaxVolumeSize)
++	// The caller holds hp.mutex while checking and reserving capacity.
++	if cap < 0 || cap > hp.config.MaxVolumeSize {
++		return nil, status.Errorf(codes.OutOfRange, "requested capacity %d outside allowed range", cap)
+ 	}
+ 	if hp.config.Capacity.Enabled() {
+ 		if kind == "" {
+-			// Pick some kind with sufficient remaining capacity.
+-			for k, c := range hp.config.Capacity {
+-				if hp.sumVolumeSizes(k)+cap <= c.Value() {
++			for k := range hp.config.Capacity {
++				remaining, err := hp.remainingCapacity(k)
++				if err != nil {
++					return nil, status.Errorf(codes.Internal, "invalid capacity state: %v", err)
++				}
++				if cap <= remaining {
+ 					kind = k
+ 					break
+ 				}
+ 			}
+ 		}
+ 		if kind == "" {
+-			// Still nothing?!
+-			return nil, status.Errorf(codes.ResourceExhausted, "requested capacity %d of arbitrary storage exceeds all remaining capacity", cap)
+-		}
+-		used := hp.sumVolumeSizes(kind)
+-		available := hp.config.Capacity[kind]
+-		if used+cap > available.Value() {
+-			return nil, status.Errorf(codes.ResourceExhausted, "requested capacity %d exceeds remaining capacity for %q, %s out of %s already used",
+-				cap, kind, resource.NewQuantity(used, resource.BinarySI).String(), available.String())
++			return nil, status.Errorf(codes.ResourceExhausted, "requested capacity %d exceeds all remaining capacity", cap)
++		}
++		remaining, err := hp.remainingCapacity(kind)
++		if err != nil {
++			return nil, status.Errorf(codes.Internal, "invalid capacity state: %v", err)
++		}
++		if cap > remaining {
++			return nil, status.Errorf(codes.ResourceExhausted, "requested capacity %d exceeds remaining capacity %d for %q", cap, remaining, kind)
+ 		}
+ 	} else if kind != "" {
+-		return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("capacity tracking disabled, specifying kind %q is invalid", kind))
++		return nil, status.Errorf(codes.InvalidArgument, "capacity tracking disabled, specifying kind %q is invalid", kind)
+ 	}
+ 
+ 	path := hp.getVolumePath(volID)
+@@ -299,13 +303,31 @@
+ 	return nil
+ }
+ 
+-func (hp *hostPath) sumVolumeSizes(kind string) (sum int64) {
++// remainingCapacity subtracts without overflow and saturates at zero when a
++// pool was reduced below its existing allocation. hp.mutex must be held.
++func (hp *hostPath) remainingCapacity(kind string) (int64, error) {
++	q := hp.config.Capacity[kind]
++	if q.Sign() < 0 || q.Cmp(*resource.NewQuantity(math.MaxInt64, resource.DecimalSI)) > 0 {
++		return 0, fmt.Errorf("configured capacity out of range for %q", kind)
++	}
++	remaining := q.Value()
++	if remaining < 0 {
++		return 0, fmt.Errorf("negative configured capacity for %q", kind)
++	}
+ 	for _, volume := range hp.state.GetVolumes() {
+-		if volume.Kind == kind {
+-			sum += volume.VolSize
+-		}
+-	}
+-	return
++		if volume.Kind != kind {
++			continue
++		}
++		if volume.VolSize < 0 {
++			return 0, fmt.Errorf("negative volume size for %q", volume.VolID)
++		}
++		if volume.VolSize >= remaining {
++			remaining = 0
++		} else {
++			remaining -= volume.VolSize
++		}
++	}
++	return remaining, nil
+ }
+ 
+ // hostPathIsEmpty is a simple check to determine if the specified hostpath directory
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -413,14 +413,19 @@
+ 	// distinguish based on the "kind" parameter, if at all.
+ 	// Without configured capacity, we just have the maximum size.
+ 	available := hp.config.MaxVolumeSize
++	if available < 0 {
++		return nil, status.Error(codes.Internal, "negative maximum volume size")
++	}
+ 	if hp.config.Capacity.Enabled() {
+ 		// Empty "kind" will return "zero capacity". There is no fallback
+ 		// to some arbitrary kind here because in practice it always should
+ 		// be set.
+ 		kind := req.GetParameters()[storageKind]
+-		quantity := hp.config.Capacity[kind]
+-		allocated := hp.sumVolumeSizes(kind)
+-		available = quantity.Value() - allocated
++		var err error
++		available, err = hp.remainingCapacity(kind)
++		if err != nil {
++			return nil, status.Errorf(codes.Internal, "invalid capacity state: %v", err)
++		}
+ 	}
+ 	maxVolumeSize := hp.config.MaxVolumeSize
+ 	if maxVolumeSize > available {
+@@ -880,7 +885,19 @@
+ 	if limit > 0 && exVol.VolSize > limit {
+ 		return nil, status.Error(codes.OutOfRange, "existing volume exceeds requested capacity limit")
+ 	}
++	if exVol.VolSize < 0 {
++		return nil, status.Error(codes.Internal, "stored volume has negative capacity")
++	}
+ 	if exVol.VolSize < capacity {
++		if hp.config.Capacity.Enabled() {
++			remaining, err := hp.remainingCapacity(exVol.Kind)
++			if err != nil {
++				return nil, status.Errorf(codes.Internal, "invalid capacity state: %v", err)
++			}
++			if capacity-exVol.VolSize > remaining {
++				return nil, status.Error(codes.ResourceExhausted, "expansion exceeds remaining pool capacity")
++			}
++		}
+ 		exVol.VolSize = capacity
+ 		if err := hp.state.UpdateVolume(exVol); err != nil {
+ 			return nil, err
+--- /dev/null
++++ pkg/hostpath/capacity_pool_test.go
+@@ -0,0 +1,117 @@
++package hostpath
++
++import (
++	"context"
++	"math"
++	"sync"
++	"testing"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"k8s.io/apimachinery/pkg/api/resource"
++)
++
++func poolDriver(t *testing.T, total int64, sizes ...int64) *hostPath {
++	t.Helper()
++	hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", EnableVolumeExpansion: true, MaxVolumeSize: math.MaxInt64, Capacity: Capacity{"fast": *resource.NewQuantity(total, resource.BinarySI)}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	for i, n := range sizes {
++		id := string(rune('a' + i))
++		if err := hp.state.UpdateVolume(state.Volume{VolID: id, VolName: id, VolSize: n, Kind: "fast"}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	return hp
++}
++func TestPoolExpansionEnforcesSharedCapacity(t *testing.T) {
++	hp := poolDriver(t, 100, 60, 40)
++	req := &csi.ControllerExpandVolumeRequest{VolumeId: "a", CapacityRange: &csi.CapacityRange{RequiredBytes: 61}}
++	if _, err := hp.ControllerExpandVolume(context.Background(), req); status.Code(err) != codes.ResourceExhausted {
++		t.Fatalf("expected exhausted, got %v", err)
++	}
++	v, err := hp.state.GetVolumeByID("a")
++	if err != nil || v.VolSize != 60 {
++		t.Fatalf("unexpected state %v %v", v, err)
++	}
++	// A repeat at the existing size remains idempotent even when the pool is full.
++	req.CapacityRange.RequiredBytes = 60
++	if _, err := hp.ControllerExpandVolume(context.Background(), req); err != nil {
++		t.Fatal(err)
++	}
++}
++func TestPoolCapacityNeverNegative(t *testing.T) {
++	hp := poolDriver(t, 100, 80, 40)
++	res, err := hp.GetCapacity(context.Background(), &csi.GetCapacityRequest{Parameters: map[string]string{"kind": "fast"}})
++	if err != nil || res.GetAvailableCapacity() != 0 || res.GetMaximumVolumeSize().GetValue() != 0 {
++		t.Fatalf("capacity=%v error=%v", res, err)
++	}
++}
++func TestPoolCreateCannotOverflow(t *testing.T) {
++	hp := poolDriver(t, math.MaxInt64, math.MaxInt64-5)
++	_, err := hp.createVolume("new", "new", 10, state.MountAccess, false, "fast")
++	if status.Code(err) != codes.ResourceExhausted {
++		t.Fatalf("expected exhausted, got %v", err)
++	}
++	if _, err = hp.state.GetVolumeByID("new"); err == nil {
++		t.Fatal("created over capacity")
++	}
++}
++func TestPoolExpansionFitsRemaining(t *testing.T) {
++	hp := poolDriver(t, 100, 50, 40)
++	req := &csi.ControllerExpandVolumeRequest{VolumeId: "a", CapacityRange: &csi.CapacityRange{RequiredBytes: 60}}
++	r, err := hp.ControllerExpandVolume(context.Background(), req)
++	if err != nil || r.GetCapacityBytes() != 60 {
++		t.Fatalf("response=%v error=%v", r, err)
++	}
++	r2, err := hp.GetCapacity(context.Background(), &csi.GetCapacityRequest{Parameters: map[string]string{"kind": "fast"}})
++	if err != nil || r2.AvailableCapacity != 0 {
++		t.Fatalf("remaining=%v error=%v", r2, err)
++	}
++}
++func TestPoolRejectsInvalidCapacityState(t *testing.T) {
++	cases := []struct {
++		name     string
++		quantity resource.Quantity
++		sizes    []int64
++	}{
++		{"negative pool", resource.MustParse("-1"), nil},
++		{"overflow pool", resource.MustParse("9223372036854775808"), nil},
++		{"negative volume", resource.MustParse("100"), []int64{-1}},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			hp := poolDriver(t, 100, tc.sizes...)
++			hp.config.Capacity["fast"] = tc.quantity
++			if _, err := hp.GetCapacity(context.Background(), &csi.GetCapacityRequest{Parameters: map[string]string{"kind": "fast"}}); status.Code(err) != codes.Internal {
++				t.Fatalf("got %v", err)
++			}
++		})
++	}
++}
++
++func TestPoolConcurrentExpansionsReserveCapacity(t *testing.T) {
++	hp := poolDriver(t, 100, 40, 40)
++	var wg sync.WaitGroup
++	results := make(chan codes.Code, 2)
++	for _, id := range []string{"a", "b"} {
++		wg.Add(1)
++		go func(id string) {
++			defer wg.Done()
++			_, err := hp.ControllerExpandVolume(context.Background(), &csi.ControllerExpandVolumeRequest{VolumeId: id, CapacityRange: &csi.CapacityRange{RequiredBytes: 60}})
++			results <- status.Code(err)
++		}(id)
++	}
++	wg.Wait()
++	close(results)
++	counts := map[codes.Code]int{}
++	for code := range results {
++		counts[code]++
++	}
++	if counts[codes.OK] != 1 || counts[codes.ResourceExhausted] != 1 {
++		t.Fatalf("unexpected expansion results %v", counts)
++	}
++}

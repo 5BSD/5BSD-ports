@@ -1,0 +1,671 @@
+Approved-kernel compatibility and lifecycle correction (2026-11-22)
+------------------------------------------------------------------
+Port revision6 restores CPU_WHICH_JAIL, removing the unmerged descriptor ABI
+requirement. Runtime state locking and name/JID verification cover normal
+ocijail update/delete operations; privileged external jail replacement remains
+outside that interlock. CPU affinity is placement, not bandwidth enforcement.
+
+The lifecycle patch refuses duplicate create, validates the locked state inode,
+and serializes publication of per-container locks with one runtime-root lock.
+It releases the root lock before waiting on an individual container. Failed
+create cleanup verifies its original state generation before removing the jail,
+RSS rule or mounts. Incomplete state remains deletable. Lock descriptors are
+move-only, closed on scope exit and dropped in the forked child without
+unlocking the parent's shared open file description.
+
+The maintained test-ocijail-lifecycle.py compiles actual patched lifecycle
+functions with real filesystem/flock/fork cases, plus actual update::run with
+stubbed state/jail/syscall edges. Invoke with --source WRKSRC and
+--json-include WRKDIR/headers/include after normal ports patching. Eleven
+filesystem/ownership cases and nine update cases passed in isolated review;
+clean normal port build and guest regression remain pending. Existing parser
+and native/Linux runtime suites remain part of the stable-batch checks.
+
+Revision7 fixes the create handshake: unused socket ends close immediately,
+EOF and interrupted I/O are handled, and fork failure rolls back owned setup.
+Parent failures stop/reap their own waitable child before removing resources;
+cleanup errors preserve state for retry. Inherited SIGCHLD ignore/NOCLDWAIT is
+normalized locally, without changing the caller process. Normal successful
+create leaves the container running. Fresh normal ports patching and eleven
+real channel/fork groups plus four extracted setup rollback groups pass.
+The exec test uses a pipe-held child to prove CLOEXEC before child exit.
+Full package and native/Linux guest failure/recovery tests remain pending.
+The existing guest-ocijail-update.py accepts --expected-hostname and optional
+--expected-hostuuid from observed guest identity, allowing the native/Linux
+matrix in the resource-test guest after cleanup. It preserves either the
+installed runtime's exact hash or its initial absence; no runtime installation
+is required to test the uploaded candidate. Historical default hostname is
+retained for old invocations. The guest matrix has not been rerun yet.
+
+
+Revision 8 fixes signal selection: --all and --pid are honored after a helper
+attaches to the exact named jail and validates its JID. Default/explicit PIDs
+must be positive; delete uses validated jail removal instead of global PID
+signals, including recovery of old failed-create PID=-1 state. Three offline
+actual-source groups pass; full build/package and real jail confinement remain
+pending. See README.ocijail-scoped-signal for coverage and identity limits.
+No new kernel ABI or build-bsd/backend/publication changes are required.
+
+Revision 9 corrects hook argv/path and timeout validation, enforces a single
+monotonic timeout across stdin delivery and exit, checks fork errors, and
+propagates early-hook failures while warning/continuing post hooks. Deprecated
+prestart now runs in guarded create before createRuntime. Detached exec uses
+the checked channel and owned-child cleanup; foreground/detached exec validate
+running state and recheck exact jail identity after pre_start. See
+README.ocijail-hooks and README.ocijail-exec for focused tests and limitations.
+
+Revision 10 adds existing-kernel NOTE_EXEC/NOTE_EXIT acknowledgement to start
+and detached exec. Running state and poststart now follow actual image install;
+fast exec/exit is accepted. Seven watcher, 12 caller and 15 existing exec groups
+pass with real process events. State saves use exclusive same-directory temp
+files, checked I/O and atomic rename; 11 real-file/fault cases pass. This adds
+no fsync/power-loss or lifecycle transaction-rollback guarantee. See
+README.ocijail-exec-ack and README.ocijail-state-persistence. createContainer
+namespace context, failed-create poststop and PID-only status checks remain
+open. Full revision 10 package and native/Linux guest batch remain pending.
+The maintained guest
+signal harness uses FIFO nonce ordering and checks outside/sibling sentinels;
+its native/Linux static fixtures linked and passed ELF inspection in
+evidence/ocijail-signal-fixtures-20261122, but have not executed in a guest.
+
+
+This port change requires no base build-bsd/backend, kernel ABI, signing or
+publication change. No host installation or reboot occurred.
+
+ocijail resource updates
+========================
+
+Current qualification (2026-11-15)
+----------------------------------
+The standalone two-vCPU guest now has ocijail revision4 and CRI-O revision14.
+Revision14 package checks and the full live resource batch pass for both
+native 5BSD and Linux fixtures (cri-resource-full-crio14-r1). Initial CPU
+placement, CPU-set updates, rejection of invalid/mixed/unsupported requests,
+running status, daemon restart and stopped-container history all passed.
+Cleanup left no pods, containers or jails; configuration was restored and
+image inventory was unchanged. These are standalone runtime results, not
+Kubernetes CPU-manager or resize acceptance.
+
+Revision14 serializes apply/persist/status publication per container and
+isolates mutable resource-spec branches. Focused ordering and snapshot tests
+passed during the package build. The separate overlapping-client live test
+passed for both ABIs (cri-concurrent-crio14-r1): all four requests succeeded,
+and final kernel mask, reported resources and stopped/recovered status agreed.
+Client overlap does not force a specific server interleaving. Cleanup passed.
+The lock does not make persistence failures roll back already applied kernel
+changes, and these checks do not establish power-loss atomicity.
+
+Current limits and remaining checks:
+* The revision12 full67 Linux regression passed all 67 functional cases,
+  with five benchmarks excluded and cleanup verified. Revision13 native
+  full67 FAILED after 12 passes, with sandbox-creation and overall deadlines
+  exceeded under observed host contention. That failure remains recorded;
+  revision14 native full67 now passes all 67 functional cases with five
+  benchmarks excluded and cleanup verified (crio14-full67-native-r1).
+  Revision14 Linux full67 also passes all 67 cases with the same five
+  benchmarks excluded; cleanup and image inventories are verified
+  (crio14-full67-linux-r1). Both final runtime regression suites now pass.
+* Hard memory enforcement, CPU-time quota/period/shares, OOM attribution and
+  Kubernetes CPU-manager/in-place resize remain open. cpu.cpus controls
+  placement; it does not reserve CPU time or implement a CPU-time quota.
+* The joined worker remains on CRI-O revision10; this batch has not been
+  deployed there. No host kernel upgrade or base/build-bsd change was made.
+* No isolated performance comparison has been established; host load and
+  guest activity observations are not throughput or latency acceptance.
+
+Use check-cri-resource-lab.py for maintained full or focused resource runs;
+its invocation and scope are documented below. Preserve failed evidence and
+require cleanup before another guest test. The following sections retain the
+chronological qualification record; their earlier pending states are historical.
+
+Initial update-command qualification (revision3; historical)
+------------------------------------------------------------
+The candidate adds `ocijail update --resources FILE CONTAINER`, with `-` for
+stdin, matching CRI-O's existing runtime invocation. It currently implements
+only OCI cpu.cpus through cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_JAIL).
+The runtime locks the container state, requires created/running status and a
+matching jail identity, validates the entire resource request, and makes one
+kernel operation. It does not walk PIDs or install periodic RSS rules.
+The kernel validates parent/descendant CPU-set constraints before changing
+any masks. A request that would empty a descendant CPU set can fail; callers
+must preserve their old allocation on failure. Explicit per-thread affinity
+can further constrain the jail mask.
+
+Empty cpu/memory objects and empty cpu.cpus/cpu.mems strings are accepted as
+no-ops, accommodating CRI-O's serialized resource defaults. Other resource
+fields are rejected, including memory limits, CPU quota/period/shares, NUMA
+placement, PIDs, devices and unified cgroup settings. Combining cpu.cpus with
+an unsupported field rejects the whole update. This is CPU placement, not
+CPU-time quota, reservation or hard memory enforcement. Initial create-time
+resource enforcement and Kubernetes in-place resize remain separate work.
+No new kernel or build-bsd/backend contract is introduced by this port change.
+
+The unprivileged ocijail-update-resources-test.cpp covers 39 parser cases.
+Compile with the freshly patched WRKSRC and its bundled json headers; the
+port package build report records those inputs. The guest regression test
+runs an uninstalled runtime beside native/Linux probes in an otherwise idle,
+marked two-core disposable guest. It must be copied to a fresh directory
+with ocijail, probe-freebsd and probe-linux. It preserves command results,
+rejects a different hostname/CPU count or pre-existing jails, cleans its own
+containers and checks that the installed runtime is unchanged. It must not
+be run on the host or an occupied worker.
+
+Qualified candidate (2026-11-15)
+-------------------------------
+Port ocijail-0.6.1.20261016_3: ocijail-update-port-r2 PASS for checksum, fresh
+stage, plist, package and 39 resource parser cases. The package payload matches
+the staged executable. ocijail-update-regressions-r1 passes all 12 unchanged
+upstream create-validation tests. Runtime binary SHA256:
+2ffcd9509dc3b867ae9cd8ee36b3c7e27a5c9809679ae03b8d4a07d86361f229.
+
+ocijail-update-runtime-r3 PASS on the idle two-vCPU kernel-46 guest (22250),
+using the candidate alongside the installed runtime. Native and Linux probes
+pass created/running updates, narrowing/expansion, all observed thread masks,
+exec inheritance, rejection of jail-root expansion beyond its jail, malformed
+requests, offline CPUs, mixed supported/unsupported fields, no-op updates,
+concurrent calls, stopped/missing containers and parent-jail constraints.
+Failed requests preserve the previous jail mask and state bytes. Cleanup has
+no errors or surviving jails; the installed runtime is unchanged. The evidence
+contains 190 recorded command operations, not 190 independent test cases.
+Guest evidence SHA256:
+4dcca9a04bc0b10637c0fbd88d9c39007356c01e353c1ee964544d73f0211f1d.
+
+Earlier failed runs remain available: runtime-r1 was a harness CPU-versus-NUMA
+mask parsing error; runtime-r2 found an invalid use of the jail string getter.
+The latter is fixed by resolving the known jail name and comparing its JID,
+before any affinity mutation. Both failures cleaned up completely.
+
+The new candidate is not installed on the joined worker. CRI-O UpdateContainer-
+Resources and Kubernetes CPU-manager/resize integration need separate live
+qualification. These results do not establish initial create-time limits,
+CPU quota/shares, memory limits, OOM attribution or full Kubernetes conformance.
+
+Resource batch (qualification in progress)
+-----------------------------------------
+Worktree candidates: ocijail revision4 adds initial linux.resources.cpu.cpus
+placement, validated before side effects and applied before jail entry. Its
+failure path uses the existing child-creation rollback. CRI-O revision11
+rejects resource fields its OCI conversion otherwise drops, both before NRI
+and after NRI returns a modified request. Other operating systems preserve
+upstream conversion behavior. These drafts do not add CPU quota or hard
+memory enforcement. No base/build-bsd contract changes are involved.
+
+Batch validation plan: one ocijail build (51 parser cases and the unchanged
+upstream create suite), one dependent CRI-O build (15 platform-validation
+cases), then one native/Linux CRI guest round exercising initial placement,
+updates, status readback, unsupported/mixed requests and complete cleanup.
+Broader CRI/E2E regressions follow only after this combined round passes.
+
+cri-cpu-update-crio10-r1 failed in harness startup before creating containers:
+the standalone fixture needs rc onestart, not start. Original configuration
+was restored and onestart recovered the daemon. Its final image enumeration
+hit crictl's short default RPC timeout during host load (load average over 33
+on 16 logical CPUs); no resource support conclusion follows from this run.
+The corrected harness is staged for the batch, not rerun independently.
+
+Batch preparation follow-up (2026-11-15 19:00 UTC)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The guest harness now takes candidate runtime/CRI-O SHA256 values, verifies
+initial CPU placement and CRI status, checks invalid/offline initial placement
+rollback, and compares both jail affinity and CRI resources after rejected
+updates. It uses onestop/onestart for this rc-disabled standalone fixture.
+Image inventories are normalized, and final observation errors are recorded
+without replacing the primary failure. This harness is syntax-checked, not
+live-qualified yet.
+
+Read-only recovery check of guest 22250 passed: original crio.conf matches,
+CRI-O PID14813 is running, no CRI pods/containers or jails remain, and the nine
+cached image IDs match the original inventory. The previous failed run still
+provides no resource RPC acceptance evidence.
+
+prepare-resource-package-db.py prepares a copied, private dependency database
+using pkg unregister followed by metadata-only register. It does not install
+files or execute package scripts. The helper passed with the already-qualified
+ocijail revision3 package in cri-resource-package-db-check-r1; revision4 must
+be built and verified before preparing the actual revision11 CRI-O build DB.
+The original direct register attempt did not replace revision2 metadata.
+
+The ocijail resource batch build is queued under the shared heavy-build lock
+in ocijail-resource-batch-port-r1. No new resource package or guest acceptance
+is claimed until its result and the combined CRI guest round pass.
+
+The maintained CRI-O package builder now runs the file-scoped platform
+resource-validation tests after the production build, sharing its Go cache
+and CPU/build window. This does not substitute for the combined live RPC
+round. The idle-guest package deployer accepts --runtime-build-report to
+verify the runtime port inputs and package payload, require the CRI-O
+manifest's exact ocijail version, and install both packages together. These
+new paths are prepared but have not yet qualified revision11/revision4.
+
+Source review identified an unverified recovery concern: the pinned CRI-O
+UpdateContainerLinuxResources path updates its in-memory spec, while restore
+loads config.json. The batch guest test now checks that a CRI-O daemon restart
+preserves both the live jail affinity and reported resources after an update.
+This is a test requirement, not evidence that persistence already works.
+
+Resource batch build evidence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ocijail-resource-batch-port-r1 passed fresh package/plist checks, 51 parser
+cases and all 12 unchanged upstream create-validation tests. Packaged payload
+matches the staged binary, and port input hashes did not change during build.
+Binary SHA256: 569bbbe778cacec155769da822e944a296e188e3a6a233b53c6e68e357b4ed7c
+Package SHA256: c969115ec9f4eda3d5930fd4d89ae0709eea5b55ec94b1e5e5eb7711f0537e65
+These host tests do not exercise jail creation or live CRI resource updates.
+
+crio11-resource-package-db-r1 passed metadata preparation with ocijail
+0.6.1.20261016_4. The dependent CRI-O build is queued through lockf in
+crio-resource-batch-package-r1. No guest packages have been changed for this
+batch. The combined native/Linux guest test, including daemon recovery,
+remains required before claiming this batch is qualified.
+
+CRI-O revision11 build passed in crio-resource-batch-package-r1: checksum,
+fresh patch/stage/plist/package, all four runtime dependency checks and 15
+file-scoped resource-validation cases. This is not a full server test suite.
+Binary SHA256: 8b67cf19e7cea3524c1735f8736c4c304599fae670da5a9b9e794576a99e8112
+Package SHA256: 064422e0f98bb892bc5a93d193d76d62cb3ec17e35192ed6972e8dc49ab8edec
+The matched runtime dependency is ocijail 0.6.1.20261016_4.
+
+Guest22248 was confirmed empty (no kubelet/critest/jails/pods/containers) and
+paused through its QEMU monitor to reduce CPU use. Before using it again,
+resume via cont on crio9-base-image-r1/monitor.sock. Pause evidence is in
+crio9-idle-pause-resource-batch.json. Guest22250 remains the active resource
+fixture; matched-package deployment is in crio-resource-batch-deploy-r1.
+
+Separate lab health issue observed during the build queue: the Linux control
+plane's API at 172.30.57.1:6443 refused connections. QEMU and SSH remained
+live; kubelet/containerd were active, disk had 11GB free, memory was available,
+and guest load was about 27-33 on two vCPUs. API-server logs showed repeated
+etcd connection/initialization deadlines and exits; containerd task-state
+queries also timed out. Load is a suspected contributor, not a proven sole
+cause. Proxy token refresh did not occur because the readiness guard failed.
+Evidence: proxy-refresh-resource-batch-r1 and -r2. No control-plane restart,
+probe relaxation or cluster-readiness success is claimed for this incident.
+
+Live batch results so far
+~~~~~~~~~~~~~~~~~~~~~~~~~
+crio-resource-batch-deploy-r1 installed CRI-O11 + ocijail4 on guest22250;
+installed hashes, dependency metadata, MAC enforcement and CRI readiness
+passed. No host or joined-worker package was changed.
+
+cri-resource-batch-runtime-r1 failed before CPU cases on RunPodSandbox's
+short default RPC deadline. A sandbox record survived without a jail or
+container. Its UID was matched to this test's submitted pod configuration,
+then the exact record was stopped/removed; empty inventories and restored
+configuration were verified. The harness now tracks UIDs before creation
+and discovers owned IDs during cleanup, with an explicit 60s functional RPC
+budget. This is not a latency guarantee or an upstream test timeout change.
+
+cri-resource-batch-runtime-r2 reached native-container cases. Invalid initial
+CPU2 and reversed CPU ranges were rejected with rollback. Initial CPU0 and
+live updates CPU0 -> CPU0-1 -> CPU1 matched jail affinity and CRI status.
+Offline CPU2, mixed CPU+64MiB memory, quota, OOM adjustment, and mixed CPU+OOM
+updates were rejected at the expected layer with affinity/resources unchanged.
+The daemon-restart assertion FAILED: the container remained running with jail
+mask1, but CRI status reverted cpusetCpus from 1 to its initial 0. This confirms
+the source-review persistence concern; revision11 is not qualified. Cleanup
+passed: no pods/containers/jails, original config restored, images unchanged.
+Evidence archive SHA256:
+23532bce965e1bfe9582b08b7fefb48601074634190873b81acef386fa28fdec
+
+The native failure stopped the default combined run before Linux cases.
+A focused --abi linux run is underway in cri-resource-batch-runtime-linux-r1
+against the same binaries; no rebuild and no broader suite was launched.
+
+Linux reproduction and recovery candidate
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+cri-resource-batch-runtime-linux-r1 reproduced the same CRI-O11 restart bug:
+Linux initial placement, three updates and five rejection checks passed;
+after daemon restart live mask remained1 while CRI cpusetCpus reverted0.
+Cleanup passed with empty pod/container/jail inventories, unchanged images
+and restored configuration. Evidence archive SHA256:
+b77cbfde016d65d11d1c5f9aa242e6d14f609af92b6a03faf7ea006b6a7aa946
+
+CRI-O12 changes ContainerStatus on FreeBSD to read live jail CPU affinity
+rather than treat the original create spec as current enforcement. It uses
+the saved init PID/start time, rejects host processes, and compares process
+PID/start time/jail identity before and after the kernel query. It reads the
+jail mask, not a narrower per-thread mask. Non-FreeBSD behavior is unchanged;
+this is not hard CPU quota or memory enforcement. Stopped-container resources
+retain stored metadata, which is outside this live-affinity recovery proof.
+No kernel or base-build/publication contract changes are involved.
+
+crio-resource-status-package-r1 passed fresh package/dependency checks,
+15 conversion-validation cases and TestJailCPUSetRejectsInvalidIdentity
+(invalid PIDs, stale identity and host-process rejection). Binary SHA256:
+c104eaba79dacd047feb14a920ac2ea3a5b15986bc107c8f290aec37f7305583
+Package SHA256:
+727a136c5e7f55e32bb88b17823c594383c5bcbea04f79270e206992af77cc4b
+crio-resource-status-deploy-r1 installed CRI-O12 on guest22250, preserving
+ocijail4. Both-ABI live qualification is running in
+cri-resource-status-runtime-r1; the recovery fix is not yet live-qualified.
+
+Live recovery qualification PASS
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+cri-resource-status-runtime-r1 passed on both native and Linux containers
+with CRI-O12 + ocijail4. Each ABI exercised two rejected initial placements,
+initial CPU0, three live updates, five rejected updates with unchanged mask
+and reported resources, and CRI-O restart with CPU1 still enforced/reported.
+The guest finished with no pods, containers or jails, original configuration
+restored, unchanged image inventory and no cleanup errors. Functional CRI RPC
+budget was explicitly 60s; this is not a two-second latency qualification.
+Evidence archive SHA256:
+6b4bfaa3e1af3a2b31254659f7126acf6d8f046d927718762c1a515e797b3374
+Guest test SHA256:
+1ae029a7d1fb3ae27755b46828a72103e7c1142ddf8d5b4e7f98676d14cb039c
+
+ocijail initial-placement commit: fba9a398d9. Port inputs exactly matched its
+qualified build before commit. CRI-O12 remains pending broader upstream
+regressions, including lifecycle/status paths. Stopped-container resource
+history across restart also needs explicit coverage; the new live readback
+alone does not prove that history. No Kubernetes CPU-manager/resize or full
+conformance claim follows from this standalone CRI round.
+
+2026-11-15 focused follow-up preparation
+--------------------------------------
+The optional guest-cri-cpu-update.py --check-stopped-history check records
+status after explicit stop and again after daemon restart, requiring EXITED
+and the last successfully applied resources at both points. This is prepared
+coverage, not a passing result; run after the active full67 Linux regression
+(crio12-full67-linux-r1), never concurrently on its standalone guest. It uses
+the same qualified binaries and adds no compilation. The default prior batch
+scope is unchanged. Build-bsd/backend publication contracts are unaffected.
+
+Use --history-only for the focused persistence follow-up. It implies
+--check-stopped-history, performs one CPU0-to-CPU1 update per selected ABI,
+and retains running restart, explicit stop, stopped restart and cleanup
+checks. Initial/update rejection groups and intermediate masks are explicitly
+recorded as skipped; a pass must not be cited as full resource-batch coverage.
+Default full-resource-batch behavior remains unchanged. No build-bsd or base
+publication changes are required for this harness selection.
+
+Maintained resource batch launcher
+---------------------------------
+check-cri-resource-lab.py replaces the temporary launcher. It requires fresh
+--work, --runtime-build-report, --crio-build-report, --worker and --ssh-key
+paths under /usr/obj; --ssh-port defaults to 22250. The guest must retain the
+specific disposable hostname 5bsd-crio-softupdates, two CPUs, no kubelet or
+critest, and empty CRI/jail inventories. Build reports must pass their package
+and focused validation checks. The runtime payload and installed CRI binary
+are checked by hash. --abi defaults to both; --history-only selects the focused
+persistence round and reports its skipped groups. Evidence includes guest
+script hash, build-report paths, selected scope, load/swap observations and
+an archive hash. Observation failures require guest inspection before retry.
+
+Example follow-up (only after the active full67 suite terminates and cleans up):
+  python3.12 check-cri-resource-lab.py \
+    --work /usr/obj/5BSD-kubernetes-upstream/cri-stopped-history-r1 \
+    --runtime-build-report /usr/obj/5BSD-kubernetes-upstream/ocijail-resource-batch-port-r1/result.json \
+    --crio-build-report /usr/obj/5BSD-kubernetes-upstream/crio-resource-status-package-r1/result.json \
+    --worker /usr/obj/5BSD-kubernetes-upstream/crio-softupdates-base-image-r1 \
+    --ssh-key /usr/obj/5BSD-kubernetes-upstream/linux-control-plane/id_ed25519 \
+    --history-only
+
+Launcher syntax/help and three rejection checks (outside object root, invalid
+work basename, invalid SSH port) pass without proof reads or SSH. The maintained
+launcher has not yet completed a guest run. This harness-only change does not
+alter build-bsd or system package/publication requirements.
+
+2026-11-15 CRI-O12 broader Linux fixture regression
+-------------------------------------------------
+crio12-full67-linux-r1 PASS: all 67 expected functional CRI cases passed,
+five benchmarks skipped, 3478.23 seconds within the original 3600s suite
+limit. Ginkgo also reports its successful suite setup separately from the
+67 functional cases. Installed CRI-O12 and ocijail4 binary hashes match the
+qualified resource builds. No added/removed sandboxes, containers, jails,
+mounts or image IDs; no surviving storage workers; CNI unchanged and PF
+redirects restored. The staged test binary was removed.
+Evidence archive SHA256: 19eeaf5a101a572b3e04cdd27d172137d2b5273ea1795c3ac880a18416e469e6
+The focused cri-stopped-history-r1 run now follows sequentially on the same
+binaries. Native fixture full67 remains pending. No Kubernetes conformance,
+CPU-manager or in-place resize acceptance follows from this CRI suite.
+
+2026-11-15 stopped-resource regression
+------------------------------------
+cri-stopped-history-r1 FAIL on native fixture: CPU0-to-CPU1 update and running
+restart pass, but status after stop and again after a stopped restart reports
+CPU0. The expected last applied resource record is CPU1. Cleanup passed with
+empty pods/containers/jails, restored config and unchanged images. Linux was
+not reached because the first ABI assertion failed; cri-stopped-history-linux-r1
+is running separately with the same binaries and --history-only.
+Native failed-run archive SHA256:
+0df714a43e7385ef60cb781874bc6f5cf76405efc09441d178137e20f8ecaaa0
+
+Source review: UpdateContainerLinuxResources updates only the in-memory OCI
+spec, while recovery loads config.json. ResourceStatus reads live jail affinity
+only for created/running containers; stopped status falls back to the stale
+saved spec. The fix being built adds persistence at successful runtime update, under
+its existing operation lock, preserving unrelated OCI configuration and
+reporting storage errors explicitly. No base/build-bsd contract change is
+required. Revision13 is being built and has not been deployed; defer the native
+full67 run until the focused regression is repaired.
+
+2026-11-15 persistence fix batch (revision13; not qualified yet)
+--------------------------------------------------------------
+cri-stopped-history-linux-r1 reproduced the same CPU1-to-original-CPU0
+status defect. Cleanup passed (empty objects/jails, restored config, unchanged
+images). Failed-run archive SHA256:
+ded03e6a055a7baca018926dcceddfcc841c31fdaf0d86e2b305adcaf4466df8
+
+Revision13 adds a FreeBSD-only hook after successful OCI runtime update, still
+under the container operation lock. It updates only linux.resources.cpu.cpus
+in the stored config.json, retaining unrelated/unknown fields, using a synced
+atomic file replacement and directory sync. Empty CPU updates do not rewrite
+the configuration; other platforms retain their existing behavior. The new
+file-scoped tests cover preservation, repeated updates, missing sections,
+malformed/null configuration, invalid CPU syntax, no-op, file permissions,
+symlinks, directories and absence of leftover temporary files.
+
+If persistence fails after the runtime applies the update, the RPC explicitly
+reports that the runtime changed but saving failed. This is not rollback or
+crash-transaction atomicity between the kernel operation and storage. Live
+readback continues to describe a running jail. Host/guest power-loss recovery
+and failure injection remain separate qualification; do not infer them from
+atomic file replacement. Existing rejected-request atomicity refers to OCI
+validation/runtime rejection, not to a post-update storage failure.
+
+crio-resource-persistence-package-r1 is building under the shared heavy-build
+lock using all logical CPUs. The package builder runs persistence tests in
+addition to conversion/identity tests. No timed guest test runs concurrently;
+no kernel, build-bsd, system publication or host installation change is made.
+
+Revision13 package qualification follow-up
+-----------------------------------------
+crio-resource-persistence-package-r1 built the production package but FAILED
+its persistence fixture's permission assertion: the builder's umask077 made
+os.WriteFile(...,0640) create mode0600. The implementation correctly preserved
+0600. The test now explicitly chmods the fixture to0640 before exercising
+preservation. The corrected file-scoped suite passed against the existing
+compilation cache in 0.178s; no production implementation change was needed.
+The failed package report is retained and was not deployed.
+
+The maintained builder now runs conversion, identity and persistence tests
+after patching and before stage/package, sharing the work-local Go cache.
+crio-resource-persistence-package-r2 is the fresh qualification of the corrected
+port with this ordering. This reduces wasted compilation on focused failures;
+it does not change base build-bsd/publication policy or host installation.
+
+2026-11-15 revision13 package and deployment
+------------------------------------------
+crio-resource-persistence-package-r2 PASS, including focused conversion,
+identity and persistence tests before production compilation, stage/plist,
+package payload and dependency checks. Binary SHA256:
+27d44f05468bc7b0e871144a12853d1dfcc79b30f663a08e9de6d8ddd360b961
+Package SHA256:
+ca745f3b25cbaf2143eaeaf577254f422457f1a2c6f4985f70ae3f3cc51c932f
+Build report SHA256:
+c3f8355a2c31d333c78b68fd817b144457a21583823222620ed995ae3bb0fe0e
+
+crio-resource-persistence-deploy-r1 installed the verified package on the idle
+standalone guest22250, backed up the previous binary, verified readiness and
+dependencies. ocijail4 and kernel46 remain unchanged. This is deployment
+acceptance only. cri-stopped-history-crio13-r1 is running for both ABIs;
+native full67 follows only after its PASS and cleanup. The joined worker and
+host have not been upgraded.
+
+2026-11-15 revision13 focused persistence qualification
+------------------------------------------------------
+cri-stopped-history-crio13-r1 PASS for native 5BSD and Linux fixtures. Both
+report CPU1 and CONTAINER_EXITED after stop and after the subsequent daemon
+restart. Cleanup errors are empty; original configuration is restored, no
+containers/pods/jails remain, and the image inventory is unchanged. Evidence
+archive SHA256:
+9d43d5aa1a17c4b3ef802288e2dd099267639c51f0185ed1348a8bd70261628c
+This history-only run skips rejection groups and intermediate CPU masks;
+revision13 broader regression and Kubernetes resize qualification remain open.
+
+Test cadence: batch a few related features, run their focused checks before
+production compilation where possible, build the batch once, and exercise
+its targeted native/Linux guest cases. Run broader upstream regression after
+the batch stabilizes. Keep compilation and timed VM tests sequential; retain
+load/activity evidence without weakening functional deadlines. Avoid repeat
+builds or broad suites unless changes, failures or unresolved risks warrant
+them. This application testing policy changes no base build-bsd contract.
+
+Follow-up review: concurrent CRI updates remain unqualified
+---------------------------------------------------------
+Pinned server/container_update_resources.go updates the in-memory spec via
+UpdateContainerLinuxResources after Runtime().UpdateContainer returns. The
+runtime operation lock covers the runtime command and revision13 persistent
+config write, but not that later memory update. Two overlapping successful
+RPCs could therefore apply their memory updates in a different order from
+the runtime commands. Live affinity reads may hide this until container stop;
+this is a source-review concern, not a reproduced live failure. NRI's update
+path also calls UpdateContainerLinuxResources and must be included in any
+repair. Do not claim concurrent CRI update qualification from the serial
+focused runs or the OCI update concurrency tests.
+
+The next focused batch should exercise overlapping CPU0/CPU1 RPCs, compare
+the final live jail mask with stopped status and restart-restored status, and
+cover update/stop overlap. Determine final placement from the kernel after
+all calls finish; RPC launch or response order does not establish runtime
+application order. Preserve the current binary during broader regression.
+
+Focused overlapping-update test prepared
+----------------------------------------
+check-cri-resource-lab.py --concurrent-only selects both ABI fixtures by
+default, skips rejection groups, starts four CPU0/CPU1 update clients behind
+a barrier and collects all outcomes before checking them. It requires client
+call overlap, reads final placement from the live jail, stops before daemon
+restart, and compares stopped and restart-restored resource status. This order
+prevents daemon recovery from masking stale in-memory resource state. Client
+overlap does not guarantee a specific server interleaving or prove absence
+of all races; update/stop overlap remains separate coverage.
+
+test-cri-resource-overlap.py passes four local checks (success, rejection,
+subprocess timeout with partial output, and process-launch failure), verifying
+that all four outcomes are retained before the verdict. These use injected
+subprocess responses, not a guest or real CRI calls. Syntax and launcher help
+checks pass. Live --concurrent-only execution is pending completion/cleanup
+of crio13-full67-native-r1; do not run it concurrently with critest.
+
+Apply the same feature-batch cadence to remaining networking, storage and
+cluster work: complete the related implementation, exercise targeted normal,
+error and recovery paths, then run broader regression before advancing.
+
+Revision14 candidate: serialize resource publication
+--------------------------------------------------
+The reviewed source permits runtime updates A/B followed by memory publication
+B/A because the OCI operation lock ends before UpdateContainerLinuxResources.
+Revision14 introduces a per-container resource guard on FreeBSD. Both CRI and
+NRI paths call updateContainerResourceState, holding this guard through runtime
+application/persistence and subsequent memory publication. ResourceStatus takes
+the same guard before opLock, so a stopped-status read cannot see a successful
+update halfway through publication. Lock order is resource guard, opLock, then
+metadata lock as needed. NRI plugin callbacks remain outside the guard. Other
+platforms retain their prior synchronization through a no-op platform guard.
+
+Failed runtime/persistence calls do not publish memory state; the existing
+explicit partial-runtime-change persistence error remains possible. This does
+not add rollback or power-loss atomicity. No hard CPU/memory limits are added.
+
+Added focused Go tests check that apply and publish both hold the guard, that
+publication follows apply, that an independent container guard remains free,
+and that errors/panics release the guard without publishing failed updates.
+The maintained package builder runs them before production compilation.
+crio-resource-ordering-review-r1 records ten cleanly applied patches, gofmt
+and builder syntax checks. Those initial reviews did not execute Go tests or compile the port; the
+subsequent fresh build passed as recorded below. Live qualification is pending. The revision13 concurrent-only baseline subsequently passed for both
+ABIs (details below). Candidate14 has passed its fresh build/package checks;
+qualify the whole update/rejection/status/recovery batch after its build passes.
+Defer further broad runs until that batch is stable. No kernel or base
+build-bsd contract change is involved.
+
+CPU-manager integration boundary (source audit)
+---------------------------------------------
+The pinned FreeBSD container manager still constructs a fake CPU manager in
+InternalContainerLifecycle, uses no-op resource admission and returns no CPU
+allocations. Current port patches do not replace those methods. MachineInfo
+reports CPU counts but no cAdvisor Topology. The existing !windows CPU-manager
+update method already sends a Linux CRI envelope containing only CpusetCpus,
+which matches the runtime work; the missing pieces are manager construction,
+real topology, allocation/admission/lifecycle, checkpoint reconciliation and
+podresources reporting. The older default port work tree is not the deployed
+revision6 build: current patches also implement CRI resource/user conversion,
+so its old nil conversion stubs must not be treated as current port behavior.
+
+Do not infer package/NUMA identity from scheduler cache groups. Host
+kern.sched.topology_spec exposes cache groups and SMT siblings. Source already
+contains amd64 cpu_physical_topology in sys/x86/x86/mp_x86.c, consumed by
+compat/linsysfs; this is a useful kernel-side starting point, not proof of a
+native userspace topology ABI or of deployment in a particular guest kernel.
+A complete CPU-manager batch needs authoritative logical-CPU/core/package/NUMA
+mapping, reserved/shared/exclusive pool behavior, restart recovery, container
+removal/reuse, initial placement plus reconciliation, and native/Linux workload
+checks. Passing standalone CRI CPU updates does not establish these features.
+
+Revision14 review follow-up: isolate published resource snapshots
+--------------------------------------------------------------
+Container.Spec returns a shallow struct copy. UpdateContainerLinuxResources
+previously wrote through its Linux/Resources/CPU/Memory pointers before SetSpec,
+so an existing reader's snapshot could change during publication even with
+writers serialized. The candidate now copies those modified branches and the
+Unified map on FreeBSD before applying the update. Scalar pointees and other
+unmodified spec branches remain shared; this helper is not a general deep copy.
+Other platforms retain their prior behavior. The extra allocations occur on
+resource updates, not on workload syscalls or packet processing. No measured
+performance claim is made.
+
+Two queued Go tests check preservation of the old CPU/memory/map snapshot and
+absent branches. The maintained builder runs them alongside ordering tests.
+crio-resource-copy-review-r1 records four clean patch applications, gofmt and
+builder syntax only. Go tests and the production package build subsequently passed. Revision14
+live qualification remains pending.
+
+Revision13 concurrency baseline and performance limits (2026-11-15)
+----------------------------------------------------------------
+cri-concurrent-crio13-r1 passed on the two-CPU softupdates guest with CRI13
+and ocijail4. Four overlapping clients per ABI returned success; final kernel
+CPU masks were native=0 and Linux=1. Reported resources agreed after stop and
+a stopped daemon restart. Configuration restored, image inventory unchanged,
+and final pod/container/jail inventories empty. Archive SHA256:
+22d5fa1ea832bc689a297ae17b44c5a15f719aeebc69fc35538cdcae1e9127ec.
+This test establishes client overlap, not a chosen server interleaving. A PASS
+on the old version does not disprove the source ordering/snapshot races. The
+candidate's focused synchronization tests and full live resource batch remain
+required. No Kubernetes CPU-manager allocation or resize claim follows.
+
+The preceding native full67 suite FAILED after 12 passes and two failed or
+timed-out sandbox setup cases. Its pending archive worker subsequently exited;
+API recovery was observed without restarting CRI-O. Three minimal-pause
+lifecycles then passed with complete reclamation in
+crio-softupdates-minimal-pause-r1. Creation times including SSH overhead were
+91.865, 32.760 and 4.393 seconds; these are not stable runtime latency numbers.
+External buildworld work overlapped these tests. A concurrency-run activity
+sample recorded host100% busy and QEMU0.567 CPU cores over ten seconds. Neither
+load nor the smaller image is established as the exclusive explanation of the
+failed broad suite; retain the failed evidence and rerun on the final runtime.
+
+Revision14 fresh package validation
+----------------------------------
+crio-resource-ordering-package-r1 PASS: checksums, patch application, resource
+conversion/identity/persistence/order/snapshot tests, stage, plist and package
+checks completed. The package payload matches the staged binary and records
+all four runtime dependencies, including ocijail4. This uses installed build
+dependencies; it is not a fresh build of the entire dependency graph.
+Binary SHA256: 0699a22eab988a87af21cfed58e67d30e924280be261b7d0cd22e02b3f79ba6c
+Package SHA256: 7f6429e9419a9376b252cc1d2dc7f4ee7e35f73828978a9ccd243ee211364a0e
+Ordering tests prove helper lock coverage, failure publication behavior and
+panic release; they do not exercise live NRI callbacks. Snapshot tests prove
+old modified branches are preserved, not general immutability of the OCI spec.
+Deployment and full native/Linux resource/rejection/recovery testing are the
+next gates. No measured candidate-versus-baseline performance result exists.

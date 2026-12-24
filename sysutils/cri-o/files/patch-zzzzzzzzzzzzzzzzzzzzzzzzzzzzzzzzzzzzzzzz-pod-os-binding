@@ -1,0 +1,79 @@
+--- server/image_platform.go
++++ server/image_platform.go
+@@ -15,6 +15,7 @@
+ )
+ 
+ const imagePolicyReceipt = sandbox.ImagePolicyReceiptAnnotation
++const requestedPodOSAnnotation = "io.5bsd.cri.requested-pod-os"
+ 
+ func imagePlatformContext(base *imageTypes.SystemContext, required string) *imageTypes.SystemContext {
+ 	result := imageTypes.SystemContext{}
+@@ -70,9 +71,14 @@
+ 			}
+ 		}
+ 	}
+-	_, _, err := s.config.RequiredImagePolicy(req.RuntimeHandler)
++	required, _, err := s.config.RequiredImagePolicy(req.RuntimeHandler)
+ 	if err != nil {
+ 		return nil, err
++	}
++	if runtime.GOOS == "freebsd" {
++		if requested, ok := req.Config.Annotations[requestedPodOSAnnotation]; ok && (requested != "linux" || required != requested) {
++			return nil, fmt.Errorf("requested pod OS %q requires an explicitly configured matching image OS policy for runtime handler %q", requested, req.RuntimeHandler)
++		}
+ 	}
+ 	// Metadata must remain exactly the caller's metadata in all CRI responses.
+ 	return req, nil
+--- server/runtime_status.go
++++ server/runtime_status.go
+@@ -4,6 +4,7 @@
+ 	"context"
+ 	"encoding/json"
+ 	"fmt"
++	"runtime"
+ 
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ )
+@@ -69,6 +70,9 @@
+ 			return nil, fmt.Errorf("creating runtime info: %w", err)
+ 		}
+ 
++		if runtime.GOOS == "freebsd" {
++			info["io.5bsd.cri.requested-pod-os-capability"] = `"v1"`
++		}
+ 		resp.Info = info
+ 	}
+ 
+--- server/image_platform_freebsd_test.go
++++ server/image_platform_freebsd_test.go
+@@ -129,3 +129,30 @@
+ 		}
+ 	}
+ }
++
++func TestRequestedPodOSRequiresMatchingHandler(t *testing.T) {
++	s := platformServer()
++	for _, tt := range []struct {
++		name, handler, requested string
++		present, ok              bool
++	}{
++		{"native unmarked", "", "", false, true},
++		{"native marked linux", "", "linux", true, false},
++		{"native named marked linux", "ocijail", "linux", true, false},
++		{"linux handler", "linux-jail", "linux", true, true},
++		{"unknown handler", "missing", "linux", true, false},
++		{"invalid marker", "linux-jail", "windows", true, false},
++		{"empty marker", "linux-jail", "", true, false},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			req := &types.RunPodSandboxRequest{RuntimeHandler: tt.handler, Config: &types.PodSandboxConfig{Annotations: map[string]string{}}}
++			if tt.present {
++				req.Config.Annotations[requestedPodOSAnnotation] = tt.requested
++			}
++			_, err := s.bindSandboxImagePolicy(req)
++			if (err == nil) != tt.ok {
++				t.Fatalf("unexpected result: %v", err)
++			}
++		})
++	}
++}

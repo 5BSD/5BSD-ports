@@ -1,7 +1,6 @@
 PORTNAME=	lldap
 DISTVERSIONPREFIX=	v
-DISTVERSION=	0.6.3
-PORTREVISION=	4
+DISTVERSION=	0.6.4
 CATEGORIES=	net
 
 MAINTAINER=	aokblast@FreeBSD.org
@@ -16,13 +15,9 @@ BUILD_DEPENDS=	gzip:archivers/gzip \
 		wasm-bindgen:www/wasm-bindgen-cli
 LIB_DEPENDS=	libzstd.so:archivers/zstd
 
-USES=		cargo
+USES=		cargo cpe
 
 USE_GITHUB=	yes
-GH_ACCOUNT=	inejge:ldap3
-GH_PROJECT=	ldap3:ldap3
-GH_SUBDIR=	third_party/ldap3:ldap3
-GH_TAGNAME=	ba38bc573d63b:ldap3
 
 CARGO_INSTALL_PATH=	server set-password migration-tool
 

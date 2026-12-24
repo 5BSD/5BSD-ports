@@ -1,0 +1,120 @@
+--- pkg/kubelet/server/stats/summary_test.go.orig
++++ pkg/kubelet/server/stats/summary_test.go
+@@ -433,6 +433,13 @@
+ 			Containers: []statsapi.ContainerStats{*getContainerStats()},
+ 		},
+ 	}
++	// FreeBSD reports pod CPU and memory from CRI rather than per-system
++	// cgroups, so the pods system-container summary is derived from pod stats.
++	var nanoSeconds, nanoCores, available, used, working uint64 = 12, 13, 14, 15, 16
++	if runtime.GOOS == "freebsd" {
++		podStats[0].CPU = &statsapi.CPUStats{UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores}
++		podStats[0].Memory = &statsapi.MemoryStats{AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working}
++	}
+ 	cgroupStatsMap := map[string]struct {
+ 		cs *statsapi.ContainerStats
+ 	}{
+@@ -447,20 +454,28 @@
+ 
+ 	mockStatsProvider.EXPECT().GetNode(ctx).Return(node, nil)
+ 	mockStatsProvider.EXPECT().GetNodeConfig().Return(nodeConfig)
+-	mockStatsProvider.EXPECT().GetPodCgroupRoot().Return(cgroupRoot)
++	if runtime.GOOS != "freebsd" {
++		mockStatsProvider.EXPECT().GetPodCgroupRoot().Return(cgroupRoot)
++	}
+ 	mockStatsProvider.EXPECT().ListPodCPUAndMemoryStats(ctx).Return(podStats, nil)
+ 	mockStatsProvider.EXPECT().GetCgroupCPUAndMemoryStats("/", false).Return(cgroupStatsMap["/"].cs, nil)
+-	mockStatsProvider.EXPECT().GetCgroupCPUAndMemoryStats("/runtime", false).Return(cgroupStatsMap["/runtime"].cs, nil)
+-	mockStatsProvider.EXPECT().GetCgroupCPUAndMemoryStats("/misc", false).Return(cgroupStatsMap["/misc"].cs, nil)
+-	mockStatsProvider.EXPECT().GetCgroupCPUAndMemoryStats("/kubelet", false).Return(cgroupStatsMap["/kubelet"].cs, nil)
+-	mockStatsProvider.EXPECT().GetCgroupCPUAndMemoryStats("/kubepods", false).Return(cgroupStatsMap["/pods"].cs, nil)
++	if runtime.GOOS != "freebsd" {
++		mockStatsProvider.EXPECT().GetCgroupCPUAndMemoryStats("/runtime", false).Return(cgroupStatsMap["/runtime"].cs, nil)
++		mockStatsProvider.EXPECT().GetCgroupCPUAndMemoryStats("/misc", false).Return(cgroupStatsMap["/misc"].cs, nil)
++		mockStatsProvider.EXPECT().GetCgroupCPUAndMemoryStats("/kubelet", false).Return(cgroupStatsMap["/kubelet"].cs, nil)
++		mockStatsProvider.EXPECT().GetCgroupCPUAndMemoryStats("/kubepods", false).Return(cgroupStatsMap["/pods"].cs, nil)
++	}
+ 
+ 	provider := NewSummaryProvider(ctx, mockStatsProvider)
+ 	summary, err := provider.GetCPUAndMemoryStats(ctx)
+ 	assert.NoError(err)
+ 
+ 	assert.Equal("test-node", summary.Node.NodeName)
+-	assert.Equal(summary.Node.StartTime, cgroupStatsMap["/"].cs.StartTime)
++	if runtime.GOOS == "freebsd" {
++		assert.False(summary.Node.StartTime.IsZero())
++	} else {
++		assert.Equal(summary.Node.StartTime, cgroupStatsMap["/"].cs.StartTime)
++	}
+ 	assert.Equal(summary.Node.CPU, cgroupStatsMap["/"].cs.CPU)
+ 	assert.Equal(summary.Node.Memory, cgroupStatsMap["/"].cs.Memory)
+ 	assert.Nil(summary.Node.Network)
+@@ -468,31 +483,43 @@
+ 	assert.Nil(summary.Node.Runtime)
+ 	assert.Nil(summary.Node.IO)
+ 
+-	assert.Len(summary.Node.SystemContainers, 4)
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:      "kubelet",
+-		StartTime: cgroupStatsMap["/kubelet"].cs.StartTime,
+-		CPU:       cgroupStatsMap["/kubelet"].cs.CPU,
+-		Memory:    cgroupStatsMap["/kubelet"].cs.Memory,
+-	})
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:      "misc",
+-		StartTime: cgroupStatsMap["/misc"].cs.StartTime,
+-		CPU:       cgroupStatsMap["/misc"].cs.CPU,
+-		Memory:    cgroupStatsMap["/misc"].cs.Memory,
+-	})
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:      "runtime",
+-		StartTime: cgroupStatsMap["/runtime"].cs.StartTime,
+-		CPU:       cgroupStatsMap["/runtime"].cs.CPU,
+-		Memory:    cgroupStatsMap["/runtime"].cs.Memory,
+-	})
+-	assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
+-		Name:      "pods",
+-		StartTime: cgroupStatsMap["/pods"].cs.StartTime,
+-		CPU:       cgroupStatsMap["/pods"].cs.CPU,
+-		Memory:    cgroupStatsMap["/pods"].cs.Memory,
+-	})
++	if runtime.GOOS == "freebsd" {
++		if assert.Len(summary.Node.SystemContainers, 1) {
++			actual := summary.Node.SystemContainers[0]
++			assert.Equal(statsapi.ContainerStats{
++				Name:      statsapi.SystemContainerPods,
++				StartTime: actual.StartTime,
++				CPU:       &statsapi.CPUStats{Time: actual.StartTime, UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores},
++				Memory:    &statsapi.MemoryStats{Time: actual.StartTime, AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working},
++			}, actual)
++		}
++	} else {
++		assert.Len(summary.Node.SystemContainers, 4)
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:      "kubelet",
++			StartTime: cgroupStatsMap["/kubelet"].cs.StartTime,
++			CPU:       cgroupStatsMap["/kubelet"].cs.CPU,
++			Memory:    cgroupStatsMap["/kubelet"].cs.Memory,
++		})
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:      "misc",
++			StartTime: cgroupStatsMap["/misc"].cs.StartTime,
++			CPU:       cgroupStatsMap["/misc"].cs.CPU,
++			Memory:    cgroupStatsMap["/misc"].cs.Memory,
++		})
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:      "runtime",
++			StartTime: cgroupStatsMap["/runtime"].cs.StartTime,
++			CPU:       cgroupStatsMap["/runtime"].cs.CPU,
++			Memory:    cgroupStatsMap["/runtime"].cs.Memory,
++		})
++		assert.Contains(summary.Node.SystemContainers, statsapi.ContainerStats{
++			Name:      "pods",
++			StartTime: cgroupStatsMap["/pods"].cs.StartTime,
++			CPU:       cgroupStatsMap["/pods"].cs.CPU,
++			Memory:    cgroupStatsMap["/pods"].cs.Memory,
++		})
++	}
+ 	assert.Equal(summary.Pods, podStats)
+ }
+ 

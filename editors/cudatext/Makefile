@@ -1,5 +1,6 @@
 PORTNAME=	cudatext
-PORTVERSION=	1.238.0.0
+PORTVERSION=	1.241.1.0
+PORTREVISION=	1
 CATEGORIES=	editors
 PKGNAMESUFFIX=	${LAZARUS_PKGNAMESUFFIX}
 
@@ -7,7 +8,7 @@ MAINTAINER=	acm@FreeBSD.org
 COMMENT=	Cross-platform text editor, written in Lazarus
 WWW=		https://uvviewsoft.com/
 
-LICENSE=	MPL20
+LICENSE=	MPL-2.0
 
 ONLY_FOR_ARCHS=	aarch64 amd64 i386 powerpc64 powerpc64le
 
@@ -16,14 +17,14 @@ USE_XORG=	x11
 USE_GITHUB=	yes
 GH_ACCOUNT=	Alexey-T
 GH_PROJECT=	CudaText
-GH_TUPLE=	bgrabitmap:bgrabitmap:6ada359:bgrabitmap/bgrabitmap \
+GH_TUPLE=	bgrabitmap:bgrabitmap:96bbb01:bgrabitmap/bgrabitmap \
 		Alexey-T:EncConv:8caaa6b:encconv/encconv \
 		Alexey-T:ATBinHex-Lazarus:ac03d54:atbinhex/atbinhex \
-		Alexey-T:ATFlatControls:a118150:atflatcontrols/atflatcontrols  \
-		Alexey-T:ATSynEdit:cebc336:atsynedit/atsynedit \
-		Alexey-T:ATSynEdit_Cmp:957dd37:atsyneditcmp/atsyneditcmp \
-		Alexey-T:EControl:7650f28:econtrol/econtrol \
-		Alexey-T:ATSynEdit_Ex:c525ee5:atsyneditex/atsyneditex \
+		Alexey-T:ATFlatControls:7419c2e:atflatcontrols/atflatcontrols  \
+		Alexey-T:ATSynEdit:1570f51:atsynedit/atsynedit \
+		Alexey-T:ATSynEdit_Cmp:76e996c:atsyneditcmp/atsyneditcmp \
+		Alexey-T:EControl:4b69acc:econtrol/econtrol \
+		Alexey-T:ATSynEdit_Ex:b89a6b7:atsyneditex/atsyneditex \
 		Alexey-T:Python-for-Lazarus:fda3fdb:python4lazarus/python4lazarus \
 		Alexey-T:Emmet-Pascal:df69312:emmet/emmet \
 		Alexey-T:UniqueInstance:753f823:uniqueinstance/uniqueinstance

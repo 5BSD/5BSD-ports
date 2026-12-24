@@ -22,6 +22,15 @@ configured hardware update repository or a home-directory repository.
 
 What 5BSD maintains beyond upstream FreeBSD
 -----------------------------------------
+SPIRE: security/spire (SPIRE 1.15.4 server and agent) has the unix workload
+attestor at upstream-on-Linux parity: callers by LOCAL_PEERCRED, path by
+KERN_PROC_PATHNAME.  Hardened with 5BSD mechanisms: the agent runs as its
+own user spireagent (810), both daemons disable trace and cores
+(procctl), the caller check refuses an exec after accept (kinfo_proc audit
+token fields), callers in other jails are refused by default
+(jailed_callers), listener rights and Boundary states are locked, and
+daemon(8) restarts both.  Limits in its pkg-message and README.5BSD.
+
 Inventory checked 2026-11-05 after merging FreeBSD ports main 30927e6a72.
 Upstream is the "freebsd" remote (https://git.freebsd.org/ports.git); later
 syncs merge freebsd/main, without rewriting history. Run
@@ -176,15 +185,1395 @@ dependencies. Qualify Java/native helpers, headless analysis, GUI, and the
 Python-enabled LLDB debugger path. Its llvm19/Python 3.11 examples are not
 our package version policy; use one explicitly matched, supported pair.
 
-ESP SDK: planned, interpreted here as Espressif ESP-IDF. A 5BSD-specific
-source repository was not found in the public organization inventory;
-confirm its source and maintainer before adding a claimed fork URL.
+ESP-IDF RISC-V integration (work in progress)
+----------------------------------------------
+FreeBSD ports sync candidate: the merged tree includes upstream through
+2026-12-14 and Python 3.12.16. The 5BSD SDK origins remain present; a
+reduced-fixture dependency graph resolves the same 203 origins, and all
+30 versioned direct SDK dependency bounds pass. All 193 selected source
+files for the 50 dependency origins with changed distinfo pass checksum
+verification. This is not a clean dependency build or installation test.
+Bazel 9.3.3_3 staged, passed packing-list and stage QA checks, and produced
+a package using Go 1.26, installed OpenJDK 21.0.12, and NO_DEPENDS; the
+merged tree selects Go 1.27 and a newer OpenJDK 21.0.13.1; neither was used
+for that Bazel build. The updated OpenJDK separately staged, passed plist and
+stage QA checks, produced a package with NO_DEPENDS, and passed virtual-thread
+and child-process smoke tests. A clean dependency build and guest install are
+still needed. The staged Bazel executable built
+C3 firmware using the current SDK Bazel rule in a sandbox without repository
+downloads; esptool verified the target ID, checksum and hash. A repeat with
+the staged OpenJDK 21.0.13.1 also built and verified the C3 image. S31 analysis
+passed and Xtensa analysis was rejected; this was not an S31 firmware build.
+Python 3.12.16_3 staged and packaged with NO_DEPENDS and an experimental
+local audit overlay. Its staged interpreter passed 178 IMAP and POP tests
+(six skipped). A guest installed it and the setuptools candidate with
+previously built dependencies; an initial IMAP timeout case failed with
+connection refused. A diagnostic rerun passed eight instrumented repetitions,
+the full IMAP/POP and setuptools tests, and ended VM_CLEAN; the first failure
+remains unexplained. The ports SONAME QA check now identifies GDB Python helpers
+correctly; its regression also checks that a real ELF without a SONAME still warns.
+A 5BSD guest installed a selected 54-archive Bazel dependency set and
+`pkg check -d -a` passed. Its offline build failed because the fresh
+project had no cached registry metadata for rules_cc available to Bazel;
+the guest verdict was VM_NOT_CLEAN. A host rerun and a fresh guest rerun
+with a matching lockfile and cached artifacts passed with repository
+downloads disabled. The fresh guest installed the selected 54 archives,
+passed pkg check, built an offline genrule and returned VM_CLEAN; it did
+not build ESP firmware or establish a clean dependency build. An origin-only audit against the synced
+fixture initially found an older Textual archive missing py-linkify-it-py;
+the later corrected Textual archive has that origin. After substituting
+it, the latest exported SDK and linkify archives, and the newer Python
+candidate, 118 archives passed the origin screen and two recorded tool
+archive paths were absent. Native binutils 2.44_2,1 was rebuilt with
+NO_DEPENDS and passed packing-list, stage QA, package creation and an
+assembler, linker, archive and executable smoke test; its declared direct
+origins were present. The port disables its upstream full test target.
+The RISC-V GDB port was rebuilt with NO_DEPENDS;
+its staged RISC-V architecture, Python and host-charset tests, packing
+list and stage QA passed, and a package was created. Its direct origins
+also passed this screen. These screens do not validate versions, options,
+provenance, or transitive closure.
+A separate package-name screen of the same 120 recorded candidates found
+66 matches to the synced ports, 52 differences and two missing paths.
+A name difference calls for review; it does not alone prove dependency
+incompatibility, and the screen does not check options or provenance.
+Clean package qualification
+and installation remain outstanding.
+The synced Go 1.27 compatibility candidate selects the modern group syscall
+ABI on 5BSD 16 and checks its bootstrap filesystem ABI. Its native full
+port test passed; the privileged credential test was skipped on the host.
+A fresh build passed packing-list and stage QA and produced a package with
+NO_DEPENDS; its archive contains no patch backups. FreeBSD 15 without
+COMPAT14 remains an unresolved compatibility case. In a 5BSD guest, the
+ABI-selection test passed, but the privileged credential case skipped after
+the nobody child received EACCES; the guest script reported failure. Its
+temporary-directory permissions are a possible cause, not a proven diagnosis.
+A separate 5BSD 16 guest ran Go as root, queried parent groups, and used
+`syscall.Credential` to launch /usr/bin/id as nobody with an explicit
+supplementary group; uid and group checks passed. This used an earlier
+candidate archive and does not explain the skipped death-signal test or
+cover other kernels or policies. The guest verdict was VM_CLEAN.
+
+The synced libffi 3.8.3 candidate uses GNU Make: the BSD make
+build warned that it could not interpret the release's `$(shell ...)`
+expression. The test guard now rejects an unavailable DejaGnu driver and
+a missing or empty passing-test summary; both negative checks passed.
+The GNU Make build staged with normal dependency and vulnerability
+checks. Its DejaGnu suite reported 1,974 expected passes and 11
+unsupported cases using a privately prepared test harness. Its packing
+list, stage QA, package creation and direct-origin screen also passed.
+The guarded rerun reported the same 1,974 passes and 11 unsupported
+cases. A fresh guest installed the package, passed pkg check, exercised
+ffi_call and an executable closure, and returned VM_CLEAN.
+
+The synced Bison 3.8.2_3 build staged and packaged, but its native suite
+reported one unexpected GLR C++ failure among 716 run, with 60 skips.
+A debug core showed a restored GLR stack indexing an empty lookahead
+vector. The merged 3.8.2_4 candidate restores the corresponding slot; its staged
+Bison generated the failing parser, which passed at -O0 and -O2. Package
+creation, packing-list and stage QA checks passed. The full native suite
+passed 716 tests, with 60 skipped.
+The extracted 3.8.2_4,1 package generated a parser that compiled natively;
+its manifest records gettext-runtime 1.0_1, older than the current tree.
+
+The synced Bash 5.3.20_1 port staged with normal dependency checks and
+passed packing-list and stage QA, producing an archive. Its build used
+the installed gettext-runtime 1.0_1; the synced tree selects 1.0_2.
+A guest installed Bash with gettext-runtime 1.0_2 and indexinfo, passed
+pkg dependency checks and Bash smoke tests, and returned VM_CLEAN. A
+clean build against the updated dependency remains unverified. Two test-only
+patches select the Big5 locale spelling actually reported by locale -a.
+A fresh patch phase applied both; Unicode passed 1,770 checks. A native
+terminal-backed regression invoked 86 test scripts using a private locale
+fixture that supplies the host's missing zh_TW.Big5 LC_NUMERIC. Its only
+output difference was the host POSIX-TZ weekday error in run-printf;
+the harness returns success even when output differs. Neither that host
+error nor the incomplete installed locale is fixed by this port change.
+
+The synced gettext-runtime 1.0_2 staged with normal dependency checks,
+passed packing-list and stage QA, and produced a package. The port's
+native check target reported zero tests. Direct tests of the staged
+library and commands passed translation, plural and envsubst checks.
+A 5BSD guest installed the package and indexinfo, passed pkg dependency
+checks and the same functional checks, and returned VM_CLEAN.
+
+The synced libnghttp2 1.71.0_1 port staged and packaged with normal
+dependency checks; packing-list and stage QA passed. The port now runs the
+bundled native tests: 197 protocol and 5 allocation-failure cases passed
+against its built library. A staged shared-library client-preface smoke test
+passed. Guest package installation remains unverified.
+
+The synced rhash 1.4.6_1 port staged and packaged with normal dependency
+checks, passed packing-list and stage QA, and passed 26 native test groups.
+A staged shared-library SHA-256 smoke check passed. Its archive records the
+older host gettext-runtime 1.0_1; a clean build against 1.0_2 remains open.
+A mixed-test-source guest attempt timed out under load before the package
+check; it gives no installation verdict.
+
+The synced libunistring 1.5 port staged and packaged with normal dependency
+checks; packing-list and stage QA passed. Its native suite reported 648
+passes, 34 skips and no failures. A representative test wrapper loaded the
+newly built shared library. A guest installed it with indexinfo, passed
+package dependency and file checks and a Unicode smoke test, and returned
+VM_CLEAN. Its stage declared five test-source roots; a clean-stage run remains
+unverified.
+
+The synced expat 2.11.0_1 port staged and packaged with normal dependency
+checks and the TEST option enabled; packing-list and stage QA passed. Its
+native test binary passed 5,556 checks against an instrumented static test
+library, and an XML parsing smoke test passed against the staged shared
+library. A 5BSD guest installed it and libyaml, passed pkg dependency and
+XML/YAML parsing checks, and returned VM_CLEAN. The guest stage explicitly
+declared five test-source roots; a clean-stage run remains unverified.
+
+The synced libyaml 0.2.7 port staged and packaged with normal dependency
+checks, passed packing-list and stage QA, and passed all three native tests.
+Libtool execution resolves the freshly built library in the build tree.
+The same mixed-test-source guest installed it with expat and passed package
+dependency and parser smoke checks (VM_CLEAN); a clean-stage run remains open.
+
+The synced findutils 4.11.0_1 and getopt 2.42.4 ports staged and
+packaged with normal dependency checks; packing-list and stage QA checks
+passed. Getopt passed enhanced-mode and quoted-argument smoke checks;
+the port does not define a native test target. Findutils native tests
+using a private DejaGnu harness encountered a test setup error because
+BSD touch requires seconds in an ISO timestamp. The test-only patch
+adds seconds without changing the instant; a fresh patch phase applied
+it and the affected printf case passed at all four optimization levels.
+The next full run passed 487 find and 96 xargs cases but failed ten
+locate cases: the test used the installed gfrcode name in the build tree.
+A second test-only patch supplies the found build-tree helper to updatedb;
+its 32-case locate rerun passed. The full rerun with both patches passed
+487 find, 96 xargs and 32 locate cases, but six of 424 gnulib tests failed
+under zh_CN.GB18030; 373 passed and 45 skipped. A separate host-libc
+probe finds that the fullwidth small m is neither alphabetic nor lowercase
+and does not uppercase in zh_CN.GB18030, while it is classified and mapped
+in zh_CN.GB2312 and en_US.UTF-8. The current source locale data includes
+the character and its GB18030 mapping. Regenerating LC_CTYPE produced the
+installed file byte-for-byte. Its extended rune ranges are unsigned-sorted,
+but libc searches signed ranges. An isolated localedef candidate clears the
+high bit of four-byte GB18030 runes as libc does and requires both input and
+output values to be consecutive when merging case-map ranges. With a private
+locale generated by the candidate, the full gnulib suite passed 379 cases,
+skipped 45 and failed none. It also fixes three UTF-8 Greek case mappings.
+The source candidate and locale are not installed or merged, and this is not
+yet a passing native port test on the installed system.
+The port's xargs signal-test helper also needed the configured gettext
+library at link time; a test-only Makefile patch adds it. With that patch
+and the private candidate locale, the port test completed successfully:
+the final shell-test stage passed 23 and skipped six, in addition to the
+gnulib results above. Dependency checks were bypassed for this run. The
+patch does not change installed findutils binaries; the running system still
+needs the locale correction for these results to apply without the override.
+
+The ports vulnerability check honors an explicit AUDITFILE. Its default
+remains the package database vulnerability file; an alternate database
+must retain current advisories and any applicable 5BSD backport ranges.
+
+The synced zstd 1.6.0 port keeps legacy v0.5-v0.7 decoding enabled by
+default and passes staged-library legacy tests. Upstream removed two
+experimental shared-library symbols without changing the soname; consumer
+compatibility and clean package qualification remain under review. The
+earlier 1.6.0 evaluation and 1.5.7 backport branches are superseded in
+integration history: the synced port retains default legacy decoding,
+and its checksummed 1.6.0 source contains all nonempty added lines from
+the backport. This source comparison is not a complete security or ABI
+qualification.
+
+The setuptools download-path security candidate is revision 5 in the
+synced tree. Its four port tests, including a local HTTP traversal regression,
+passed, as did staged packing-list and QA checks and package creation. These
+used private build tools and bypassed dependency and vulnerability checks.
+Its advisory range and clean package qualification remain unresolved; the
+current vulnerability audit still flags it.
+
 Upstream: https://github.com/espressif/esp-idf
-Existing upstream-derived comms/py-esptool covers flashing tooling, not the
-whole SDK. Package the supported compiler/toolchain, Python dependencies,
-CMake/Ninja, OpenOCD and target support with pinned versions and offline
-inputs. Test native 5BSD builds, flashing and debugging on selected Xtensa
-and RISC-V ESP boards. Do not describe Linux prebuilt tools as native support.
+The 5BSD ports work targets ESP-IDF 6.1.1 and its ten RISC-V targets,
+including ESP32-C3, C6, P4 and S31. Sandboxed Bazel hello-world builds passed
+for all ten using the staged SDK, compiler and private Python dependencies;
+esptool verified each image's target ID, checksum and hash. For the staged C3
+Bazel output, esptool 5.3.1 consumed its generated flash_args with merge-bin;
+the bootloader, partition table and application matched the merged bytes at
+their specified offsets. The documented write-flash invocation parsed those
+arguments and reached the expected missing-device error; no hardware was
+flashed. H21 and H4 are upstream preview targets. A 5BSD guest built the SDK from verified source
+archives, passed port tests, packing-list and stage QA, created and installed
+its package, checked installed dependencies, and ran the launcher; the guest
+verdict was clean. This used bootstrap dependency packages, NO_DEPENDS and
+DISABLE_VULNERABILITIES, so a clean dependency build and audit remain open.
+The three exported SDK, Textual and linkify archives contain their current
+direct runtime dependency origins; this does not prove transitive closure.
+The staged SDK also passed its port tests, packing-list
+and stage QA with dependencies bypassed. An earlier test package is missing
+runtime dependency metadata and is not installable. The SDK package target
+now refuses missing or wrong-origin declared runtime dependencies; this does
+not verify the dependencies' own metadata. A screen of 114 available
+candidate archives found 32 missing at least one current direct dependency
+origin. It does not verify versions, options, provenance or installation.
+A compiler guest also failed before its test because the cached host GCC
+package requires 32-bit compatibility libraries absent from that guest. A
+native host GCC package without that optional multilib was built and installed
+in a guest. A later 2026-12-12 guest repackaged the staged ESP compiler with
+its six declared runtime origins registered, installed it, passed pkg check,
+and used the installed C and C++ compilers to link RISC-V smoke programs. The
+guest completed VM_CLEAN. Its input stage and dependencies used bypasses,
+including vulnerability checks, and Python 3.12.15_2; this is not a clean
+current-dependency build or release qualification. The exported archive SHA-256
+is 4501bf667fffa9d9ce787dd1e882c150b6c32796211f176b80f8a0d95f4acf43.
+This does not change the RISC-V target scope.
+The native libuv dependency is patched for nested kqueues and FreeBSD
+unspecified-address behavior. Revision 2 passed staging, package checks and
+its native suite: 438 cases passed, 13 skipped and none failed, using a
+bounded 10x test timeout without dependency or vulnerability bypasses.
+A complete license and notice
+review remains open; the port's license field currently identifies only the
+SDK root license. Staged RISC-V libc source headers explicitly state
+`BSD-2-Clause-FreeBSD AND Apache-2.0`; Zigbee example headers include
+additional terms. SPDX text matches also include documentation examples
+and do not settle the package-wide terms or redistribution review.
+The staged-source filename scan identified 54 notice paths with 41 distinct
+contents, grouped in devel/esp-idf/license-notice-inventory.txt. Nine radio
+library README files are also hash-checked: several describe their prebuilt
+libraries as Apache-2.0, and the Bluetooth audio and C5/C6 controller files
+identify upstream-derived code and accompanying notices. The exact statements
+and remaining review are in devel/esp-idf/bundled-license-review.txt. This
+screen is not exhaustive and does not determine which terms apply.
+See https://github.com/espressif/esp-idf/releases/tag/v6.1.1
+and the work notes.
+Clean package installation and physical board tests remain unverified.
+The normal ports vulnerability gate currently flags Python 3.12.15 for
+CVE-2025-15366 and CVE-2025-15367; source-only fetch/checksum used an
+override. The dependency-input checksum gate also flags py-setuptools
+63.1.0_3 for CVE-2025-47273 and zstd 1.5.7_2 for CVE-2026-124851.
+Their source hashes pass with the vulnerability gate bypassed, which does not
+resolve the advisories. A disposable guest bootstrap test installed Python 3.12.15_1
+for isolated testing; no release build or installation exemption is claimed.
+A later disposable guest installed the locally patched Python 3.12.15_2,
+passed IMAP and POP3 tests, and checked the patched package and an unpatched
+control against a locally amended vulnerability database. The guest completed
+VM_CLEAN; this does not change the upstream vulnerability database.
+A separate guest regenerated and installed the Rich, Markdown, Rich Click,
+license-expression, esp-pylib and SBOM candidate package metadata, checked
+direct dependency records, and validated good and bad manifests. That guest
+completed VM_CLEAN using dependency and vulnerability bypasses. A repeat
+also completed VM_CLEAN and exported six rebuilt candidate archives; it used
+the older Python 3.12.15_1 and bypassed dependency and vulnerability checks.
+A Pydantic guest using Python 3.12.15_2 passed its installed stack and
+registered-package checks, completed VM_CLEAN and exported three candidates;
+its inputs and rebuilds also used bypasses. A filename screen now finds all
+116 expected archive names, but does not prove dependency metadata, versions,
+options, provenance or installation. A clean CMake guest rebuilt and installed
+a candidate, verified its direct origins and built and ran a Ninja C probe;
+its staged input and repackage used dependency and vulnerability bypasses.
+A component-manager guest also completed VM_CLEAN after installed-stack and
+functional checks; all 14 exported archives passed a current identity and
+direct-origin screen. Its staged inputs and rebuilds used dependency and
+vulnerability bypasses, so this does not qualify release packages.
+Separate clean guests passed the
+Expect/Ruby PTY and parser package tests and exported four candidate packages;
+a current direct-origin screen passed for those four and the nine SBOM and
+Pydantic candidates. These tests used staged inputs and dependency or
+vulnerability bypasses and are not release-package builds.
+ESP-IDF, the native compiler and their new dependency origins are enabled
+in this checkout. Clean package installation remains unverified. The
+existing pyserial port contains
+the serial discovery fix, and the esptool port is updated to 5.3.1.
+These SDK drafts are not verified release packages.
+
+5BSD-maintained origins and integration in progress:
+  devel/esp-idf                 SDK, pinned component source and host fixes
+  devel/riscv32-esp-elf         Native Espressif RISC-V cross compiler;
+                                runtime origins include devel/elfutils,
+                                devel/gettext-runtime, converters/libiconv,
+                                devel/ncurses, lang/gcc14 and lang/python312
+                                for the current Python flavor. Its native build
+                                also requires Rust, Meson, GNU binutils and
+                                GNU build tools; see the port for the full list.
+  devel/riscv32-esp-elf-gdb     Native Espressif RISC-V debugger 17.1.20260402;
+                                runtime origins: textproc/expat2, math/gmp,
+                                math/mpfr, devel/xxhash, archivers/zstd,
+                                devel/gettext-runtime, devel/readline,
+                                converters/libiconv for wide-character support,
+                                and lang/python312 for the current flavor.
+  devel/esp-rom-elfs            20260528 RISC-V ROM debugging symbols, including
+                                S31; staged tests and 6.0/6.1 SDK manifest
+                                checks pass, with dependencies bypassed
+  devel/openocd-esp32           Espressif USB JTAG debugger server, release
+                                20260831; depends on devel/capstone. Staged
+                                configuration tests pass for ten RISC-V targets
+  devel/esp-toolchain-master    Shared port implementation for that compiler
+  devel/py-reedsolo1            1.7 compatibility port for esptool 5;
+                                conflicts with existing reedsolo 2 package
+  devel/py-setuptools-esp-idf   Private setuptools 84.2.1 for SDK builds
+  devel/py-pyparsing-esp-idf    Draft private pyparsing 3.2.5
+  devel/py-click-esp-idf        Draft private Click 8.1.8
+  security/py-cryptography-esp-idf Draft private cryptography 46.0.7
+  devel/py-esp-pylib            Draft 1.2.1 Espressif Python utilities
+  devel/py-esp-idf-kconfig      Draft 3.15.0 configuration tooling
+  devel/py-esp-idf-size         Draft 2.4.0 firmware size analyzer
+  devel/py-esp-idf-panic-decoder Draft 1.5.0 RISC-V panic decoder
+  devel/py-esp-idf-sbom         Draft 1.5.0 SBOM tool for ESP-IDF 6.1;
+                                depends on devel/py-schema,
+                                textproc/py-license-expression, pyparsing,
+                                PyYAML, rich-click and esp-pylib. The staged
+                                manifest validation smoke test passes; package
+                                dependency registration remains unverified.
+  devel/py-esp-coredump         Draft 1.18.1 core dump tooling; dependencies
+                                include devel/py-construct, devel/py-pygdbmi,
+                                devel/py-pyelftools and comms/py-esptool
+                                (see port for the full list)
+  devel/py-esp-idf-monitor      Draft 1.11.0 serial monitor
+  devel/py-esp-idf-nvs-partition-gen Draft 0.4.0 NVS image generator
+  devel/py-idf-component-manager Draft 3.1.3 component manager; dependencies
+                                include devel/py-pathvalidate, devel/py-pydantic2,
+                                www/py-requests, devel/py-ruamel.yaml and
+                                sysutils/py-psutil (see port for full list)
+  devel/py-esp-idf-diag        Draft 0.2.0 diagnostics
+  devel/py-freertos-gdb         Draft 1.0.4 debugger helpers
+  devel/py-idf-drivers-gdb      Draft 0.1.1 driver helper for ESP-IDF 6.1;
+                                command registration tested with staged GDB
+                                16.3 and 17.1. Optional
+                                TERMIMAGE adds graphics/py-term-image for
+                                terminal framebuffer rendering.
+  devel/py-pyclang              Draft 0.7.0 clang-tidy integration
+  comms/py-esptool              Updated to 5.3.1 in checkout; built with private
+                                setuptools. Runtime origins for Python 3.12:
+                                lang/python312,
+                                devel/py-bitstring, devel/py-click,
+                                devel/py-intelhex, comms/py-pyserial,
+                                devel/py-pyyaml, devel/py-reedsolo1,
+                                devel/py-rich-click and security/py-cryptography.
+                                The SDK additionally uses its private Click and
+                                cryptography ports for its constrained environment.
+  comms/py-pyserial             FreeBSD serial discovery fix in checkout (3.5_6)
+  textproc/py-textual           Declares linkify-it-py for markdown-it linkify;
+                                linkify-it-py depends on py-uc-micro-py.
+  Mk/Uses/python.mk             Wheel and RECORD normalization includes dots;
+                                required by devel/py-boolean.py, a transitive
+                                dependency of textproc/py-license-expression.
+  ESP-IDF dependencies          All 30 versioned direct 6.1.1 dependency
+                                constraints match the checkout origins; package
+                                resolution and installation remain unverified.
+                                A 6.0.1 graph audit also covered 211 constraints.
+                                A refreshed identity-only archive screen for
+                                120 previously inventoried origins found current
+                                versions for 108 and found none for 12 in the
+                                screened locations. Some matches have failed
+                                tests or incomplete dependency metadata. This
+                                is not dependency resolution, provenance or
+                                vulnerability proof.
+  Bazel integration             Draft local action invoking SDK CMake/Ninja;
+                                sandboxed builds for all ten 6.1.1 RISC-V
+                                targets passed with staged tools; GDB loaded C3
+                                symbols after a 6.0.1 sandbox exited.
+                                Port tests check the SDK RISC-V target list and
+                                exercise the staged runner with mock tools;
+                                H21 and H4 are upstream preview targets.
+
+The compiler work starts from https://github.com/trombik/xtensa-esp32-elf,
+commit dac739d, using the idf61 flavor (esp-15.2.0_20251204), matching the
+SDK's recommended RISC-V compiler. Its distfiles passed checksum
+verification, its native build and staging completed, and a compiler package
+was built with dependencies bypassed; it is not release-qualified. Its ESP32-P4 RISC-V
+binutils wrapper built offline with the ports-pinned FreeBSD Rust bootstrap
+and passed a backend-selection smoke test. With ESP-IDF 6.0.1, ESP32-C3
+hello_world built a bootloader, partition table and application with both
+Newlib and the default Picolibc using the native compiler, staged SDK and
+private host dependencies. A clean C3 build also passed using the staged
+compiler.
+ESP32-C2, C5, C6, C61, H2, H21, H4 and P4 hello_world also built with the default Picolibc configuration; H21 and H4 are preview
+targets. esptool reports the expected chip ID and valid checksum and hash
+for each application image. A draft package supplies the SDK-pinned RISC-V ROM debug symbols;
+its ELF, staging, packing-list and stage QA checks pass, and an SDK test
+checks all manifest references. The 6.1.1 SDK manifest lists C61 symbols;
+it does not list symbols for H21 or H4. The compiler port is enabled; its staged native build,
+packing-list check and stage QA passed with dependency checks bypassed. QA
+reported a possible unused libintl dependency warning. The SDK and its top-level and nested
+submodule archives have been checksummed and extracted. Staging, stage QA and the
+packing-list check passed with dependency checks bypassed, and a local test package was created; it is
+incomplete and must not be installed or published. License and redistribution
+review remain open: the SDK port declares Apache 2.0, while a preliminary
+scan found additional license texts in bundled subtrees, including an LGPL
+2.1 notice, a source file marked BSD-4-Clause-UC, and Zigbee example drivers
+with additional binary-use restrictions. Package metadata, native host
+integration, and dependencies also remain open. A screen found 54 notice-like
+files in the 6.1.1 source; all 54 are present in the dependency-bypassed test
+archive and match staged copies by SHA-256. The port test checks these
+inventoried files against their recorded hashes. A second screen records 13,969
+standalone SPDX marker entries with shebang-normalized file hashes in
+devel/esp-idf/spdx-marker-inventory.txt; a port test verifies that screen.
+Markers include generic LicenseRef values and an example placeholder. Neither
+screen is exhaustive or settles license classification or redistribution.
+Both SDKs ship the same 58 regular SharpSnmpLib files in their lwIP MIB
+compiler trees. Assembly metadata says LGPL 2.1 or later, and lwIP documents
+its MIB compiler as based on a heavily modified SharpSnmpLib revision. The
+assembly metadata, documentation source and LGPL text are hash-checked in each
+port; the scope of terms and distribution obligations remain under review.
+A focused review of selected embedded notices, including the distinct terms
+under the same LicenseRef-Included tag, is in
+devel/esp-idf/bundled-license-review.txt; it is not a complete review.
+A staged ESP-IDF 6.1.1 screen found 183 ar archives, five ELF files, 92 .bin
+files and three .hex files, including non-RISC-V chip content and test
+fixtures. A further signature screen found 306 PNG, 64 JPEG, three PDF and
+one ZIP-format presentation file; their outer hashes are checked too. Two
+identical PDFs are Unity documentation copies next to distinct MIT notices.
+The port test rejects new unlisted files matching those signatures or
+extensions. The screen does not cover other binary formats or nested archive
+contents, or determine provenance, licensing, redistribution rights, or which
+components should be shipped.
+
+The draft reedsolo 1.7 package stages, its port test verifies a published codeword, correction limits and the
+ESP eFuse format, and
+stage QA passed in a temporary ports-tree layout with dependencies bypassed. The
+existing reedsolo 2.x port conflicts with esptool 5.3; the draft legacy package
+declares an installation conflict. An esptool 5.3.1 wheel was built in a
+private Python environment; 192 host tests and 56 virtual C3 eFuse tests
+passed (52 virtual tests skipped) with system cryptography 50.0.1. The checkout port test passed with dependency checks bypassed and private
+test dependencies: 990 passed and 798 skipped across nine host suites and
+14 simulated-chip eFuse suites, including all nine SDK 6.0.1 RISC-V targets. These
+are source tests, not a clean ports package installation test. A draft pyserial update fixes FreeBSD multiport device enumeration, quoted
+USB serial numbers and uninitialized port metadata. Its staged discovery, PTY
+transfer and upstream loopback tests pass with dependencies bypassed. The corrected package also passed registration, dependency checking and
+serial tests in an isolated guest using dependency-bypassed packages and an
+affected Python version. Revision 3.5_6 also falls back to device paths when
+individual devinfo records have unusable metadata. Its staged discovery, PTY
+and upstream loopback tests passed, as did an extracted-package discovery test;
+the diagnostic package records older Python 3.12.15_1. The staged port test
+now also runs the version-suffixed pyserial-ports CLI against simulated
+FreeBSD device metadata, checking listing, USB identification, filtering and
+fallback when devinfo is unavailable. A fresh NO_DEPENDS stage passed QA,
+packing-list checks, the CLI and PTY tests, five discovery tests and 15
+loopback tests; wrong-stage, empty-output and broken-fallback negative checks
+were rejected. A subsequent 5BSD
+guest built revision 3.5_6 with registered Python 3.12.16_3 and setuptools,
+without NO_DEPENDS or a vulnerability-check override. Stage QA, packing-list,
+five discovery tests, PTY transfer, 15 upstream loopback tests, package
+installation, installed discovery and PTY tests, and pkg dependency checking
+passed; the guest was VM_CLEAN. Some input packages were previously built
+with dependency checks bypassed, so this does not qualify their full
+transitive build chain. Esptool 5.3.1_2 and ESP-IDF 6.1.1_3 require that revision. With 3.5_6 staged, esptool 5.3.1
+passed simulated detection and flash-block transfers for all ten RISC-V targets,
+and the ESP-IDF staged port test passed. The longer esptool guest using 3.5_5
+was interrupted to relieve host load; it does not qualify the new package
+revisions. Hardware
+detection remains unverified. The draft esptool port stages,
+and its packing-list and stage QA checks pass using private Python build tools
+and bypassed dependency checks; 192 host tests also passed against staged files with
+private runtime dependencies. Four more host suites pass 84 cases, including
+serial-port sorting, stub plugins and NAND command validation. Native tty
+transport and an esptool ROM register exchange pass over a pseudo-terminal.
+The port test now checks ESP-IDF-style flash_args with the staged CLI: merging
+the C3 bootloader, partition and application fixtures preserves the expected
+offsets, and write-flash reaches the expected missing-device error. It passed
+with private dependencies, including under Python optimization; a corrupted
+merged output was rejected. A simulated ROM responder also exercised detection and a flash-block transfer
+for all ten ESP-IDF RISC-V targets; H21 and H4 are preview targets. These
+checks use staged dependencies and are not physical board tests. A local test package lacks registered
+dependencies and must not be installed. In a disposable guest, esptool was
+repackaged with its direct dependencies registered, installed, checked, and
+used for the simulated C3 transfer; the guest run completed cleanly. Its input
+archives were built with dependency checks bypassed. A second clean guest run
+repackaged four transitive dependencies and verified seven previously missing
+metadata edges before repeating the simulated transfer. A later clean guest
+repeated simulated detection and transfer with Python 3.12.15_2 and exported
+five candidates; each records all current declared direct dependency origins.
+Its staged inputs and rebuilds used dependency and vulnerability bypasses.
+Full transitive closure and physical-device operation remain unverified. A later guest with Python
+3.12.16_3 registered passed staging, packing-list and stage QA checks, a
+pseudo-terminal ROM exchange and simulated detect/flash-block checks for all
+ten RISC-V targets. Several upstream test groups passed, including 76 and 89
+cases, but the guest exceeded its deadline before package creation; it was
+VM_NOT_CLEAN and did not qualify the package. A later five-hour retry again
+passed the simulated detection and flash checks but reached its deadline during
+the C61 virtual eFuse group; it was VM_NOT_CLEAN and did not create a package.
+A longer guest run was interrupted to relieve host load and did not complete
+package qualification. A host-specific make missing scan lists 123 absent build/runtime origins or
+flavors in devel/esp-idf/host-dependency-audit-20261215.txt; it is not a
+clean-build or version-constraint test. The SDK draft declares Python, Bash,
+Expect and Ruby for bundled executable scripts; dependency validation remains open.
+ESP-IDF constrains Click, cryptography and pyparsing below the versions in
+this tree. Draft private versions, plus setuptools, stage and pass package-list
+and QA checks without replacing system packages; their builds bypass dependency
+checks. The private setuptools port test builds a PEP 621 wheel. The private
+pyparsing port test passes 1,823 upstream tests (six
+skipped), with a test-only tolerance for a one-ULP libm difference. The private
+cryptography passes SHA-256 and AES-GCM known-answer tests,
+AES-XTS round trip and an NVS encryption/decryption round trip. The rebuilt
+private wheel excludes generic top-level tests and docs; 109 upstream crypto
+tests pass with three skips using temporary vector dependencies. ESP-IDF dependency checking and version output
+pass in an assembled private test environment, including a staged launcher and
+constraints file; this is not a clean package installation. Esptool and
+esp-pylib rebuilt with private setuptools and temporary build helpers. The Espressif Python drafts pass staged packing-list and QA checks
+with dependencies bypassed; diagnostic recipes pass staged listing and validation, and esp-pylib passes
+342 staged upstream tests,
+including simulated serial discovery and reset, and Kconfig passes a configuration and header
+smoke test and 102 upstream parser tests through its port test target. The size analyzer parses a RISC-V map fixture and its source
+passed 56 upstream parser, format and memory-map tests, including C3, C6 and
+P4 artifacts (artifact revision 5cbc56a000d867554bddb1a62285e03759d87fa3).
+Its port test now uses pinned, checksummed test and artifact archives without
+a network clone and passes those 56 tests against staged code.
+The panic decoder passes a staged RISC-V register and stack parsing smoke test.
+The coredump draft passes a RISC-V frame smoke test and eight upstream tests,
+including conversion of C3, C6 and P4 samples, through its port test target
+using pinned fixtures. Generic native GDB loads the FreeRTOS helper commands
+in RISC-V mode but fails an ESP32-C3 core-dump inspection: registers are
+unavailable and thread ID parsing fails. The earlier Espressif GDB
+16.3.20250913 draft builds natively, stages, passes its Python, packing-list
+and stage QA checks, and recovers the C3 fixture task, registers and stack
+with staged coredump tooling and private dependencies. QA exposed missing
+gettext, iconv and xxHash declarations; a fresh build with those declarations
+passed staging, packing-list, QA and the C3 core-dump test. It uses base
+iconv. The FreeRTOS helper command
+registration test also passes against staged Espressif GDB. The newer
+17.1.20260402 draft also passes the staged C3 core-dump test and FreeRTOS and
+driver helper registration tests; its native staging, plist and QA checks pass
+with dependency checks bypassed. A later symbol test found that build used a
+single-charset fallback. Revision 1 requires wide-character libiconv; its
+UTF-8 test passes, it loads P4 symbols without the conversion warning, and it
+still recovers the C3 core fixture. Its plist and QA checks pass with
+dependencies bypassed. Hardware debugging is untested. A separate port of the Espressif OpenOCD fork built
+natively with the ESP USB JTAG driver; the existing OpenOCD ports
+are generic upstream versions, not this vendor fork.
+The monitor port test passes 122 host tests from a pinned upstream test
+archive, including a simulated serial connection; no physical device was tested. The NVS draft passes five upstream unit tests and an encrypted-image round
+trip using system cryptography 50.0.1 and staged private cryptography
+46.0.7. The component-manager also passes 183 manifest/solver tests and 308 subtests.
+The component-manager, diagnostics, FreeRTOS
+GDB and pyclang drafts also pass staging and QA with dependencies bypassed.
+The latter three have not passed full SDK or debugger integration tests; the
+component-manager passed 127 upstream manifest tests using private test
+dependencies; its native package dependency closure remains unverified.
+These ports are enabled; clean package and dependency checks remain incomplete.
+
+Upstream ports such as comms/py-esptool, CMake and Python are external
+dependencies, not automatically 5BSD-maintained forks. The Ninja 1.13.2
+port has a 5BSD test fix: it pins GoogleTest 1.16.0 source and links its
+test binary with pthread. A native port build passed stage QA, packing-list
+checks and all 403 tests, and produced a package; installation remains open. Record any
+new or modified dependency origin and its source, revision and maintainer here
+when it is added. Pin and checksum build inputs; do not silently download Linux
+host binaries. Verify native package builds and ESP32-C3, C6 and P4 firmware
+builds, including the Bazel path; test flashing and debugging with hardware
+before claiming those operations work. No Xtensa toolchain is in scope.
+
+
+Raspberry Pi Pico SDK (work in progress)
+-----------------------------------------
+Upstream: https://github.com/raspberrypi/pico-sdk
+Draft ports for devel/pico-sdk 2.3.1, pico-sdk-suite, pioasm and picotool
+are in this checkout for Pico 2 and Pico 2 W (RP2350). The SDK, pioasm and
+picotool ports are enabled; the suite remains disabled until toolchain and
+package testing is complete. None are verified release packages.
+Its SDK and pinned submodules, including the nested Mbed TLS framework,
+staged with normal dependency and vulnerability checks, passed packing-list
+and stage QA, and produced a package. Its Bazel runner test passed both
+platform mocks and unsafe-path checks. The package records Bash 5.3.20
+and Python 3.12.15_1 from the build host. A 5BSD guest installed it
+with newer Bash, Python, gettext and libffi candidate packages and selected
+previously built dependencies; pkg dependency and installed-file checks
+passed and the guest returned VM_CLEAN. A clean updated dependency build
+remains unverified. A later guest built and installed pico-sdk 2.3.1_2
+with registered Bash, Python, CMake, Ninja, pioasm and picotool dependencies;
+stage QA, packing-list, runner and guard tests passed. The build used
+NO_DEPENDS and staged input packages. The installed package check passed, but
+Bazel 9.3.3 then crashed inside the guest OpenJDK 21 runtime; that run was not
+VM_CLEAN. A second guest using JVM interpreter mode completed the installed
+Pico 2 W RISC-V Bazel firmware build. That run was also not VM_CLEAN because
+its harness used the wrong Picotool subcommand for the final UF2 check; it
+does not establish the cause of the Java crash. A third guest installed the
+SDK candidate and registered inputs, built the Pico 2 W RISC-V firmware in
+Bazel with JVM interpreter mode, and verified an ELF32 RISC-V executable and
+an RP2350 RISC-V UF2 with picotool. The guest returned VM_CLEAN. Inputs still
+include dependency-bypassed candidates; the default-JVM crash and physical
+board testing remain open. The draft requires the listed host tools and
+Python for bundled scripts.
+
+The pico-sdk port currently declares only its BSD-3-Clause root license.
+The staged source also includes 82 notice-like filenames, including BTstack
+and CYW43 notices with noncommercial terms and separate Raspberry Pi terms.
+The 82 notice files have 30 distinct byte contents; this grouping does not
+determine which terms apply (see devel/pico-sdk/license-notice-inventory.txt).
+The port test checks that these 82 inventoried files are present and retain
+their recorded hashes; this does not find other notices or classify terms.
+A second screen records 1,760 standalone SPDX marker entries and file hashes
+(normalizing interpreter shebangs, which ports may rewrite)
+in devel/pico-sdk/spdx-marker-inventory.txt; the port test checks that screen.
+Five entries mention a Nordic license reference, including one README excerpt.
+Two BTstack source files and 18 TinyUSB Nordic API headers contain embedded
+device-limited notices; their full file hashes are now checked as well. Nordic's published definition
+of the referenced identifier and the need for a provenance review are recorded
+in devel/pico-sdk/bundled-license-review.txt. This is not an exhaustive license
+inventory or a determination of all applicable terms.
+Bundled ST audio archives have a device-limited license notice whose relation
+to the parent license index needs review; their files and associated header are
+checked against bundled-binary-inventory.txt. The tree also includes an LGPL
+notice and distinct SEGGER notices. The known restrictions are summarized in
+devel/pico-sdk/bundled-license-review.txt; file-specific terms remain open.
+A later standard-ar-magic screen found nine static archives in the staged SDK;
+their full-file hashes and one associated header are checked by the port.
+Their provenance and redistribution conditions remain open. The review records
+nearby TI and Arm three-clause notices, including one that explicitly covers
+the inventoried Arm math library; the notices are hash-checked. Four TI
+DriverLib archives each list 29 members with same-named C sources; the
+sources share an embedded notice and are hash-checked. This comparison does
+not prove that the sources produced the archive objects. This screen
+now also covers 14 .bin files and one .hex file, including a Renesas-board
+firmware pair. Its BTstack port README describes a DA145xx SDK HCI project and
+programming the bundled HEX; the README is now hash-checked. Converting that
+HEX with GNU objcopy and 0xff gap fill reproduces the bundled BIN. The exact
+source revision and redistribution terms remain open. The host LLVM objcopy
+aborts on this HEX's 32-bit start address; GNU Arm objcopy completed the
+comparison. A ZIP-signature screen found five further bundled files: two
+identical Android support-library JARs, two identical fuzz corpora and a
+presentation. Both JARs exactly match the corresponding JARs in Google's
+Android Support Library revision 19 archive. The port installs its original
+Apache 2.0 notice beside each JAR and checks both notice hashes. A manual
+NO_DEPENDS stage passed the native port test and its generated file list
+matched the staged files; no registered package or stage QA was checked in this
+run. Applicability, third-party terms and nested contents remain to be
+reviewed. A further signature screen
+hashes 156 PNG, 14 JPEG and nine PDF files, including a CMSIS end-user license
+PDF; their authorship and terms remain open. The package test rejects new
+unlisted ar, ELF, ZIP, PNG, JPEG or PDF-signature files and .bin or .hex files;
+other formats, text-based graphics and archive contents remain outside this
+screen.
+This filename screen is not exhaustive, and the component terms, package
+license metadata and redistribution conditions require a complete review. A
+disabled devel/pico-sdk-suite draft declares the SDK, pioasm, picotool, CMake,
+Ninja, the Pico RISC-V compiler and gcc-arm-embedded together
+without introducing a build dependency cycle. Its CMake discovery and version
+test passes with staged host tools and dependency checks bypassed. The suite
+guards package creation against unregistered runtime dependencies; an earlier
+throwaway archive lacking those dependencies is not installable. Its
+staged-toolchain test produced a 32-bit RISC-V object, and
+the guard rejected a package attempt with missing dependencies. The suite now
+also checks a Cortex-M33 compile and ELF header. Its new Arm probe produced an
+ARM ELF32 object with the diagnostic, dependency-bypassed compiler. The
+suite now also links a std::vector C++ probe for both CPUs with nosys stubs and
+checks the ELF architectures; the complete suite test passed using private
+host tools and staged, dependency-bypassed cross compilers. A missing Arm
+C++ compiler was rejected. The suite now also configures and builds a small
+Pico SDK firmware for each CPU, checks its ELF architecture and its UF2
+family with picotool. The expanded test passed with the staged SDK, private
+host tools and dependency-bypassed cross compilers. A later VM_CLEAN guest
+installed both cross compilers and the SDK tools, passed stage QA, packing-list
+checks and the full 2.3.1_3 suite test, then packaged, installed and checked
+the suite with its direct dependencies registered. The input packages and
+test build used NO_DEPENDS and a vulnerability-check override; the Arm
+compiler package records older host Python. A clean dependency build remains
+unverified and the suite remains disabled. The
+existing devel/riscv32-unknown-elf-gcc port builds GCC and libgcc without target
+headers or a C library, so it is not a complete Pico SDK toolchain.
+Raspberry Pi SDK tools commit 4ddc34c32f58 selects riscv-gnu-toolchain
+2026.08.27 and Hazard3 GCC and binutils forks. Its native recipe uses the
+riscv32-pico-elf tuple, strict alignment and integer-only RP2350 multilibs;
+the fork branches are not pinned by that recipe. The guarded draft
+devel/riscv32-pico-elf pins observed source revisions and declares its host
+build dependencies. The current devel/gperf 3.3_1 port passed native upstream
+tests, stage QA and packing-list checks and produced a package with its
+indexinfo dependency registered. An extracted executable generated C that
+compiled; the build used NO_DEPENDS and does not prove a clean dependency
+chain. The current lang/gawk 5.4.2 port also passed its native upstream
+tests, stage QA and packing-list checks; an extracted package executable
+passed a small input test. That build used NO_DEPENDS and its manifest
+records the host gettext-runtime 1.0_1, older than the tree revision.
+The current gettext-runtime 1.0_2 was subsequently built and packaged with
+NO_DEPENDS; stage QA and packing-list checks passed. Its default test target
+ran zero tests. An extracted executable translated a message using a
+temporary French catalog; an installed-package and clean build remain open.
+Native packages for brotli 1.2.1_2,1, curl 8.24.0 and expat 2.11.0_1
+were built with NO_DEPENDS for a 1600027 guest. Brotli passed 28 tests, and
+an Expat build with TEST enabled passed 5,556 checks; staged curl passed
+a local-file transfer using its staged library. The extracted Expat package
+accepted well-formed XML and rejected a malformed document. A metadata audit of the
+guest inputs checked OS versions and ordered dependency origins and minimum
+versions; clean dependency builds remain to be verified. Readline 8.3.6_1
+and libssh2 1.11.1_2,3 also staged and packaged with NO_DEPENDS, passing
+stage QA and packing-list checks. A native program linked against the
+extracted packages and exercised Readline history and SSH session creation;
+libssh2 upstream tests were disabled in its default build. Installed-package
+and clean dependency builds remain open for those two packages. The current
+liblz4 1.11.1_1,1 passed its default native check, stage QA and packing-list
+checks, and produced a package with NO_DEPENDS. An extracted-library test
+compressed and decompressed a message; clean build and installation remain
+unverified. JsonCpp 1.9.8_1 built with a private checksum-verified Meson and
+NO_DEPENDS; stage QA, packing-list and all three native upstream test groups
+passed. An extracted-package program parsed JSON successfully. Its clean
+dependency build and installation remain unverified. Tcl 8.6.18_2 staged,
+passed stage QA and packing-list checks, and built with NO_DEPENDS; its native
+suite reported 43,755 passed, 3,402 skipped and two failed. The HTTP failure
+uses a supposedly invalid hostname which resolved here, while the readonly
+file test failed because this filesystem rejected setting its immutable flag.
+The test command returned success despite both failures; installed-package
+and clean dependency builds remain unverified. With the test corrections in
+this tree, the HTTP case passed and the readonly cases skipped.
+A full rerun reported 43,751 passed, 3,406 skipped and two different failures
+in HTTP and socket cases; each passed a separate rerun. A second full rerun
+reported 43,743 passed, 3,406 skipped and ten socket failures; a separate
+socket-file run had eleven failures. A direct IPv4 nonblocking loopback probe
+returned both immediate ECONNREFUSED and EINPROGRESS, whereas several tests
+assume a pending connection. This observation does not explain every failure;
+the full suite has not passed cleanly. Zstd 1.6.0_2 passed its native
+upstream test target and packing-list check using a private LZ4 installation,
+but stage QA reported that LZ4 was unregistered and the resulting archive
+omits that dependency. That archive is not qualified for distribution.
+A later guest built and installed a package with LZ4 registered and recorded,
+and a compression round trip passed. Its stage QA still reported LZ4 as
+unowned; that guest provided pkg-static while the QA script invokes pkg.
+A repeat guest supplied the pkg command and LZ4 ownership check: stage QA,
+packing-list, registered-dependency installation and a compression round trip
+passed, and the guest was VM_CLEAN. The guest build used NO_DEPENDS and a
+bootstrapped GNU Make; a clean dependency build remains open.
+Capstone 5.0.9_1 built with NO_DEPENDS, passed stage QA and packing-list
+checks, and reported 38 successful upstream native checks; the port excludes
+fuzzallcorp. An extracted-package program disassembled a RISC-V instruction.
+Clean dependency build and installed-package verification remain open.
+GNU make 4.4.1_1 built with NO_DEPENDS and a vulnerability-check override;
+stage QA and packing-list checks passed. Its upstream regression suite passed
+1,442 tests in 134 categories. The diagnostic archive records the older host
+gettext-runtime 1.0_1; a clean current-dependency build and installed-package
+test remain open for that archive. A guest built GNU make with
+gettext-runtime 1.0_2 registered, but its test failed three cases as root.
+An unprivileged retry failed only functions/shell because its test process
+inherited an ignored SIGINT. A further unprivileged retry reset the signal
+dispositions and passed all 1,442 tests; the package installed, recorded
+gettext-runtime 1.0_2, and the guest was VM_CLEAN. The guest used a
+dependency-bypassed gettext input, older Perl for testing, and a
+vulnerability-check override.
+Perl 5.42.3_1 built with NO_DEPENDS and a vulnerability-check override;
+stage QA and packing-list checks passed. Its native upstream test initially
+failed four assertions: one porting test treated a patch backup as a program,
+and three time tests exposed a running-libc weekday mismatch for TZ=UTC0UTC.
+The porting test now ignores .orig backups and passed its focused rerun. A
+full rerun still failed the three time assertions (2,913 files, 1,350,725
+tests reported); a standalone libc probe and the installed Perl reproduce the
+weekday mismatch. A candidate base libc fix is on 5BSD branch
+fix/posix-tz-weekday; with it preloaded and the test patch applied, the
+upstream Perl harness passed 2,913 files and 1,350,863 tests (two TODOs
+unexpectedly passed). The port's do-test also passed 2,913 files and
+1,350,734 tests with the candidate explicitly in its cleared test environment;
+two TODO assertions passed. Both are diagnostic runs with existing built
+sources and older host dependencies; the running libc remains unchanged. A
+package build and full test against an installed fixed libc with current
+dependencies remain open.
+gettext-tools 1.0_1 built with NO_DEPENDS and a vulnerability-check override;
+stage QA and packing-list checks passed. Its native test passed 641 and skipped
+31 in the main group; five Gnulib character cases failed under the host
+GB18030 locale (431 passed, 42 skipped). With the private candidate GB18030
+locale, the full rerun passed: 641 and 436 tests in those groups, with 31 and
+42 skips. This is not a passing test on the installed locale. The archive
+records older host gettext-runtime, libtextstyle, libunistring and Python; a
+clean dependency build and installed-package test remain open.
+p5-Locale-libintl 1.37 and p5-Locale-gettext 1.07 built with NO_DEPENDS and
+a vulnerability-check override; stage QA and packing-list checks passed.
+The libintl suite passed 3,753 tests. The gettext suite initially failed
+three translation tests under the ports C.UTF-8 test environment; it passed
+all five with fr_FR.UTF-8. The port now sets that locale for its test. The
+archives record older host Perl and gettext; clean builds and installed-package
+tests remain open.
+Texinfo 7.3_4,1 built with NO_DEPENDS and a vulnerability-check override;
+stage QA and packing-list checks passed. Its upstream check reported 273 passes
+and 46 skips across its test groups. The archive records older host Perl,
+gettext-runtime and libunistring versions; a clean current-dependency build and
+installed-package test remain open.
+GMP 6.3.0_1 built with NO_DEPENDS, passed stage QA and packing-list checks,
+and passed all 200 reported native tests. An extracted-package C++ program
+performed a large-integer multiplication. Its archive records indexinfo;
+a clean dependency build and installed-package verification remain open.
+Ncurses 6.6_1 built with NO_DEPENDS and passed stage QA and packing-list
+checks. Its port test target ran no upstream tests; an extracted-package
+probe compiled a terminfo entry and read its capabilities through the library.
+A clean dependency build and installed-package verification remain open.
+IDNA 3.21 built with private Python tools and NO_DEPENDS. Its native suite
+ran 6,447 tests with one skip after supplying Hypothesis and sortedcontainers;
+the port now declares Hypothesis as a test dependency. Stage QA and packing
+list checks passed, and an extracted-package internationalized domain round
+trip passed. A local repackage records the older host Python 3.12.15_1;
+a clean current-dependency build and installed-package test remain open.
+Python-dotenv 1.2.4 built with private Python tools and NO_DEPENDS; stage QA
+and packing-list checks passed. Its upstream suite passed 257 tests with one
+skip against staged files and private test dependencies, and an extracted
+package parser probe passed. The diagnostic archive omitted the unregistered
+Click dependency and records older host Python 3.12.15_1; it is not qualified
+for installation. A current registered-dependency build and installation
+test remain open.
+Typing-inspection 0.4.5 built with private Python tools and NO_DEPENDS;
+stage QA and packing-list checks passed. Its port test now runs the upstream
+suite against staged files and passed 105 tests using private pytest tools.
+An extracted-package type inspection probe passed. Its archive records the
+older host Python 3.12.15_1; clean current-dependency build and installed-
+package verification remain open.
+Urllib3 2.8.0_1,1 built with private Python tools and NO_DEPENDS; stage QA
+and packing-list checks passed. With upstream conftest disabled, 78 selected
+collection, field and multipart tests passed against staged files. An extracted
+package made a local HTTP request. A full upstream run against staged files
+with private test dependencies and the Hypercorn fork pinned by upstream
+initially found three test failures on this host. The port now fixes their
+IPv4/IPv6 and SSL warning assumptions. With those fixes, the upstream suite
+passed 2,418 tests, skipped 288 and reported four expected failures; its
+integration-marked cases remain skipped by default. The port now pins the
+upstream Hypercorn test fork, checks staged imports, and selects Quart test
+dependencies compatible with each Python version. The staged port test passed
+with the same counts using private helpers and locally staged Python 3.12
+compatibility packages; it is not a clean registered-dependency test.
+Quart 0.23.1 and Quart Trio 0.13.0 require Python 3.13. New 5BSD-maintained
+www/py-quart022 0.22.0 and www/py-quart-trio012 0.12.0 provide the Python
+3.12 test path; they passed 256 and 13 staged upstream tests respectively,
+plus stage QA and packing-list checks, with dependency checks bypassed.
+Their clean dependency builds and installed-package tests remain open.
+The diagnostic archive omitted the unregistered PySocks dependency and records
+older host Python 3.12.15_1; it is not qualified for installation. A clean
+registered-dependency build and installation test remain open.
+Charset-normalizer 3.5.3 built its Cython extensions with private Python
+tools and NO_DEPENDS; stage QA and packing-list checks passed. Its port test
+now runs the upstream suite against staged files: 701 tests and 16 subtests
+passed. An extracted Cython module decoded UTF-8. The archive records older
+host Python 3.12.15_1; a clean current-dependency build and installation test
+remain open.
+Pydantic core 2.50.5 built its native extension with checksum-verified vendored
+crates and private Rust 1.98.1, with dependency checks bypassed. Stage QA and
+packing-list checks passed; 526 selected upstream configuration, validation,
+serialization and error tests passed with one skip using private test tools.
+An extracted-package validation probe passed. This diagnostic build used an
+older Rust than the ports framework requires and records older host Python
+3.12.15_1. A fresh build with the checksum-verified official FreeBSD Rust
+1.99.1 bootstrap passed the same 526 selected tests with one skip, stage QA
+and packing-list checks, plus an extracted validation probe. It also used
+NO_DEPENDS and records older host Python. The port now runs the full upstream
+suite against the staged extension, verifies the import path, and declares
+the test dependencies. Its port test passed 5,979, skipped 188 and reported
+nine expected failures using the Rust 1.99.1-bootstrap core package and
+private test tools, including Hypothesis built with Rust 1.98.1. The skips
+include upstream platform and missing optional-dependency cases. A native
+ports-built Rust toolchain, clean dependency build and installed-package
+verification remain open.
+Pydantic 2.14.4 built with private Python tools and NO_DEPENDS; stage QA and
+packing-list checks passed. Against staged files and private dependencies,
+37 selected upstream model tests passed, with two deselected and conftest
+disabled. A later run supplied private jsonschema test dependencies and ran
+168 model, field and construction tests with the upstream fixtures enabled;
+one additional case was an expected failure. The port now provides the full
+upstream test target, pins the matching documentation fixture absent from the
+PyPI source archive, and verifies that imports come from the staged package.
+With a staged package, core built using the FreeBSD Rust 1.99.1 bootstrap, and
+private test dependencies, the port test passed 10,965 tests, skipped 999 and
+reported 29 expected failures. The skips include documentation tests disabled
+by upstream on FreeBSD and other unavailable optional or version-specific
+features. This diagnostic run does not qualify the full dependency chain.
+An extracted model probe passed. Its archive omits unregistered annotated-types, Pydantic
+core and typing-inspection dependencies and records older host Python; it is
+not qualified for installation. A clean registered-dependency build and full
+test with that dependency chain remain open.
+The Pydantic Settings port test now checks the staged package rather than the
+source tree. Its full suite passed 1,191 and skipped 186 with private test
+helpers and the guest-built package. The skipped cases include upstream
+platform-specific and optional cloud-provider tests; this does not qualify the
+full dependency chain.
+A guest then built and installed Pydantic 2.14.4 and Pydantic Settings
+2.16.3_1 with declared direct dependencies registered. Stage QA, packing-list
+and pkg dependency checks passed, as did installed settings validation and
+rejection of invalid input; the guest was VM_CLEAN. These builds used
+NO_DEPENDS and private helpers. Their inputs included the earlier Pydantic
+core built with Rust 1.98.1 and other dependency-bypassed candidates. A
+repeat guest using the core built with the FreeBSD Rust 1.99.1 bootstrap
+passed the same checks and was VM_CLEAN. Its input packages still include
+dependency-bypassed candidates; a clean ports-built toolchain and dependency
+build and full native tests remain open.
+A later guest built and installed python-dotenv 1.2.4, urllib3 2.8.0_1,1
+and Requests 2.34.2_1 after registering their direct dependencies. Stage QA
+and packing-list checks, recorded-dependency checks, pkg dependency checking,
+installed imports and a local Requests HTTP probe passed; the guest was
+VM_CLEAN. The packages record Python 3.12.16_3 and their declared direct
+Python dependencies. The build used NO_DEPENDS and private build helpers;
+input archives include dependency-bypassed candidates, so a clean transitive
+dependency build and full upstream suites remain open.
+The upstream-derived sysutils/py-psutil 7.2.2_4 port (FreeBSD maintainer
+sunpoet@FreeBSD.org) has local 5BSD compatibility patches: CPU and swap
+counters accept 32- or 64-bit sysctls, and a missing optional temperature
+limit no longer leaves a Python exception set. Missing or malformed CPU
+frequency levels now return the documented zero limits without leaving an
+exception. Its port test simulates both counter widths, an invalid width,
+a missing temperature limit and missing, malformed and valid frequency
+levels; seven previously failing native counter cases pass. The port test also
+runs the upstream BSD suite with local fixes for changing disk/frequency
+snapshots, anonymous mounts and unavailable optional sysctls: 28 passed and
+20 skipped on this host. A guest run found two more upstream test assumptions:
+procstat parsing discarded whole seconds, and swapinfo with no swap devices
+printed only a header. After correcting both, a guest build passed the BSD
+suite with 26 passes and 22 skips, the simulated regression tests, stage QA,
+packing-list, package installation and pkg dependency checks. It records
+Python 3.12.16_3 and was VM_CLEAN. The host extracted-package probe also
+passed. Builds used NO_DEPENDS and private tools; the wider upstream suite
+and a clean transitive dependency build remain open.
+The upstream-derived devel/py-pyyaml 6.0.4 port (FreeBSD maintainer
+python@FreeBSD.org) now tests staged files. Its native libyaml-enabled build
+passed 2,617 upstream tests with ten skips; a staged pure-Python test passed
+1,287 tests with the libyaml-only test excluded. Stage QA, packing-list and
+an extracted LibYAML parser probe passed with NO_DEPENDS and private tools.
+The host archive records older Python 3.12.15_1 and libyaml 0.2.5. A later
+guest built and installed it with Python 3.12.16_3 and libyaml 0.2.7
+registered, passed all 2,627 upstream tests, stage QA, packing-list and pkg
+dependency checks, and an installed LibYAML parser probe; it was VM_CLEAN.
+The guest used NO_DEPENDS, private test tools and dependency-bypassed input
+packages; a clean transitive dependency build remains open.
+The upstream-derived textproc/py-markdown-it-py 4.3.0 port (FreeBSD maintainer
+sunpoet@FreeBSD.org) now tests staged files and declares regression and
+linkification test dependencies. It passed 1,189 upstream tests with one skip
+using private test tools, and an extracted parser probe passed. Stage QA and
+packing-list checks passed with NO_DEPENDS. The diagnostic archive omits
+unregistered mdurl and records older host Python; it is not qualified for
+installation. A current registered-dependency build remains open.
+The upstream-derived textproc/py-mdit-py-plugins 0.7.0_1 port tests staged
+files using a checksummed upstream test archive. A diagnostic build passed
+stage QA and packing-list checks with private build tools and NO_DEPENDS. Its
+port test passed 728 upstream tests, with three skips and one expected failure,
+using an extracted Markdown 4.3.0 candidate and private test tools including
+pytest-timeout. A later registered-dependency guest passed stage QA and
+packing-list checks, but its suite had 726 passes, three skips, one expected
+failure and two failures in the one-second ReDoS timing tests (1.091 and
+1.485 seconds). The guest used TCG under load; the cause and security
+implications of the timing failures remain to be investigated. A native
+host diagnostic with the same failing inputs at 15,000, 30,000 and 60,000
+characters took 0.047, 0.093 and 0.192 CPU seconds for dollarmath-label,
+and 0.028, 0.049 and 0.089 CPU seconds for texmath-dollar, respectively.
+This limited scaling probe is not a passing guest suite. The guest stopped
+before packaging and was VM_NOT_CLEAN. No registered-dependency package or
+clean build is established.
+The upstream-derived textproc/py-packageurl-python 0.17.6_1 port now
+tests staged files with the checksummed upstream specification gitlink. Its
+984 upstream tests passed. The upstream-derived devel/py-zipremove 0.10.0
+staged port test passed 210 tests, with 55 skips and 340 subtests. Both passed
+stage QA and packing-list checks with private tools and NO_DEPENDS; their
+archives record older host Python 3.12.15_1. A later VM_CLEAN guest built and
+registered current packaging, wheel, installer, packageurl-python, zipremove
+and Python-sbom packages against Python 3.12.16_3. The wheel, installer,
+packageurl and zipremove tests passed 70, 150, 984 and 210 cases respectively;
+zipremove also skipped 55 cases and passed 340 subtests. Packaging and
+Python-sbom full suites were not run in that guest. These builds used
+NO_DEPENDS, private build and test tools, and a vulnerability-check override;
+a clean dependency build remains open. Python-sbom 0.3.1 also staged and passed
+QA and packing-list checks using these staged dependencies and private build
+tools; 157 selected model and format tests passed. The previously excluded IRI
+tests later passed all 25 cases using staged jsonschema-rs. The SPDX-format
+tests passed all 26 cases using the checked spdx-tools source and staged
+dependencies. The upstream-derived misc/py-spdx-tools 0.8.5_1 port then
+staged with private build tools and NO_DEPENDS; stage QA and packing-list
+checks passed. Its staged SPDX validation suite passed 278 tests with one
+skip using staged dependencies and private test tools. A wider SPDX 2 test
+run had 885 passes, three skips and one failure due to missing
+semantic-version. After staging that dependency, all 886 SPDX 2 tests passed
+with three skips. A separate staged SPDX 3 test run passed 143 tests, excluding
+the SHACL validation file that the port already removes because pySHACL is
+unavailable. These runs used private test tools and staged dependencies. The
+resulting archive
+omits unregistered runtime dependencies and records older host Python
+3.12.15_1, so it is not a qualified package. A later guest with its direct
+runtime dependencies registered passed 1,029 tests with three skips, staged
+QA and packing-list checks, and an installed-package probe; it completed
+VM_CLEAN. The port removes the SHACL test because pySHACL is unavailable.
+The guest used private build/test tools, NO_DEPENDS and dependency-bypassed
+input packages; a clean dependency build remains open. The upstream-derived
+textproc/py-rdflib 7.6.0_1 and devel/py-semantic-version 2.10.0_1 ports
+staged with private build tools and NO_DEPENDS; both passed packing-list and
+stage QA checks. Staged RDF graph tests passed 213 cases with nine expected
+failures; staged semantic-version tests passed 52 cases and 586 subtests,
+with 16 skips including Django tests. The RDF archive omits unregistered
+pyparsing, and both record older host Python 3.12.15_1. Full suites, clean
+dependency builds and installed-package tests remain open. Poetry-core 2.5.0
+staged and passed QA and packing-list checks with private tools and
+NO_DEPENDS. Its staged backend passed the two Python-sbom Poetry example
+tests; its own native suite and installed package remain unverified. A full run with staged pdm-backend had 665 passes, 19 skips,
+one missing staged console script and 13 example errors from unavailable build
+backends. With the staged console script in PATH, all 666 non-example tests
+passed with one skip. With staged or private backends, the Poetry and
+scikit-build-core and Meson example groups each passed two tests; two
+delocate tests skipped, and the Maturin group passed four with two skips. The
+port now declares the missing example backends and native build tools as test
+dependencies. After a native uv build, its uv-build example passed both tests
+with the staged wrapper and binary. The full suite then passed 689 tests,
+with nine skips, using staged and private dependencies and build backends.
+A repeat with the port-built jsonschema-rs 0.65.0_1 extension and the same
+private test dependencies and backends also passed 689 tests, with nine skips.
+A full run with registered test dependencies and a registered package remain
+open. Meson-python's metadata dependency,
+devel/py-pyproject-metadata 0.12.1_1, now tests the staged module with its
+exceptiongroup test dependency: all 406 tests passed. Stage QA, packing-list
+and extracted-module checks passed with private tools and NO_DEPENDS; its
+archive records host packaging 26.3 and older Python 3.12.15_1. A clean
+dependency build and installed-package test remain open. The upstream-derived
+devel/meson-python 0.22.1,1 port staged and passed packing-list and stage QA
+checks with private tools and NO_DEPENDS. Selected staged tag and wheel-file
+tests passed 11 cases, with four skips; its backend also passed two Python-sbom
+example tests. Its candidate archive omits unregistered Meson, patchelf and
+pyproject-metadata and records older Python 3.12.15_1; its full native suite,
+clean build and installed-package test remain open.
+The upstream-derived devel/py-pdm-backend 2.5.0_1 port now has a staged test
+target: 86 tests passed with 10 skips. Its stage QA, packing-list and extracted
+backend import passed with private test tools and NO_DEPENDS. Its archive
+records older host Python 3.12.15_1; a clean dependency build and installed
+package test remain open. The upstream-derived devel/py-ply 3.11_2 port
+now adapts its upstream tests to Python 3.12 and tests the staged module:
+43 lexer and 42 parser cases passed. Stage QA and packing-list checks passed
+with private tools and NO_DEPENDS. The archive records older host Python
+3.12.15_1; a clean build and installed-package test remain open.
+The upstream-derived devel/py-xmltodict 1.1.1_1 port now tests the staged
+module: 329 tests passed. Stage QA, packing-list and extracted-package parsing
+checks passed using private tools and NO_DEPENDS. The archive records older
+host Python 3.12.15_1; a clean build and installed-package test remain open.
+The upstream-derived net/py-uritools
+7.0.3_1 port now runs its staged unittest suite: 59 tests passed. Its stage QA,
+packing-list and extracted-package URI probe passed with private build tools
+and NO_DEPENDS. The archive records older host Python 3.12.15_1; a clean
+dependency build and installed-package test remain open. The upstream-derived devel/py-jsonschema-rs 0.65.0 built using private
+Rust and Python build tools with NO_DEPENDS. Packing-list and stage QA checks
+passed, and an extracted-package probe accepted and rejected integer instances
+as expected. Its archive records older host Python 3.12.15_1. An upstream
+Python suite using a per-draft generated helper collected 27,271 cases, but
+aborted when a JSON-text custom keyword received an integer too large for
+Python to construct. The same SIGABRT reproduces without the helper or pytest.
+A further run excluding those cases also aborted when a custom number-format
+callback raised ValueError. Both upstream tests expect a Python exception;
+an explicit Rust unwind-profile diagnostic rebuild passed those five cases
+and the full upstream Python suite (27,270 passed, one expected failure).
+The per-draft helper covered all 1,867 validator IDs required by the suite;
+private Rust and test tools were used. The port now sets the release panic
+profile to unwind and tests the callback error paths against the staged module.
+The port's PEP 517 rebuild with that setting completed using private Rust and
+Python build tools; its separately staged module passed the five callback
+checks and a manually regenerated packing-list check. A ports framework fix
+preserves the selected PORTSDIR during flavor QA and reports failed recursive
+makes; with it, stage QA completed against this stage. A development package
+created with NO_DEPENDS passed all five callback checks after extraction to a
+separate prefix and records python312-3.12.15_1. The full upstream suite on
+the port-built stage had 27,269 passes, one expected failure and one Hypothesis
+slow-input health-check failure under load. The failed test passed both an
+isolated rerun and a rerun with its reported seed. A full rerun against the
+port-built stage completed with 27,270 passed and one expected failure, using
+the same split generated helper and private test tools. A ports-built Rust,
+clean dependency build and pkg installation test remain open; the earlier
+package is not qualified.
+The devel/py-flit-core 3.12.0 bootstrap port now tests the staged module
+instead of the source copy. Its self-build test fixture uses the source
+project as input while exercising the staged module. A native stage and port
+test passed packing-list and stage QA checks, 210 tests and one skip; a
+missing-stage guard rejected the test. This used private test tools and
+NO_DEPENDS on Python 3.12.15_1. A registered dependency build, package
+installation and installed-package verification remain open.
+The devel/py-pyproject-hooks 1.3.3 port now runs upstream native tests
+against its staged module and declares the testpath test dependency. A native
+stage, packing-list and stage QA passed, as did all 42 port tests; the staged
+import guard rejected a fallback even with Python optimization enabled. The
+build used private dependencies and NO_DEPENDS on Python 3.12.15_1. A clean
+registered dependency build, package installation and installed-package test
+remain open.
+The devel/py-build 1.6.1 port requires Python 3.10 or newer and runs staged
+upstream tests, including integration tests. It corrects a permission fixture
+that passed a negative mode to chmod and narrowly accepts the legacy license
+classifier warning in its metadata test. A native staged port build using
+private test/build dependencies and NO_DEPENDS passed packing-list and stage
+QA; its port test passed 268 cases, skipped 20, deselected 62 network cases,
+and had one expected failure, with setuptools 84.2.1 and Python 3.12.15_1.
+A missing-stage guard rejected a host-module fallback, and the staged
+pyproject-build command passed a version smoke test and rejected a missing
+command. Network-marked cases are selectable with PY_BUILD_NETWORK_TESTS=yes.
+An initial network selection passed 24 cases, skipped 24 and expected-failed
+seven; seven failed due to patch backups in the source archive or specific
+setuptools deprecation warnings treated as errors. The port removes its patch
+backups and narrowly filters those warnings in the affected integration test;
+all seven failures passed in targeted reruns. A subsequent full network-marked
+pytest selection passed 31 tests, skipped 24 and expected-failed seven, with
+five subtests passed. Those skips included unavailable uv and an unsuffixed
+entrypoint. The port now points integration tests at the staged, version-suffixed
+command: eight previously skipped entrypoint cases passed, two were expected
+failures, and a missing staged command was rejected. A separate run using the
+staged uv 0.13.13 candidate passed all 16 uv cases, including entrypoints;
+that uv was built against an older host zstd with dependency checks bypassed.
+These runs used private dependencies and NO_DEPENDS on Python 3.12.15_1; a
+clean registered dependency build and installed-package verification remain
+open.
+The upstream-derived devel/py-installer 1.1.0_1 and devel/py-platformdirs
+4.14.10_1 ports staged with private build tools and NO_DEPENDS, and passed
+packing-list, stage QA and extracted-package import checks. Installer now has a
+staged port test and passed 150 upstream tests. Platformdirs also has a staged port test; all 2,878 tests
+passed, with 46 skipped, using private test tools and a staged Python 3.12.16
+SQLite extension with host Python 3.12.15. Their archives record Python
+3.12.15_1; clean dependency builds and installed package verification remain
+open.
+The upstream-derived devel/py-websockets 17.4_2 port tests staged files
+using a checksummed upstream test archive. A diagnostic build with private
+tools and NO_DEPENDS passed stage QA and packing-list checks. Its staged
+C extension imported and 378 selected upstream protocol tests passed; an
+extracted package also imported it. Its archive records Python 3.12.15_1.
+A later guest with Python 3.12.16_3 registered passed the same 378 staged
+protocol tests, stage QA and packing-list checks, package installation,
+dependency checks and an installed C extension probe; it completed VM_CLEAN.
+Its build used NO_DEPENDS, private test and build tools, and dependency-bypassed
+input packages, so a clean dependency build remains open. For both ports,
+separately downloaded upstream test archives matched the packaged source files.
+The upstream-derived devel/py-wheel 0.48.0_1 port built with private tools
+and NO_DEPENDS; stage QA, packing-list and its 70 staged native tests passed.
+An extracted package reported its version; its archive records packaging
+26.3 and the older host Python 3.12.15_1. A clean dependency build and
+installed-package verification remain open.
+Upstream-derived devel/py-click 8.5.0_1 built with private Python tools and
+NO_DEPENDS; stage QA and packing-list checks passed. Its staged upstream
+suite passed 32,991 tests, with 24 skips and one expected failure. An
+extracted-package command-line probe passed. The archive records older host
+Python 3.12.15_1; a clean current-dependency build and installed-package
+verification remain open. The SDK uses its separately constrained Click
+version, so this result does not qualify that private package.
+The upstream-derived textproc/py-pygments 2.21.0_1 port now tests staged
+files. Its native suite passed 5,330 tests with 16 skips using private test
+tools; the test environment lacked the port-declared TeX dependency. Stage QA,
+packing-list and an extracted lexer/formatter probe passed with NO_DEPENDS.
+That initial archive records older host Python 3.12.15_1 and was not
+installed. A later guest with Python 3.12.16_3 registered passed 5,330
+Pygments tests (16 skipped) and
+1,189 Markdown tests (one skipped), but its extra step expired before the
+Markdown package was created and exported; the run was VM_NOT_CLEAN. A
+repeat guest completed VM_CLEAN: both suites passed with those same counts,
+both packages were created and installed with their direct dependencies
+registered, and installed lexer and Markdown rendering probes passed. Its
+inputs and builds used dependency and vulnerability bypasses and private test
+tools, so a clean dependency build remains open.
+The upstream-derived security/py-cryptography 51.0.1,1 port built with
+the checksum-verified FreeBSD Rust 1.99.1 bootstrap, host OpenSSL and
+NO_DEPENDS. Stage QA and packing-list checks passed; 64 selected upstream
+SHA and AES-GCM tests passed with one skip using checksummed 51.0.1 vectors
+and private test tools. An extracted-package SHA-256 and AES-GCM probe passed.
+The archive records older host Python 3.12.15_1; a ports-built Rust, clean
+dependency build, full suite and installed-package check remain open. The
+SDK constraint requires its separately packaged cryptography version.
+Certifi 2026.11.20 built with private Python tools and NO_DEPENDS; stage QA
+and packing-list checks passed. Its port test target ran no upstream tests.
+An extracted-package Python SSL context parsed its 113-CA bundle; this does
+not assess trust policy. The archive records the older host Python 3.12.15_1;
+a clean current-dependency build and installed-package test remain open.
+Truststore 0.10.5 built with private Python tools and NO_DEPENDS; stage QA
+and packing-list checks passed. Its port test target ran no upstream tests.
+An extracted-package OpenSSL-backend probe loaded the host default CA file;
+a local TLS test accepted the configured test CA and rejected an untrusted CA
+and wrong hostname. The archive records the older host Python 3.12.15_1;
+a clean current-dependency build and installed-package test remain open.
+Pycparser 3.12 built with private Python tools and NO_DEPENDS; stage QA and
+packing-list checks passed. Its native suite ran 451 tests with seven skips,
+and an extracted-package probe parsed a C function. The archive records the
+older host Python 3.12.15_1; a clean current-dependency build and installed
+package test remain open.
+Packaging 26.4 built with private Python tools and NO_DEPENDS; stage QA,
+packing-list checks and an extracted-package version and marker probe passed.
+The port's upstream-default test selection ran 64,203 tests successfully,
+with four skips and 446 property tests deselected, using private test tools.
+A separate run including the property tests passed 64,649 tests with four
+skips. The package records the older host Python 3.12.15_1; clean current-dependency
+build and installed-package verification remain open.
+A repeat of the historical 120-origin SDK archive identity screen
+found exact candidates for 108 origins and missed 12. This identity-only
+screen includes archives with incomplete dependency metadata or failed tests;
+it is not a dependency closure, package qualification, clean build or
+vulnerability verdict.
+The Pico toolchain checksums, extraction, patch, configure, native
+build and staging passed with private build tools and dependency checks
+bypassed. Its native assembler produced a 32-bit soft-float RISC-V
+object using the Pico instruction set, and its native GDB selected RV32.
+First-stage GCC 16.1.0 selects distinct preferred and fallback multilibs and
+compiled RISC-V objects for both. It also compiled with the SDK-preferred
+-mcpu=hazard3-rp2350 and selected the preferred multilib. It also compiled
+for the separate Hazard3 simulator multilib. Newlib and Newlib Nano built;
+a no-startup memcpy probe linked against each of their three multilibs.
+The final GCC build initially failed because target libgcc configure used
+the host preprocessor and detected a host-only header. The draft now clears
+that inherited setting; the restarted target configure uses the cross
+preprocessor and reports the header absent. Staged C and C++ runtime links
+passed for the Pico CPU, preferred and fallback ISAs, and simulator ISA;
+the runtime dependency-guard and staged GDB Python tests also passed. The
+staged compiler selected its sysroot and target archives inside the stage.
+The first GDB lacked Python support. The rebuilt GDB in the private toolchain
+tree links Python 3.12, selects RISC-V, and imports its installed GDB Python
+module. A separate relocated GDB/data copy found and imported the module at
+its new path without a data-directory override; the port test checks that
+location. Full toolchain relocation and package validation remain pending.
+A package-time guard rejects unregistered
+runtime dependencies, including with NO_DEPENDS. Stage QA and the packing
+list check passed after declaring the linked host libraries, removing libtool
+archives and recording empty directories. A development archive was built
+with the runtime dependency registration guard enabled; its manifest names
+the linked host dependencies. A fresh dependency-checked build and complete license metadata remain open. In a 5BSD guest, a revision 1
+package and its selected dependencies installed and pkg dependency checks
+passed. The installed compiler passed C and C++ compile-and-link tests for
+all four tested CPU/ISA configurations. The guest completed with VM_CLEAN;
+two additional locale system checks passed.
+The guest uses a mixed-source test stage and the compiler was built with
+dependency checks bypassed. Earlier, extracting the archive to a separate temporary prefix and rerunning the toolchain test
+passed, including its sysroot, target-library and GDB Python path checks;
+that extraction alone did not test package-manager installation. In particular,
+the archive has no complete license declaration and is not qualified for
+distribution.
+A shallow, non-exhaustive inventory of 63 selected source notice files is in
+devel/riscv32-pico-elf/source-license-inventory.txt; it does not establish
+the licenses of the resulting package. The guarded port stages principal GCC,
+binutils, GDB, Newlib and libgloss license and notice texts; the scope and
+remaining review are recorded in devel/riscv32-pico-elf/license-review.txt.
+A revision 1 development archive was built with dependency checks bypassed
+and the runtime registration guard enabled. Its six staged license files
+match their source-tree copies byte for byte; the staged native toolchain
+test passed again. This does not complete the license or package review.
+A registered-input Pico RISC-V toolchain guest initially stopped because
+four host-tool archives targeted a newer userland. Compatible replacements
+were selected or built; the subsequent toolchain guest was interrupted to
+relieve host load before package qualification completed. Native m4,
+GNU grep and GNU sed dependency checks exposed GB18030 locale failures in
+their bundled gnulib tests. The 5BSD source branch fix/localedef-gb18030
+(006b748dba3d) corrects the generator and adds a regression test; it is not
+installed. With a temporary locale made by the candidate generator, m4
+passed 335 upstream tests with 47 skips, and sed passed 305 with 57 skips
+across its program and gnulib suites. GNU grep passed 393 and skipped 47
+across those suites. These dependency builds bypassed dependency checks and
+are not yet qualified.
+Both Arm and RISC-V targets need qualified native 5BSD-hosted toolchains,
+picotool, pioasm and pinned dependencies. Draft devel/pioasm
+2.3.1 built and packaged natively; its staged-binary PIO version 1 test, stage QA and
+packing-list check passed with privately built CMake and Ninja and dependency
+checks bypassed. Draft devel/picotool 2.3.1 built and packaged with native
+USB support; its staged-binary version and USB command smoke tests, stage QA and packing-list
+check passed using the same private tools and dependency bypass; an RP2350
+RISC-V UF2 conversion test also passed. The current native port test also
+checks RP2350 Arm secure and non-secure UF2 family headers and identification;
+it passed with the staged 2.3.1_2 guest-built package on the host. A later draft builds against pinned
+SDK and Mbed TLS sources and includes bundled notice files. Simulated USB tests
+check permission-denied diagnostics and reject an unrelated USB vendor. The
+port test also checks that load --verify refuses an inaccessible simulated
+RP2350 for RISC-V and both Arm UF2 families; the test passed against the
+extracted 2.3.1_2 guest-built candidate and rejected an injected false success.
+These checks do not test physical detection or flashing. A 5BSD guest built picotool
+2.3.1_2 against its pinned SDK and Mbed TLS sources; stage QA, packing-list,
+UF2 conversion, simulated USB checks, package installation and pkg dependency
+checking passed, and the guest was VM_CLEAN. The build used NO_DEPENDS and
+dependency-bypassed input packages, so a clean build remains open. Its bundled license and firmware
+review remains incomplete (see devel/picotool/bundled-license-review.txt).
+It uses upstream bundled device-side helper firmware. A read-only info command found no
+accessible BOOTSEL device; detection and flashing remain untested on a board.
+On the native host, the current picotool port test passed against the patched
+staged candidate, including UF2 family checks and simulated USB detection,
+serial and load permission denials. The extracted pioasm candidate also passed
+its RP2350 assembly test. An older extracted picotool 2.3.1_1 package failed
+the current permission-message test because it predates the FreeBSD message
+patch; these results do not qualify that older package or a physical device.
+The extracted picotool 2.3.1_2 candidate archive subsequently passed the same
+native test, including simulated detection and load denials. Its archive
+metadata lists only base-system shared libraries. This was an extracted-file
+test, not package registration or a physical flash.
+An opt-in hardware test requires an explicit firmware file and performs a
+verified flash write, overwriting the selected device's existing contents. The existing
+upstream-derived devel/gcc-arm-embedded port is being qualified for Arm.
+The older devel/riscv32-unknown-elf-gcc port is GCC 11.3 and has not been
+verified for the required RP2350 instruction support.
+A private, modified gcc-arm-embedded 14.2r1_4 build completed after manual
+recovery steps and its staged compiler linked a freestanding Cortex-M33 ELF;
+its packing list matched. Stage QA reported unregistered private-prefix host
+libraries, and the resulting debugger embeds that prefix in its RUNPATH. This
+diagnostic build used bypassed dependencies and is not a usable package or a
+clean build of the port in this tree. With that compiler and staged SDK and
+host tools, a Pico 2 W wireless example built through the local Bazel action;
+readelf identified an ARM ELF and picotool identified its UF2 as RP2350 ARM
+Secure. A separate Pico 2 C++ example using std::vector also built an Arm UF2.
+The port now declares the required host libraries, uses GNU make and getopt
+in the upstream build, and supplies the iconv prefix. A fresh 14.2r1_4 build
+using the standard /usr/local prefix passed packing-list and stage QA checks;
+its GDB runs with /usr/local/lib in RUNPATH. Its default-flavor native port
+test now compiles Cortex-M33 C and C++, checks the ARM ELF headers and asks
+the staged GDB to read the linked ELF; it passed against that staged toolchain
+and rejected a missing compiler. With this staged compiler and
+staged SDK and host tools, the Pico suite passed C and C++ compiler probes
+and built and inspected ELF and UF2 firmware for both Arm and RISC-V. This
+build used NO_DEPENDS, private GNU getopt and findutils tools, and a
+vulnerability-check override. A clean registered-dependency build and
+physical-board testing remain open. A subsequent guest installed
+that Arm package alongside the Pico SDK, host tools and RISC-V compiler,
+checked registered package dependencies and built Pico 2 W firmware for both
+architectures through Bazel. Readelf identified both ELF architectures and
+picotool identified the Arm and RISC-V UF2 files; the guest was VM_CLEAN. The
+input packages used dependency bypasses, and the Arm package records the older
+host Python 3.12.15_1. Bazel uses local SDK and toolchain inputs and is not a
+hermetic build; no physical board was tested.
+A later native default-flavor build completed with the registered host runtime
+libraries and no vulnerability-check override on the command line. Its packing-list check initially
+found generated GDB Python bytecode; the port now prevents build-time bytecode
+and removes any cache directories from the stage. Restaging passed the packing
+list, Cortex-M33 C and C++ probes, ELF and GDB checks, and produced a package.
+Stage QA completed with unstripped-binary warnings. The build used privately
+extracted findutils and getopt executables in place of registered build
+dependencies, and the package records host gettext-runtime 1.0_1 and Python
+3.12.15_1. A clean dependency build and installed-package test remain open.
+A native riscv32-pico-elf 2026.08.27_1 build subsequently passed packing-list
+and stage QA, its runtime-dependency guard and its C/C++ compile-and-link
+tests for Hazard3, preferred, fallback and simulator instruction sets, then
+created a package. Host runtime dependencies were registered, but findutils,
+gawk, gperf and bison were private extracted build tools, so this is not a
+clean registered-dependency build. With these freshly built Arm and RISC-V
+compilers, previously staged SDK sources and extracted host tools, the Pico
+suite built and identified ARM and RISC-V ELF and UF2 firmware. An offline
+Bazel build also produced a Pico 2 W wireless example for each architecture;
+readelf and picotool confirmed the ELF architectures and UF2 family IDs.
+These are build-only checks, not installed-package or physical-board tests.
+The full Pico suite was also rerun with the compilers extracted from those
+two package archives; its C/C++ probes and ARM and RISC-V ELF/UF2 firmware
+checks passed. The SDK and host tools remained staged or extracted inputs,
+and this does not verify package registration or hardware execution.
+An offline Bazel build of the Pico 2 W wireless example also passed using
+both extracted compiler packages; readelf and picotool identified each
+architecture's ELF and UF2 family. Bazel's SDK and host-tool inputs were
+staged or extracted locally, rather than registered package installations.
+The RISC-V toolchain test also asks GDB to identify a linked Hazard3 ELF;
+the expanded native test passed, and GDB identified the suite's RISC-V
+firmware ELF separately. Neither check connects to a physical debugger.
+For those two archives, a rootless extraction check used pkg checksum to
+verify all 7,364 Arm and 2,128 RISC-V files against their manifests, and
+checked regular-file modes and the seven recorded symlink targets. It did not
+check root ownership or install the packages into a registered database.
+The host package database also has every dependency recorded in the two
+archive manifests at the recorded version or newer, matched by package name
+and origin: seven Arm dependencies and ten RISC-V dependencies. This is a
+metadata check, not an installation or registered-file integrity test.
+The staged ESP compiler accepts the Pico SDK preferred ISA flags but
+selects its default rv32gc multilib, whose object attributes include floating
+point instructions unsupported by Hazard3; it is not a verified Pico toolchain.
+Upstream's Bazel support currently lists RP2350 RISC-V as unsupported and
+provides host-specific toolchains for other operating systems. The draft
+local Bazel-to-CMake action built a Pico 2 W wireless example using the
+new private RISC-V toolchain and staged SDK and host tools. The output ELF
+is 32-bit RISC-V with a soft-float ABI; picotool identifies its UF2 as an
+RP2350 RISC-V image. This was not run on a board, and that build used
+untracked local Bazel inputs. The action also rejects the incompatible ESP
+compiler prefix; a port test exercises the staged runner with mock tools.
+An experimental blink firmware build passed
+only after forcing an integer-only multilib in a temporary SDK copy; calloc
+then exposed a null-returning Newlib reentrancy stub. A second temporary
+probe selected the integer-only Espressif Picolibc and built a calloc-using
+UF2 after adjusting the SDK standard-stream declarations. Its ELF attributes
+show no floating-point extensions and its link map names only Picolibc. A
+C++ vector/allocation probe also links with the Picolibc C and C++ archives
+and has no undefined symbols or floating-point ISA attributes. Runtime on
+hardware, multicore, and package integration remain unverified.
+A separate Pico 2 W wireless-driver probe using the same modified SDK and
+experimental Picolibc setup linked an RP2350 RISC-V ELF and generated a
+UF2. Its ELF has no undefined symbols or floating-point ISA extensions.
+The linker warned that environ is not implemented. This was a build-only
+probe: wireless operation, hardware, and package integration remain untested.
+This compiler is not yet qualified for general Pico firmware. Both SDK Bazel
+rules use local tools and remain non-hermetic. Each now optionally accepts a
+host-state file generated by a Bazel repository rule that watches and hashes
+explicitly selected installed trees. In native Bazel tests with mock actions,
+changes and removals, including changes through a directory symlink, caused
+the affected action to rerun; unchanged inputs stayed cached. Permission-only
+changes did not trigger Bazel's watcher, but a server restart refreshed the
+state. Both SDK port tests passed with the new helper. A staged Pico 2 W Bazel
+build with host-state enabled produced Arm and RISC-V ELF and UF2 files; no
+board was tested. Tracking is opt-in, can be expensive for large trees, and
+covers only selected paths; host libraries, tools or other unlisted inputs can
+still be missed. Follow each module's README, including its `bazel clean` and
+`bazel shutdown` guidance. Record actual maintained origins, versions,
+licenses and validation as they are added.
 
 5BSD project repository directory
 --------------------------------
@@ -471,3 +1860,89 @@ ts-warp's installed ts-warp_pf_freebsd.conf sample and natlook path. Every
 converted code port above except sysutils/podman and
 net/containernetworking-plugins still needs a native build and a VM runtime
 test.
+
+The current ports-mgmt/pkg 2.9.4 source built natively with NO_DEPENDS and a
+vulnerability-check override. Stage QA and packing-list checks passed. A
+separate build of the same port-patched source enabled the upstream suite using
+the base ATF C library; 75 selected checksum, dependency formula, CPE, hash,
+stringset, vector, merge, upgrade decision, formatting, validation, advisory,
+key-value, binary format, repository metadata and shared-library unit tests
+passed natively. A later guest installed the native package, reported 2.9.4,
+and passed its registered-dependency check. A separate upstream test run in
+a guest passed 150 cases, but 62 frontend programs could not enumerate cases,
+so the run was VM_NOT_CLEAN. Their /usr/bin/env atf-sh interpreter is outside
+the guest's PATH. With a guest-local PATH entry, the retry completed VM_CLEAN:
+596 tests passed and 13 skipped. A further VM_CLEAN retry with Python ran
+609 cases: 607 passed, one had an expected failure and one skipped because it
+requires a non-root user. The skipped case passed separately as nobody. The
+suite uses a separate port-patched build; the clean dependency closure remains
+unverified.
+
+The current devel/cmake-core 3.31.12_4 port was repackaged in that VM from a
+previously built 3.31.12_3 stage; its port files differed only in the revision.
+With pkg 2.9.4 and its direct runtime dependencies registered, the package
+installed, passed the dependency check, and configured, built and ran a C
+program using Ninja; the guest completed VM_CLEAN. The stage and guest inputs
+used NO_DEPENDS, vulnerability-check overrides and older dependency packages.
+A fresh build, full CMake tests and clean current dependency closure remain open.
+
+The current upstream devel/libedit 3.1.20260512_1,1 port built with
+NO_DEPENDS and a vulnerability-check override. Stage QA and packing-list
+checks passed. A native program linked to the staged library and exercised
+history insertion and editor initialization. Its diagnostic package declares
+no package runtime dependencies. A guest installed that package, passed a
+dependency check and the same probe, and completed VM_CLEAN; it used the
+host-built, dependency-bypassed archive. Upstream test-suite verification
+remains open.
+
+The current upstream devel/libunwind 20250904_1 port built with NO_DEPENDS
+and a vulnerability-check override. Stage QA and packing-list checks passed.
+A native program linked to the staged library and unwound four stack frames.
+The diagnostic package declares no package runtime dependencies and installed
+in a guest. Its upstream suite passed 37 of 38 tests; Ltest-concurrent failed,
+so the guest result was VM_NOT_CLEAN. The port marks that concurrent test
+unsafe because it can fail intermittently; the cause in that run is unproven.
+A retry with the same diagnostic package passed all 38 upstream tests and
+completed VM_CLEAN. A clean dependency build remains open.
+
+The current upstream lang/lua53 5.3.6_2 port built with NO_DEPENDS and a
+vulnerability-check override. Stage QA and packing-list checks passed; QA
+warned that the libedit dependency may be unnecessary, although the default
+port option loads libedit dynamically. The staged interpreter executed Lua
+and compiled and loaded bytecode. Its diagnostic package records older host
+libedit 3.1.20260512,1. A later guest built the port from checksummed source
+with libedit 3.1.20260512_1,1 registered, passed stage QA and packing-list
+checks, installed the package and passed interpreter and bytecode probes;
+the guest completed VM_CLEAN. That build used NO_DEPENDS and a
+vulnerability-check override and its libedit input was host-built with the
+same bypasses. A clean dependency build and upstream test suite remain open.
+
+The current upstream devel/uv 0.13.13 port built with a private Rust bootstrap,
+NO_DEPENDS and a vulnerability-check override. Stage QA and packing-list
+checks passed; its staged uv command reports 0.13.13 and its uv-build binary
+passed the Python SBOM example above. The diagnostic package records host
+zstd 1.5.7_2, older than the current port. A guest repackaged that staged
+binary with zstd 1.6.0_2 and liblz4 registered, installed it, checked package
+dependencies and built a Python wheel with uv-build; it completed VM_CLEAN.
+The binaries were built against the older host zstd, and the guest inputs used
+dependency and vulnerability bypasses. Native upstream tests and a fresh build
+against the current dependency closure remain open.
+
+The upstream devel/gnulib port omitted ChangeLog from its installed data,
+causing the staged gnulib-tool --version to fail. The 5BSD port now installs
+that file and checks the staged tool's version, module list and obstack
+module description. A fresh native stage passed packing-list and QA checks,
+the upstream port test and the staged tool probes passed. This build used
+NO_DEPENDS and a vulnerability-check override; a clean registered package
+remains to be verified.
+
+The current devel/elfutils 0.187_4 port built in a diagnostic private
+LOCALBASE using staged gnulib and host libraries, with NO_DEPENDS and a
+vulnerability-check override. Its packing-list check passed, and staged
+eu-readelf identified a Pico RISC-V ELF32 firmware image. Stage QA reported
+unregistered library dependencies, including its own staged libraries under
+the nonstandard build prefix. A repeat QA check with the standard /usr/local
+prefix passed, and a scan found no private build-prefix strings in the stage.
+The diagnostic package records host curl 8.23.0, older than the current
+port, so it is not qualified. A fresh build with registered current
+dependencies, upstream tests and installation remain open.

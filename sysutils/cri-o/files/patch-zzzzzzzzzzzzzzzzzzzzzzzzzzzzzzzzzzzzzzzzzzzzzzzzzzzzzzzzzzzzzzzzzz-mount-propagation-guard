@@ -1,0 +1,24 @@
+--- server/container_create.go
++++ server/container_create.go
+@@ -421,6 +421,9 @@
+ 			if mount.GetImage() != nil || mount.GetImageSubPath() != "" {
+ 				return nil, errors.New("image mounts are unsupported on FreeBSD")
+ 			}
++			if mount.GetPropagation() != types.MountPropagation_PROPAGATION_PRIVATE {
++				return nil, errors.New("non-private mount propagation is unsupported on FreeBSD")
++			}
+ 			if mount.GetRecursiveReadOnly() {
+ 				return nil, errors.New("recursive read-only mounts are unsupported on FreeBSD")
+ 			}
+--- server/mount_request_guard_freebsd_test.go
++++ server/mount_request_guard_freebsd_test.go
+@@ -22,6 +22,9 @@
+ 		{"gid", &types.Mount{GidMappings: []*types.IDMapping{{ContainerId: 1, HostId: 2, Length: 3}}}, "mount ID mappings"},
+ 		{"relabel", &types.Mount{SelinuxRelabel: true}, "mount SELinux relabeling"},
+ 		{"normal private", &types.Mount{HostPath: "/tmp", ContainerPath: "/data", Readonly: true, Propagation: types.MountPropagation_PROPAGATION_PRIVATE}, "explicit device mappings"},
++		{"host to container", &types.Mount{Propagation: types.MountPropagation_PROPAGATION_HOST_TO_CONTAINER}, "non-private mount propagation"},
++		{"bidirectional", &types.Mount{Propagation: types.MountPropagation_PROPAGATION_BIDIRECTIONAL}, "non-private mount propagation"},
++		{"unknown", &types.Mount{Propagation: types.MountPropagation(99)}, "non-private mount propagation"},
+ 		{"nil", nil, "nil container mount"},
+ 		{"image", &types.Mount{Image: &types.ImageSpec{Image: "example"}}, "image mounts"},
+ 		{"image and host", &types.Mount{HostPath: "/tmp", Image: &types.ImageSpec{Image: "example"}}, "image mounts"},

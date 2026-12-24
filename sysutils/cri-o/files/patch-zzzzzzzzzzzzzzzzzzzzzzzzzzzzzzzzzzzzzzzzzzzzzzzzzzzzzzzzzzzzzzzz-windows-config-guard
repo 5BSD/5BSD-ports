@@ -1,0 +1,100 @@
+--- server/container_create.go
++++ server/container_create.go
+@@ -408,6 +408,12 @@
+ 		return nil, errors.New("sandbox config metadata is nil")
+ 	}
+ 	if runtime.GOOS == "freebsd" {
++		if req.GetSandboxConfig().GetWindows() != nil {
++			return nil, errors.New("Windows sandbox configuration is unsupported on FreeBSD")
++		}
++		if req.GetConfig().GetWindows() != nil {
++			return nil, errors.New("Windows container configuration is unsupported on FreeBSD")
++		}
+ 		// Reject user-controlled jail parameters before image, name or storage work.
+ 		if err := validatePlatformSecurityContext(req.GetConfig()); err != nil {
+ 			return nil, err
+--- server/sandbox_run.go
++++ server/sandbox_run.go
+@@ -2,7 +2,9 @@
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"os"
++	"runtime"
+ 
+ 	v1 "k8s.io/api/core/v1"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+@@ -66,6 +68,9 @@
+ 
+ // RunPodSandbox creates and runs a pod-level sandbox.
+ func (s *Server) RunPodSandbox(ctx context.Context, req *types.RunPodSandboxRequest) (*types.RunPodSandboxResponse, error) {
++	if runtime.GOOS == "freebsd" && req.GetConfig().GetWindows() != nil {
++		return nil, errors.New("Windows sandbox configuration is unsupported on FreeBSD")
++	}
+ 	bound, err := s.bindSandboxImagePolicy(req)
+ 	if err != nil {
+ 		return nil, err
+--- /dev/null
++++ server/server_windows_create_freebsd_test.go
+@@ -0,0 +1,60 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"strings"
++	"testing"
++)
++
++func TestCreateRejectsWindowsBeforeSandboxLookup(t *testing.T) {
++	for _, w := range []*types.WindowsContainerConfig{
++		{},
++		{Resources: &types.WindowsContainerResources{CpuCount: 2, MemoryLimitInBytes: 1048576}},
++		{SecurityContext: &types.WindowsContainerSecurityContext{RunAsUsername: "operator"}},
++	} {
++		s := &Server{}
++		req := &types.CreateContainerRequest{
++			Config:        &types.ContainerConfig{Image: &types.ImageSpec{Image: "test"}, Windows: w},
++			SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}},
++		}
++		res, err := s.CreateContainer(context.Background(), req)
++		if res != nil || err == nil || !strings.Contains(err.Error(), "Windows container configuration is unsupported on FreeBSD") {
++			t.Fatalf("response %v error %v", res, err)
++		}
++	}
++}
++
++func TestWindowsSandboxEntrypoints(t *testing.T) {
++	s := &Server{}
++	for _, w := range []*types.WindowsPodSandboxConfig{{}, {SecurityContext: &types.WindowsSandboxSecurityContext{RunAsUsername: "operator"}}} {
++		pod := &types.PodSandboxConfig{Windows: w, Linux: &types.LinuxPodSandboxConfig{}, Metadata: &types.PodSandboxMetadata{Uid: "pod"}}
++		if _, err := s.RunPodSandbox(context.Background(), &types.RunPodSandboxRequest{Config: pod}); err == nil || !strings.Contains(err.Error(), "Windows sandbox configuration is unsupported") {
++			t.Fatalf("RunPodSandbox: %v", err)
++		}
++		req := &types.CreateContainerRequest{Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: "test"}}, SandboxConfig: pod}
++		if _, err := s.CreateContainer(context.Background(), req); err == nil || !strings.Contains(err.Error(), "Windows sandbox configuration is unsupported") {
++			t.Fatalf("CreateContainer: %v", err)
++		}
++	}
++	if _, err := s.RunPodSandbox(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "sandbox config required") {
++		t.Fatalf("nil sandbox: %v", err)
++	}
++	if _, err := s.CreateContainer(context.Background(), &types.CreateContainerRequest{Config: &types.ContainerConfig{Windows: &types.WindowsContainerConfig{}}}); err == nil || !strings.Contains(err.Error(), "config image is nil") {
++		t.Fatalf("create validation ordering: %v", err)
++	}
++}
++
++func TestNilWindowsReachesExistingValidation(t *testing.T) {
++	s := &Server{}
++	pod := &types.PodSandboxConfig{Annotations: map[string]string{imagePolicyReceipt: "forbidden"}}
++	if _, err := s.RunPodSandbox(context.Background(), &types.RunPodSandboxRequest{Config: pod}); err == nil || !strings.Contains(err.Error(), "reserved sandbox image policy metadata") {
++		t.Fatalf("nil Windows sandbox: %v", err)
++	}
++	req := &types.CreateContainerRequest{Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: "test"}, Devices: []*types.Device{{ContainerPath: "/dev/example"}}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
++	if _, err := s.CreateContainer(context.Background(), req); err == nil || !strings.Contains(err.Error(), "explicit device mappings are unsupported") {
++		t.Fatalf("nil Windows container: %v", err)
++	}
++}

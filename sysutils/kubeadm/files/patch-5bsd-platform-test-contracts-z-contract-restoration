@@ -1,0 +1,159 @@
+--- /dev/null
++++ cmd/kubeadm/app/constants/constants_5bsd_contract_freebsd_test.go
+@@ -0,0 +1,17 @@
++//go:build freebsd
++
++package constants
++
++import "testing"
++
++func TestFreeBSDKubernetesPathsContract(t *testing.T) {
++	if KubernetesDir != "/usr/local/etc/kubernetes" {
++		t.Fatalf("KubernetesDir=%q", KubernetesDir)
++	}
++	if got := GetStaticPodDirectory(); got != "/usr/local/etc/kubernetes/manifests" {
++		t.Fatalf("static pod directory=%q", got)
++	}
++	if got := GetKubeletKubeConfigPath(); got != "/usr/local/etc/kubernetes/kubelet.conf" {
++		t.Fatalf("kubelet config=%q", got)
++	}
++}
+--- /dev/null
++++ cmd/kubeadm/app/apis/kubeadm/v1beta4/defaults_5bsd_contract_freebsd_test.go
+@@ -0,0 +1,17 @@
++//go:build freebsd
++
++package v1beta4
++
++import "testing"
++
++func TestFreeBSDDefaultPathContracts(t *testing.T) {
++	for name, tc := range map[string]struct{ got, want string }{
++		"CA":           {DefaultCACertPath, "/usr/local/etc/kubernetes/pki/ca.crt"},
++		"certificates": {DefaultCertificatesDir, "/usr/local/etc/kubernetes/pki"},
++		"etcd":         {DefaultEtcdDataDir, "/var/db/etcd"},
++	} {
++		if tc.got != tc.want {
++			t.Errorf("%s: got %q, want %q", name, tc.got, tc.want)
++		}
++	}
++}
+--- cmd/kubeadm/app/phases/copycerts/copycerts_test.go
++++ cmd/kubeadm/app/phases/copycerts/copycerts_test.go
+@@ -201,6 +201,32 @@
+ 	}
+ }
+ 
++func validTransferredCertMode(mode, want os.FileMode) bool {
++	return mode.IsRegular() && mode&(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == want
++}
++
++func TestTransferredCertModeContract(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		mode os.FileMode
++		want bool
++	}{
++		{"regular key", 0600, true},
++		{"world readable key", 0644, false},
++		{"setuid key", 0600 | os.ModeSetuid, false},
++		{"setgid key", 0600 | os.ModeSetgid, false},
++		{"sticky key", 0600 | os.ModeSticky, false},
++		{"directory", 0600 | os.ModeDir, false},
++		{"symlink", 0600 | os.ModeSymlink, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if got := validTransferredCertMode(tc.mode, 0600); got != tc.want {
++				t.Fatalf("mode %v: got %v, want %v", tc.mode, got, tc.want)
++			}
++		})
++	}
++}
++
+ func TestDownloadCerts(t *testing.T) {
+ 	secretKey, err := CreateCertificateKey()
+ 	if err != nil {
+@@ -240,8 +266,8 @@
+ 		if _, err := keyutil.ParsePrivateKeyPEM(diskCertData); err == nil {
+ 			// File permissions are set differently on Windows, which does not match the expectation below.
+ 			if goruntime.GOOS != "windows" {
+-				if stat, err := os.Stat(certPath); err == nil {
+-					if stat.Mode().Perm() != keyFileMode {
++				if stat, err := os.Lstat(certPath); err == nil {
++					if !validTransferredCertMode(stat.Mode(), keyFileMode) {
+ 						t.Errorf("key %q should have mode %#o, has %#o", certName, keyFileMode, stat.Mode())
+ 					}
+ 				} else {
+@@ -251,8 +277,8 @@
+ 		} else if _, err := keyutil.ParsePublicKeysPEM(diskCertData); err == nil {
+ 			// File permissions are set differently on Windows, which does not match the expectation below.
+ 			if goruntime.GOOS != "windows" {
+-				if stat, err := os.Stat(certPath); err == nil {
+-					if stat.Mode().Perm() != certFileMode {
++				if stat, err := os.Lstat(certPath); err == nil {
++					if !validTransferredCertMode(stat.Mode(), certFileMode) {
+ 						t.Errorf("cert %q should have mode %#o, has %#o", certName, certFileMode, stat.Mode())
+ 					}
+ 				} else {
+--- cmd/kubeadm/test/cmd/version_test.go
++++ cmd/kubeadm/test/cmd/version_test.go
+@@ -19,6 +19,7 @@
+ import (
+ 	"encoding/json"
+ 	"regexp"
++	"strings"
+ 	"testing"
+ 
+ 	"sigs.k8s.io/yaml"
+@@ -26,12 +27,28 @@
+ 
+ const (
+ 	ShortExpectedRegex  = "^v.+\n$"
+-	NormalExpectedRegex = "^kubeadm version: &version\\.Info{Major:\".+\", Minor:\".+\", .*GitVersion:\".+\".*Platform:\".+\"}\n$"
++	NormalExpectedRegex = `^kubeadm version: &version\.Info\{Major:"[^"\n]+", Minor:"[^"\n]+", .*GitVersion:"[^"\n]+", GitCommit:"[^"\n]+", GitTreeState:"[^"\n]+", BuildDate:"[^"\n]+", GoVersion:"[^"\n]+", Compiler:"[^"\n]+", Platform:"[^"\n]+"\}\n$`
+ )
+ 
+ var (
+ 	VersionInfo = []string{"major", "minor", "gitVersion", "gitCommit", "gitTreeState", "buildDate", "goVersion", "compiler", "platform"}
+ )
++
++func TestNormalVersionFieldContract(t *testing.T) {
++	valid := "kubeadm version: &version.Info{Major:\"1\", Minor:\"36\", EmulationMajor:\"1\", EmulationMinor:\"36\", GitVersion:\"v1.36.0\", GitCommit:\"commit\", GitTreeState:\"clean\", BuildDate:\"date\", GoVersion:\"go1\", Compiler:\"gc\", Platform:\"freebsd/amd64\"}\n"
++	if matched, err := regexp.MatchString(NormalExpectedRegex, valid); err != nil || !matched {
++		t.Fatalf("valid version rejected: matched=%v err=%v", matched, err)
++	}
++	for _, field := range []string{"Major", "Minor", "GitVersion", "GitCommit", "GitTreeState", "BuildDate", "GoVersion", "Compiler", "Platform"} {
++		t.Run(field, func(t *testing.T) {
++			invalid := strings.Replace(valid, field+":\"", field+":\"\", ignored:\"", 1)
++			matched, err := regexp.MatchString(NormalExpectedRegex, invalid)
++			if err != nil || matched {
++				t.Fatalf("empty %s accepted: matched=%v err=%v", field, matched, err)
++			}
++		})
++	}
++}
+ 
+ func TestCmdVersion(t *testing.T) {
+ 	var versionTest = []struct {
+--- cmd/kubeadm/app/preflight/checks_test.go
++++ cmd/kubeadm/app/preflight/checks_test.go
+@@ -900,6 +900,9 @@
+ }
+ 
+ func TestInitIPCheck(t *testing.T) {
++	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
++		t.Skip("unsupported OS")
++	}
+ 	internalcfg, err := configutil.DefaultedStaticInitConfiguration()
+ 	if err != nil {
+ 		t.Fatalf("unexpected failure when defaulting InitConfiguration: %v", err)
+@@ -962,6 +965,9 @@
+ }
+ 
+ func TestJoinIPCheck(t *testing.T) {
++	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
++		t.Skip("unsupported OS")
++	}
+ 
+ 	opts := configutil.LoadOrDefaultConfigurationOptions{
+ 		SkipCRIDetect: true,

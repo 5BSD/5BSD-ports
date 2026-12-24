@@ -1,0 +1,3 @@
+# Local Python import caches are not port or qualification inputs.
+__pycache__/
+*.py[cod]

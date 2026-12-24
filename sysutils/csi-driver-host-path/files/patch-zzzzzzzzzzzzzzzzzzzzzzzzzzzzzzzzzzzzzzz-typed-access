@@ -1,0 +1,115 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -324,6 +324,9 @@
+ 		}
+ 		if !supported {
+ 			return &csi.ValidateVolumeCapabilitiesResponse{Message: "access mode is not supported for node-local host-path storage"}, nil
++		}
++		if err := requireAccessType(cap); err != nil {
++			return nil, err
+ 		}
+ 		if err := validatePlatformCapability(cap); err != nil {
+ 			return &csi.ValidateVolumeCapabilitiesResponse{Message: err.Error()}, nil
+@@ -365,6 +368,9 @@
+ 		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities cannot be empty")
+ 	}
+ 
++	if err := requireAccessType(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
+ 	if err := requireAccessMode(req.GetVolumeCapability()); err != nil {
+ 		return nil, err
+ 	}
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -298,6 +298,9 @@
+ }
+ 
+ func (hp *hostPath) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
++	if err := requireAccessType(req.GetVolumeCapability()); err != nil {
++		return nil, err
++	}
+ 	if err := validatePlatformCapability(req.GetVolumeCapability()); err != nil {
+ 		return nil, err
+ 	}
+@@ -559,6 +562,11 @@
+ 
+ // NodeExpandVolume is only implemented so the driver can be used for e2e testing.
+ func (hp *hostPath) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolumeRequest) (*csi.NodeExpandVolumeResponse, error) {
++	if req.GetVolumeCapability() != nil {
++		if err := requireAccessType(req.GetVolumeCapability()); err != nil {
++			return nil, err
++		}
++	}
+ 	if err := validatePlatformCapability(req.GetVolumeCapability()); err != nil {
+ 		return nil, err
+ 	}
+--- /dev/null
++++ pkg/hostpath/typed_access_rpc_test.go
+@@ -0,0 +1,66 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"path/filepath"
++	"testing"
++)
++
++func TestTypedNilAccessOtherRPCs(t *testing.T) {
++	for _, kind := range []string{"mount", "block"} {
++		for _, rpc := range []string{"controller-publish", "node-stage", "validate", "node-expand"} {
++			t.Run(kind+"/"+rpc, func(t *testing.T) {
++				hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: t.TempDir(), EnableAttach: true, EnableVolumeExpansion: true, MaxVolumeSize: 4096})
++				if err != nil {
++					t.Fatal(err)
++				}
++				if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess}); err != nil {
++					t.Fatal(err)
++				}
++				cap := &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++				if kind == "mount" {
++					cap.AccessType = (*csi.VolumeCapability_Mount)(nil)
++				} else {
++					cap.AccessType = (*csi.VolumeCapability_Block)(nil)
++				}
++				defer func() {
++					if v := recover(); v != nil {
++						t.Errorf("panic: %v", v)
++					}
++				}()
++				switch rpc {
++				case "controller-publish":
++					_, err = hp.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{VolumeId: "v", NodeId: "n", VolumeCapability: cap})
++				case "node-stage":
++					_, err = hp.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: "v", StagingTargetPath: filepath.Join(hp.config.StateDir, "stage"), VolumeCapability: cap})
++				case "validate":
++					_, err = hp.ValidateVolumeCapabilities(context.Background(), &csi.ValidateVolumeCapabilitiesRequest{VolumeId: "v", VolumeCapabilities: []*csi.VolumeCapability{cap}})
++				case "node-expand":
++					_, err = hp.NodeExpandVolume(context.Background(), &csi.NodeExpandVolumeRequest{VolumeId: "v", VolumeCapability: cap})
++				}
++				if status.Code(err) != codes.InvalidArgument {
++					t.Errorf("got %v", err)
++				}
++				v, err := hp.state.GetVolumeByID("v")
++				if err != nil || v.Attached || !v.Staged.Empty() || !v.Published.Empty() {
++					t.Fatalf("state changed: %+v %v", v, err)
++				}
++			})
++		}
++	}
++}
++
++func TestNodeExpandAllowsOmittedOptionalCapability(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{DriverName: "test", NodeID: "n", Endpoint: "unix://unused", StateDir: t.TempDir(), EnableVolumeExpansion: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, err = hp.NodeExpandVolume(context.Background(), &csi.NodeExpandVolumeRequest{})
++	if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "Volume ID not provided" {
++		t.Fatalf("omitted capability should reach volume ID validation: %v", err)
++	}
++}

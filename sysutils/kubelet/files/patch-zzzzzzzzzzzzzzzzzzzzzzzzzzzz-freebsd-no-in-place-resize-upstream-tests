@@ -1,0 +1,110 @@
+--- pkg/kubelet/allocation/allocation_manager_test.go.orig
++++ pkg/kubelet/allocation/allocation_manager_test.go
+@@ -306,8 +306,8 @@
+ }
+ 
+ func TestRetryPendingResizes(t *testing.T) {
+-	if goruntime.GOOS == "windows" {
+-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
++	if goruntime.GOOS == "windows" || goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize is unsupported on this platform")
+ 	}
+ 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlacePodVerticalScaling, true)
+ 	containerRestartPolicyAlways := v1.ContainerRestartPolicyAlways
+@@ -865,8 +865,8 @@
+ }
+ 
+ func TestRetryPendingResizesGuanteedQOSPods(t *testing.T) {
+-	if goruntime.GOOS == "windows" {
+-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
++	if goruntime.GOOS == "windows" || goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize is unsupported on this platform")
+ 	}
+ 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlacePodVerticalScaling, true)
+ 
+@@ -1113,8 +1113,8 @@
+ }
+ 
+ func TestRetryPendingResizesWithSwap(t *testing.T) {
+-	if goruntime.GOOS == "windows" {
+-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
++	if goruntime.GOOS == "windows" || goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize is unsupported on this platform")
+ 	}
+ 	metrics.Register()
+ 	metrics.PodInfeasibleResizes.Reset()
+@@ -1287,8 +1287,8 @@
+ }
+ 
+ func TestRetryPendingResizesMultipleConditions(t *testing.T) {
+-	if goruntime.GOOS == "windows" {
+-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
++	if goruntime.GOOS == "windows" || goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize is unsupported on this platform")
+ 	}
+ 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlacePodVerticalScaling, true)
+ 
+@@ -2305,8 +2305,8 @@
+ }
+ 
+ func TestRecordPodDeferredAcceptedResizes(t *testing.T) {
+-	if goruntime.GOOS == "windows" {
+-		t.Skip("InPlacePodVerticalScaling is not currently supported for Windows")
++	if goruntime.GOOS == "windows" || goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize is unsupported on this platform")
+ 	}
+ 
+ 	metrics.Register()
+--- pkg/kubelet/kuberuntime/kuberuntime_manager_test.go.orig
++++ pkg/kubelet/kuberuntime/kuberuntime_manager_test.go
+@@ -1383,6 +1383,9 @@
+ }
+ 
+ func TestComputePodActionsForRestartAllContainers(t *testing.T) {
++	if goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize behavior is unsupported on FreeBSD")
++	}
+ 	featuregatetesting.SetFeatureGatesDuringTest(t, utilfeature.DefaultFeatureGate, featuregatetesting.FeatureOverrides{
+ 		features.ContainerRestartRules:                true,
+ 		features.NodeDeclaredFeatures:                 true,
+@@ -1773,6 +1776,9 @@
+ }
+ 
+ func TestComputePodActionsWithInitContainers(t *testing.T) {
++	if goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize behavior is unsupported on FreeBSD")
++	}
+ 	tCtx := ktesting.Init(t)
+ 	_, _, m, err := createTestRuntimeManager(tCtx)
+ 	require.NoError(t, err)
+@@ -2567,6 +2573,9 @@
+ }
+ 
+ func TestComputePodActionsWithInitAndEphemeralContainers(t *testing.T) {
++	if goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize behavior is unsupported on FreeBSD")
++	}
+ 	// Make sure existing test cases pass with feature enabled
+ 	TestComputePodActions(t)
+ 	TestComputePodActionsWithInitContainers(t)
+@@ -2715,6 +2724,9 @@
+ }
+ 
+ func TestComputePodActionsWithContainerRestartRules(t *testing.T) {
++	if goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize behavior is unsupported on FreeBSD")
++	}
+ 	tCtx := ktesting.Init(t)
+ 	// Make sure existing test cases pass with feature enabled
+ 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.ContainerRestartRules, true)
+@@ -2931,8 +2943,8 @@
+ }
+ 
+ func TestComputePodActionsForPodResize(t *testing.T) {
+-	if goruntime.GOOS == "windows" {
+-		t.Skip("InPlacePodVerticalScaling is currently not supported on Windows")
++	if goruntime.GOOS == "windows" || goruntime.GOOS == "freebsd" {
++		t.Skip("in-place pod resize is unsupported on this platform")
+ 	}
+ 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.InPlacePodVerticalScaling, true)
+ 

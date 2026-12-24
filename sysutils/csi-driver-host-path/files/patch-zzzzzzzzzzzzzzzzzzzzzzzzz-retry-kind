@@ -1,0 +1,96 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -149,6 +149,12 @@
+ 	// Need to check for already existing volume name, and if found
+ 	// check for the requested capacity and already allocated capacity
+ 	if exVol, err := hp.state.GetVolumeByName(req.GetName()); err == nil {
++		if exVol.VolAccessType != requestedAccessType {
++			return nil, status.Error(codes.AlreadyExists, "existing volume has different access type")
++		}
++		if kind := req.GetParameters()[storageKind]; kind != "" && exVol.Kind != kind {
++			return nil, status.Error(codes.AlreadyExists, "existing volume has different storage kind")
++		}
+ 		// Since err is nil, it means the volume with the same name already exists
+ 		// need to check if the size of existing volume is the same as in new
+ 		// request
+--- /dev/null
++++ pkg/hostpath/create_retry_kind_test.go
+@@ -0,0 +1,78 @@
++package hostpath
++
++import (
++	"context"
++	"testing"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"k8s.io/apimachinery/pkg/api/resource"
++)
++
++func TestCreateVolumeRetryStorageKind(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "id", VolName: "volume", VolSize: 1024, Kind: "fast", VolAccessType: state.MountAccess}); err != nil {
++		t.Fatal(err)
++	}
++	req := &csi.CreateVolumeRequest{Name: "volume", Parameters: map[string]string{storageKind: "slow"}, VolumeCapabilities: []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER}}}}
++	if _, err = hp.CreateVolume(context.Background(), req); status.Code(err) != codes.AlreadyExists {
++		t.Fatalf("different kind: expected AlreadyExists, got %v", err)
++	}
++	req.Parameters[storageKind] = "fast"
++	if _, err = hp.CreateVolume(context.Background(), req); err != nil {
++		t.Fatalf("same kind: %v", err)
++	}
++	delete(req.Parameters, storageKind)
++	if _, err = hp.CreateVolume(context.Background(), req); err != nil {
++		t.Fatalf("unspecified kind: %v", err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "id", VolName: "volume", VolSize: 1024, Kind: "fast", VolAccessType: state.BlockAccess}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = hp.CreateVolume(context.Background(), req); status.Code(err) != codes.AlreadyExists {
++		t.Fatalf("different access type: expected AlreadyExists, got %v", err)
++	}
++
++}
++
++func TestCreateVolumeRetryConfiguredPoolAfterRestart(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096, Capacity: Capacity{"fast": *resource.NewQuantity(4096, resource.BinarySI), "slow": *resource.NewQuantity(0, resource.BinarySI)}}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	req := &csi.CreateVolumeRequest{Name: "real-volume", CapacityRange: &csi.CapacityRange{RequiredBytes: 1024}, VolumeCapabilities: []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER}}}}
++	created, err := hp.CreateVolume(context.Background(), req)
++	if err != nil {
++		t.Fatal(err)
++	}
++	vol, err := hp.state.GetVolumeByID(created.Volume.VolumeId)
++	if err != nil || vol.Kind != "fast" {
++		t.Fatalf("selected volume %+v: %v", vol, err)
++	}
++	hp, err = NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, kind := range []string{"", "fast", "slow"} {
++		req.Parameters = map[string]string{}
++		if kind != "" {
++			req.Parameters[storageKind] = kind
++		}
++		retry, err := hp.CreateVolume(context.Background(), req)
++		if kind == "slow" {
++			if status.Code(err) != codes.AlreadyExists {
++				t.Fatalf("mismatching pool: %v", err)
++			}
++			continue
++		}
++		if err != nil || retry.Volume.VolumeId != created.Volume.VolumeId {
++			t.Fatalf("retry %q got %v, %v", kind, retry, err)
++		}
++	}
++}

@@ -1,0 +1,31 @@
+PF imported-state ownership regression
+======================================
+Status: source reviewed; NOT COMPILED, NOT RUN. Production deletion stays disabled.
+
+The maintained test patch adds
+TestUDPReconciliationImportedLocalCreatorMismatchStaysPending. It exercises
+actual proxy reconciliation with a mocked inventory and conditional-kernel
+transport. An imported state may have the local creator and the same exported
+tuple as an owned state; userspace must not invent an import flag. Both dry-run
+and injected future-delete modes must retain pending cleanup across two cycles
+when the kernel returns MISMATCH. No deletion accounting, scan completion or
+broad flush fallback is allowed. This does not prove the kernel's rejection:
+that requires the separate matched-kernel imported_ownership ATF test.
+
+Reviewed archive and parent evidence:
+/usr/obj/5BSD-kubernetes-upstream/pf-udp-import-port-r2
+The parent verified all archived hashes, exact patch reconstruction, preservation
+of every baseline Go file and test, and both maintained source gates. These are
+source checks, not Go execution. No new base inputs, ABI, security enforcement,
+staging or publication contracts: no build-bsd frontend/backend change needed.
+
+Next matched-sysroot proxy build MUST use these external review arguments:
+--pf-cgo-review /usr/obj/5BSD-kubernetes-upstream/pf-udp-import-port-r2/pf-native-source.json
+--pf-cgo-review-sha256 19617969a4ee5c9c1c3cf8f039b2134973b43d37b929bcef1ec13103db641398
+--pf-nocgo-review /usr/obj/5BSD-kubernetes-upstream/pf-udp-import-port-r2/pf-nocgo-source.json
+--pf-nocgo-review-sha256 118499e4d3f05afa8325a52e1327925416c3ab38289c45ef27b5c5dde1057cfe
+Required named tests now number 99 native and 96 no-cgo; the app record is
+unchanged. Old 98/95 records reject the added source. Preserve all other builder
+arguments, external app record, matched kernel/sysroot provenance, serialized
+heavy-build lock and guest qualification requirements. No package was built or
+deployed by this promotion; it is test-only within experimental revision 8.

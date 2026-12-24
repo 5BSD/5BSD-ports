@@ -1,0 +1,158 @@
+--- pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
+@@ -20,6 +20,7 @@
+ 
+ import (
+ 	"context"
++	"fmt"
+ 
+ 	"k8s.io/api/core/v1"
+ 	"k8s.io/apimachinery/pkg/api/resource"
+@@ -31,6 +32,12 @@
+ 
+ // applyPlatformSpecificContainerConfig applies platform specific configurations to runtimeapi.ContainerConfig.
+ func (m *kubeGenericRuntimeManager) applyPlatformSpecificContainerConfig(ctx context.Context, config *runtimeapi.ContainerConfig, container *v1.Container, pod *v1.Pod, uid *int64, username string, nsTarget *kubecontainer.ContainerID) error {
++	// CRI does not advertise targeted PID namespace support. Older FreeBSD
++	// runtimes may silently ignore TARGET, so do not start an untargeted
++	// debugger while claiming it targets a specific container.
++	if nsTarget != nil {
++		return fmt.Errorf("targeted ephemeral containers are not supported on FreeBSD")
++	}
+ 	// Add a security context to support privileged containers
+ 	sc, err := m.determineEffectiveSecurityContext(ctx, pod, container, uid, username)
+ 	if err != nil {
+--- /dev/null
++++ pkg/kubelet/kuberuntime/target_failclosed_freebsd_test.go
+@@ -0,0 +1,132 @@
++//go:build freebsd
++
++package kuberuntime
++
++import (
++	"context"
++	v1 "k8s.io/api/core/v1"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	kubecontainer "k8s.io/kubernetes/pkg/kubelet/container"
++	"k8s.io/kubernetes/test/utils/ktesting"
++	"strings"
++	"testing"
++)
++
++type targetTestImageManager struct{}
++
++func (targetTestImageManager) EnsureImageExists(_ context.Context, _ *v1.ObjectReference, _ *v1.Pod, image string, _ []v1.Secret, _ *runtimeapi.PodSandboxConfig, _ string, _ v1.PullPolicy) (string, string, error) {
++	return image, "", nil
++}
++func TestFreeBSDTargetRequestFailsClosed(t *testing.T) {
++	ctx := ktesting.Init(t)
++	_, _, m, err := createTestRuntimeManager(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct {
++		name         string
++		target       *kubecontainer.ContainerID
++		shared, host bool
++		reject       bool
++	}{
++		{"ordinary", nil, false, false, false}, {"target", &kubecontainer.ContainerID{ID: "target-id"}, false, false, true},
++		{"empty-target-id", &kubecontainer.ContainerID{}, false, false, true},
++		{"shared-pod-target", &kubecontainer.ContainerID{ID: "target-id"}, true, false, true},
++		{"host-pid-target", &kubecontainer.ContainerID{ID: "target-id"}, false, true, true},
++		{"shared-pod-no-target", nil, true, false, false}, {"host-pid-no-target", nil, false, true, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			pod := newTestPod()
++			pod.Spec.HostPID = tc.host
++			pod.Spec.ShareProcessNamespace = &tc.shared
++			cfg := &runtimeapi.ContainerConfig{}
++			e := m.applyPlatformSpecificContainerConfig(ctx, cfg, &v1.Container{}, pod, nil, "", tc.target)
++			if tc.reject {
++				if e == nil || !strings.Contains(e.Error(), "targeted ephemeral containers are not supported") || cfg.Linux != nil {
++					t.Fatalf("error=%v config=%+v", e, cfg)
++				}
++			} else if e != nil || cfg.Linux == nil {
++				t.Fatalf("error=%v config=%+v", e, cfg)
++			}
++		})
++	}
++}
++func TestFreeBSDTargetStartDoesNotCallCRI(t *testing.T) {
++	for _, tc := range []struct {
++		name    string
++		state   kubecontainer.State
++		missing bool
++		want    string
++	}{
++		{"running", kubecontainer.ContainerStateRunning, false, "targeted ephemeral containers are not supported"},
++		{"stopped", kubecontainer.ContainerStateExited, false, "targeted ephemeral containers are not supported"},
++		{"missing", kubecontainer.ContainerStateUnknown, true, "unable to find target container"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			ctx := ktesting.Init(t)
++			fakeRuntime, fakeImages, m, err := createTestRuntimeManager(ctx)
++			if err != nil {
++				t.Fatal(err)
++			}
++			fakeImages.SetFakeImages([]string{"test-image-ref1"})
++			m.imagePuller = targetTestImageManager{}
++			pod := newTestPod()
++			ec := &v1.EphemeralContainer{EphemeralContainerCommon: v1.EphemeralContainerCommon{Name: "debug", Image: "test-image-ref1", ImagePullPolicy: v1.PullIfNotPresent}, TargetContainerName: "app"}
++			status := &kubecontainer.PodStatus{}
++			if !tc.missing {
++				status.ContainerStatuses = []*kubecontainer.Status{{Name: "app", ID: kubecontainer.ContainerID{Type: "cri-o", ID: "target-id"}, State: tc.state}}
++			}
++			cfg := &runtimeapi.PodSandboxConfig{Metadata: &runtimeapi.PodSandboxMetadata{Name: "pod", Namespace: "default"}}
++			msg, e := m.startContainer(ctx, "sandbox", cfg, ephemeralContainerStartSpec(ec), pod, status, nil, "", nil, nil)
++			if e != ErrCreateContainerConfig || !strings.Contains(msg, tc.want) {
++				t.Fatalf("msg=%q err=%v calls=%v", msg, e, fakeRuntime.GetCalls())
++			}
++			for _, call := range fakeRuntime.GetCalls() {
++				if call == "CreateContainer" || call == "StartContainer" {
++					t.Fatalf("unexpected CRI operation %s", call)
++				}
++			}
++		})
++	}
++}
++
++func TestFreeBSDUntargetedStartStillCallsCRI(t *testing.T) {
++	for _, ephemeral := range []bool{false, true} {
++		name := "ordinary"
++		if ephemeral {
++			name = "ephemeral"
++		}
++		t.Run(name, func(t *testing.T) {
++			ctx := ktesting.Init(t)
++			fakeRuntime, fakeImages, m, err := createTestRuntimeManager(ctx)
++			if err != nil {
++				t.Fatal(err)
++			}
++			fakeImages.SetFakeImages([]string{"test-image-ref1"})
++			m.imagePuller = targetTestImageManager{}
++			pod := newTestPod()
++			c := &v1.Container{Name: "debug", Image: "test-image-ref1", ImagePullPolicy: v1.PullIfNotPresent}
++			spec := containerStartSpec(c)
++			if ephemeral {
++				spec = ephemeralContainerStartSpec(&v1.EphemeralContainer{EphemeralContainerCommon: v1.EphemeralContainerCommon{Name: c.Name, Image: c.Image, ImagePullPolicy: c.ImagePullPolicy}})
++			}
++			cfg := &runtimeapi.PodSandboxConfig{Metadata: &runtimeapi.PodSandboxMetadata{Name: "pod", Namespace: "default"}}
++			msg, e := m.startContainer(ctx, "sandbox", cfg, spec, pod, &kubecontainer.PodStatus{}, nil, "", nil, nil)
++			if e != nil {
++				t.Fatalf("msg=%q err=%v", msg, e)
++			}
++			var create, start bool
++			for _, call := range fakeRuntime.GetCalls() {
++				if call == "CreateContainer" {
++					create = true
++				}
++				if call == "StartContainer" {
++					start = true
++				}
++			}
++			if !create || !start {
++				t.Fatalf("calls=%v", fakeRuntime.GetCalls())
++			}
++		})
++	}
++}

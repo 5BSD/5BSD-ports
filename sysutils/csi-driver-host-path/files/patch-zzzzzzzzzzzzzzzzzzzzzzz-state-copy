@@ -1,0 +1,271 @@
+--- pkg/state/state.go
++++ pkg/state/state.go
+@@ -22,10 +22,12 @@
+ 	"encoding/json"
+ 	"errors"
+ 	"os"
++	"slices"
+ 	"sort"
+ 
+ 	"google.golang.org/grpc/codes"
+ 	"google.golang.org/grpc/status"
++	"google.golang.org/protobuf/proto"
+ 	"google.golang.org/protobuf/types/known/timestamppb"
+ )
+ 
+@@ -163,6 +165,27 @@
+ 	statefilePath string
+ }
+ 
++// Copies keep callers from mutating saved state before a successful update.
++func cloneVolume(v Volume) Volume {
++	v.Staged = slices.Clone(v.Staged)
++	v.Published = slices.Clone(v.Published)
++	return v
++}
++func cloneSnapshot(v Snapshot) Snapshot {
++	if v.CreationTime != nil {
++		v.CreationTime = proto.Clone(v.CreationTime).(*timestamppb.Timestamp)
++	}
++	return v
++}
++func cloneGroupSnapshot(v GroupSnapshot) GroupSnapshot {
++	v.SnapshotIDs = slices.Clone(v.SnapshotIDs)
++	v.SourceVolumeIDs = slices.Clone(v.SourceVolumeIDs)
++	if v.CreationTime != nil {
++		v.CreationTime = proto.Clone(v.CreationTime).(*timestamppb.Timestamp)
++	}
++	return v
++}
++
+ var _ State = &state{}
+ 
+ // New retrieves the complete state of the driver from the file if given
+@@ -209,7 +232,7 @@
+ func (s *state) GetVolumeByID(volID string) (Volume, error) {
+ 	for _, volume := range s.Volumes {
+ 		if volume.VolID == volID {
+-			return volume, nil
++			return cloneVolume(volume), nil
+ 		}
+ 	}
+ 	return Volume{}, status.Errorf(codes.NotFound, "volume id %s does not exist in the volumes list", volID)
+@@ -218,7 +241,7 @@
+ func (s *state) GetVolumeByName(volName string) (Volume, error) {
+ 	for _, volume := range s.Volumes {
+ 		if volume.VolName == volName {
+-			return volume, nil
++			return cloneVolume(volume), nil
+ 		}
+ 	}
+ 	return Volume{}, status.Errorf(codes.NotFound, "volume name %s does not exist in the volumes list", volName)
+@@ -226,18 +249,20 @@
+ 
+ func (s *state) GetVolumes() []Volume {
+ 	volumes := make([]Volume, len(s.Volumes))
+-	copy(volumes, s.Volumes)
++	for i := range s.Volumes {
++		volumes[i] = cloneVolume(s.Volumes[i])
++	}
+ 	return volumes
+ }
+ 
+ func (s *state) UpdateVolume(update Volume) error {
+ 	for i, volume := range s.Volumes {
+ 		if volume.VolID == update.VolID {
+-			s.Volumes[i] = update
+-			return s.dump()
+-		}
+-	}
+-	s.Volumes = append(s.Volumes, update)
++			s.Volumes[i] = cloneVolume(update)
++			return s.dump()
++		}
++	}
++	s.Volumes = append(s.Volumes, cloneVolume(update))
+ 	return s.dump()
+ }
+ 
+@@ -254,7 +279,7 @@
+ func (s *state) GetSnapshotByID(snapshotID string) (Snapshot, error) {
+ 	for _, snapshot := range s.Snapshots {
+ 		if snapshot.Id == snapshotID {
+-			return snapshot, nil
++			return cloneSnapshot(snapshot), nil
+ 		}
+ 	}
+ 	return Snapshot{}, status.Errorf(codes.NotFound, "snapshot id %s does not exist in the snapshots list", snapshotID)
+@@ -263,7 +288,7 @@
+ func (s *state) GetSnapshotByName(name string) (Snapshot, error) {
+ 	for _, snapshot := range s.Snapshots {
+ 		if snapshot.Name == name {
+-			return snapshot, nil
++			return cloneSnapshot(snapshot), nil
+ 		}
+ 	}
+ 	return Snapshot{}, status.Errorf(codes.NotFound, "snapshot name %s does not exist in the snapshots list", name)
+@@ -271,18 +296,20 @@
+ 
+ func (s *state) GetSnapshots() []Snapshot {
+ 	snapshots := make([]Snapshot, len(s.Snapshots))
+-	copy(snapshots, s.Snapshots)
++	for i := range s.Snapshots {
++		snapshots[i] = cloneSnapshot(s.Snapshots[i])
++	}
+ 	return snapshots
+ }
+ 
+ func (s *state) UpdateSnapshot(update Snapshot) error {
+ 	for i, snapshot := range s.Snapshots {
+ 		if snapshot.Id == update.Id {
+-			s.Snapshots[i] = update
+-			return s.dump()
+-		}
+-	}
+-	s.Snapshots = append(s.Snapshots, update)
++			s.Snapshots[i] = cloneSnapshot(update)
++			return s.dump()
++		}
++	}
++	s.Snapshots = append(s.Snapshots, cloneSnapshot(update))
+ 	return s.dump()
+ }
+ 
+@@ -299,7 +326,7 @@
+ func (s *state) GetGroupSnapshotByID(groupSnapshotID string) (GroupSnapshot, error) {
+ 	for _, groupSnapshot := range s.GroupSnapshots {
+ 		if groupSnapshot.Id == groupSnapshotID {
+-			return groupSnapshot, nil
++			return cloneGroupSnapshot(groupSnapshot), nil
+ 		}
+ 	}
+ 	return GroupSnapshot{}, status.Errorf(codes.NotFound, "groupsnapshot id %s does not exist in the groupsnapshots list", groupSnapshotID)
+@@ -308,7 +335,7 @@
+ func (s *state) GetGroupSnapshotByName(name string) (GroupSnapshot, error) {
+ 	for _, groupSnapshot := range s.GroupSnapshots {
+ 		if groupSnapshot.Name == name {
+-			return groupSnapshot, nil
++			return cloneGroupSnapshot(groupSnapshot), nil
+ 		}
+ 	}
+ 	return GroupSnapshot{}, status.Errorf(codes.NotFound, "groupsnapshot name %s does not exist in the groupsnapshots list", name)
+@@ -317,7 +344,7 @@
+ func (s *state) GetGroupSnapshots() []GroupSnapshot {
+ 	groupSnapshots := make([]GroupSnapshot, len(s.GroupSnapshots))
+ 	for i, groupSnapshot := range s.GroupSnapshots {
+-		groupSnapshots[i] = groupSnapshot
++		groupSnapshots[i] = cloneGroupSnapshot(groupSnapshot)
+ 	}
+ 	return groupSnapshots
+ }
+@@ -325,11 +352,11 @@
+ func (s *state) UpdateGroupSnapshot(update GroupSnapshot) error {
+ 	for i, groupSnapshot := range s.GroupSnapshots {
+ 		if groupSnapshot.Id == update.Id {
+-			s.GroupSnapshots[i] = update
+-			return s.dump()
+-		}
+-	}
+-	s.GroupSnapshots = append(s.GroupSnapshots, update)
++			s.GroupSnapshots[i] = cloneGroupSnapshot(update)
++			return s.dump()
++		}
++	}
++	s.GroupSnapshots = append(s.GroupSnapshots, cloneGroupSnapshot(update))
+ 	return s.dump()
+ }
+ 
+--- /dev/null
++++ pkg/state/alias_reproducer_test.go
+@@ -0,0 +1,91 @@
++package state
++
++import (
++	"google.golang.org/protobuf/types/known/timestamppb"
++	"path/filepath"
++	"testing"
++)
++
++// State must not change until an update has been accepted.
++func TestCallerMutationDoesNotLeakIntoState(t *testing.T) {
++	s, err := New(filepath.Join(t.TempDir(), "state.json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = s.UpdateVolume(Volume{VolID: "v", Published: Strings{"one", "two"}}); err != nil {
++		t.Fatal(err)
++	}
++	v, err := s.GetVolumeByID("v")
++	if err != nil {
++		t.Fatal(err)
++	}
++	v.Published.Remove("one")
++	current, err := s.GetVolumeByID("v")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if current.Published[0] != "one" {
++		t.Fatalf("stored state was mutated: %v", current.Published)
++	}
++
++}
++
++func TestStateCopiesMutableValues(t *testing.T) {
++	s, err := New(filepath.Join(t.TempDir(), "state.json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	v := Volume{VolID: "v", Staged: Strings{"stage"}, Published: Strings{"one", "two"}}
++	if err = s.UpdateVolume(v); err != nil {
++		t.Fatal(err)
++	}
++	v.Staged[0] = "external"
++	v.Published[0] = "external"
++	got, err := s.GetVolumeByName("")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got.Staged[0] != "stage" || got.Published[0] != "one" {
++		t.Fatalf("input alias: %+v", got)
++	}
++	list := s.GetVolumes()
++	list[0].Published[0] = "list mutation"
++	got, err = s.GetVolumeByID("v")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got.Published[0] != "one" {
++		t.Fatalf("list alias: %+v", got)
++	}
++	snap := Snapshot{Id: "s", CreationTime: &timestamppb.Timestamp{Seconds: 5}}
++	group := GroupSnapshot{Id: "g", SnapshotIDs: []string{"s"}, SourceVolumeIDs: []string{"v"}, CreationTime: &timestamppb.Timestamp{Seconds: 7}}
++	if err = s.UpdateSnapshot(snap); err != nil {
++		t.Fatal(err)
++	}
++	if err = s.UpdateGroupSnapshot(group); err != nil {
++		t.Fatal(err)
++	}
++	snap.CreationTime.Seconds = 10
++	group.SnapshotIDs[0] = "bad"
++	group.SourceVolumeIDs[0] = "bad"
++	group.CreationTime.Seconds = 10
++	sn := s.GetSnapshots()
++	gr := s.GetGroupSnapshots()
++	if sn[0].CreationTime.Seconds != 5 || gr[0].SnapshotIDs[0] != "s" || gr[0].SourceVolumeIDs[0] != "v" || gr[0].CreationTime.Seconds != 7 {
++		t.Fatal("input alias changed stored snapshot")
++	}
++	sn[0].CreationTime.Seconds = 99
++	gr[0].SnapshotIDs[0] = "bad"
++	gr[0].CreationTime.Seconds = 99
++	sn2, err := s.GetSnapshotByID("s")
++	if err != nil {
++		t.Fatal(err)
++	}
++	gr2, err := s.GetGroupSnapshotByID("g")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if sn2.CreationTime.Seconds != 5 || gr2.CreationTime.Seconds != 7 || gr2.SnapshotIDs[0] != "s" {
++		t.Fatal("output alias changed stored snapshot")
++	}
++}

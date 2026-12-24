@@ -1,6 +1,6 @@
 PORTNAME=	primecount
 DISTVERSIONPREFIX=	v
-DISTVERSION=	8.8
+DISTVERSION=	9.1
 CATEGORIES=	math
 
 MAINTAINER=	thierry@FreeBSD.org
@@ -9,7 +9,6 @@ WWW=		https://github.com/kimwalisch/primecount
 
 LICENSE=	BSD2CLAUSE
 
-BUILD_DEPENDS=	libdivide>0:math/libdivide
 LIB_DEPENDS=	libprimesieve.so:math/primesieve
 
 USE_GITHUB=	yes
@@ -20,10 +19,6 @@ USE_LDCONFIG=	yes
 
 CMAKE_ON=	BUILD_SHARED_LIBS
 CMAKE_OFF=	BUILD_LIBPRIMESIEVE BUILD_STATIC_LIBS
-
-.if !exists(/usr/local/omp.h)
-CMAKE_OFF+=	WITH_OPENMP
-.endif
 
 PLIST_SUB=	VER=${PORTVERSION}
 

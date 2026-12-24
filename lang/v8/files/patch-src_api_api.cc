@@ -1,6 +1,6 @@
---- src/api/api.cc.orig	2026-10-06 18:33:12 UTC
+--- src/api/api.cc.orig	2026-11-02 14:07:25 UTC
 +++ src/api/api.cc
-@@ -6535,7 +6535,7 @@ bool v8::V8::Initialize(const int build_config) {
+@@ -6579,7 +6579,7 @@ bool v8::V8::Initialize(const int build_config) {
    return true;
  }
  

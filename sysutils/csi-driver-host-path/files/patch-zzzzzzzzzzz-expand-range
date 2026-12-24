@@ -1,0 +1,81 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -849,7 +849,11 @@
+ 		return nil, status.Error(codes.InvalidArgument, "Capacity range not provided")
+ 	}
+ 
+-	capacity := int64(capRange.GetRequiredBytes())
++	capacity := capRange.GetRequiredBytes()
++	limit := capRange.GetLimitBytes()
++	if capacity < 0 || limit < 0 || (capacity == 0 && limit == 0) || (limit > 0 && capacity > limit) {
++		return nil, status.Error(codes.InvalidArgument, "invalid capacity range")
++	}
+ 	if capacity > hp.config.MaxVolumeSize {
+ 		return nil, status.Errorf(codes.OutOfRange, "Requested capacity %d exceeds maximum allowed %d", capacity, hp.config.MaxVolumeSize)
+ 	}
+@@ -864,6 +868,9 @@
+ 		return nil, err
+ 	}
+ 
++	if limit > 0 && exVol.VolSize > limit {
++		return nil, status.Error(codes.OutOfRange, "existing volume exceeds requested capacity limit")
++	}
+ 	if exVol.VolSize < capacity {
+ 		exVol.VolSize = capacity
+ 		if err := hp.state.UpdateVolume(exVol); err != nil {
+--- /dev/null
++++ pkg/hostpath/expand_range_test.go
+@@ -0,0 +1,53 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"testing"
++)
++
++func TestControllerExpandCapacityRange(t *testing.T) {
++	cases := []struct {
++		name                  string
++		required, limit, want int64
++		code                  codes.Code
++	}{
++		{"expand within bound", 20, 30, 20, codes.OK},
++		{"exact limit", 20, 20, 20, codes.OK},
++		{"only limit preserves size", 0, 30, 10, codes.OK},
++		{"existing exceeds limit", 0, 5, 10, codes.OutOfRange},
++		{"required exceeds limit", 20, 15, 10, codes.InvalidArgument},
++		{"negative required", -1, 20, 10, codes.InvalidArgument},
++		{"negative limit", 20, -1, 10, codes.InvalidArgument},
++		{"unspecified range", 0, 0, 10, codes.InvalidArgument},
++		{"over maximum", 101, 0, 10, codes.OutOfRange},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", EnableVolumeExpansion: true, MaxVolumeSize: 100})
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolSize: 10}); err != nil {
++				t.Fatal(err)
++			}
++			response, err := hp.ControllerExpandVolume(context.Background(), &csi.ControllerExpandVolumeRequest{VolumeId: "v", CapacityRange: &csi.CapacityRange{RequiredBytes: tc.required, LimitBytes: tc.limit}})
++			if status.Code(err) != tc.code {
++				t.Fatalf("status %v, want %v", err, tc.code)
++			}
++			vol, err := hp.state.GetVolumeByID("v")
++			if err != nil {
++				t.Fatal(err)
++			}
++			if vol.VolSize != tc.want {
++				t.Fatalf("persisted %d, want %d", vol.VolSize, tc.want)
++			}
++			if tc.code == codes.OK && (response == nil || response.CapacityBytes != tc.want) {
++				t.Fatalf("response %#v", response)
++			}
++		})
++	}
++}

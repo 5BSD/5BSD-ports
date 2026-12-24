@@ -1,0 +1,12 @@
+--- server/server.go.orig
++++ server/server.go
+@@ -548,6 +548,9 @@
+ 	deletedImages := s.restore(ctx)
+ 	s.wipeIfAppropriate(ctx, deletedImages)
+ 
++	// Retire resource domains of sandboxes this CRI-O does not know (E5-1).
++	s.sweepRDOMDomains(ctx)
++
+ 	var bindAddressStr string
+ 
+ 	bindAddress := net.ParseIP(config.StreamAddress)

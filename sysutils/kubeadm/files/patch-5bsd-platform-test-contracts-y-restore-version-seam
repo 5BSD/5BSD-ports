@@ -1,0 +1,196 @@
+--- cmd/kubeadm/app/util/version.go.orig
++++ cmd/kubeadm/app/util/version.go
+@@ -76,6 +76,12 @@
+ // available version information. Used for testing to eliminate
+ // the need for internet calls.
+ func kubernetesReleaseVersion(version string, fetcher func(string, time.Duration) (string, error)) (string, error) {
++	return kubernetesReleaseVersionWithClientVersion(version, fetcher, pkgversion.Get().String())
++}
++
++// Keep the client version stable through recursive lookups and allow tests to
++// exercise missing and linked version metadata without changing process-wide state.
++func kubernetesReleaseVersionWithClientVersion(version string, fetcher func(string, time.Duration) (string, error), clientInfo string) (string, error) {
+ 	ver := normalizedBuildVersion(version)
+ 	if len(ver) != 0 {
+ 		return ver, nil
+@@ -98,7 +104,7 @@
+ 		// pkgversion.Get().String() should always return a correct version added by the golang
+ 		// linker and the build system. The version can still be missing when doing unit tests
+ 		// on individual packages.
+-		clientVersion, clientVersionErr := kubeadmVersion(pkgversion.Get().String())
++		clientVersion, clientVersionErr := kubeadmVersion(clientInfo)
+ 		// Fetch version from the internet.
+ 		url := fmt.Sprintf("%s/%s.txt", bucketURL, versionLabel)
+ 		body, err := fetcher(url, getReleaseVersionTimeout)
+@@ -107,18 +113,18 @@
+ 				// Handle air-gapped environments by falling back to the client version.
+ 				klog.Warningf("could not fetch a Kubernetes version from the internet: %v", err)
+ 				klog.Warningf("falling back to the local client version: %s", clientVersion)
+-				return kubernetesReleaseVersion(clientVersion, fetcher)
++				return kubernetesReleaseVersionWithClientVersion(clientVersion, fetcher, clientInfo)
+ 			}
+ 		}
+ 
+ 		if clientVersionErr != nil {
+ 			if err != nil {
+ 				klog.Warningf("could not obtain neither client nor remote version; fall back to: %s", constants.CurrentKubernetesVersion)
+-				return kubernetesReleaseVersion(constants.CurrentKubernetesVersion.String(), fetcher)
++				return kubernetesReleaseVersionWithClientVersion(constants.CurrentKubernetesVersion.String(), fetcher, clientInfo)
+ 			}
+ 
+ 			klog.Warningf("could not obtain client version; using remote version: %s", body)
+-			return kubernetesReleaseVersion(body, fetcher)
++			return kubernetesReleaseVersionWithClientVersion(body, fetcher, clientInfo)
+ 		}
+ 
+ 		// both the client and the remote version are obtained; validate them and pick a stable version
+@@ -127,7 +133,7 @@
+ 			return "", err
+ 		}
+ 		// Re-validate received version and return.
+-		return kubernetesReleaseVersion(body, fetcher)
++		return kubernetesReleaseVersionWithClientVersion(body, fetcher, clientInfo)
+ 	}
+ 	return "", errors.Errorf("version %q doesn't match patterns for neither semantic version nor labels (stable, latest, ...)", version)
+ }
+@@ -211,9 +217,6 @@
+ // kubeadmVersion returns the version of the client without metadata.
+ func kubeadmVersion(info string) (string, error) {
+ 	v, err := versionutil.ParseSemantic(info)
+-	if err == nil && v.Major() == 0 && v.Minor() == 0 {
+-		return "", errors.Errorf("kubeadm version is unset")
+-	}
+ 	if err != nil {
+ 		return "", errors.Wrap(err, "kubeadm version error")
+ 	}
+--- cmd/kubeadm/app/util/version_test.go.orig
++++ cmd/kubeadm/app/util/version_test.go
+@@ -39,7 +39,7 @@
+ 	fetcher := func(string, time.Duration) (string, error) {
+ 		return constants.DefaultKubernetesPlaceholderVersion.String(), nil
+ 	}
+-	return kubernetesReleaseVersion(version, fetcher)
++	return kubernetesReleaseVersionWithClientVersion(version, fetcher, "missing-client-version")
+ }
+ 
+ func TestKubernetesReleaseVersion(t *testing.T) {
+@@ -180,7 +180,7 @@
+ 				return "Unknown test case key!", errors.New("unknown test case key")
+ 			}
+ 
+-			ver, err := kubernetesReleaseVersion(k, fileFetcher)
++			ver, err := kubernetesReleaseVersionWithClientVersion(k, fileFetcher, "missing-client-version")
+ 			t.Logf("Key: %q. Result: %q, Error: %v", k, ver, err)
+ 			switch {
+ 			case err != nil && !v.ErrorExpected:
+@@ -191,6 +191,27 @@
+ 				t.Errorf("kubernetesReleaseVersion: unexpected result for key %q. Expected: %q Actual: %q", k, v.Expected, ver)
+ 			}
+ 		})
++	}
++}
++
++func TestVersionFromNetworkWithLinkedClient(t *testing.T) {
++	failed := func(string, time.Duration) (string, error) { return "", errors.New("offline") }
++	version, err := kubernetesReleaseVersionWithClientVersion("stable", failed, "v1.36.1-5bsd.1")
++	if err != nil || version != "v1.36.0" {
++		t.Fatalf("linked client fallback: version=%q err=%v", version, err)
++	}
++	remote := func(string, time.Duration) (string, error) { return "v1.36.3", nil }
++	version, err = kubernetesReleaseVersionWithClientVersion("stable", remote, "v1.36.1-5bsd.1")
++	if err != nil || version != "v1.36.3" {
++		t.Fatalf("remote version: version=%q err=%v", version, err)
++	}
++}
++
++func TestVersionFromNetworkWithUnlinkedClient(t *testing.T) {
++	failed := func(string, time.Duration) (string, error) { return "", errors.New("offline") }
++	version, err := kubernetesReleaseVersionWithClientVersion("stable", failed, "v0.0.0-master+abcdef")
++	if err != nil || version != "v0.0.0-master.0" {
++		t.Fatalf("unlinked client fallback: version=%q err=%v", version, err)
+ 	}
+ }
+ 
+@@ -365,6 +386,11 @@
+ 		parsingError bool
+ 	}
+ 	cases := []T{
++		{
++			name:   "valid zero-major patch version",
++			input:  "v0.0.1",
++			output: "v0.0.1",
++		},
+ 		{
+ 			name:   "valid version with label and metadata",
+ 			input:  "v1.8.0-alpha.2.1231+afabd012389d53a",
+--- cmd/kubeadm/app/util/config/common_test.go.orig
++++ cmd/kubeadm/app/util/config/common_test.go
+@@ -18,6 +18,7 @@
+ 
+ import (
+ 	"fmt"
++	"os"
+ 	"reflect"
+ 	"strings"
+ 	"testing"
+@@ -42,6 +43,19 @@
+ )
+ 
+ const KubeadmGroupName = "kubeadm.k8s.io"
++
++func TestMain(m *testing.M) {
++	// Config tests use an offline fixture for the default label; explicit
++	// versions still use the production resolver and its validation.
++	originalResolver := kubeadmutil.KubernetesReleaseVersion
++	kubeadmutil.KubernetesReleaseVersion = func(input string) (string, error) {
++		if input == kubeadmapiv1.DefaultKubernetesVersion {
++			return "v1.36.1", nil
++		}
++		return originalResolver(input)
++	}
++	os.Exit(m.Run())
++}
+ 
+ var formats = []struct {
+ 	name    string
+@@ -796,6 +810,17 @@
+ 		expectErr   bool
+ 	}{
+ 		{
++			name: "default stable label resolves to the offline fixture",
++			cfg: &kubeadmapi.ClusterConfiguration{
++				KubernetesVersion: kubeadmapiv1.DefaultKubernetesVersion,
++				ImageRepository:   kubeadmapiv1.DefaultImageRepository,
++			},
++			expectedCfg: &kubeadmapi.ClusterConfiguration{
++				KubernetesVersion: "v1.36.1",
++				ImageRepository:   kubeadmapiv1.DefaultImageRepository,
++			},
++		},
++		{
+ 			name: "normal version, default image repository",
+ 			cfg: &kubeadmapi.ClusterConfiguration{
+ 				KubernetesVersion: validVersion,
+--- cmd/kubeadm/app/cmd/main_test.go.orig
++++ cmd/kubeadm/app/cmd/main_test.go
+@@ -19,9 +19,20 @@
+ import (
+ 	"testing"
+ 
++	kubeadmapiv1 "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm/v1beta4"
++	kubeadmutil "k8s.io/kubernetes/cmd/kubeadm/app/util"
+ 	pkiutiltesting "k8s.io/kubernetes/cmd/kubeadm/app/util/pkiutil/testing"
+ )
+ 
+ func TestMain(m *testing.M) {
++	// Keep default-version command fixtures offline and deterministic while
++	// preserving the production resolver for all other inputs.
++	resolve := kubeadmutil.KubernetesReleaseVersion
++	kubeadmutil.KubernetesReleaseVersion = func(input string) (string, error) {
++		if input == kubeadmapiv1.DefaultKubernetesVersion {
++			return "v1.36.1", nil
++		}
++		return resolve(input)
++	}
+ 	pkiutiltesting.RunWithPrivateKeyFixtureDirectory(m)
+ }

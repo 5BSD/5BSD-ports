@@ -1,0 +1,31 @@
+--- plugin/health/health_test.go
++++ plugin/health/health_test.go
+@@ -9,7 +9,7 @@
+ )
+ 
+ func TestHealth(t *testing.T) {
+-	h := &health{Addr: ":0"}
++	h := &health{Addr: "127.0.0.1:0"}
+ 
+ 	if err := h.OnStartup(); err != nil {
+ 		t.Fatalf("Unable to startup the health server: %v", err)
+--- plugin/ready/ready_test.go
++++ plugin/ready/ready_test.go
+@@ -19,7 +19,7 @@
+ func init() { clog.Discard() }
+ 
+ func TestReady(t *testing.T) {
+-	rd := &ready{Addr: ":0"}
++	rd := &ready{Addr: "127.0.0.1:0"}
+ 	e := &erratic.Erratic{}
+ 	plugins.Append(e, "erratic")
+ 
+@@ -72,7 +72,7 @@
+ }
+ 
+ func TestReady_Continuously(t *testing.T) {
+-	rd := &ready{Addr: ":0"}
++	rd := &ready{Addr: "127.0.0.1:0"}
+ 	e := &erratic.Erratic{}
+ 	plugins.Append(e, "erratic")
+ 	plugins.keepReadiness = true

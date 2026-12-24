@@ -1,0 +1,78 @@
+--- server/container_create.go
++++ server/container_create.go
+@@ -414,6 +414,23 @@
+ 		if req.GetConfig().GetWindows() != nil {
+ 			return nil, errors.New("Windows container configuration is unsupported on FreeBSD")
+ 		}
++		for _, mount := range req.GetConfig().GetMounts() {
++			if mount == nil {
++				return nil, errors.New("nil container mount is invalid")
++			}
++			if mount.GetImage() != nil || mount.GetImageSubPath() != "" {
++				return nil, errors.New("image mounts are unsupported on FreeBSD")
++			}
++			if mount.GetRecursiveReadOnly() {
++				return nil, errors.New("recursive read-only mounts are unsupported on FreeBSD")
++			}
++			if len(mount.GetUidMappings()) != 0 || len(mount.GetGidMappings()) != 0 {
++				return nil, errors.New("mount ID mappings are unsupported on FreeBSD")
++			}
++			if mount.GetSelinuxRelabel() {
++				return nil, errors.New("mount SELinux relabeling is unsupported on FreeBSD")
++			}
++		}
+ 		// Reject user-controlled jail parameters before image, name or storage work.
+ 		if err := validatePlatformSecurityContext(req.GetConfig()); err != nil {
+ 			return nil, err
+--- /dev/null
++++ server/mount_request_guard_freebsd_test.go
+@@ -0,0 +1,49 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	"errors"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"strings"
++	"testing"
++)
++
++func TestFreeBSDMountRequestGuard(t *testing.T) {
++	tests := []struct {
++		name string
++		m    *types.Mount
++		want string
++	}{
++		{"recursive", &types.Mount{Readonly: true, RecursiveReadOnly: true}, "recursive read-only mounts"},
++		{"uid", &types.Mount{UidMappings: []*types.IDMapping{{ContainerId: 1, HostId: 2, Length: 3}}}, "mount ID mappings"},
++		{"gid", &types.Mount{GidMappings: []*types.IDMapping{{ContainerId: 1, HostId: 2, Length: 3}}}, "mount ID mappings"},
++		{"relabel", &types.Mount{SelinuxRelabel: true}, "mount SELinux relabeling"},
++		{"normal private", &types.Mount{HostPath: "/tmp", ContainerPath: "/data", Readonly: true, Propagation: types.MountPropagation_PROPAGATION_PRIVATE}, "explicit device mappings"},
++		{"nil", nil, "nil container mount"},
++		{"image", &types.Mount{Image: &types.ImageSpec{Image: "example"}}, "image mounts"},
++		{"image and host", &types.Mount{HostPath: "/tmp", Image: &types.ImageSpec{Image: "example"}}, "image mounts"},
++		{"image subpath", &types.Mount{ImageSubPath: "dir"}, "image mounts"},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			req := &types.CreateContainerRequest{Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: "test"}, Mounts: []*types.Mount{tc.m}, Devices: []*types.Device{{ContainerPath: "/dev/invalid"}}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
++			res, err := (&Server{}).CreateContainer(context.Background(), req)
++			if res != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
++				t.Fatalf("response %v error %v, want %s", res, err, tc.want)
++			}
++		})
++	}
++}
++
++func TestFreeBSDNormalMountReachesSandboxLookup(t *testing.T) {
++	s := &Server{}
++	s.config.PidsLimit = -1
++	req := &types.CreateContainerRequest{Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: "test"}, Mounts: []*types.Mount{{HostPath: "/tmp", ContainerPath: "/data", Readonly: true}}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
++	_, err := s.CreateContainer(context.Background(), req)
++	if !errors.Is(err, sandbox.ErrIDEmpty) {
++		t.Fatalf("expected sandbox lookup, got %v", err)
++	}
++}

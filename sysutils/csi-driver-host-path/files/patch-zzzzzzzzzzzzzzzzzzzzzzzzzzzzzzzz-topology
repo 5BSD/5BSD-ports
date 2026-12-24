@@ -1,0 +1,201 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -92,6 +92,10 @@
+ 		}
+ 	}
+ 
++	if err := hp.checkTopologyRequirements(req.GetAccessibilityRequirements()); err != nil {
++		return nil, err
++	}
++
+ 	// Keep a record of the requested access types.
+ 	var accessTypeMount, accessTypeBlock bool
+ 
+@@ -497,6 +501,16 @@
+ 			} else {
+ 				available += n
+ 			}
++		}
++	}
++
++	if topology := req.GetAccessibleTopology(); topology != nil {
++		match, err := hp.checkTopology(topology)
++		if err != nil {
++			return nil, err
++		}
++		if !match {
++			available, largest = 0, 0
+ 		}
+ 	}
+ 
+--- /dev/null
++++ pkg/hostpath/topology_check.go
+@@ -0,0 +1,84 @@
++package hostpath
++
++import (
++	"encoding/binary"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"sort"
++)
++
++func (hp *hostPath) checkTopology(top *csi.Topology) (bool, error) {
++	if !hp.config.EnableTopology {
++		return false, status.Error(codes.InvalidArgument, "topology not advertised")
++	}
++	if top == nil || len(top.GetSegments()) == 0 {
++		return false, status.Error(codes.InvalidArgument, "empty topology")
++	}
++	matched := true
++	for k, v := range top.GetSegments() {
++		if k == "" || v == "" {
++			return false, status.Error(codes.InvalidArgument, "empty topology key or value")
++		}
++		if k != TopologyKeyNode || v != hp.config.NodeID {
++			matched = false
++		}
++	}
++	return matched, nil
++}
++
++// topologyKey encodes sorted, length-prefixed key/value pairs so membership
++// is independent of map iteration order and cannot have delimiter collisions.
++func topologyKey(top *csi.Topology) string {
++	segments := top.GetSegments()
++	keys := make([]string, 0, len(segments))
++	for key := range segments {
++		keys = append(keys, key)
++	}
++	sort.Strings(keys)
++	var b []byte
++	for _, key := range keys {
++		b = binary.AppendUvarint(b, uint64(len(key)))
++		b = append(b, key...)
++		value := segments[key]
++		b = binary.AppendUvarint(b, uint64(len(value)))
++		b = append(b, value...)
++	}
++	return string(b)
++}
++
++func (hp *hostPath) checkTopologyRequirements(req *csi.TopologyRequirement) error {
++	if req == nil {
++		return nil
++	}
++	if !hp.config.EnableTopology {
++		return status.Error(codes.InvalidArgument, "topology not advertised")
++	}
++	if len(req.GetRequisite()) == 0 && len(req.GetPreferred()) == 0 {
++		return status.Error(codes.InvalidArgument, "topology requirement has no terms")
++	}
++	matched := false
++	requisite := make(map[string]struct{}, len(req.GetRequisite()))
++	for _, term := range req.GetRequisite() {
++		ok, err := hp.checkTopology(term)
++		if err != nil {
++			return err
++		}
++		matched = matched || ok
++		requisite[topologyKey(term)] = struct{}{}
++	}
++	for _, term := range req.GetPreferred() {
++		if _, err := hp.checkTopology(term); err != nil {
++			return err
++		}
++		if len(req.GetRequisite()) != 0 {
++			if _, found := requisite[topologyKey(term)]; !found {
++				return status.Error(codes.InvalidArgument, "preferred topology not in requisite list")
++			}
++		}
++	}
++	if len(req.GetRequisite()) != 0 && !matched {
++		return status.Error(codes.ResourceExhausted, "no requisite topology matches node")
++	}
++	return nil
++}
+--- /dev/null
++++ pkg/hostpath/topology_validation_test.go
+@@ -0,0 +1,81 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"testing"
++)
++
++func TestCreateVolumeTopologyRequirements(t *testing.T) {
++	node := func(n string) *csi.Topology { return &csi.Topology{Segments: map[string]string{TopologyKeyNode: n}} }
++	for _, tt := range []struct {
++		name    string
++		enabled bool
++		req     *csi.TopologyRequirement
++		want    codes.Code
++	}{
++		{"absent-disabled", false, nil, codes.OK}, {"disabled-present", false, &csi.TopologyRequirement{Requisite: []*csi.Topology{node("n")}}, codes.InvalidArgument},
++		{"empty-requirement", true, &csi.TopologyRequirement{}, codes.InvalidArgument}, {"nil-term", true, &csi.TopologyRequirement{Requisite: []*csi.Topology{nil}}, codes.InvalidArgument}, {"empty-term", true, &csi.TopologyRequirement{Requisite: []*csi.Topology{{}}}, codes.InvalidArgument},
++		{"invalid-mixed-segments", true, &csi.TopologyRequirement{Requisite: []*csi.Topology{{Segments: map[string]string{TopologyKeyNode: "other", "": "bad"}}}}, codes.InvalidArgument},
++		{"wrong-node", true, &csi.TopologyRequirement{Requisite: []*csi.Topology{node("other")}}, codes.ResourceExhausted},
++		{"any-requisite", true, &csi.TopologyRequirement{Requisite: []*csi.Topology{node("other"), node("n")}}, codes.OK},
++		{"preferred-fallback", true, &csi.TopologyRequirement{Preferred: []*csi.Topology{node("other")}}, codes.OK},
++		{"preferred-match", true, &csi.TopologyRequirement{Requisite: []*csi.Topology{node("n")}, Preferred: []*csi.Topology{node("n")}}, codes.OK},
++		{"preferred-not-requisite", true, &csi.TopologyRequirement{Requisite: []*csi.Topology{node("n")}, Preferred: []*csi.Topology{node("other")}}, codes.InvalidArgument},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			hp, e := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", EnableTopology: tt.enabled, MaxVolumeSize: 4096})
++			if e != nil {
++				t.Fatal(e)
++			}
++			req := &csi.CreateVolumeRequest{Name: "v", AccessibilityRequirements: tt.req, VolumeCapabilities: []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}}
++			_, e = hp.CreateVolume(context.Background(), req)
++			if status.Code(e) != tt.want {
++				t.Fatalf("want %v got %v", tt.want, e)
++			}
++			if tt.want != codes.OK && len(hp.state.GetVolumes()) != 0 {
++				t.Fatal("failed request created state")
++			}
++		})
++	}
++}
++func TestGetCapacityTopology(t *testing.T) {
++	for _, tt := range []struct {
++		name     string
++		enabled  bool
++		top      *csi.Topology
++		want     codes.Code
++		capacity int64
++	}{
++		{"absent", false, nil, codes.OK, 4096}, {"disabled", false, &csi.Topology{Segments: map[string]string{TopologyKeyNode: "n"}}, codes.InvalidArgument, 0},
++		{"empty", true, &csi.Topology{}, codes.InvalidArgument, 0}, {"match", true, &csi.Topology{Segments: map[string]string{TopologyKeyNode: "n"}}, codes.OK, 4096}, {"mismatch", true, &csi.Topology{Segments: map[string]string{TopologyKeyNode: "other"}}, codes.OK, 0},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			hp, e := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", EnableTopology: tt.enabled, MaxVolumeSize: 4096})
++			if e != nil {
++				t.Fatal(e)
++			}
++			r, e := hp.GetCapacity(context.Background(), &csi.GetCapacityRequest{AccessibleTopology: tt.top})
++			if status.Code(e) != tt.want {
++				t.Fatalf("want %v got %v", tt.want, e)
++			}
++			if e == nil && (r.AvailableCapacity != tt.capacity || (tt.capacity == 0 && r.GetMaximumVolumeSize().GetValue() != 0)) {
++				t.Fatalf("unexpected capacity %v", r)
++			}
++		})
++	}
++}
++
++func TestTopologyKeyOrderAndBoundaries(t *testing.T) {
++	a := &csi.Topology{Segments: map[string]string{"a": "bc", "d": "e"}}
++	b := &csi.Topology{Segments: map[string]string{"d": "e", "a": "bc"}}
++	c := &csi.Topology{Segments: map[string]string{"a": "b", "cd": "e"}}
++	if topologyKey(a) != topologyKey(b) {
++		t.Fatal("equivalent maps differ")
++	}
++	if topologyKey(a) == topologyKey(c) {
++		t.Fatal("different maps collided")
++	}
++}

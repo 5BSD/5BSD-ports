@@ -1,0 +1,62 @@
+Failed-create poststop, isolated on revision10 normal patched source.
+
+OCI v1.2.1 runtime.md steps2/3/4/5/12/13 distinguish setup rollback from
+post-hook lifecycle destruction. Step2 failures alone do not mandate poststop;
+prestart/createRuntime/createContainer failure must destroy then invoke poststop.
+https://github.com/opencontainers/runtime-spec/blob/v1.2.1/runtime.md#lifecycle
+
+This narrow patch marks entry into lifecycle hooks immediately before prestart.
+A shared finalizer runs after successful resource cleanup. It changes only the
+in-memory state to stopped, removes the state directory, then invokes existing
+warning-only poststop. The actual state.report omits PID for stopped, including
+when owned-child reaping changed the local pid variable to -1. No stale PID is
+probed or signalled by this new code.
+
+Initial setup cleanup remains under its original exclusive state lock; failure
+before hooks has no poststop. Parent prestart/createRuntime failures first stop
+and reap the directly owned child, then clean jail/mounts/state. Child setup or
+createContainer failure uses the existing reacquired-lock device/inode and JID
+checks before cleanup. Missing/replaced state or incomplete cleanup aborts
+without poststop. A concurrent successful delete removes its generation, so the
+creator cannot re-enter that generation's finalizer. This does not synchronize
+privileged external jail replacement or provide a new atomic jail handle.
+
+Running poststop after state removal avoids a delete retry repeating poststop
+merely because state-directory removal failed. It does not guarantee exactly-once
+hook effects across runtime crashes: a crash after removal and before invocation
+can lose the hook, and a hook can partially act before failing. Hooks remain
+trusted code and can create external resources outside runtime accounting.
+The original create failure remains primary in early cleanup; warning-only
+poststop behavior is reused, not changed.
+
+Tests extract actual finalizer/setup cleanup, actual parent hook block, actual
+late failure cleanup, and actual runtime_state::report. Resource/lock/jail edges
+are explicit fixtures (no host jail calls). Fifteen groups cover prestart and
+createRuntime ordering; child-phase destruction; jail/RSS/mount/state failures;
+state missing/load failure; generation/JID mismatch; child reap failure; warning
+poststop; setup-only failure; pre-hook save failure. No actual mounted resources
+or guest lifecycle qualification claimed. Production create.cpp header syntax
+checked with native maintained dependencies.
+
+Build-bsd: ports-only call-site correction; no header/BUILD additions, kernel,
+backend, signing, staging or publication policy change. No heavy build/guest
+operations. Existing createContainer context and startContainer cleanup on start
+failure remain separate gaps, not silently claimed fixed.
+
+Compatibility tests: only test-ocijail-create-setup.py and
+ocijail-hook-order-test.cpp.in need updates. The setup runner now extracts the
+actual finalizer with cleanup, using a hook boundary fixture (step2 must never
+invoke it). The old hook ordering fixture tracks the new phase flag. Copies
+of unchanged test companions are included solely to run the suites locally.
+All 11 channel groups, 4 setup groups, actual hook suite and 3 ordering groups
+PASS against this candidate. No maintained test changes yet.
+
+Maintained form:
+ files/patch-zzzzzzzzz-create-poststop (after acknowledgement, create.cpp only)
+ Tools/5bsd-cloud/test-ocijail-create-poststop.py
+ Tools/5bsd-cloud/ocijail-create-poststop-test.cpp.in
+ Tools/5bsd-cloud/test-ocijail-create-setup.py (updated)
+ Tools/5bsd-cloud/ocijail-hook-order-test.cpp.in (updated)
+Run new test with --source WRKSRC --json-include NLOHMANN_INCLUDE --cxx c++.
+Runner extracts actual WRKSRC implementation; no duplicate production body.
+Port revision/promotion remain parent-coordinated; revision10 unchanged.

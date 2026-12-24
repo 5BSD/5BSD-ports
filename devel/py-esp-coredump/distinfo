@@ -1,0 +1,5 @@
+TIMESTAMP = 1797046755
+SHA256 (esp_coredump-1.18.1.tar.gz) = a2280db78909d5fbb505350813641ccc6187b76e42d5da19809ef7fc13106ac2
+SIZE (esp_coredump-1.18.1.tar.gz) = 49230
+SHA256 (espressif-esp-coredump-fd32d46910be7ff498cddb903444aa500a9b52c0_GH0.tar.gz) = d4dc25029d7bc6632a8e1f6b02af950697892ac76e7bd14483fdfd58e50247a8
+SIZE (espressif-esp-coredump-fd32d46910be7ff498cddb903444aa500a9b52c0_GH0.tar.gz) = 13309296

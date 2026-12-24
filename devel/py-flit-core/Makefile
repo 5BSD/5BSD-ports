@@ -20,6 +20,15 @@ USE_PYTHON=	allflavors autoplist concurrent pep517 pytest
 
 NO_ARCH=	yes
 
+TEST_WRKSRC=	${WRKDIR}
+TEST_ENV=	PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} \
+		PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+TEST_ARGS=	--import-mode=importlib ${WRKSRC}/tests_core
+
+pre-test:
+	cd ${TEST_WRKSRC} && ${SETENV} ${TEST_ENV} ${PYTHON_CMD} -c \
+	    'import flit_core, os, sys; sys.exit(0 if os.path.commonpath((os.path.realpath(flit_core.__file__), os.path.realpath("${STAGEDIR}"))) == os.path.realpath("${STAGEDIR}") else "flit_core was not imported from the stage")'
+
 PEP517_BUILD_CMD=	${PYTHON_CMD} -m flit_core.wheel
 PEP517_BUILD_DEPEND=	# empty
 PEP517_INSTALL_CMD=	${PYTHON_CMD} ${WRKSRC}/bootstrap_install.py --installdir ${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} ${WRKSRC}/dist/${DISTNAME}*.whl

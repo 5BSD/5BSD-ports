@@ -1,0 +1,4 @@
+bin/spire-agent
+bin/spire-server
+@sample %%ETCDIR%%/agent.conf.sample
+@sample %%ETCDIR%%/server.conf.sample

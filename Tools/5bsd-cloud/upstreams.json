@@ -1,0 +1,93 @@
+[
+  {
+    "name": "kubelet",
+    "url": "https://github.com/dfr/kubernetes.git",
+    "ref": "refs/heads/freebsd-kubelet-v1.36.1",
+    "commit": "edf7be819240b65fd16808e216d17f89a3b849eb",
+    "port": "sysutils/kubelet",
+    "related_ports": [
+      "sysutils/kubernetes-control-plane",
+      "sysutils/kubernetes-pause",
+      "sysutils/k8s-agnhost"
+    ],
+    "note": "Worker, native control-plane, pause and agnhost ports share this reviewed source pin; update and qualify them together.",
+    "fork_base_commit": "756939600b9a7180fc2df6550a4585b638875e67",
+    "fork_base_note": "Actual merge base is the v1.36.1 release commit. The ancestry report compares the fork with target v1.36.6; that target is not the fork base. No unresolved shallow boundary in the recorded audit."
+  },
+  {
+    "name": "kubeadm",
+    "url": "https://github.com/dfr/kubernetes.git",
+    "ref": "refs/heads/freebsd-kubeadm-v1.36.1",
+    "commit": "0a9557e60f80d27f36b55c0e3e9c6702f5c773a5",
+    "port": "sysutils/kubeadm",
+    "fork_base_commit": "756939600b9a7180fc2df6550a4585b638875e67",
+    "fork_base_note": "Actual merge base is the v1.36.1 release commit. The ancestry report compares the fork with target v1.36.6; that target is not the fork base. No unresolved shallow boundary in the recorded audit."
+  },
+  {
+    "name": "kube-proxy",
+    "url": "https://github.com/dfr/kubernetes.git",
+    "ref": "refs/heads/freebsd-proxy-v1.36.1",
+    "commit": "852d2e3b7a01325a123199ac93e328079e00c920",
+    "port": "sysutils/kube-proxy",
+    "fork_base_commit": "756939600b9a7180fc2df6550a4585b638875e67",
+    "fork_base_note": "Actual merge base is the v1.36.1 release commit. The ancestry report compares the fork with target v1.36.6; that target is not the fork base. No unresolved shallow boundary in the recorded audit."
+  },
+  {
+    "name": "cri-o",
+    "url": "https://github.com/dfr/cri-o.git",
+    "ref": "refs/heads/freebsd-wip-1.37.0",
+    "commit": "ae934645818a4fbdc23769d60a9cd5de0fe79c84",
+    "port": "sysutils/cri-o",
+    "fork_base_commit": "1afe24f8adeeee0207e7af4fa08199dfe7c977ad",
+    "fork_base_note": "Verified merge base with target v1.37.3 in crio-ancestry-r1/ancestry-audit.json; 12 fork commits. The comparison target is not the base commit and does not establish v1.37.3 source ancestry."
+  },
+  {
+    "name": "ocijail",
+    "url": "https://github.com/dfr/ocijail.git",
+    "ref": "refs/heads/main",
+    "port": "sysutils/ocijail",
+    "commit": "d7a2e71d1dea1c22559a97dbb873c523b4431407",
+    "note": "Port source pinned to this mount-cleanup revision; guest regression qualification is recorded separately."
+  },
+  {
+    "name": "kubernetes-demo",
+    "url": "https://github.com/dfr/kubernetes-demo.git",
+    "ref": "refs/heads/main",
+    "commit": "e81c2d20dd2f881071cb7f93763bb30ff1d96546",
+    "note": "Reference instructions only; do not run its host-mutating bootstrap script."
+  },
+  {
+    "name": "cni-plugins",
+    "url": "https://github.com/dfr/plugins.git",
+    "ref": "refs/heads/freebsd",
+    "commit": "4ff1b6226d9369324f07e1173e8f0ab258adec11",
+    "port": "net/containernetworking-plugins",
+    "note": "Reviewed freebsd-v0.6 tag identity. Current firewall/tuning are placeholders; branch tracking does not qualify their behavior or promote a package pin."
+  },
+  {
+    "name": "cri-tools",
+    "url": "https://github.com/kubernetes-sigs/cri-tools.git",
+    "ref": "refs/heads/master",
+    "commit": "88d8ad9d40f82726fda53c2d271e6172b4c619c9",
+    "port": "sysutils/cri-tools",
+    "note": "Port pins v1.36.0 source. Track development changes for portable validation and partial-log parser fixes; UPDATE_AVAILABLE is review input, not a qualified replacement."
+  },
+  {
+    "name": "conmon",
+    "url": "https://github.com/containers/conmon.git",
+    "ref": "refs/heads/main",
+    "commit": "c8cc2c4db27531bd4e084ce7857f73cd21ee639d",
+    "port": "sysutils/conmon",
+    "note": "Baseline is the peeled v2.2.1 release commit used by the port. The annotated tag object is 8c33827ef9f03583b01e5ae156066abefb3fab0b. Track upstream timeout/reaping changes separately from BSD regression qualification.",
+    "reviewed_head": "23c8436f5d75561623dcdff132c7a98f56633b8b",
+    "reviewed_head_note": "Source-only review in conmon-upstream-patch-review-r1: this target includes the FreeBSD MSG_EOR socket fix, so omit patch-src_conn__sock.c when promoting it. The local timeout-child synchronous reaping patch is still needed and applies with zero fuzz. Build and runtime qualification are not performed; the reviewed head is not the package pin."
+  },
+  {
+    "name": "etcd36",
+    "url": "https://github.com/etcd-io/etcd.git",
+    "ref": "refs/heads/release-3.6",
+    "commit": "0b065e61c679ea81f6862bb24c9815f7fc673966",
+    "port": "devel/etcd36",
+    "note": "Baseline is the peeled v3.6.16 release commit; annotated tag object 529148fc2f3da1ab7c1d5041e8d471b4624cee2f. Track maintenance updates without automatically changing the checksum-pinned port. Native control-plane recovery qualification remains incomplete."
+  }
+]

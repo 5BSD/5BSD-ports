@@ -1,5 +1,5 @@
 PORTNAME=	public_suffix
-PORTVERSION=	7.0.5
+PORTVERSION=	7.1.0
 CATEGORIES=	dns rubygems
 MASTER_SITES=	RG
 

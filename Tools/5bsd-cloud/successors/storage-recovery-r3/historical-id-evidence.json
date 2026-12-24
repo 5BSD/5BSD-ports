@@ -1,0 +1,24 @@
+{
+  "source": "/usr/obj/5BSD-kubernetes-upstream/probe-images-r1/storage-after-api-timeout.json",
+  "sha256": "9dd76180deea7a73b6eeb90062511b3d35d7fc9554885f5c08067b39e2e77f43",
+  "container_statuses": [
+    {
+      "containerID": "cri-o://528bb6e41642bd4a6a2e0aa2c898bda125b31a210140bbf7b25c072801cf36fd",
+      "lastState": {
+        "terminated": {
+          "containerID": "cri-o://0ec2252e1566402156e8353706666f09c0541d02058cefa7f0ff8b6c7fcabb4c",
+          "exitCode": 143,
+          "finishedAt": "2026-11-13T21:30:30Z",
+          "reason": "Error",
+          "startedAt": "2026-11-13T21:29:40Z"
+        }
+      },
+      "restartCount": 1
+    },
+    {
+      "containerID": "cri-o://b3191c3c09a6da4d15be80d4193aaf81f026deebb1fac8ff4e3a0c3fef091c74",
+      "lastState": {},
+      "restartCount": 0
+    }
+  ]
+}

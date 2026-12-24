@@ -1,0 +1,107 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -147,6 +147,7 @@
+ 	if limit > 0 && capacity > limit {
+ 		return nil, status.Error(codes.InvalidArgument, "capacity cannot exceed limit")
+ 	}
++	requiredCapacity := capacity
+ 	if capacity == 0 && limit > 0 {
+ 		capacity = limit
+ 	}
+@@ -173,7 +174,7 @@
+ 		// Since err is nil, it means the volume with the same name already exists
+ 		// need to check if the size of existing volume is the same as in new
+ 		// request
+-		if exVol.VolSize < capacity || (limit > 0 && exVol.VolSize > limit) {
++		if exVol.VolSize < requiredCapacity || (limit > 0 && exVol.VolSize > limit) {
+ 			return nil, status.Errorf(codes.AlreadyExists, "Volume with the same name: %s but with different size already exist", req.GetName())
+ 		}
+ 		if req.GetVolumeContentSource() != nil {
+--- /dev/null
++++ pkg/hostpath/create_retry_limit_test.go
+@@ -0,0 +1,85 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"testing"
++)
++
++func TestCreateVolumeRetryOnlyUpperLimit(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	req := &csi.CreateVolumeRequest{Name: "v", CapacityRange: &csi.CapacityRange{RequiredBytes: 1024}, VolumeCapabilities: []*csi.VolumeCapability{cap}}
++	created, err := hp.CreateVolume(context.Background(), req)
++	if err != nil {
++		t.Fatal(err)
++	}
++	hp, err = NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, tt := range []struct {
++		name  string
++		limit int64
++		code  codes.Code
++	}{{"larger", 2048, codes.OK}, {"equal", 1024, codes.OK}, {"smaller", 512, codes.AlreadyExists}} {
++		t.Run(tt.name, func(t *testing.T) {
++			req.CapacityRange = &csi.CapacityRange{LimitBytes: tt.limit}
++			r, err := hp.CreateVolume(context.Background(), req)
++			if status.Code(err) != tt.code {
++				t.Fatalf("got %v, want %v", err, tt.code)
++			}
++			if err == nil && (r.GetVolume().GetVolumeId() != created.GetVolume().GetVolumeId() || r.GetVolume().GetCapacityBytes() != 1024) {
++				t.Fatalf("wrong retry %v", r)
++			}
++		})
++	}
++}
++
++func TestCreateVolumeRetryRangeBoundariesAndFreshLimit(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	req := &csi.CreateVolumeRequest{Name: "v", CapacityRange: &csi.CapacityRange{RequiredBytes: 1024}, VolumeCapabilities: []*csi.VolumeCapability{cap}}
++	created, err := hp.CreateVolume(context.Background(), req)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, tt := range []struct {
++		name string
++		size *csi.CapacityRange
++		code codes.Code
++	}{
++		{"absent", nil, codes.OK}, {"empty", &csi.CapacityRange{}, codes.OK},
++		{"bounds-equal", &csi.CapacityRange{RequiredBytes: 1024, LimitBytes: 1024}, codes.OK},
++		{"bounds-around", &csi.CapacityRange{RequiredBytes: 512, LimitBytes: 2048}, codes.OK},
++		{"minimum-too-large", &csi.CapacityRange{RequiredBytes: 1025, LimitBytes: 2048}, codes.AlreadyExists},
++		{"maximum-too-small", &csi.CapacityRange{RequiredBytes: 1, LimitBytes: 1023}, codes.AlreadyExists},
++		{"invalid-order", &csi.CapacityRange{RequiredBytes: 2048, LimitBytes: 1024}, codes.InvalidArgument},
++		{"negative", &csi.CapacityRange{RequiredBytes: -1, LimitBytes: 1024}, codes.InvalidArgument},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			req.CapacityRange = tt.size
++			r, err := hp.CreateVolume(context.Background(), req)
++			if status.Code(err) != tt.code {
++				t.Fatalf("got %v, want %v", err, tt.code)
++			}
++			if err == nil && r.GetVolume().GetVolumeId() != created.GetVolume().GetVolumeId() {
++				t.Fatalf("different volume: %v", r)
++			}
++		})
++	}
++	fresh, err := hp.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "fresh", CapacityRange: &csi.CapacityRange{LimitBytes: 2048}, VolumeCapabilities: []*csi.VolumeCapability{cap}})
++	if err != nil || fresh.GetVolume().GetCapacityBytes() != 2048 {
++		t.Fatalf("fresh only-limit: %v %v", fresh, err)
++	}
++}

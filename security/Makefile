@@ -195,7 +195,6 @@
     SUBDIR += go-tuf
     SUBDIR += gokart
     SUBDIR += gokey
-    SUBDIR += gonepass
     SUBDIR += gopass
     SUBDIR += gorilla
     SUBDIR += gosec
@@ -234,8 +233,6 @@
     SUBDIR += honeytrap
     SUBDIR += honggfuzz
     SUBDIR += horcrux
-    SUBDIR += howdy
-    SUBDIR += hpenc
     SUBDIR += hs-cryptol
     SUBDIR += hydra
     SUBDIR += hyperhotp
@@ -273,7 +270,6 @@
     SUBDIR += kf5-kdesu
     SUBDIR += kf6-kdesu
     SUBDIR += kgpg
-    SUBDIR += kickpass
     SUBDIR += klee
     SUBDIR += kleopatra
     SUBDIR += knock
@@ -353,6 +349,7 @@
     SUBDIR += linux-c7-openssl-devel
     SUBDIR += linux-c7-p11-kit
     SUBDIR += linux-c7-trousers
+    SUBDIR += linux-nessus
     SUBDIR += linux-rl9-ca-certificates
     SUBDIR += linux-rl9-cyrus-sasl2
     SUBDIR += linux-rl9-gnupg
@@ -460,11 +457,11 @@
     SUBDIR += openssh-portable
     SUBDIR += openssl
     SUBDIR += openssl-agent
+    SUBDIR += openssl-fips
     SUBDIR += openssl-oqsprovider
     SUBDIR += openssl-pkcs11provider
     SUBDIR += openssl-unsafe
     SUBDIR += openssl30
-    SUBDIR += openssl36
     SUBDIR += openssl40
     SUBDIR += openssl41
     SUBDIR += openvas
@@ -769,7 +766,6 @@
     SUBDIR += pam-pgsql
     SUBDIR += pam_google_authenticator
     SUBDIR += pam_helper
-    SUBDIR += pam_howdy
     SUBDIR += pam_jail
     SUBDIR += pam_kde
     SUBDIR += pam_krb5
@@ -832,7 +828,6 @@
     SUBDIR += pecl-gnupg
     SUBDIR += pecl-krb5
     SUBDIR += pecl-libsodium
-    SUBDIR += pecl-mcrypt
     SUBDIR += pecl-pam
     SUBDIR += pecl-pkcs11
     SUBDIR += pecl-scrypt
@@ -844,6 +839,8 @@
     SUBDIR += pgpdump
     SUBDIR += pgpgpg
     SUBDIR += pgpin
+    SUBDIR += php-lbuchs-webauthn
+    SUBDIR += php-mcrypt
     SUBDIR += php82-filter
     SUBDIR += php82-sodium
     SUBDIR += php83-filter
@@ -918,6 +915,7 @@
     SUBDIR += py-blake3
     SUBDIR += py-btchip-python
     SUBDIR += py-cart
+    SUBDIR += py-casbin
     SUBDIR += py-cerealizer
     SUBDIR += py-cert-human
     SUBDIR += py-certbot
@@ -948,6 +946,7 @@
     SUBDIR += py-coincurve
     SUBDIR += py-cpe
     SUBDIR += py-cryptography
+    SUBDIR += py-cryptography-esp-idf
     SUBDIR += py-cryptography-legacy
     SUBDIR += py-cryptography-vectors
     SUBDIR += py-cryptojwt
@@ -1080,7 +1079,6 @@
     SUBDIR += py-python-jose
     SUBDIR += py-python-nmap
     SUBDIR += py-python-nss
-    SUBDIR += py-python-openid
     SUBDIR += py-python-pam
     SUBDIR += py-python-pkcs11
     SUBDIR += py-python-registry
@@ -1110,6 +1108,7 @@
     SUBDIR += py-slip10
     SUBDIR += py-social-auth-core
     SUBDIR += py-social-auth-core4
+    SUBDIR += py-social-auth-core5
     SUBDIR += py-spake2
     SUBDIR += py-ssh-audit
     SUBDIR += py-sshpubkeys
@@ -1176,6 +1175,7 @@
     SUBDIR += rubygem-attr_encrypted3
     SUBDIR += rubygem-auth-sanitizer
     SUBDIR += rubygem-auth-sanitizer-gitlab
+    SUBDIR += rubygem-az-identity
     SUBDIR += rubygem-bcrypt
     SUBDIR += rubygem-bcrypt-ruby
     SUBDIR += rubygem-bcrypt_pbkdf
@@ -1214,6 +1214,7 @@
     SUBDIR += rubygem-googleauth
     SUBDIR += rubygem-googleauth-gitlab
     SUBDIR += rubygem-gpgme
+    SUBDIR += rubygem-gpgme-gitlab
     SUBDIR += rubygem-gpgr
     SUBDIR += rubygem-gssapi
     SUBDIR += rubygem-haiti-hash
@@ -1230,14 +1231,18 @@
     SUBDIR += rubygem-metasploit_payloads-mettle
     SUBDIR += rubygem-nessus_rest
     SUBDIR += rubygem-net-scp
+    SUBDIR += rubygem-net-scp-gitlab
     SUBDIR += rubygem-net-scp1
     SUBDIR += rubygem-net-sftp
+    SUBDIR += rubygem-net-sftp-gitlab
     SUBDIR += rubygem-net-ssh
     SUBDIR += rubygem-net-ssh-gateway
+    SUBDIR += rubygem-net-ssh-gitlab
     SUBDIR += rubygem-net-ssh-krb
     SUBDIR += rubygem-net-ssh-multi
     SUBDIR += rubygem-net-ssh5
     SUBDIR += rubygem-net-ssh6
+    SUBDIR += rubygem-net-ssh7
     SUBDIR += rubygem-net-telnet
     SUBDIR += rubygem-nexpose
     SUBDIR += rubygem-nmap-parser
@@ -1368,9 +1373,8 @@
     SUBDIR += softether5
     SUBDIR += softhsm2
     SUBDIR += sops
-    SUBDIR += spass
-    SUBDIR += spass-qt5
     SUBDIR += spectre-meltdown-checker
+    SUBDIR += spire
     SUBDIR += spm
     SUBDIR += sqlmap
     SUBDIR += sqlninja

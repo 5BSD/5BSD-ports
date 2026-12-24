@@ -1,0 +1,35 @@
+--- internal/lib/container_server_test.go
++++ internal/lib/container_server_test.go
+@@ -6,6 +6,7 @@
+ 	"encoding/json"
+ 	"fmt"
+ 	"os"
++	"path/filepath"
+ 	"runtime"
+ 	"time"
+ 
+@@ -168,7 +169,10 @@
+ 			{name: "v2 object overrides legacy null", key: "both", value: "{}"},
+ 		} {
+ 			It(tc.name, func() {
+-				createDummyState()
++				stateDir, err := os.MkdirTemp("", "crio-recovery-state-")
++				Expect(err).NotTo(HaveOccurred())
++				DeferCleanup(func() { Expect(os.RemoveAll(stateDir)).To(Succeed()) })
++				Expect(os.WriteFile(filepath.Join(stateDir, "state.json"), []byte("{}"), 0o644)).To(Succeed())
+ 				var doc map[string]interface{}
+ 				Expect(json.Unmarshal(testManifest, &doc)).To(Succeed())
+ 				ann := doc["annotations"].(map[string]interface{})
+@@ -192,7 +196,11 @@
+ 				}
+ 				manifest, err := json.Marshal(doc)
+ 				Expect(err).NotTo(HaveOccurred())
+-				mockDirs(manifest)
++				gomock.InOrder(
++					storeMock.EXPECT().FromContainerDirectory(gomock.Any(), gomock.Any()).Return(manifest, nil),
++					storeMock.EXPECT().ContainerRunDirectory(gomock.Any()).Return(stateDir, nil),
++					storeMock.EXPECT().ContainerDirectory(gomock.Any()).Return(stateDir, nil),
++				)
+ 				sb, err := sut.LoadSandbox(context.Background(), "id")
+ 				Expect(err).NotTo(HaveOccurred())
+ 				if tc.wantNil && runtime.GOOS == "freebsd" {

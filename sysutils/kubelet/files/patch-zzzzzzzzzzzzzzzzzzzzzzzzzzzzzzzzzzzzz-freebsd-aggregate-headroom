@@ -1,0 +1,98 @@
+--- pkg/kubelet/server/stats/summary_sys_containers_freebsd.go
++++ pkg/kubelet/server/stats/summary_sys_containers_freebsd.go
+@@ -49,7 +49,6 @@
+ 	// Sum up all pod's stats.
+ 	var usageCoreNanoSeconds uint64
+ 	var usageNanoCores uint64
+-	var availableBytes uint64
+ 	var usageBytes uint64
+ 	var workingSetBytes uint64
+ 	for _, pod := range podStats {
+@@ -65,9 +64,6 @@
+ 
+ 		if pod.Memory != nil {
+ 			podsSummary.Memory.Time = now
+-			if pod.Memory.AvailableBytes != nil {
+-				availableBytes = availableBytes + *pod.Memory.AvailableBytes
+-			}
+ 			if pod.Memory.UsageBytes != nil {
+ 				usageBytes = usageBytes + *pod.Memory.UsageBytes
+ 			}
+@@ -84,9 +80,8 @@
+ 	if usageNanoCores != 0 {
+ 		podsSummary.CPU.UsageNanoCores = &usageNanoCores
+ 	}
+-	if availableBytes != 0 {
+-		podsSummary.Memory.AvailableBytes = &availableBytes
+-	}
++	// Per-pod headroom cannot describe a shared pods accounting domain.
++	// Leave AvailableBytes absent until such a domain can be measured.
+ 	if usageBytes != 0 {
+ 		podsSummary.Memory.UsageBytes = &usageBytes
+ 	}
+--- pkg/kubelet/server/stats/summary_test.go
++++ pkg/kubelet/server/stats/summary_test.go
+@@ -125,7 +125,7 @@
+ 			assert.Equal(statsapi.ContainerStats{
+ 				Name: statsapi.SystemContainerPods, StartTime: actual.StartTime,
+ 				CPU:    &statsapi.CPUStats{Time: actual.StartTime, UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores},
+-				Memory: &statsapi.MemoryStats{Time: actual.StartTime, AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working},
++				Memory: &statsapi.MemoryStats{Time: actual.StartTime, UsageBytes: &used, WorkingSetBytes: &working},
+ 			}, actual)
+ 		}
+ 	} else {
+@@ -371,7 +371,7 @@
+ 			assert.Equal(statsapi.ContainerStats{
+ 				Name: statsapi.SystemContainerPods, StartTime: actual.StartTime,
+ 				CPU:    &statsapi.CPUStats{Time: actual.StartTime, UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores},
+-				Memory: &statsapi.MemoryStats{Time: actual.StartTime, AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working},
++				Memory: &statsapi.MemoryStats{Time: actual.StartTime, UsageBytes: &used, WorkingSetBytes: &working},
+ 			}, actual)
+ 		}
+ 	} else {
+--- pkg/kubelet/server/stats/summary_test.go
++++ pkg/kubelet/server/stats/summary_test.go
+@@ -490,7 +490,7 @@
+ 				Name:      statsapi.SystemContainerPods,
+ 				StartTime: actual.StartTime,
+ 				CPU:       &statsapi.CPUStats{Time: actual.StartTime, UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores},
+-				Memory:    &statsapi.MemoryStats{Time: actual.StartTime, AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working},
++				Memory:    &statsapi.MemoryStats{Time: actual.StartTime, UsageBytes: &used, WorkingSetBytes: &working},
+ 			}, actual)
+ 		}
+ 	} else {
+--- /dev/null
++++ pkg/kubelet/server/stats/summary_available_freebsd_test.go
+@@ -0,0 +1,32 @@
++//go:build freebsd
++
++package stats
++
++import (
++	"testing"
++
++	statsapi "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
++	"k8s.io/kubernetes/pkg/kubelet/cm"
++)
++
++func TestFreeBSDPodAggregateDoesNotSumHeadroom(t *testing.T) {
++	a, b, used := uint64(100), uint64(200), uint64(42)
++	tests := []struct {
++		name string
++		pods []statsapi.PodStats
++	}{
++		{name: "no pods"},
++		{name: "one headroom", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a, UsageBytes: &used}}}},
++		{name: "different headrooms", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a}}, {Memory: &statsapi.MemoryStats{AvailableBytes: &b}}}},
++		{name: "missing memory", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a}}, {}}},
++		{name: "missing headroom", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a}}, {Memory: &statsapi.MemoryStats{UsageBytes: &used}}}},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			got := (&summaryProviderImpl{}).getSystemPodsCPUAndMemoryStats(cm.NodeConfig{}, tc.pods, false)
++			if got.Memory == nil || got.Memory.AvailableBytes != nil {
++				t.Fatalf("aggregate headroom must be absent: %#v", got.Memory)
++			}
++		})
++	}
++}

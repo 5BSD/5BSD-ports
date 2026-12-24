@@ -1,0 +1,186 @@
+--- vendor/k8s.io/mount-utils/mount_refs_freebsd.go.orig
++++ vendor/k8s.io/mount-utils/mount_refs_freebsd.go
+@@ -4,6 +4,7 @@
+ 
+ import (
+ 	"fmt"
++	"os"
+ 	"path/filepath"
+ 	"sort"
+ 	"strings"
+@@ -108,6 +109,10 @@
+ }
+ 
+ func freeBSDMountRefsScope(path string, mounts []freeBSDMountEntry, canonical func(string) (string, error), deviceIdentity func(string) (string, error), operations *freeBSDRefOperations, subtree bool, observers ...func(string, unix.Fsid) (freeBSDFileIdentity, error)) ([]string, error) {
++	return freeBSDMountRefsScopeAt(path, path, mounts, canonical, deviceIdentity, operations, subtree, observers...)
++}
++
++func freeBSDMountRefsScopeAt(path, anchor string, mounts []freeBSDMountEntry, canonical func(string) (string, error), deviceIdentity func(string) (string, error), operations *freeBSDRefOperations, subtree bool, observers ...func(string, unix.Fsid) (freeBSDFileIdentity, error)) ([]string, error) {
+ 	observe := freeBSDObserveIdentity
+ 	if len(observers) != 0 {
+ 		observe = observers[0]
+@@ -256,7 +261,11 @@
+ 	// non-nullfs query against its containing namespace mount. This catches
+ 	// fdescfs vnode handoffs regardless of alias pathname or symlinks.
+ 	if subtree {
+-		if _, err := identity(path, mounts[sourceMount].fsid); err != nil {
++		anchorMount := find(anchor)
++		if anchorMount < 0 {
++			return nil, fmt.Errorf("no containing anchor mount")
++		}
++		if _, err := identity(anchor, mounts[anchorMount].fsid); err != nil {
+ 			return nil, err
+ 		}
+ 	}
+@@ -266,7 +275,7 @@
+ 	}
+ 	refs := []string{}
+ 	for i, m := range mounts {
+-		if i == sourceMount {
++		if i == sourceMount && !(subtree && freeBSDPathWithin(m.Path, path)) {
+ 			continue
+ 		}
+ 		other, err := resolve(m.Path)
+@@ -333,16 +342,43 @@
+ 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+ }
+ 
++// freeBSDReferenceAnchor permits only an absent final component. Lstat first
++// distinguishes that case from a dangling symlink. Its canonical existing parent
++// is observed, but the requested basename remains part of the resolved subtree.
++func freeBSDReferenceAnchor(path string) (string, string, error) {
++	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
++		return "", "", fmt.Errorf("noncanonical reference path")
++	}
++	absolute := path
++	_, err := os.Lstat(absolute)
++	if err == nil {
++		resolved, err := filepath.EvalSymlinks(absolute)
++		return resolved, resolved, err
++	}
++	if !os.IsNotExist(err) {
++		return "", "", err
++	}
++	parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
++	if err != nil {
++		return "", "", err
++	}
++	info, err := os.Stat(parent)
++	if err != nil {
++		return "", "", err
++	}
++	if !info.IsDir() {
++		return "", "", fmt.Errorf("reference parent is not a directory")
++	}
++	return filepath.Join(parent, filepath.Base(absolute)), parent, nil
++}
++
+ // GetFreeBSDMountRefsUnder observes all namespace mounts and returns references
+-// to this directory or any descendant, including indirect nullfs aliases. Unlike
+-// GetMountRefs, missing paths are errors: absence is not proof of no references.
++// to this directory or descendants, including indirect nullfs aliases. An absent
++// final component is resolved relative to its observed existing parent, never
++// treated as proof of no references. Every visible nullfs source must resolve.
+ // This is not a mount/rename transaction; callers serialize their own mutations.
+ func GetFreeBSDMountRefsUnder(path string) ([]string, error) {
+-	realpath, err := filepath.EvalSymlinks(path)
+-	if err != nil {
+-		return nil, err
+-	}
+-	realpath, err = filepath.Abs(realpath)
++	realpath, anchor, err := freeBSDReferenceAnchor(path)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -350,5 +386,5 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return freeBSDMountRefsScope(realpath, entries, filepath.EvalSymlinks, freeBSDDeviceIdentity, nil, true)
+-}
++	return freeBSDMountRefsScopeAt(realpath, anchor, entries, filepath.EvalSymlinks, freeBSDDeviceIdentity, nil, true)
++}
+--- vendor/k8s.io/mount-utils/mount_anonymous_freebsd_test.go.orig
++++ vendor/k8s.io/mount-utils/mount_anonymous_freebsd_test.go
+@@ -5,6 +5,8 @@
+ import (
+ 	"errors"
+ 	"golang.org/x/sys/unix"
++	"os"
++	"path/filepath"
+ 	"reflect"
+ 	"testing"
+ )
+@@ -97,3 +99,41 @@
+ 		})
+ 	}
+ }
++
++func TestFreeBSDAbsentLeafSubtree(t *testing.T) {
++	base := t.TempDir()
++	a := filepath.Join(base, "A")
++	b := filepath.Join(base, "B")
++	if err := os.Mkdir(b, 0700); err != nil {
++		t.Fatal(err)
++	}
++	requested, anchor, err := freeBSDReferenceAnchor(a)
++	if err != nil || requested != a || anchor != base {
++		t.Fatalf("anchor %q %q %v", requested, anchor, err)
++	}
++	rows := mountEntries([]MountPoint{{Device: "pool/root", Path: "/", Type: "zfs"}, {Device: b, Path: "/published-B", Type: "nullfs"}})
++	observe := func(string, unix.Fsid) (freeBSDFileIdentity, error) { return freeBSDFileIdentity{inode: 7}, nil }
++	refs, err := freeBSDMountRefsScopeAt(requested, anchor, rows, filepath.EvalSymlinks, nil, nil, true, observe)
++	if err != nil || len(refs) != 0 {
++		t.Fatalf("sibling blocks absent A: %v %v", refs, err)
++	}
++	rows[1].Device = a
++	if _, err := freeBSDMountRefsScopeAt(requested, anchor, rows, filepath.EvalSymlinks, nil, nil, true, observe); err == nil {
++		t.Fatal("vanished source treated as no references")
++	}
++	// A resolver that still resolves the lower name must return its alias, not B.
++	refs, err = freeBSDMountRefsScopeAt(requested, anchor, rows, func(p string) (string, error) { return p, nil }, nil, nil, true, observe)
++	if err != nil || !reflect.DeepEqual(refs, []string{"/published-B"}) {
++		t.Fatalf("A alias lost %v %v", refs, err)
++	}
++	dangling := filepath.Join(base, "dangling")
++	if err := os.Symlink(a, dangling); err != nil {
++		t.Fatal(err)
++	}
++	if _, _, err := freeBSDReferenceAnchor(dangling); err == nil {
++		t.Fatal("dangling symlink accepted as missing leaf")
++	}
++	if _, _, err := freeBSDReferenceAnchor(filepath.Join(a, "child")); err == nil {
++		t.Fatal("absent parent accepted")
++	}
++}
+--- pkg/hostpath/platform_freebsd.go.orig
++++ pkg/hostpath/platform_freebsd.go
+@@ -194,16 +194,7 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	// A missing volume directory still requires a complete alias observation.
+-	// Query its existing driver-owned parent conservatively: unrelated sibling
+-	// references can refuse deletion, but absence never bypasses validation.
+-	query := source
+-	if _, err := os.Stat(query); os.IsNotExist(err) {
+-		query = filepath.Dir(source)
+-	} else if err != nil {
+-		return status.Errorf(codes.Internal, "inspect volume path: %v", err)
+-	}
+-	refs, err := references(query)
++	refs, err := references(source)
+ 	if err != nil {
+ 		return status.Errorf(codes.FailedPrecondition, "cannot resolve volume references: %v", err)
+ 	}
+--- pkg/hostpath/platform_mount_freebsd_test.go.orig
++++ pkg/hostpath/platform_mount_freebsd_test.go
+@@ -305,7 +305,7 @@
+ 				if err := os.Remove(v.VolPath); err != nil {
+ 					t.Fatal(err)
+ 				}
+-				expected = filepath.Dir(v.VolPath)
++				// Missing leaf remains the requested subtree; no sibling-wide query.
+ 			}
+ 			calls := 0
+ 			err := hp.freeBSDCheckDeleteVolumeRefs(v, m, func(path string) ([]string, error) {

@@ -1,0 +1,4 @@
+Experimental native kube-apiserver, kube-controller-manager and kube-scheduler
+built from the pinned FreeBSD Kubernetes source used by the 5BSD worker ports.
+This port installs binaries only. It does not bootstrap a cluster, configure
+TLS/authentication, install etcd, or establish Kubernetes conformance.

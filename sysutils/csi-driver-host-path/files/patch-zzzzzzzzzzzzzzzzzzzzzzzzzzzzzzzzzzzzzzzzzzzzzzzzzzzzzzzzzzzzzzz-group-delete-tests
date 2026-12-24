@@ -1,0 +1,69 @@
+--- pkg/hostpath/group_delete_missing_record_test.go
++++ pkg/hostpath/group_delete_missing_record_test.go
+@@ -62,3 +62,66 @@
+ 		})
+ 	}
+ }
++
++func TestGroupDeleteMissingChildSymlinkPreservesGroup(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateGroupSnapshot(state.GroupSnapshot{Id: "group", SnapshotIDs: []string{"missing"}}); err != nil {
++		t.Fatal(err)
++	}
++	path := hp.getSnapshotPath("missing")
++	if err = os.Symlink("dangling-target", path); err != nil {
++		t.Fatal(err)
++	}
++	_, err = hp.DeleteVolumeGroupSnapshot(context.Background(), &csi.DeleteVolumeGroupSnapshotRequest{GroupSnapshotId: "group"})
++	if status.Code(err) != codes.FailedPrecondition {
++		t.Fatalf("expected refusal: %v", err)
++	}
++	if target, e := os.Readlink(path); e != nil || target != "dangling-target" {
++		t.Fatalf("symlink changed: %q %v", target, e)
++	}
++	if _, e := hp.state.GetGroupSnapshotByID("group"); e != nil {
++		t.Fatalf("group lost: %v", e)
++	}
++}
++func TestGroupDeleteMissingChildInspectionDenied(t *testing.T) {
++	if os.Geteuid() == 0 {
++		t.Skip("requires unprivileged access checks")
++	}
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "test", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateGroupSnapshot(state.GroupSnapshot{Id: "group", SnapshotIDs: []string{"missing"}}); err != nil {
++		t.Fatal(err)
++	}
++	if err = os.Chmod(root, 0000); err != nil {
++		t.Fatal(err)
++	}
++	defer os.Chmod(root, 0700)
++	_, err = hp.DeleteVolumeGroupSnapshot(context.Background(), &csi.DeleteVolumeGroupSnapshotRequest{GroupSnapshotId: "group"})
++	if status.Code(err) != codes.Internal {
++		t.Fatalf("expected inspection error: %v", err)
++	}
++	if _, e := hp.state.GetGroupSnapshotByID("group"); e != nil {
++		t.Fatalf("group lost: %v", e)
++	}
++}
++func TestGroupDeleteRepeatedAfterMissingChildAbsent(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateGroupSnapshot(state.GroupSnapshot{Id: "group", SnapshotIDs: []string{"missing"}}); err != nil {
++		t.Fatal(err)
++	}
++	req := &csi.DeleteVolumeGroupSnapshotRequest{GroupSnapshotId: "group"}
++	for i := 0; i < 2; i++ {
++		if _, err = hp.DeleteVolumeGroupSnapshot(context.Background(), req); err != nil {
++			t.Fatalf("attempt %d: %v", i, err)
++		}
++	}
++}

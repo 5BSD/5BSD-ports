@@ -1,0 +1,86 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -342,6 +342,10 @@
+ 
+ 		// A real driver would check the capabilities of the given volume with
+ 		// the set of requested capabilities.
++	}
++
++	if kind := req.GetParameters()[storageKind]; kind != "" && kind != volume.Kind {
++		return &csi.ValidateVolumeCapabilitiesResponse{Message: "volume storage kind does not match requested kind"}, nil
+ 	}
+ 
+ 	return &csi.ValidateVolumeCapabilitiesResponse{
+--- /dev/null
++++ pkg/hostpath/validate_kind_test.go
+@@ -0,0 +1,70 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"k8s.io/apimachinery/pkg/api/resource"
++	"testing"
++)
++
++func TestValidateCapabilitiesPoolMatchesCreatedVolume(t *testing.T) {
++	cfg := Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096, Capacity: Capacity{"fast": *resource.NewQuantity(4096, resource.BinarySI), "slow": *resource.NewQuantity(0, resource.BinarySI)}}
++	hp, err := NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	created, err := hp.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "volume", CapacityRange: &csi.CapacityRange{RequiredBytes: 1024}, VolumeCapabilities: []*csi.VolumeCapability{cap}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	hp, err = NewHostPathDriver(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, tt := range []struct {
++		kind      string
++		confirmed bool
++	}{{"", true}, {"fast", true}, {"slow", false}, {"unknown", false}} {
++		t.Run(tt.kind, func(t *testing.T) {
++			params := map[string]string{}
++			if tt.kind != "" {
++				params[storageKind] = tt.kind
++			}
++			out, err := hp.ValidateVolumeCapabilities(context.Background(), &csi.ValidateVolumeCapabilitiesRequest{VolumeId: created.Volume.VolumeId, VolumeCapabilities: []*csi.VolumeCapability{cap}, Parameters: params})
++			if err != nil || (out.GetConfirmed() != nil) != tt.confirmed {
++				t.Fatalf("confirmed=%v want %v, err=%v", out.GetConfirmed() != nil, tt.confirmed, err)
++			}
++		})
++	}
++}
++
++func TestValidateCapabilitiesLegacyAndDisabledPool(t *testing.T) {
++	hp, err := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix://unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096})
++	if err != nil {
++		t.Fatal(err)
++	}
++	cap := &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	for _, v := range []state.Volume{{VolID: "legacy", VolName: "legacy", VolAccessType: state.MountAccess}, {VolID: "recorded", VolName: "recorded", VolAccessType: state.MountAccess, Kind: "fast"}} {
++		if err := hp.state.UpdateVolume(v); err != nil {
++			t.Fatal(err)
++		}
++	}
++	for _, tt := range []struct {
++		id, kind string
++		want     bool
++	}{{"legacy", "", true}, {"legacy", "fast", false}, {"recorded", "fast", true}, {"recorded", "slow", false}} {
++		out, err := hp.ValidateVolumeCapabilities(context.Background(), &csi.ValidateVolumeCapabilitiesRequest{VolumeId: tt.id, VolumeCapabilities: []*csi.VolumeCapability{cap}, Parameters: map[string]string{storageKind: tt.kind}})
++		if err != nil || (out.GetConfirmed() != nil) != tt.want {
++			t.Fatalf("%s/%s confirmed=%v err=%v", tt.id, tt.kind, out.GetConfirmed() != nil, err)
++		}
++	}
++	malformed := &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}
++	_, err = hp.ValidateVolumeCapabilities(context.Background(), &csi.ValidateVolumeCapabilitiesRequest{VolumeId: "legacy", VolumeCapabilities: []*csi.VolumeCapability{malformed}, Parameters: map[string]string{storageKind: "fast"}})
++	if status.Code(err) != codes.InvalidArgument {
++		t.Fatalf("malformed capability: %v", err)
++	}
++}

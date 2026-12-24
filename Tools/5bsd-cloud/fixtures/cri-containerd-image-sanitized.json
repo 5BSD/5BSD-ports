@@ -1,0 +1,14 @@
+{
+  "status": {
+    "id": "sha256:0d07263a90a639446854dd87b561e654402207317feacb76a4711b0f9ca07771",
+    "repoDigests": [
+      "example.invalid/probe@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    ]
+  },
+  "info": {
+    "imageSpec": {
+      "os": "linux",
+      "architecture": "amd64"
+    }
+  }
+}

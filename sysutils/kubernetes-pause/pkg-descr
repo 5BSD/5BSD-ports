@@ -1,0 +1,3 @@
+Statically linked native Kubernetes pause process built from the reviewed
+Kubernetes source pin. Suitable for a minimal FreeBSD OCI sandbox image.
+This port installs the executable only and does not alter CRI configuration.

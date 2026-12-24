@@ -1,0 +1,149 @@
+Kubelet candidate7 deployment wrapper — source/offline qualification only
+=======================================================================
+
+No deployment, guest calls or candidate7 live qualification were performed while
+preparing these tools. Eight offline Python tests pass. Seven mocked lifecycle
+cases execute the generated shell's maintained stop/install/start/rollback and
+pending-approval paths; identity/config/process probes are explicitly mocked in
+those cases. They are NOT actual guest restart/rollback proof.
+
+Integration with existing maintained tools
+-----------------------------------------
+deploy-kubelet-package-lab.py integrates update-kubelet-lab.py rather than adding
+an independent replacement algorithm. It reads the existing apply_script AST
+literal without executing the updater, verifies a reviewed whole-file SHA256
+and exact template SHA256, then adds safety/evidence gates around the existing
+backup/stop/install/start/rollback ordering. Any updater drift requires explicit
+review of the integration before guest contact. Existing
+ test-kubelet-update-rollback.py
+ guest-kubelet-supervision.sh
+ check-kubelet-units.py
+remain relevant: the new wrapper does not replace their wider supervision/unit
+coverage. Direct update-kubelet-lab.py still reports STARTED only, not Ready.
+Use this wrapper for candidate7 receipt/Ready/count qualification.
+
+The maintained rc.d kubelet uses daemon -R5, with supervisor and child pidfiles.
+Stopping only the child would respawn it. The wrapper uses the existing service
+stop/start transaction, verifies exact child argv, single kubelet process and
+supervisor/parent relationship, and records supervisor identity before any
+rollback service-stop. Unknown supervisors or remaining/unowned processes make
+rollback unconfirmed rather than authorizing broad process kills.
+
+Required build evidence and operation
+------------------------------------
+--build-report must reference a completed build-kubelet-package.py receipt for
+revision7. Source and builder hashes, saved builder copy, all stage/log records,
+actual named JSON test PASS events, archive/staged payload hashes and package
+manifest identity/version are checked again. The current installed rc script
+must match the candidate package's rc payload exactly. Only the verified kubelet
+binary is copied into a unique private guest staging directory. Package scripts
+are never executed; no archive is extracted into guest paths. This is a payload
+update: package database registration is NOT advanced and is reported unchanged.
+A later package reconciliation is separate work.
+
+All supplied paths and work directories must be under /usr/obj. Default mode
+only verifies local evidence and writes deploy.sh/result.json; it contacts no
+VM. --execute activates the prepared workflow. Supply:
+
+  --ports /usr/obj/5BSD-ports-kubernetes
+  --build-report /usr/obj/<qualified-kubelet7-build>/result.json
+  --config /usr/obj/<reviewed-inputs>/config.json
+  --work /usr/obj/<new-deployment-evidence-directory>
+
+The config JSON requires:
+- hostuuid, hostname, node (equal to actual hostname), node_uid;
+- current_binary_sha256 and exact current_binary_version (--version output);
+- crio_binary_sha256;
+- child_command: exact current ps command, including the maintained
+  --config=/var/db/kubelet/config.yaml argument;
+- worker: port, key, known_hosts;
+- control_plane: port, key, known_hosts, user="tester", machine_id;
+- kubectl_path and kubectl_sha256 for the installed control-plane kubectl;
+- topology_mode="unavailable" or "counts";
+- expected_counts with exactly machine_cpu_cores=2,
+  machine_cpu_physical_cores and machine_cpu_sockets. Unavailable topology must
+  expect sockets=0; counts mode expects a positive socket count. Values must be
+  independently reviewed from the QEMU/hardware topology, not copied from the
+  candidate metric output simply to obtain a pass.
+
+Worker identity includes disposable marker, hostuuid, hostname, two CPUs and MAC
+enforcement=1. Control-plane identity includes its disposable marker, machine-id
+and pinned kubectl. Strict SSH known-host checking is mandatory. Administrative
+kubeconfig stays at /etc/kubernetes/admin.conf on the control plane; it is never
+copied to the worker or local host. Worker binary hash plus exact --version output
+pins the installed binary; --version alone cannot distinguish port revisions.
+Node UID/name/FreeBSD OS/machineID must match the explicitly selected worker.
+
+Preservation and transaction completion
+--------------------------------------
+The wrapper records hashes of maintained rc/config/kubeconfig files and standard
+kubelet certificate directories inside the guest; it does not export credentials.
+It records CRI binary/PID/start identity and the root PF ruleset. These must stay
+unchanged through replacement and final approval. It does not stop CRI, change PF,
+rewrite kubelet config, mount linsysfs, reboot, install host packages, drain or
+mutate Kubernetes objects. Existing workloads still need separate live checks;
+unchanged CRI identity is not a workload-lifecycle acceptance suite.
+
+The candidate process must start before a fresh Lease baseline is taken. API
+checks then require the same node Ready and a later timezone-aware renewal time
+on its owned Lease. The qualification is same-UID Ready observed plus a fresh
+Lease, not a fresh Ready-condition heartbeat. Pre-existing Ready alone or a
+stale Lease cannot approve deployment; the Ready heartbeat itself may still
+predate replacement because upstream node-status reports can be five minutes apart.
+The served configz must retain identical none/default policies, no options,
+reserved CPUs or reserved memory. Three machine CPU count metrics must each
+appear exactly once and equal reviewed expectations. Only then is a private
+approval marker written. The guest rechecks binary/process/config/CRI/PF before
+committing; missing/rejected approval triggers the maintained rollback trap.
+
+Guest approval wait is bounded to approximately ten minutes; startup observation
+and API renewal have separate bounded waits. Host observation failure does not
+prove a guest process stopped. A failed/timeout result is FAIL_INSPECT_BEFORE_RETRY:
+inspect the same transaction, guest status and preserved logs before any retry.
+The wrapper requests rejection and observes the existing process; it does not
+kill or duplicate deployment solely because observation expired.
+
+Rollback is best effort. Changed preservation evidence, unknown processes,
+failed service stop/start, or controller/SSH loss may leave it unconfirmed.
+ROLLBACK_PROCESS_RESTORED proves only the old binary/process/hash preservation
+checks, not restored NodeReady; subsequent API/workload recovery is separate.
+Natural certificate rotation during the short maintenance window can fail the
+strict preservation gate; it is not evidence of malicious change. No configs or
+credentials are overwritten to force rollback success.
+
+What count evidence cannot prove
+--------------------------------
+Kubelet's metrics collector currently excludes CPUTopologyMetrics. It exposes
+machine_cpu_cores/physical_cores/sockets from cached MachineInfo, but not the full
+CPU/domain/sibling map. Therefore full_topology_verified remains false even if
+counts mode passes. Socket=0 in unavailable mode checks graceful none-policy
+operation without fabricated topology; it does not establish physical layout.
+
+Negative-policy and full-topology checks must be separately staged
+-----------------------------------------------------------------
+The build receipt contains source-level policy constructor tests; deployment
+never starts a second kubelet against the live worker's state or CRI socket.
+negative_policy_live_verified stays false. To qualify actual CLI/startup behavior:
+
+1. Prepare a separate disposable two-vCPU clone with unique identity/network,
+   private kubelet root/config/certificates and its own CRI runtime. Do not reuse
+   this worker's credentials, node name, state directories or runtime socket.
+2. Establish the clone's valid default-none startup baseline first. Then stop its
+   kubelet and run one reviewed config at a time: CPU policy static; nonempty CPU
+   options; topology policy single-numa-node; topology scope pod; memory Static;
+   reservedSystemCPUs="0". Include an ordinary none config after each batch.
+3. Require the specific FreeBSD policy/reservation refusal, nonzero exit and no
+   remaining kubelet/supervisor. Earlier image/runtime/TLS/config errors are NOT
+   evidence that policy validation ran. Confirm clone CRI identity unchanged.
+4. For topology mapping, stage a separately built, source-pinned observer/test
+   artifact using the maintained native discovery code and compare complete CPU,
+   package/core/sibling/domain membership against independently captured kernel
+   inputs. That observer is not supplied by this deployment wrapper. Exercise
+   absent and verified linsysfs separately; never mount/change it on the joined
+   worker merely to satisfy this deployer's expected metrics.
+
+No full Kubernetes conformance, exclusive allocation, hard limits, live negative
+policy refusal, full topology mapping, or rollback availability is claimed by a
+successful payload deployment. Build-bsd assessment: this lab orchestration adds
+no base build inputs, ABI, security policy, signing or publication requirements;
+no frontend/backend changes are required. No host upgrade/reboot is authorized.

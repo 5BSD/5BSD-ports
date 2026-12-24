@@ -1,0 +1,81 @@
+--- /dev/null
++++ internal/config/racct/racct_freebsd.go
+@@ -0,0 +1,78 @@
++package racct
++
++import (
++	"bytes"
++	"fmt"
++	"strconv"
++	"strings"
++	"syscall"
++	"unsafe"
++)
++
++// Read a complete kernel response; ERANGE means the response did not fit.
++func readRacct(query func([]byte) error) (map[string]uint64, error) {
++	const maxRacctResponse = 1024 * 1024
++	for size := 1024; size <= maxRacctResponse; size *= 2 {
++		buf := make([]byte, size)
++		if err := query(buf); err != nil {
++			if err == syscall.ERANGE && size < maxRacctResponse {
++				continue
++			}
++			return nil, err
++		}
++		end := bytes.IndexByte(buf, 0)
++		if end < 0 {
++			return nil, fmt.Errorf("unterminated rctl response")
++		}
++		res := make(map[string]uint64)
++		if end == 0 {
++			return nil, fmt.Errorf("empty rctl response")
++		}
++		for _, entry := range strings.Split(string(buf[:end]), ",") {
++			key, value, ok := strings.Cut(entry, "=")
++			if !ok || key == "" {
++				return nil, fmt.Errorf("invalid rctl entry %q", entry)
++			}
++			val, err := strconv.ParseUint(value, 10, 64)
++			if err != nil {
++				return nil, fmt.Errorf("invalid rctl entry %q: %w", entry, err)
++			}
++			if _, exists := res[key]; exists {
++				return nil, fmt.Errorf("duplicate rctl entry %q", key)
++			}
++			res[key] = val
++		}
++		if _, ok := res["memoryuse"]; !ok {
++			return nil, fmt.Errorf("rctl response missing memoryuse")
++		}
++		cpu, ok := res["cputime"]
++		if !ok {
++			return nil, fmt.Errorf("rctl response missing cputime")
++		}
++		if cpu > (^uint64(0)-1)/1000000000 {
++			return nil, fmt.Errorf("rctl cputime overflows nanoseconds")
++		}
++		return res, nil
++	}
++	panic("unreachable")
++}
++
++func Get(filter string) (map[string]uint64, error) {
++	bp, err := syscall.ByteSliceFromString(filter)
++	if err != nil {
++		return nil, err
++	}
++	result, err := readRacct(func(buf []byte) error {
++		_, _, errno := syscall.Syscall6(syscall.SYS_RCTL_GET_RACCT,
++			uintptr(unsafe.Pointer(&bp[0])), uintptr(len(bp)),
++			uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0, 0)
++		if errno != 0 {
++			return errno
++		}
++		return nil
++	})
++	if err != nil {
++		return nil, fmt.Errorf("error calling rctl_get_racct with filter %s: %w", filter, err)
++	}
++	return result, nil
++}

@@ -1,0 +1,80 @@
+ESP-IDF and Pico SDK ports: status and remaining work
+=====================================================
+
+These ports are unfinished. They are marked BROKEN (devel/pico-sdk-suite is
+IGNORE) so that no package is built or published from them until the work
+below is done. Remove the BROKEN lines only when every item that applies to a
+port is closed. Detailed run records are in README.5BSD, section "ESP-IDF
+RISC-V integration (work in progress)"; the original working notes were in
+~/esp-idf-port-work/README.md on the development host (2026-12-22).
+
+Ports covered (all marked BROKEN pointing here):
+
+  devel/esp-idf               ESP-IDF 6.1.1 SDK (RISC-V targets only)
+  devel/esp-rom-elfs          ESP ROM ELF files for the SDK and GDB
+  devel/esp-toolchain-master  master port for the Espressif GCC toolchains
+  devel/riscv32-esp-elf       RISC-V ESP toolchain (slave of the master port;
+                              inherits its BROKEN)
+  devel/riscv32-esp-elf-gdb   Espressif RISC-V GDB
+  devel/openocd-esp32         Espressif OpenOCD
+  devel/pico-sdk              Raspberry Pi Pico SDK
+  devel/picotool              Pico flashing and inspection tool
+  devel/pioasm                Pico PIO assembler
+  devel/pico-sdk-suite        meta-port, IGNORE (target toolchains and
+                              package tests incomplete)
+
+The Python helper ports (devel/py-esp-*, devel/py-idf-*, comms/py-esptool,
+comms/py-pyserial, security/py-cryptography-esp-idf and the others the SDK
+depends on) are not marked: each builds on its own. Their remaining items are
+listed under "Python dependencies" below.
+
+What is done
+------------
+
+- Sources, checksums, extraction, patching and staging for the SDK and
+  toolchain ports; packing-list and stage QA pass with dependencies
+  bypassed (NO_DEPENDS).
+- Firmware: default hello_world images were built and verified by esptool
+  (target ID, checksum, hash) for ESP32-C2, C3, C5, C6, C61, H2, P4 and the
+  preview H21 and H4, using the in-progress toolchain, the staged SDK and
+  private dependencies; also a Bazel build of C3 in a sandbox without
+  repository downloads.
+- The native RISC-V GDB, binutils and the ESP32-P4 binutils wrapper were
+  built and smoke-tested with NO_DEPENDS.
+- Dependency metadata: every declared origin exists, and the SDK's versioned
+  direct dependency bounds match the tree (metadata comparison only).
+
+What remains (required before removing BROKEN)
+----------------------------------------------
+
+1. Clean dependency builds. Build every port above with normal dependency
+   handling (no NO_DEPENDS) in a clean environment, in dependency order, and
+   keep the logs. Packages built with NO_DEPENDS must not be installed or
+   published.
+2. Cross-compiler packages. devel/riscv32-esp-elf (idf61 flavor, Espressif
+   esp-15.2.0_20251204) has not produced a package; build it, run its
+   do-test, and confirm Picolibc and Newlib specs are both installed.
+3. Package installation test. Install the SDK, toolchain and GDB packages in
+   a fresh 5BSD guest, run `pkg check -d -a`, and build at least the C3, C6
+   and P4 hello_world images from installed packages only (no private
+   dependencies, no staged trees), with repository downloads disabled.
+4. License review. The root license is APACHE20, but bundled component
+   metadata (SDK submodules, ROM ELFs, the Pico SDK's bundled sources such as
+   the TI driver notices) still needs a full review and the LICENSE lines
+   completed; the inventories in the port directories are inputs, not a
+   finished classification.
+5. Python dependencies. Native Python dependencies and the cryptography
+   version constraints of the SDK (security/py-cryptography-esp-idf) still
+   need a clean build and an installed-package test with the tree's Python.
+6. GDB and OpenOCD. Core-dump integration (py-esp-coredump with the RISC-V
+   GDB and the ROM ELFs) and openocd-esp32 have not been exercised on real
+   hardware or a simulator.
+7. Serial hardware. comms/py-pyserial carries a FreeBSD serial discovery
+   fix and esptool was updated to 5.3.1; detection and flashing on a real
+   board over USB serial are unverified.
+8. Pico suite. Finish the Pico target toolchains (ARM and RISC-V) and the
+   suite's package tests, then remove IGNORE from devel/pico-sdk-suite and
+   BROKEN from devel/pico-sdk, devel/picotool and devel/pioasm.
+
+Not in scope: Xtensa targets (ESP32, S2, S3). The ports deliberately select
+the RISC-V targets only.

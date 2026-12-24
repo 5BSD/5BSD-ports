@@ -1,0 +1,68 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -297,7 +297,8 @@
+ 	hp.mutex.Lock()
+ 	defer hp.mutex.Unlock()
+ 
+-	if _, err := hp.state.GetVolumeByID(req.GetVolumeId()); err != nil {
++	volume, err := hp.state.GetVolumeByID(req.GetVolumeId())
++	if err != nil {
+ 		return nil, err
+ 	}
+ 
+@@ -307,6 +308,11 @@
+ 		}
+ 		if cap.GetMount() == nil && cap.GetBlock() == nil {
+ 			return nil, status.Error(codes.InvalidArgument, "cannot have both mount and block access type be undefined")
++		}
++
++		if (cap.GetMount() != nil && volume.VolAccessType != state.MountAccess) ||
++			(cap.GetBlock() != nil && volume.VolAccessType != state.BlockAccess) {
++			return &csi.ValidateVolumeCapabilitiesResponse{Message: "volume access type does not match existing volume"}, nil
+ 		}
+ 
+ 		// A real driver would check the capabilities of the given volume with
+--- /dev/null
++++ pkg/hostpath/validate_existing_access_test.go
+@@ -0,0 +1,41 @@
++package hostpath
++
++import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"testing"
++)
++
++func TestValidateExistingVolumeAccessType(t *testing.T) {
++	hp, e := NewHostPathDriver(Config{StateDir: t.TempDir(), Endpoint: "unix:///tmp/unused", DriverName: "test", NodeID: "n", MaxVolumeSize: 4096})
++	if e != nil {
++		t.Fatal(e)
++	}
++	e = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.BlockAccess})
++	if e != nil {
++		t.Fatal(e)
++	}
++	req := &csi.ValidateVolumeCapabilitiesRequest{VolumeId: "v", VolumeCapabilities: []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER}}}}
++	r, e := hp.ValidateVolumeCapabilities(context.Background(), req)
++	if e != nil {
++		t.Fatal(e)
++	}
++	if r.Confirmed != nil {
++		t.Fatal("confirmed filesystem capability for block volume")
++	}
++	if e = hp.state.UpdateVolume(state.Volume{VolID: "v", VolName: "v", VolAccessType: state.MountAccess}); e != nil {
++		t.Fatal(e)
++	}
++	r, e = hp.ValidateVolumeCapabilities(context.Background(), req)
++	if e != nil || r.Confirmed == nil {
++		t.Fatalf("matching filesystem capability not confirmed: %v %v", r, e)
++	}
++
++	req.VolumeCapabilities = append(req.VolumeCapabilities, &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Block{Block: &csi.VolumeCapability_BlockVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER}})
++	r, e = hp.ValidateVolumeCapabilities(context.Background(), req)
++	if e != nil || r.Confirmed != nil {
++		t.Fatalf("mixed capability request was confirmed: %v %v", r, e)
++	}
++
++}

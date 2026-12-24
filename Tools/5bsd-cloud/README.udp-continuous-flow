@@ -1,0 +1,137 @@
+Proxy9 policy update (2026-11-22)
+================================
+Both runners require --state-collector /tmp/5bsd-pf-state-<owned-id>/collector
+and --state-collector-sha256. Continuous empty/deleted flows must keep the
+expected serving backend and exact observed state identity; fresh empty flows
+must be dropped with healthy direct UDP/TCP controls. A nonempty replacement
+must switch stale flows to the current backend. No K1/custom kernel ABI is
+required. Typed absence alone never proves deletion. Historical observations
+remain unchanged; this update changes the current traffic oracle.
+
+Continuous UDP flow qualification
+=================================
+
+The runner now holds a single persistent client socket active through controls,
+EndpointSlice API changes and PF rule convergence. One owner thread serializes
+all JSON-lines requests and responses; the main thread uses queued barriers.
+The existing static fixture is reused, with a one-second receive timeout on this
+socket. Fresh clients retain the configured probe timeout.
+
+Background probes run at most once per second, after the previous observation.
+The foreground phase probes are serialized through the same owner. Transitions
+are recorded separately: traffic can legitimately use the previous backend while
+API/PF convergence is pending. After a convergence barrier, any unexpected tag or
+timeout in background probes fails the traffic run even if the explicit phase
+probe later succeeds. Current-token wrong-peer replies, protocol errors, missing
+responses, record/lifetime exhaustion and excessive gaps fail closed. Existing
+UID-scoped API ownership and cleanup remain in place.
+
+The result contains traffic_result and continuous_flow with bounded observations,
+controller monotonic command-start/response-end timestamps, and the maximum
+conservative send-gap upper bound (previous command start to current response
+completion). This is NOT a guest wire timestamp. Default gap budget is five
+seconds; load/SSH stalls can make the run fail without diagnosing networking.
+Continuous observations are also appended to continuous-flow.txt as they arrive,
+so later failure does not erase completed observations. Maximum 1600 observations,
+1500-second owner lifetime and 64 KiB per client response bound evidence growth.
+The fixture retains its separate 1800-second remote lifetime bound.
+
+Direct backend health, fresh-source UDP and TCP controls still must pass.
+Drop-counter checks are explicitly aggregate frontend observations while the
+background sender runs: neither the fresh nor persistent packet is individually
+attributed to a counter increment. Reported per_probe_counter_attribution_verified
+is false. The runner does not pause the persistent flow for slow SSH controls.
+
+state_invalidation_verified remains false unconditionally. Active traffic and a
+persistent source tuple alone cannot establish retained-state invalidation.
+Typed PF state ID/creator/original+translated tuple and guest-monotonic expiry
+observations must be integrated and qualified before changing that assertion.
+Historical runs predating this change remain forwarding/control evidence only.
+No live qualification was performed for this change; offline tests cover the
+owner thread, queued barriers, transitions, failures, bounds, existing sequencing
+and ownership-safe cleanup. No image build is required.
+
+Build frontend: reviewed /usr/src/usr.sbin/bsd-build/build-bsd.c during this batch;
+this lab runner changes no base/package inputs, publication, staging or security
+contract. No frontend/backend change is required.
+
+Optional typed PF snapshots
+---------------------------
+Supply both --state-collector /tmp/5bsd-pf-state-<owned-id>/collector and
+--state-collector-sha256 <verified-binary-SHA256>. The runner does not build,
+transfer, install or delete this executable. It checks its hash before every
+read-only invocation. Hash checking and execution are separate commands, not an
+atomic executable identity guarantee against privileged replacement.
+
+Snapshots occur at A-established, before-empty, empty-converged, before-B,
+B-converged and B-after. Each stores raw inventory evidence, its SHA256, collector
+identity, guest-monotonic collection interval, and exact candidates for the client
+source address/port and Service destination address/port. Normalization handles
+PF incoming and outgoing key orientations; both raw wire/stack keys, state ID,
+creator, age, expiry and timeout class remain in evidence. Domain/family/direction
+uncertainty and multiple matching states are ambiguous, not silently selected.
+Expiry and creation intervals include one second of integer-granularity margin;
+these are observations, not promises of future expiry under continuing traffic.
+
+For empty/deleted policy, retained_snapshot instead REQUIRES the same mapping
+and records expected_retained_state; missing/replaced mappings fail.
+retained_state_result becomes FAIL when the single exact original-flow mapping
+still identifies removed backend A after NONEMPTY replacement convergence, with the same ID/creator/direction/
+both keys, compatible creation interval and nonzero remaining expiry. traffic_result
+remains separate; this retained mapping finding can fail the overall result even
+when explicit traffic checks passed. Missing, expired, changed, ambiguous or
+unmatched multi-stage mappings NEVER prove successful cleanup; the default remains
+NOT_VERIFIED and state_invalidation_verified remains false. Inventories are not
+atomic with rules, and no state deletion/flush is performed. The collector must
+already have been qualified against the worker's actual PF ABI. No new live run
+was performed to qualify this runner integration.
+
+Client stream diagnostics
+-------------------------
+Client SSH/kubectl stderr now has a dedicated continuously draining reader and
+separate client-stderr-<source-port>.txt evidence. At most 1 MiB of raw diagnostic
+bytes is retained per client (UTF-8 replacement and chunk newline formatting can
+expand the text file); all remaining bytes are drained without storage to prevent
+pipe backpressure. Byte counts, truncation, drain completion and capture errors
+are saved separately. Overflow, capture failure or missing EOF fails cleanup.
+
+Only stdout carries the JSON protocol. Close requires exactly one final summary,
+matching probe/failure counts and verdict. Exit zero is required for a successful
+probe summary; exit one is accepted only for the fixture's verified failed-probe
+summary, whose failures were already recorded. Any other/mismatched transport
+exit fails. Missing summaries remain failures even when stderr explains them.
+SSH exit one and fixture exit one cannot be independently distinguished if both
+produce an identical valid failed-probe summary; no stronger provenance is claimed.
+No SPDY/WebSocket transport switch or environment override was introduced.
+Historical WebSocket timeout/failed-close evidence is unchanged.
+
+Offline subprocess tests exercise separate non-JSON stderr, missing summary,
+transport exits 1/255, intentional failed-probe exit and a 2 MiB stderr flood.
+No SSH, guest or API activity was used. Build frontend reviewed: unchanged.
+
+Connection establishment versus continuity
+-----------------------------------------
+A separate serialized connection-warmup A reply now establishes SSH/kubectl and
+the persistent socket before continuity starts. Its elapsed controller duration
+is retained in connection_establishment and continuous-flow-establishment.txt,
+marked qualifying=false. It is bounded by the existing command timeout, and a
+missing/invalid A reply still fails. No periodic probes run before warm-up.
+
+The first subsequent A-continuity-established probe must pass before phase A
+controls or any state snapshots. Its own command-to-response bound must fit the
+unchanged five-second budget. Subsequent probes retain the original conservative
+previous-command-start to current-response-end bound. Warm-up is excluded from
+all continuity-gap calculations and provides no retained-state proof. Offline
+clock-injected tests distinguish a slow warm-up, slow first actual probe, and
+excessive later inter-probe gap without relying on host-load-sensitive sleeps.
+
+Live regression finding, 2026-11-16
+----------------------------------
+udp-native-continuous-clusterip-r2 used this 49-test harness and the hash-pinned
+native fixture against proxy6. A traffic/control phase passed. Empty and B
+phases failed while required direct-backend and TCP controls passed: the
+persistent original tuple continued receiving A after rule convergence. Typed
+PF snapshots retained the same ID/creator, both keys, compatible creation
+intervals and positive expiry. This is reproducible defect evidence, not a
+successful UDP qualification or state-invalidation claim. Full run evidence and
+cleanup disposition are retained in its /usr/obj lab directory and STATUS.kubernetes.

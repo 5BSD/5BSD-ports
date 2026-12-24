@@ -1,0 +1,76 @@
+--- cmd/csi-node-driver-registrar/node_register.go.orig
++++ cmd/csi-node-driver-registrar/node_register.go
+@@ -48,7 +48,7 @@
+ 	}
+ 
+ 	var oldmask int
+-	if runtime.GOOS == "linux" {
++	if runtime.GOOS == "linux" || runtime.GOOS == "freebsd" {
+ 		// Default to only user accessible socket, caller can open up later if desired
+ 		oldmask, _ = util.Umask(0077)
+ 	}
+@@ -59,7 +59,7 @@
+ 		logger.Error(err, "Failed to listen on socket", "socketPath", socketPath)
+ 		klog.FlushAndExit(klog.ExitFlushTimeout, 1)
+ 	}
+-	if runtime.GOOS == "linux" {
++	if runtime.GOOS == "linux" || runtime.GOOS == "freebsd" {
+ 		util.Umask(oldmask)
+ 	}
+ 
+--- /dev/null
++++ cmd/csi-node-driver-registrar/registration_test.go
+@@ -0,0 +1,53 @@
++package main
++
++import (
++	"context"
++	"net"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"google.golang.org/grpc"
++	"google.golang.org/grpc/credentials/insecure"
++	registerapi "k8s.io/kubelet/pkg/apis/pluginregistration/v1"
++)
++
++func TestNativeRegistrationRPC(t *testing.T) {
++	root, err := os.MkdirTemp("/tmp", "csi-reg-")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := os.RemoveAll(root); err != nil {
++			t.Error(err)
++		}
++	})
++	socket := filepath.Join(root, "registrar.sock")
++	listener, err := net.Listen("unix", socket)
++	if err != nil {
++		t.Fatal(err)
++	}
++	server := grpc.NewServer()
++	registerapi.RegisterRegistrationServer(server, newRegistrationServer("hostpath.csi.k8s.io", "/var/lib/kubelet/plugins/hostpath.csi.k8s.io/csi.sock", supportedVersions))
++	defer server.Stop()
++	go server.Serve(listener)
++	conn, err := grpc.NewClient("unix://"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer conn.Close()
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
++	client := registerapi.NewRegistrationClient(conn)
++	info, err := client.GetInfo(ctx, &registerapi.InfoRequest{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if info.Name != "hostpath.csi.k8s.io" || info.Type != registerapi.CSIPlugin || info.Endpoint != "/var/lib/kubelet/plugins/hostpath.csi.k8s.io/csi.sock" || len(info.SupportedVersions) != 1 || info.SupportedVersions[0] != "1.0.0" {
++		t.Fatalf("wrong registration: %+v", info)
++	}
++	if _, err := client.NotifyRegistrationStatus(ctx, &registerapi.RegistrationStatus{PluginRegistered: true}); err != nil {
++		t.Fatal(err)
++	}
++}

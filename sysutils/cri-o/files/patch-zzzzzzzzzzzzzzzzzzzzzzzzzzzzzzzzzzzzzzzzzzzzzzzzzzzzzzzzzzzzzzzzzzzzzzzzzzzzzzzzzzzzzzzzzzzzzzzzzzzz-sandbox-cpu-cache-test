@@ -1,0 +1,94 @@
+--- /dev/null
++++ internal/lib/statsserver/sandbox_cpu_test.go
+@@ -0,0 +1,91 @@
++//go:build freebsd && criostats_test
++
++package statsserver
++
++import (
++	"context"
++	"github.com/cri-o/cri-o/internal/hostport"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	"github.com/cri-o/cri-o/internal/lib/stats"
++	"github.com/cri-o/cri-o/internal/memorystore"
++	"github.com/cri-o/cri-o/internal/oci"
++	"github.com/cri-o/cri-o/pkg/config"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"testing"
++	"time"
++)
++
++func TestSandboxOnlyCPUCache(t *testing.T) {
++	b := sandbox.NewBuilder()
++	b.SetID("pod")
++	b.SetName("pod")
++	b.SetLogDir("test")
++	b.SetShmPath("test")
++	b.SetCreatedAt(time.Now())
++	b.SetNamespace("")
++	b.SetKubeName("")
++	b.SetMountLabel("")
++	b.SetProcessLabel("")
++	b.SetCgroupParent("")
++	b.SetRuntimeHandler("")
++	b.SetResolvPath("")
++	b.SetHostname("")
++	b.SetPortMappings([]*hostport.PortMapping{})
++	b.SetHostNetwork(false)
++	b.SetUsernsMode("")
++	b.SetPodLinuxOverhead(nil)
++	b.SetPodLinuxResources(nil)
++	b.SetPrivileged(false)
++	b.SetContainers(memorystore.New[*oci.Container]())
++	if err := b.SetCRISandbox(b.ID(), nil, nil, &types.PodSandboxMetadata{}); err != nil {
++		t.Fatal(err)
++	}
++	sb, err := b.GetSandbox()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = sb.SetInfraContainer(oci.NewSpoofedContainer("pod", "infra", nil, "pod", time.Now(), "")); err != nil {
++		t.Fatal(err)
++	}
++	c := oci.NewSpoofedContainer("child", "child", nil, sb.ID(), time.Now(), "")
++	c.StateNoLock().Status = oci.ContainerStateRunning
++	sb.AddContainer(context.Background(), c)
++	p := &cacheParent{sb: sb}
++	p.cfg.ContainerAttachSocketDir = t.TempDir()
++	p.cfg.DefaultRuntime = "test"
++	p.cfg.Runtimes = config.Runtimes{"test": &config.RuntimeHandler{}}
++	p.runtime, err = oci.New(&p.cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	sample := func(ts int64, v uint64) *stats.CgroupStats {
++		s := &stats.CgroupStats{SystemNano: ts}
++		s.CpuStats.CpuUsage.TotalUsage = v
++		return s
++	}
++	f := &cpuRuntimeFixture{samples: []*stats.CgroupStats{sample(100, 100), sample(200, 1), sample(1000000200, 1000000001)}}
++	p.runtime.InstallStatsFixture(c.ID(), f)
++	ss := &StatsServer{ctx: context.Background(), parentServerIface: p, ctrStats: map[string]*types.ContainerStats{}, sboxStats: map[string]*types.PodSandboxStats{}, sboxMetrics: map[string]*SandboxMetrics{}}
++	check := func(label string, sample *types.ContainerStats, ts int64, total uint64) {
++		t.Helper()
++		if sample == nil || sample.Cpu == nil || sample.Cpu.UsageCoreNanoSeconds == nil || sample.Cpu.Timestamp != ts || sample.Cpu.UsageCoreNanoSeconds.Value != total {
++			t.Fatalf("%s sample=%v", label, sample)
++		}
++	}
++	first := ss.StatsForSandbox(sb).Linux.Containers[0]
++	check("first", first, 100, 100)
++	if first.GetCpu().GetUsageNanoCores() != nil {
++		t.Fatal("first sample has instantaneous rate")
++	}
++	reset := ss.StatsForSandbox(sb).Linux.Containers[0]
++	check("reset", reset, 200, 1)
++	if reset.GetCpu().GetUsageNanoCores() != nil {
++		t.Fatal("reset published instantaneous rate")
++	}
++	recovered := ss.StatsForSandbox(sb).Linux.Containers[0]
++	check("recovered", recovered, 1000000200, 1000000001)
++	check("first remains unchanged", first, 100, 100)
++	if got := recovered.GetCpu().GetUsageNanoCores(); got == nil || got.Value != 1000000000 {
++		t.Fatalf("recovered rate=%v", got)
++	}
++}

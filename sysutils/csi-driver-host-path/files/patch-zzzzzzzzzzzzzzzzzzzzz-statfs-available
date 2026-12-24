@@ -1,0 +1,63 @@
+--- vendor/k8s.io/kubernetes/pkg/volume/util/fs/fs.go
++++ vendor/k8s.io/kubernetes/pkg/volume/util/fs/fs.go
+@@ -46,7 +46,7 @@
+ 	}
+ 
+ 	// Available is blocks available * fragment size
+-	available := int64(statfs.Bavail) * int64(statfs.Bsize)
++	available := availableBytes(int64(statfs.Bavail), int64(statfs.Bsize))
+ 
+ 	// Capacity is total block count * fragment size
+ 	capacity := int64(statfs.Blocks) * int64(statfs.Bsize)
+--- /dev/null
++++ vendor/k8s.io/kubernetes/pkg/volume/util/fs/available_freebsd.go
+@@ -0,0 +1,16 @@
++//go:build freebsd
++
++package fs
++
++import "math"
++
++// availableBytes converts signed FreeBSD f_bavail to non-negative CSI bytes.
++func availableBytes(blocks, blockSize int64) int64 {
++	if blocks <= 0 || blockSize <= 0 {
++		return 0
++	}
++	if blocks > math.MaxInt64/blockSize {
++		return math.MaxInt64
++	}
++	return blocks * blockSize
++}
+--- /dev/null
++++ vendor/k8s.io/kubernetes/pkg/volume/util/fs/available_other.go
+@@ -0,0 +1,5 @@
++//go:build linux || darwin
++
++package fs
++
++func availableBytes(blocks, blockSize int64) int64 { return blocks * blockSize }
+--- /dev/null
++++ vendor/k8s.io/kubernetes/pkg/volume/util/fs/available_freebsd_test.go
+@@ -0,0 +1,22 @@
++//go:build freebsd
++
++package fs
++
++import (
++	"math"
++	"testing"
++)
++
++func TestAvailableBytes(t *testing.T) {
++	cases := []struct{ blocks, size, want int64 }{
++		{-10, 4096, 0}, {math.MinInt64, 4096, 0}, {0, 4096, 0},
++		{10, 4096, 40960}, {10, 0, 0}, {10, -1, 0},
++		{math.MaxInt64 / 4096, 4096, (math.MaxInt64 / 4096) * 4096},
++		{math.MaxInt64/4096 + 1, 4096, math.MaxInt64},
++	}
++	for _, tc := range cases {
++		if got := availableBytes(tc.blocks, tc.size); got != tc.want {
++			t.Errorf("availableBytes(%d,%d)=%d, want %d", tc.blocks, tc.size, got, tc.want)
++		}
++	}
++}

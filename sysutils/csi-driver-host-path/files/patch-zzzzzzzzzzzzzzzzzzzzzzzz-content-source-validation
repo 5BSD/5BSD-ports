@@ -1,0 +1,89 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -67,6 +67,28 @@
+ 	caps := req.GetVolumeCapabilities()
+ 	if len(caps) == 0 {
+ 		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities missing in request")
++	}
++
++	// Reject malformed sources before reserving state or creating storage.
++	if source := req.GetVolumeContentSource(); source != nil {
++		var id string
++		switch src := source.Type.(type) {
++		case *csi.VolumeContentSource_Snapshot:
++			if src == nil || src.Snapshot == nil {
++				return nil, status.Error(codes.InvalidArgument, "snapshot content source is missing")
++			}
++			id = src.Snapshot.GetSnapshotId()
++		case *csi.VolumeContentSource_Volume:
++			if src == nil || src.Volume == nil {
++				return nil, status.Error(codes.InvalidArgument, "volume content source is missing")
++			}
++			id = src.Volume.GetVolumeId()
++		default:
++			return nil, status.Error(codes.InvalidArgument, "content source type is missing")
++		}
++		if err := validateObjectID(id); err != nil {
++			return nil, err
++		}
+ 	}
+ 
+ 	// Keep a record of the requested access types.
+--- /dev/null
++++ pkg/hostpath/create_source_validation_test.go
+@@ -0,0 +1,55 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"testing"
++)
++
++func TestCreateVolumeRejectsMalformedSourcesBeforeMutation(t *testing.T) {
++	cases := []struct {
++		name   string
++		source *csi.VolumeContentSource
++	}{
++		{"empty-union", &csi.VolumeContentSource{}},
++		{"typed-nil-volume", &csi.VolumeContentSource{Type: (*csi.VolumeContentSource_Volume)(nil)}},
++		{"typed-nil-snapshot", &csi.VolumeContentSource{Type: (*csi.VolumeContentSource_Snapshot)(nil)}},
++		{"nil-volume", &csi.VolumeContentSource{Type: &csi.VolumeContentSource_Volume{}}},
++		{"nil-snapshot", &csi.VolumeContentSource{Type: &csi.VolumeContentSource_Snapshot{}}},
++		{"empty-volume", &csi.VolumeContentSource{Type: &csi.VolumeContentSource_Volume{Volume: &csi.VolumeContentSource_VolumeSource{}}}},
++		{"empty-snapshot", &csi.VolumeContentSource{Type: &csi.VolumeContentSource_Snapshot{Snapshot: &csi.VolumeContentSource_SnapshotSource{}}}},
++		{"bad-volume", &csi.VolumeContentSource{Type: &csi.VolumeContentSource_Volume{Volume: &csi.VolumeContentSource_VolumeSource{VolumeId: "../outside"}}}},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			root := t.TempDir()
++			hp, err := NewHostPathDriver(Config{DriverName: "hostpath.csi.k8s.io", NodeID: "n", Endpoint: "unix://unused", StateDir: root, MaxVolumeSize: 1048576})
++			if err != nil {
++				t.Fatal(err)
++			}
++			before, err := os.ReadDir(root)
++			if err != nil {
++				t.Fatal(err)
++			}
++			req := &csi.CreateVolumeRequest{Name: "malformed", VolumeCapabilities: []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}}, VolumeContentSource: tc.source}
++			_, err = hp.CreateVolume(context.Background(), req)
++			if status.Code(err) != codes.InvalidArgument {
++				t.Fatalf("got %v, want InvalidArgument", err)
++			}
++			after, err := os.ReadDir(root)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if len(after) != len(before) {
++				t.Fatalf("filesystem mutated: before %d after %d", len(before), len(after))
++			}
++			volumes := hp.state.GetVolumes()
++			if len(volumes) != 0 {
++				t.Fatalf("state changed: %+v", volumes)
++			}
++		})
++	}
++}

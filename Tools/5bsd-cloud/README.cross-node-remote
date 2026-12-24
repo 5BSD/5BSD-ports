@@ -1,0 +1,38 @@
+# Native control-plane remote coordinator (lab candidate)
+
+The direct cross-node coordinator supports `--remote-config <absolute JSON>` as
+an alternative to `--kubeconfig`. This runs the coordinator on the host with
+Python and trusted per-guest SSH inventory adapters, while kubectl commands and
+credentials remain on the marked 5BSD control-plane guest. No kubeconfig is
+copied to the host. Existing local Linux coordinator mode is unchanged.
+
+The remote config has exactly these fields: `host` (127.0.0.1), `port` (SSH
+forwarded port), `user` (root), `key` and `known_hosts` (absolute non-symlink
+files), `hostname` (expected native control-plane hostname). It contains no key
+contents. The helper verifies the strict host key, remote hostname and
+/tests/5bsd-cloud-disposable marker on every remote kubectl invocation.
+
+Pod API calls use a per-run remote Unix socket in a unique root-only directory,
+forwarded over SSH to a local Unix socket in a 0700 user-owned directory. Local
+socket owner/mode are checked. SSH stdout readiness and a read-only API /version
+request are checked, then both requested node UIDs, labels, cordon, readiness and
+PodCIDRs are verified again through the forwarded API before creating Pods.
+The SSH connection owns the remote proxy shell; closing stdin triggers child
+termination and owned socket/directory cleanup. A bounded local read-only check
+against the native CP passed and confirmed remote path cleanup. Unprivileged
+other users cannot access these mode-restricted sockets; same-UID processes or
+root remain in scope of host trust. Abrupt host/kernel failure can leave remote
+processes or directories; inspect and reconcile only the uniquely generated
+paths rather than deleting unrelated files. This is not a production API proxy.
+
+Do not run workloads until the new 5BSD worker is independently verified and
+registered; both nodes are intentionally cordoned; API node identities,
+PodCIDRs, routes, PF, per-node exact image and executable hashes, runtime handler,
+SSH host keys and cleanup adapters are verified. Failure, lost API/proxy, or
+ambiguous object creation requires preserving the report and UID-safe manual
+reconciliation. A TCP pass proves receiver-observed TCP source for these cases;
+UDP destination source and generic NAT are not measured. No cross-node packet
+run has been performed by this coordinator mode.
+
+Offline tests (from this directory):
+  python3.12 -m unittest test_cross_node_remote test-cross-node-direct

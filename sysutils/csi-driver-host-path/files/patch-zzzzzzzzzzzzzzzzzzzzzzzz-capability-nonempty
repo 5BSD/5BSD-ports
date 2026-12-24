@@ -1,0 +1,51 @@
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -65,7 +65,7 @@
+ 		return nil, status.Error(codes.InvalidArgument, "Name missing in request")
+ 	}
+ 	caps := req.GetVolumeCapabilities()
+-	if caps == nil {
++	if len(caps) == 0 {
+ 		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities missing in request")
+ 	}
+ 
+--- pkg/hostpath/controllerserver_test.go
++++ pkg/hostpath/controllerserver_test.go
+@@ -96,7 +96,7 @@
+ 				MutableParameters: map[string]string{
+ 					"fakeKey": "fakeValue",
+ 				},
+-				VolumeCapabilities: []*csi.VolumeCapability{},
++				VolumeCapabilities: []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER}}},
+ 			},
+ 			resp: &csi.CreateVolumeResponse{
+ 				Volume: &csi.Volume{
+@@ -120,7 +120,7 @@
+ 				MutableParameters: map[string]string{
+ 					"fakeKey": "fakeValue",
+ 				},
+-				VolumeCapabilities: []*csi.VolumeCapability{},
++				VolumeCapabilities: []*csi.VolumeCapability{{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}, AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER}}},
+ 			},
+ 			resp: &csi.CreateVolumeResponse{
+ 				Volume: &csi.Volume{
+@@ -374,3 +374,19 @@
+ 		})
+ 	}
+ }
++
++func TestCreateVolumeRejectsEmptyCapabilities(t *testing.T) {
++	dir := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: dir, Endpoint: "unix://tmp/csi.sock", DriverName: "hostpath.csi.k8s.io", NodeID: "node", MaxVolumeSize: 1024})
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, err = hp.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "empty", VolumeCapabilities: []*csi.VolumeCapability{}})
++	if status.Code(err) != codes.InvalidArgument {
++		t.Fatalf("expected InvalidArgument, got %v", err)
++	}
++	volumes := hp.state.GetVolumes()
++	if len(volumes) != 0 {
++		t.Fatalf("unexpected volumes %v", volumes)
++	}
++}

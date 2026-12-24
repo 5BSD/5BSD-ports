@@ -1,0 +1,37 @@
+Container init status, isolated revision-10 follow-up
+
+patch-zzzzzzzz-status replaces global kill(savedpid,0) in check_status with
+positive persisted PID/JID validation, existing checked_container_jail exact
+name/JID lookup, and KERN_PROC_PID inspection. Zero, negative, missing, string,
+or overflowing saved IDs never reach a process lookup. Missing exact jail,
+missing process, or zombie transitions to stopped via the existing atomic save.
+
+A reused PID in the host or a sibling jail means the original init is gone.
+A positive different jail ID is resolved through existing jail::get("name");
+only expected fully qualified name plus '.' prefix denotes a descendant.
+This preserves legitimate init descent without accepting a textual sibling
+prefix. Vanished actual jail is stopped. Permissions, interrupted inspection,
+short/malformed result, queried PID mismatch, or expected name/JID mismatch
+throw without saving. A save failure propagates (memory has the stopped value;
+atomic save preserves previous disk bytes). No lifecycle transaction rollback.
+
+Existing state/list/exec/update callers retain their state lock. Delete's
+explicit invalid-PID legacy failed-create cleanup skip is unchanged; this fix
+adds no global signals and does not weaken delete's independent identity gate.
+No new kernel API or persisted field. Runtime locking cannot prevent privileged
+external jail removal/replacement between lookups. PID reuse within the same
+jail or its descendants cannot be identified without a persisted birth identity;
+this patch does not claim to solve that limitation.
+
+Tests: python3.12 test-ocijail-status.py --source WRKSRC --json-include WORK/headers/include
+The harness extracts the actual new check_status and existing positive ID and
+checked-jail helper bodies; only kernel lookup and persistence boundaries are
+injected. 29 scenarios cover live/created/stopped state, malformed IDs, exact
+jail errors, zombie/missing/reused PID, descendant containment, prefix collision,
+inspection errors and failed save propagation. The actual atomic save real-FS
+suite is a separate already-reviewed test. No host process queries, jail
+creation, signals or guest execution occur here. Real main.cpp syntax is checked
+with the actual project and native OS headers. Full port build remains pending.
+
+Build-bsd assessment: port-only lifecycle behavior, unchanged base ABI/build,
+staging/signing/publication contracts. No frontend/backend adjustment needed.

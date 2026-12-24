@@ -1,0 +1,8 @@
+[
+{ type: install
+  message: <<UDP stale-state cleanup inventories all PF protocols with dynamically sized
+buffers. Resource or incomplete-inventory errors leave cleanup pending and
+retry; large state tables still need workload-specific memory/CPU validation.
+EOM
+}
+]

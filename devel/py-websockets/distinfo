@@ -1,3 +1,5 @@
-TIMESTAMP = 1792478521
-SHA256 (websockets-17.3.tar.gz) = 1c7dd93a1c9f89297471493674b1fc1d9467cafd45374f2172213046bdb3a329
-SIZE (websockets-17.3.tar.gz) = 188878
+TIMESTAMP = 1797319839
+SHA256 (python-websockets/websockets-17.4.tar.gz) = 09d3939b70df0c8ad2da145ebd50978bccaee1d565e838b0e7921a34d38571eb
+SIZE (python-websockets/websockets-17.4.tar.gz) = 191391
+SHA256 (python-websockets/17.4.tar.gz) = 80563c93e613e1ef6b579de346b405019be300b73c22f8dae7cfc79067492ddf
+SIZE (python-websockets/17.4.tar.gz) = 536147

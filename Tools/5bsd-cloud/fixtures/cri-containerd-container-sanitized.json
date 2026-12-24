@@ -1,0 +1,21 @@
+{
+  "status": {
+    "id": "container-id",
+    "metadata": {
+      "name": "http"
+    },
+    "state": "CONTAINER_RUNNING",
+    "imageId": "",
+    "imageRef": "example.invalid/probe@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "info": {
+    "pid": 8591,
+    "sandboxID": "sandbox-id",
+    "runtimeType": "io.containerd.runc.v2",
+    "runtimeSpec": {
+      "root": {
+        "path": "rootfs"
+      }
+    }
+  }
+}

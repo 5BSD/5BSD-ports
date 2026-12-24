@@ -1,0 +1,318 @@
+# Standard ar, ELF, ZIP, PNG, JPEG and PDF magic, .bin/.hex filename screen, and one associated header.
+SHA256 05ade08fcfb104f40b2536a14dfcd6e916d643f5cf8044b19028b607ae8f4908 COUNT 1
+  lib/mbedtls/framework/data_files/pkcs7_data.bin
+SHA256 13eef6bf1f4cb05cb5280b1296a22294886208f615db74ebfbe4b4fe88ca9fce COUNT 1
+  lib/btstack/port/samv71-xplained-atwilc3000/ASF/thirdparty/CMSIS/Lib/GCC/libarm_cortexM7lfsp_math_softfp.a
+SHA256 1f061bca04aed291a4cc2212f925804c59fa1f0a4057931ae1b909b5723e27d7 COUNT 1
+  lib/lwip/test/fuzz/inputs/udp/udp_port_5000.bin
+SHA256 26ea55018874ba3d28eb3f269699df5bb0f9ea53921d219100690613fea5a75a COUNT 1
+  tools/example_keys/privateaes.bin
+SHA256 27e156a24c352a51574344be54024f1bf14a43aca759e1bef8ab60420b5a0d1b COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/keil/msp432p4xx_driverlib.lib
+SHA256 2c4c8e93785f654e678a9309d7f8f142df493b5d923fc1d9770da99143e7166f COUNT 1
+  lib/lwip/test/fuzz/inputs/ipv6/neighbor_solicitation.bin
+SHA256 2e14d174cdc3cb77552e335564ccd69c7f77926dad05443b81888c04ead63c17 COUNT 1
+  tools/example_keys/privateaes_old.bin
+SHA256 2eca882ce2bf0816fadb653f0aa8296ab7c2dab10fdcaf17d9c35979d87c909c COUNT 1
+  lib/btstack/port/renesas-ek-ra6m4a-da14531/firmware/hci_531_rx05_tx06_rts07_cts08_468000.hex
+SHA256 6ddff1c9506617bd8ff835154841f1c4553608ad96adaf0757694f5b3b17d8e8 COUNT 1
+  lib/mbedtls/framework/data_files/base64/def_b64_ff.bin
+SHA256 6f306149e1c4038d9db4bdead23f8ebd71cd232d741961d70048f12367c3e88a COUNT 1
+  lib/btstack/port/stm32-f4discovery-usb/pdm/libPDMFilter_CM4_GCC.a
+SHA256 7291cab9388d298ac9fdea364dc4c1c9f07f89f2cef687623399bd9b44ad5ce6 COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Lib/libPDMFilter_CM4_IAR_wc32.a
+SHA256 85bd354ec8aff30d240d8faa46ef98bca0d2616c063529fa9a377ba81c4be3ad COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Inc/pdm2pcm_glo.h
+SHA256 8b136902714d3318066a465c6bbb659fb53290ffde7b4e44ce91cb51f8457cf3 COUNT 1
+  lib/lwip/test/fuzz/inputs/icmp/icmp_ping.bin
+SHA256 90136462593149d9a7367a3ff8224baed060c562464aed70fd73a3a2eb56e054 COUNT 1
+  lib/lwip/test/fuzz/inputs/arp/arp_req.bin
+SHA256 9ed26b8ddffcff554e374ce29ccb4776aac6974537575b982b9ad4edd8e6bfe4 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/iar/msp432p4xx_driverlib.a
+SHA256 b367d7049f973f2b99b3e9df605cff9253d72ebd02e0a27ad6d1bd9a03ef7e99 COUNT 1
+  lib/btstack/port/renesas-tb-s1ja-cc256x/template/btstack_example/synergy/ssp/src/bsp/cmsis/DSP_Lib/cm23_gcc/libDSP_Lib.a
+SHA256 b6484af882b575ab82af1a3e729d435e81c08c8ae6e44a30b0437f32fc1eb009 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/gcc/msp432p4xx_driverlib.a
+SHA256 b8101ee6af4a6e9951bae98730c072f3e628c712a817d8c246af082ed2342dab COUNT 1
+  lib/btstack/port/renesas-ek-ra6m4a-da14531/firmware/hci_531_rx05_tx06_rts07_cts08_468000.bin
+SHA256 d4e0a64f20079e64fe6daa61ae7fe01c944cb16e781e8a3a3b0f7f324c662fef COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/ccs/msp432p4xx_driverlib.lib
+SHA256 df4e26a04a444901b95afef44e4a96cfae34690fff2ad2c66389c70079cdff2b COUNT 1
+  lib/mbedtls/framework/data_files/pkcs7_data_1.bin
+SHA256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 COUNT 1
+  lib/mbedtls/framework/data_files/pkcs7_zerolendata.bin
+SHA256 e3bfc711c6a6b5e984affe4ac5ce190b08c5bc755ff7bb214c3482838d48efbf COUNT 1
+  tools/example_keys/ivsalt.bin
+SHA256 efe0fa3a120d28ef1f8242fbf6e32722f072922cdf323268c7563c6f553192f1 COUNT 1
+  lib/lwip/test/fuzz/inputs/ipv6/router_adv.bin
+SHA256 f45051b6f9215e7c539982b1f3ada384c5d87da7f98aabc891c4aa069cc8fc73 COUNT 1
+  lib/lwip/test/fuzz/inputs/tcp/tcp_syn.bin
+SHA256 f50ca67f28a2645c9afb7812e2b4bdf1e346f86720605bb8853d50c278beb27e COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/Lib/libPDMFilter_CM4_GCC_wc32.a
+SHA256 39650e6a4560f85d73e360442612c370f40c2c278a8b9b53e03001f75c1eba24 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/btstack-figs.pptx
+SHA256 7ac30ad5f391dd286e7f35c6d2678d1d25909d611f619579f7573ab6b4a4fc83 COUNT 2
+  lib/tinyusb/test/fuzz/device/cdc/cdc_seed_corpus.zip
+  lib/tinyusb/test/fuzz/device/msc/msc_seed_corpus.zip
+SHA256 953efed5fd6d178c10384f242c8de6553752cedc4cfdc1c0d95ff34d509eacd1 COUNT 2
+  lib/btstack/port/mtk/LEScan/libs/android-support-v4.jar
+  lib/btstack/port/mtk/SPPClient/libs/android-support-v4.jar
+SHA256 011a0ad51d96194e90e846e6f9bb57b00cad29c182a123f6c12e1c4d548036f3 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_2.5ms_48kHz_672.0kbps.png
+SHA256 01f9887d4c971ab2a04abc5f1f46a29a22b294e9e9cec8fef6ae5dd205f2f7e8 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_2.5ms_48kHz_400.0kbps.png
+SHA256 03af51a120901362b075a3d5b3c04df4e064a175bed3788c3f00e4488f58c72a COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_5.0ms_48kHz_600.0kbps.png
+SHA256 07ce3325625060bf8e4f16afc4ec1c0e5dd9c6e9a684824dca4a6729db77b198 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_2.5ms_48kHz_400.0kbps.png
+SHA256 0a8d0b179c57a9ba62ee3f5a43024444694ded2980637e34ee92abc8f9a8aebc COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_5.0ms_96kHz_600.0kbps.png
+SHA256 0cc443899745de07ba299ef74e370213040c87e67b455f1d10a31a0c3260e7b6 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_5.0ms_96kHz_600.0kbps.png
+SHA256 0fab3d5bf361325bbb3c20771c853c56f82731e9b64fff2e7a6351d463d75e57 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_5.0ms_96kHz_400.0kbps.png
+SHA256 10be63536b3a4988dd03232f9c62fdebbb07e30e7cd3fbc3f408b06ba80df01b COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/btstack-protocols.png
+SHA256 134af09a3fc0d2e0ae26dcd7e61043d5dcaa3c785d94ccbb0aafc810944a5e10 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_2.5ms_96kHz_400.0kbps.png
+SHA256 16c3a5efd022c6b6f1489ce0ed14d9475e2ca690482beaf816642bd93b59cd00 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/multithreading-monolithic.png
+SHA256 1890d2a951a7aa425cb5f20792174c6889963936ab9f330c0f79e7c72d488d25 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_2.5ms_48kHz_672.0kbps.png
+SHA256 1948b4a939c14df22bfdd5b7fb85e9d82ed420c26cc742018ecfa9a3c32f5f7f COUNT 1
+  docs/rp2040.png
+SHA256 1995324608c0d3956366b159ce9a7317ca6b7df97f3dbac8fe00996412678fa2 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_2.5ms_96kHz_672.0kbps.png
+SHA256 1bd1b54f82311a1d913ca618fd0cfa51ed81d7c07255245308fe72e0339f716c COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_10.0ms_96kHz_500.0kbps.png
+SHA256 1dd38020d3e2fbfdd89ebe7e621172c4dab2ca93ad8326f57354dee4268da6ca COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_5.0ms_48kHz_600.0kbps.png
+SHA256 1eeae9a7eedb1ecf70d115de19a9a4d840e34066503ca6160226c30f1cd931ab COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_10.0ms_48kHz_300.0kbps.png
+SHA256 1fce6d36b223daa166c6646329f081c29acda799e10e9d93cc981a0b1e9e4e47 COUNT 1
+  lib/btstack/port/posix-h4-atwilc3000/ATWILC3000-Breakout.jpg
+SHA256 34340ad96302570a3bfa8cbd69921a7fbabd9c3beea372372e95df04d361a913 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_10.0ms_96kHz_500.0kbps.png
+SHA256 373d5f7b69adc8a252c3a86a49946ad53c5aed48ff5471013fef9cf7539bfa5c COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/bklogo.pdf
+SHA256 3bc73a7f4cc0617cb7bd0321074724d4373b3a061c80c657c8fbe24c40dcf7a9 COUNT 1
+  lib/btstack/port/posix-h4/setup-stlc2500d.jpg
+SHA256 3ef05074ff95d151a3e92049133b771cea6992518816a63a5efd333c4e4ed6d3 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/bklogo.png
+SHA256 438afbb0274e447703945bf8c48980353842ba348a93d2050d8db4599a811b14 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/singlethreading-btstack.png
+SHA256 43c3585e1a45047818b47be1a41c16fb5cb20e5f9fc7562354d1e6bbea7c3bb6 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/host_chipset_connection.png
+SHA256 49759ab66080c7d616baf5060114a5aba091ff1d6d64fadb4d2dfebae06f3539 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_10.0ms_48kHz_500.0kbps.png
+SHA256 49a5f15e0ebaf092d6ef27567e28c9b7c35745b4e4045de21e4bdf82f337dc90 COUNT 1
+  lib/btstack/port/renesas-ek-ra6m4a-da14531/ra6m4-and-ble-tiny-click.jpg
+SHA256 4a0b414e161543373636f6f13c123673817b9cb7140ca5e470edc4650525b4a3 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_10.0ms_48kHz_500.0kbps.png
+SHA256 4b972ad7222c1050e6263f72ea5c196afaff53d631d018d20672bf087266104f COUNT 1
+  lib/btstack/port/stm32-l476rg-nucleo-sx1280/nucleo-with-sx1280-shield.jpg
+SHA256 53deee6365299e287aeb3ee22cb953fe1bd8a759bdb0fbda981aac06496082fa COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_5.0ms_48kHz_400.0kbps.png
+SHA256 5666abcf25cb63b27a50cfd89a4cb48cb938c42bc306d1c73f3137b0dfc3dc2b COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_10.0ms_48kHz_500.0kbps.png
+SHA256 56df046063eda8925dc0daa7e0b5657597d110048417a1c51bb74fd1696bed61 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/multithreading-monolithic.pdf
+SHA256 5a87d8454d75f14cb89c1c1435653d8f90e30f304cbefcbb53de2d31c636d00a COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_2.5ms_48kHz_400.0kbps.png
+SHA256 655b5f6df5bc80a5353249e1250a405af96c22e1763be0458647a1ba54d55ea8 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_10.0ms_96kHz_300.0kbps.png
+SHA256 655c2b31bb5de6c9e21c9de0684b21c3241bd9d5e35facbbdac9c47934e8784c COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_2.5ms_96kHz_400.0kbps.png
+SHA256 693cec6b04b44f4a6f84d8103378002c9dd3ced167787da186553943b675745c COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_2.5ms_96kHz_672.0kbps.png
+SHA256 6be3f3b8886a9c5859f67d358da5bf0b3c426098b9d59305fd26ad34f76f0a69 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_10.0ms_96kHz_500.0kbps.png
+SHA256 6f7e211498f7f1fe9ac59d02bebd1cb38a528c96799388e584c751af212a0d75 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_5.0ms_96kHz_400.0kbps.png
+SHA256 728983a854fc6a85bf131e78fc7c496bb17bb2fec657688959875a03c0b97a31 COUNT 1
+  lib/btstack/port/stm32-l073rz-nucleo-em9304/EM9304DVK.jpg
+SHA256 7d3023198774fbf4ee444779eff18e118dfffb801b7f41c7b94aebfcbd2e7a4f COUNT 1
+  lib/btstack/port/posix-h4/setup-wl1835.jpg
+SHA256 7d85712c78aa46163c3cbe0fdda9e2bbbadfc9cf00123183c32c974ccb79f6db COUNT 1
+  lib/btstack/port/windows-winusb/device-manager-cyw20704.png
+SHA256 7fcb71dceb8abe32711fb86d66e52ef07929a70402c6836357fae93311ab6ddb COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_10.0ms_96kHz_300.0kbps.png
+SHA256 86ba9e72ed99a2929468d48a54ef8fc2bd30a276592a2b9b2e60ecdc882a103c COUNT 1
+  lib/btstack/port/samv71-xplained-atwilc3000/ASF/thirdparty/CMSIS/CMSIS_END_USER_LICENCE_AGREEMENT.pdf
+SHA256 899a54b148234e9f25c8941dc1bf6434c16e9f8170dc3feada450103104fa967 COUNT 1
+  lib/btstack/port/archive/msp430f5229lp-cc2564b/setup.jpg
+SHA256 8dab8bed54a1e5697b20decd7d13395170e45a5ff51dc397b00d8c29f05d4ac0 COUNT 1
+  lib/btstack/port/archive/pic32-harmony/setup-bluetooth-audio-devkit.jpg
+SHA256 927cbd7edd0ede498ba5306d4b3a634ed4125cfedaac64660e5083a757de79e0 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_10.0ms_48kHz_300.0kbps.png
+SHA256 9a727abc19438b0b255c3e0f156098dfadae893a68c70d99c7f9ae8ab20ff8a7 COUNT 1
+  lib/btstack/port/windows-winusb/zadig-cyw20704.png
+SHA256 9fa8a4b4ccf3e2198a5441e8d5c887b76c3841108fe0a55961d23466acf4cc32 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_10.0ms_48kHz_300.0kbps.png
+SHA256 a0719ad30b9e4b0f8dbe1ab78a62b2e9dd8f9f11179773bd074731732a43bced COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_5.0ms_48kHz_400.0kbps.png
+SHA256 a389209e510568dc5bd206d2f267ab2c8eae49ccd97319ce5b1a9bd55ab1d23c COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/host_chipset_connection.pdf
+SHA256 a43424e41ee8f468feb8e6dfdefc5891fe53ea48afd2492e42d24e173ee8eebc COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/btstack-architecture.pdf
+SHA256 a57c8e1aae433004c6891b310d32999ac68a5914c9c393ade08d760b0ccae051 COUNT 2
+  lib/btstack/port/mtk/LEScan/res/drawable-hdpi/ic_launcher.png
+  lib/btstack/port/mtk/SPPClient/res/drawable-hdpi/ic_launcher.png
+SHA256 a58812a7783ac0227596610f95047b59ef896c05430c4e8f75a35787f7a928af COUNT 2
+  lib/btstack/port/mtk/LEScan/res/drawable-mdpi/ic_launcher.png
+  lib/btstack/port/mtk/SPPClient/res/drawable-mdpi/ic_launcher.png
+SHA256 a60facfbae1b497488bd4e65675db63597dd0c89daa92153d6e6d3a15317b931 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_5.0ms_96kHz_400.0kbps.png
+SHA256 ac6b7a4f8c4da2dbcf05d019ae8a94b2a0cfaa8261504ab08d40bddf3b7a7110 COUNT 2
+  lib/btstack/port/arduino/docs/docs/picts/setup.jpg
+  lib/btstack/port/arduino/setup.jpg
+SHA256 b0a5f5f0687cbb6bf3715ebb11123ee15c7cdf81cf82d71975e0a596f89b470d COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_2.5ms_96kHz_672.0kbps.png
+SHA256 b1835974a2786fa49fe18faf1f4000b793d8fc71ac54061efa6c1599cd4c6420 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_decode_2.5ms_48kHz_672.0kbps.png
+SHA256 b7c4077bc5718c18e7d08bbd0a4b5add218d4ebb8e45f3e9d35f900e46e4c420 COUNT 1
+  lib/btstack/port/mtk/docs/picts/ruggear_initial_hci_dump.pdf
+SHA256 b8781c6ed094b417a14afe877226d84c0f68d032432e4488ed0d819355a932cd COUNT 2
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/i3g4250d/_htmresc/st_logo.png
+  lib/btstack/port/stm32-wb55xx-nucleo-freertos/Drivers/STM32WBxx_HAL_Driver/_htmresc/st_logo.png
+SHA256 befdd46a70000efa86eca18023a84e563d93f9c45785fa99c69b81fd7f2cee1d COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/btstack-architecture.png
+SHA256 bf75e3083e8fbc6db8acd6da245838fab6870e193f707c848a243352a5fb9e24 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/singlethreading-btstack.pdf
+SHA256 c2b4dc98d3de831d70be3863db171b160d4e8ef3a076ddda578a24839456b58a COUNT 1
+  lib/btstack/port/mtk/docs/ruggear-gettingstarted.pdf
+SHA256 c3be82b0ec866f3354b50e4d1a92cb424b7e39358624126ae796c1899031e490 COUNT 2
+  lib/btstack/port/mtk/LEScan/res/drawable-xhdpi/ic_launcher.png
+  lib/btstack/port/mtk/SPPClient/res/drawable-xhdpi/ic_launcher.png
+SHA256 c3fbecb0bb5cb30c0ec65ced9f3ac9503051a5cba8887da3aa4a1f1c3ce5d85b COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_5.0ms_96kHz_600.0kbps.png
+SHA256 c9a37d7e5f2cba478a45515b77b08f7d9c5ae214fdf3aaaeb8eeee14a5d294d8 COUNT 47
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Adafruit_Shield/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ampire480272/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ampire640480/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/cs43l22/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/dp83848/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/exc7200/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ft3x67/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ft6x06/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/i3g4250d/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ili9325/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ili9341/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/l3gd20/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lan8742/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lis302dl/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lis3dsh/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ls016b8uy/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lsm303agr/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lsm303dlhc/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/mfxstm32l152/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q128a/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q256a/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q512a/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/nt35510/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/otm8009a/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ov2640/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ov5640/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/s25fl512s/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/s5k5cag/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/st7735/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/st7789h2/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/stmpe1600/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/stmpe811/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ts3510/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/wm8994/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32412G-Discovery/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32446E_EVAL/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32469I-Discovery/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32469I_EVAL/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM324x9I_EVAL/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM324xG_EVAL/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4-Discovery/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F401-Discovery/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F411E-Discovery/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F413H-Discovery/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F429I-Discovery/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4xx-Nucleo/_htmresc/favicon.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4xx_Nucleo_144/_htmresc/favicon.png
+SHA256 d0e1e96697d2f2f070a7947d96bd7848445ea4b81501d45c7eb4715f65b5ca21 COUNT 1
+  lib/btstack/port/arduino/docs/docs/picts/sketch.jpg
+SHA256 d184814c2925ad338d14523dcda0dbc9ebf2b046753972e8dfa50a2387dc0a17 COUNT 1
+  lib/btstack/port/archive/ez430-rf2560/setup.jpg
+SHA256 d5227cd5ba9a83716f740c64f7067a4a41028da9fe0f30179df7f762b718b6a8 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/multithreading-btdaemon.pdf
+SHA256 d588f77b57daaad7f1f4b56b070f2ecbc07a1e1c947fb7ddd273148d8f18079f COUNT 2
+  lib/btstack/port/mtk/LEScan/res/drawable-xxhdpi/ic_launcher.png
+  lib/btstack/port/mtk/SPPClient/res/drawable-xxhdpi/ic_launcher.png
+SHA256 d951b1c2801d223ff7b8eb290eae505404df2f3d2588b8763f17e97b89dbf2ad COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/btstack-protocols.pdf
+SHA256 db86d769eb995f6e1f3deba0b084897b095d85e90634c20abdb28790a3529036 COUNT 2
+  lib/btstack/port/mtk/LEScan/ic_launcher-web.png
+  lib/btstack/port/mtk/SPPClient/ic_launcher-web.png
+SHA256 dc9df0ca73e82bec071bda3d4ddea5495d381b6a8f505a6dd6671ef3aa27c989 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_5.0ms_48kHz_400.0kbps.png
+SHA256 ddd1689a44830f53c4065e3b93c1d78617803237e28e461c3e057fdb160d848b COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_10.0ms_96kHz_300.0kbps.png
+SHA256 e282cd16e61fa0b6625f0953d49043edb56f1e768d4611fc27b18c9fabcf9b76 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encode_2.5ms_96kHz_400.0kbps.png
+SHA256 e29d20a2acb9ff7522dd94472772b07ce11bc345ed200d39da914f397c7208e7 COUNT 1
+  lib/btstack/3rd-party/lc3-google/conformance/png_liblc3-hr-precision/thd+n_encdec_5.0ms_48kHz_600.0kbps.png
+SHA256 e57227f1784f42545a8df53725e59a3aef61a82910f78fe0926da5e0d08a1d05 COUNT 1
+  lib/mbedtls/docs/architecture/psa-thread-safety/key-slot-state-transitions.png
+SHA256 e665afa6cf7f4a2a4d98ccd1124701f6dac23a599ccc0083774c9b2805c71156 COUNT 1
+  docs/pico.jpg
+SHA256 ec85045d41cf5dbfaa5ba3eec501be54b3e58a9805bcee93e6f46a3343cee0f4 COUNT 1
+  lib/btstack/doc/manual/docs-template/picts/multithreading-btdaemon.png
+SHA256 ed324cf4d3e09e3692794983fb5d57e29162665d38d928c9ac58dad8d6ff246b COUNT 1
+  lib/btstack/port/archive/msp-exp430f5438-cc2564b/setup.jpg
+SHA256 eec0b40e31b4140934484600768b80338144d46a0c0356c28673a29a139e9df7 COUNT 1
+  lib/btstack/port/mtk/docs/picts/scan_parameters_hci_dump.png
+SHA256 f01658de11fbcee4975440ed59f48841d4f881d3f99d897398d868c8613e5220 COUNT 47
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Adafruit_Shield/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ampire480272/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ampire640480/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/cs43l22/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/dp83848/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/exc7200/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ft3x67/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ft6x06/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/i3g4250d/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ili9325/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ili9341/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/l3gd20/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lan8742/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lis302dl/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lis3dsh/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ls016b8uy/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lsm303agr/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lsm303dlhc/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/mfxstm32l152/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q128a/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q256a/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q512a/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/nt35510/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/otm8009a/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ov2640/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ov5640/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/s25fl512s/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/s5k5cag/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/st7735/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/st7789h2/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/stmpe1600/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/stmpe811/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ts3510/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/wm8994/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32412G-Discovery/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32446E_EVAL/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32469I-Discovery/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32469I_EVAL/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM324x9I_EVAL/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM324xG_EVAL/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4-Discovery/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F401-Discovery/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F411E-Discovery/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F413H-Discovery/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F429I-Discovery/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4xx-Nucleo/_htmresc/st_logo_2020.png
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4xx_Nucleo_144/_htmresc/st_logo_2020.png
+SHA256 f099748bb7f6b78ee086e7d15e1952a72a5a4482513121ab6689b69b93af366a COUNT 1
+  lib/btstack/port/mtk/docs/picts/cydiaimpactor.png

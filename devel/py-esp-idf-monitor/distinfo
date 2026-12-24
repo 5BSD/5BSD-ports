@@ -1,0 +1,5 @@
+TIMESTAMP = 1797046675
+SHA256 (esp_idf_monitor-1.11.0.tar.gz) = 7ed087d4a695d75cdbd7c1519d9680ad27e546f1fdd319a450d1e470e336fb9d
+SIZE (esp_idf_monitor-1.11.0.tar.gz) = 73262
+SHA256 (espressif-esp-idf-monitor-cb07ce24fdd81622f4559801d1a86e251afc7e0a_GH0.tar.gz) = ef96e2bdeb3d057dc253fca0617a280636ee7d93d20e50b873a36392fef78d48
+SIZE (espressif-esp-idf-monitor-cb07ce24fdd81622f4559801d1a86e251afc7e0a_GH0.tar.gz) = 1304866

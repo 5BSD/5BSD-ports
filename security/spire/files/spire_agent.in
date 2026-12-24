@@ -1,0 +1,85 @@
+#!/bin/sh
+
+# PROVIDE: spire_agent
+# REQUIRE: LOGIN NETWORKING spire_server
+# KEYWORD: shutdown
+#
+# Add to /etc/rc.conf to enable the SPIRE agent:
+#
+# spire_agent_enable (bool):	Default "NO".
+# spire_agent_config (path):	Default "%%ETCDIR%%/agent.conf".
+# spire_agent_user (user):	Default "%%SPIRE_AGENT_USER%%".  Never "%%SPIRE_USER%%" (the
+#				server's user, which owns its keys).  "root"
+#				only to hash binaries that are not
+#				world-readable.
+# spire_agent_group (group):	Default "%%SPIRE_AGENT_GROUP%%".
+# spire_agent_flags (str):	Extra "spire-agent run" arguments.
+# spire_agent_logfile (path):	Default "" (output goes to syslog).
+# spire_agent_limits (str):	Default "-c 0" (no core files; limits(1)).
+# spire_agent_restart_delay (int): Default "5": daemon(8) restarts the
+#				agent this many seconds after it exits.
+
+. /etc/rc.subr
+
+name=spire_agent
+rcvar=spire_agent_enable
+desc="SPIRE agent"
+
+load_rc_config $name
+
+: ${spire_agent_enable:="NO"}
+: ${spire_agent_config:="%%ETCDIR%%/agent.conf"}
+: ${spire_agent_user:="%%SPIRE_AGENT_USER%%"}
+: ${spire_agent_group:="%%SPIRE_AGENT_GROUP%%"}
+: ${spire_agent_logfile:=""}
+: ${spire_agent_limits:="-c 0"}
+: ${spire_agent_restart_delay:="5"}
+
+# The pid file names daemon(8), the supervisor that restarts the agent;
+# rc.subr signals it, and it stops the agent and does not restart it.
+pidfile=/var/run/spire/${name}.pid
+procname=/usr/sbin/daemon
+command=/usr/sbin/daemon
+required_files="${spire_agent_config}"
+start_precmd=spire_agent_precmd
+
+# daemon(8) starts as root (it writes the pid files and the log) and runs
+# spire-agent as the user, so rc.subr itself must not switch users.
+_runas=${spire_agent_user}
+_rungroup=${spire_agent_group}
+unset spire_agent_user spire_agent_group
+
+if [ -n "${spire_agent_logfile}" ]; then
+	_output="-o ${spire_agent_logfile}"
+else
+	_output="-S -T ${name}"
+fi
+# daemon(8) -u sets the user's login class limits, so limits(1) applies
+# spire_agent_limits again after the switch, to spire-agent itself.
+_limitcmd=
+if [ -n "${spire_agent_limits}" ]; then
+	_limitcmd="/usr/bin/limits ${spire_agent_limits}"
+fi
+command_args="-f -R ${spire_agent_restart_delay} -u ${_runas} -P ${pidfile} -p /var/run/spire/${name}.child.pid ${_output} ${_limitcmd} %%PREFIX%%/bin/spire-agent run -config ${spire_agent_config} ${spire_agent_flags}"
+
+spire_agent_precmd()
+{
+	if [ "${_runas}" = "%%SPIRE_USER%%" ]; then
+		err 1 "spire_agent_user must not be %%SPIRE_USER%%: that user owns the server's keys"
+	fi
+	install -d -o root -g wheel -m 0755 /var/run/spire /var/db/spire
+	# Data written by an agent that ran as root (this port's earlier
+	# default) is handed to the agent's user.  Only a root-owned
+	# directory is changed recursively: nothing another user wrote can
+	# be in it, so no planted link redirects the chown.
+	if [ "${_runas}" != root ] && [ -d /var/db/spire/agent ] &&
+	    [ "$(stat -f %u /var/db/spire/agent)" = 0 ]; then
+		chown -R "${_runas}:${_rungroup}" /var/db/spire/agent
+	fi
+	# Every local user may connect to the Workload API socket in public/.
+	install -d -o "${_runas}" -g "${_rungroup}" -m 0755 \
+	    /var/run/spire/agent /var/run/spire/agent/public
+	install -d -o "${_runas}" -g "${_rungroup}" -m 0700 /var/db/spire/agent
+}
+
+run_rc_command "$1"

@@ -1,0 +1,331 @@
+--- internal/factory/container/device_freebsd.go
++++ internal/factory/container/device_freebsd.go
+@@ -3,11 +3,19 @@
+ import (
+ 	"fmt"
+ 	"runtime"
++	"strings"
+ 
+ 	devicecfg "github.com/cri-o/cri-o/internal/config/device"
++	cdi "tags.cncf.io/container-device-interface/pkg/cdi"
+ )
+ 
+ func (c *container) SpecAddDevices(configuredDevices, annotationDevices []devicecfg.Device, privilegedWithoutHostDevices, enableDeviceOwnershipFromSecurityContext bool) error {
++	if c.Config() == nil {
++		return fmt.Errorf("container configuration is required")
++	}
++	if len(configuredDevices) != 0 || len(annotationDevices) != 0 || len(c.Config().Devices) != 0 {
++		return fmt.Errorf("explicit device mappings are unsupported on FreeBSD")
++	}
+ 	// TODO: implement internal/config/device for FreeBSD and add code here to modify the devfs mount accordingly.
+ 
+ 	// After that, add additional_devices from config
+@@ -61,8 +69,16 @@
+ }
+ 
+ func (c *container) SpecInjectCDIDevices() error {
++	if c.Config() == nil {
++		return fmt.Errorf("container configuration is required")
++	}
+ 	if len(c.Config().CDIDevices) > 0 {
+ 		return fmt.Errorf("(*container).SpecInjectCDIDevices not supported on %s", runtime.GOOS)
+ 	}
++	for key := range c.Config().GetAnnotations() {
++		if strings.HasPrefix(key, cdi.AnnotationPrefix) {
++			return fmt.Errorf("CDI device annotations are unsupported on %s", runtime.GOOS)
++		}
++	}
+ 	return nil
+ }
+--- internal/config/device/device_unsupported.go
++++ internal/config/device/device_unsupported.go
+@@ -1,4 +1,4 @@
+-//go:build !linux
++//go:build !linux && !freebsd
+ 
+ package device
+ 
+--- /dev/null
++++ internal/config/device/device_freebsd.go
+@@ -0,0 +1,23 @@
++//go:build freebsd
++
++package device
++
++import "fmt"
++
++type Device struct{}
++type Config struct{}
++
++func New() *Config { return &Config{} }
++func (d *Config) LoadDevices(in []string) error {
++	if len(in) != 0 {
++		return fmt.Errorf("additional device mappings are unsupported on FreeBSD")
++	}
++	return nil
++}
++func (d *Config) Devices() []Device { return nil }
++func DevicesFromAnnotation(annotation string, allowedDevices []string) ([]Device, error) {
++	if annotation != "" {
++		return nil, fmt.Errorf("device annotations are unsupported on FreeBSD")
++	}
++	return []Device{}, nil
++}
+--- server/container_create.go
++++ server/container_create.go
+@@ -12,6 +12,7 @@
+ 	"sort"
+ 	"strconv"
+ 	"strings"
++	cdi "tags.cncf.io/container-device-interface/pkg/cdi"
+ 	"time"
+ 
+ 	securejoin "github.com/cyphar/filepath-securejoin"
+@@ -406,6 +407,19 @@
+ 	if req.GetSandboxConfig().GetMetadata() == nil {
+ 		return nil, errors.New("sandbox config metadata is nil")
+ 	}
++	if runtime.GOOS == "freebsd" && len(req.GetConfig().GetDevices()) != 0 {
++		return nil, errors.New("explicit device mappings are unsupported on FreeBSD")
++	}
++	if runtime.GOOS == "freebsd" {
++		if len(req.GetConfig().GetCDIDevices()) != 0 {
++			return nil, errors.New("CDI devices are unsupported on FreeBSD")
++		}
++		for key := range req.GetConfig().GetAnnotations() {
++			if strings.HasPrefix(key, cdi.AnnotationPrefix) {
++				return nil, errors.New("CDI device annotations are unsupported on FreeBSD")
++			}
++		}
++	}
+ 
+ 	// A FreeBSD jail cannot join another container's PID namespace. Reject
+ 	// before checkpoint import as well as the ordinary container creation path.
+@@ -422,6 +436,11 @@
+ 		}
+ 
+ 		return nil, fmt.Errorf("specified sandbox not found: %s: %w", req.GetPodSandboxId(), err)
++	}
++	if runtime.GOOS == "freebsd" {
++		if value, _ := v2.GetAnnotationValue(sb.Annotations(), v2.Devices); value != "" {
++			return nil, errors.New("device annotations are unsupported on FreeBSD")
++		}
+ 	}
+ 
+ 	requiredImageOS, err := s.sandboxImagePolicy(sb)
+--- /dev/null
++++ internal/config/device/device_config_freebsd_test.go
+@@ -0,0 +1,28 @@
++//go:build freebsd
++
++package device
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestFreeBSDDeviceInputsFailClosed(t *testing.T) {
++	d := New()
++	if err := d.LoadDevices(nil); err != nil {
++		t.Fatal(err)
++	}
++	for _, v := range [][]string{{"/dev/null:/dev/null:rw"}, {""}} {
++		if err := d.LoadDevices(v); err == nil || !strings.Contains(err.Error(), "unsupported") {
++			t.Fatalf("input=%q err=%v", v, err)
++		}
++	}
++	if got, err := DevicesFromAnnotation("", []string{"/dev/null"}); err != nil || len(got) != 0 {
++		t.Fatalf("empty=%v %v", got, err)
++	}
++	for _, v := range []string{"/dev/null:/dev/null:rw", " ", "/dev/null"} {
++		if got, err := DevicesFromAnnotation(v, []string{"/dev/null"}); err == nil || len(got) != 0 {
++			t.Fatalf("input=%q got=%v err=%v", v, got, err)
++		}
++	}
++}
+--- /dev/null
++++ internal/factory/container/device_guard_freebsd_test.go
+@@ -0,0 +1,55 @@
++package container
++
++import (
++	devicecfg "github.com/cri-o/cri-o/internal/config/device"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"strings"
++	"testing"
++)
++
++func TestFreeBSDExplicitDevicesFailClosed(t *testing.T) {
++	for _, tc := range []struct {
++		name                    string
++		config                  *types.ContainerConfig
++		configured, annotations []devicecfg.Device
++		wantErr                 bool
++	}{
++		{"ordinary", &types.ContainerConfig{}, nil, nil, false},
++		{"nil config", nil, nil, nil, true},
++		{"CRI device", &types.ContainerConfig{Devices: []*types.Device{{HostPath: "/dev/null", ContainerPath: "/dev/null", Permissions: "rwm"}}}, nil, nil, true},
++		{"nil CRI entry", &types.ContainerConfig{Devices: []*types.Device{nil}}, nil, nil, true},
++		{"configured", &types.ContainerConfig{}, []devicecfg.Device{{}}, nil, true},
++		{"annotation", &types.ContainerConfig{}, nil, []devicecfg.Device{{}}, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			c := &container{config: tc.config}
++			err := c.SpecAddDevices(tc.configured, tc.annotations, false, false)
++			if (err != nil) != tc.wantErr {
++				t.Fatalf("error=%v wantErr=%v", err, tc.wantErr)
++			}
++			if err != nil && tc.name != "nil config" && !strings.Contains(err.Error(), "unsupported") {
++				t.Fatal(err)
++			}
++		})
++	}
++}
++func TestFreeBSDCDIFailClosed(t *testing.T) {
++	for _, tc := range []struct {
++		name   string
++		config *types.ContainerConfig
++		want   bool
++	}{
++		{"ordinary", &types.ContainerConfig{Annotations: map[string]string{"example.com/key": "value"}}, false},
++		{"field", &types.ContainerConfig{CDIDevices: []*types.CDIDevice{{Name: "vendor.example/device=unit"}}}, true},
++		{"annotation", &types.ContainerConfig{Annotations: map[string]string{"cdi.k8s.io/example": "vendor.example/device=unit"}}, true},
++		{"empty annotation", &types.ContainerConfig{Annotations: map[string]string{"cdi.k8s.io/example": ""}}, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			c := &container{config: tc.config}
++			err := c.SpecInjectCDIDevices()
++			if (err != nil) != tc.want {
++				t.Fatalf("err=%v", err)
++			}
++		})
++	}
++}
+--- /dev/null
++++ pkg/config/config_devices_freebsd_test.go
+@@ -0,0 +1,19 @@
++//go:build freebsd
++
++package config
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestFreeBSDConfigRejectsAdditionalDevices(t *testing.T) {
++	c, err := DefaultConfig()
++	if err != nil {
++		t.Fatal(err)
++	}
++	c.AdditionalDevices = []string{"/dev/null:/dev/null:rw"}
++	if err := c.RuntimeConfig.Validate(nil, false); err == nil || !strings.Contains(err.Error(), "additional device mappings are unsupported") {
++		t.Fatalf("got %v", err)
++	}
++}
+--- /dev/null
++++ server/device_create_freebsd_test.go
+@@ -0,0 +1,43 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestFreeBSDRejectDevicesBeforeCheckpoint(t *testing.T) {
++	checkpoint := filepath.Join(t.TempDir(), "checkpoint.tar")
++	if err := os.WriteFile(checkpoint, []byte("test"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct {
++		name, image string
++		enabled     bool
++	}{{"normal-disabled", "normal-image", false}, {"checkpoint-disabled", checkpoint, false}, {"normal-enabled", "normal-image", true}, {"checkpoint-enabled", checkpoint, true}} {
++		t.Run(tc.name, func(t *testing.T) {
++			s := &Server{}
++			s.config.EnableCriuSupport = tc.enabled
++			req := &types.CreateContainerRequest{PodSandboxId: "unused", Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: tc.image}, Devices: []*types.Device{{HostPath: "/dev/null", ContainerPath: "/dev/null", Permissions: "rwm"}}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
++			for _, kind := range []string{"device", "cdi-field", "cdi-annotation"} {
++				switch kind {
++				case "cdi-field":
++					req.Config.Devices = nil
++					req.Config.CDIDevices = []*types.CDIDevice{{Name: "vendor.example/device=unit"}}
++				case "cdi-annotation":
++					req.Config.CDIDevices = nil
++					req.Config.Annotations = map[string]string{"cdi.k8s.io/example": "vendor.example/device=unit"}
++				}
++				resp, err := s.CreateContainer(context.Background(), req)
++				if resp != nil || err == nil || !strings.Contains(err.Error(), "unsupported") {
++					t.Fatalf("kind=%s response=%v error=%v", kind, resp, err)
++				}
++			}
++		})
++	}
++}
+--- /dev/null
++++ server/device_resolved_freebsd_test.go
+@@ -0,0 +1,56 @@
++//go:build freebsd
++
++package server_test
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++
++	v2 "github.com/cri-o/cri-o/pkg/annotations/v2"
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++
++var _ = t.Describe("FreeBSD resolved sandbox device annotations", func() {
++	BeforeEach(beforeEach)
++	AfterEach(afterEach)
++	for _, tc := range []struct {
++		name        string
++		annotations map[string]string
++		reject      bool
++	}{
++		{"v1", map[string]string{v2.V1Devices: "/dev/null"}, true},
++		{"v2", map[string]string{v2.Devices: "/dev/null"}, true},
++		{"v2 empty overrides v1", map[string]string{v2.Devices: "", v2.V1Devices: "/dev/null"}, false},
++		{"ordinary", map[string]string{}, false},
++	} {
++		for _, checkpoint := range []bool{false, true} {
++			tc, checkpoint := tc, checkpoint
++			It(tc.name+map[bool]string{false: " normal", true: " checkpoint"}[checkpoint], func() {
++				setupSUT()
++				addContainerAndSandbox()
++				testSandbox.SetImagePolicyReceipt("deliberately-invalid-receipt")
++				for k, v := range tc.annotations {
++					testSandbox.Annotations()[k] = v
++				}
++				serverConfig.EnableCriuSupport = checkpoint
++				image := "ordinary-image"
++				if checkpoint {
++					image = filepath.Join(GinkgoT().TempDir(), "checkpoint.tar")
++					Expect(os.WriteFile(image, []byte("checkpoint"), 0600)).To(Succeed())
++				}
++				req := &types.CreateContainerRequest{PodSandboxId: testSandbox.ID(), Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: image}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
++				result, err := sut.CreateContainer(context.Background(), req)
++				Expect(result).To(BeNil())
++				Expect(err).To(HaveOccurred())
++				if tc.reject {
++					Expect(err.Error()).To(ContainSubstring("device annotations are unsupported"))
++				} else {
++					Expect(err.Error()).To(ContainSubstring("sandbox image policy changed"))
++				}
++			})
++		}
++	}
++})

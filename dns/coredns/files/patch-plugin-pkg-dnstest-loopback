@@ -1,0 +1,61 @@
+--- plugin/pkg/dnstest/server.go
++++ plugin/pkg/dnstest/server.go
+@@ -29,7 +29,7 @@
+ 	s2 := &dns.Server{} // tcp
+ 
+ 	for range 5 { // 5 attempts
+-		s2.Listener, _ = reuseport.Listen("tcp", ":0")
++		s2.Listener, _ = reuseport.Listen("tcp", "127.0.0.1:0")
+ 		if s2.Listener == nil {
+ 			continue
+ 		}
+@@ -72,7 +72,7 @@
+ 	} // tcp
+ 
+ 	for range 5 { // 5 attempts
+-		s2.Listener, _ = reuseport.Listen("tcp", ":0")
++		s2.Listener, _ = reuseport.Listen("tcp", "127.0.0.1:0")
+ 		if s2.Listener == nil {
+ 			continue
+ 		}
+--- /dev/null
++++ plugin/pkg/dnstest/server_loopback_test.go
+@@ -0,0 +1,38 @@
++package dnstest
++
++import (
++	"net"
++	"testing"
++
++	"github.com/miekg/dns"
++)
++
++func TestServersReturnReachableLoopback(t *testing.T) {
++	for _, tc := range []struct {
++		name      string
++		newServer func(dns.HandlerFunc) *Server
++	}{
++		{"single", NewServer}, {"multiple", NewMultipleServer},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			s := tc.newServer(func(w dns.ResponseWriter, r *dns.Msg) {
++				m := new(dns.Msg)
++				m.SetReply(r)
++				_ = w.WriteMsg(m)
++			})
++			defer s.Close()
++			host, _, err := net.SplitHostPort(s.Addr)
++			if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
++				t.Fatalf("server address is not loopback: %q (%v)", s.Addr, err)
++			}
++			for _, network := range []string{"udp", "tcp"} {
++				m := new(dns.Msg)
++				m.SetQuestion("example.org.", dns.TypeA)
++				reply, _, err := (&dns.Client{Net: network}).Exchange(m, s.Addr)
++				if err != nil || reply == nil || !reply.Response {
++					t.Errorf("%s exchange: response=%v error=%v", network, reply, err)
++				}
++			}
++		})
++	}
++}

@@ -1,0 +1,101 @@
+--- pkg/hostpath/nodeserver.go
++++ pkg/hostpath/nodeserver.go
+@@ -475,12 +475,12 @@
+ 	}
+ 
+ 	if _, err := os.Stat(in.GetVolumePath()); err != nil {
+-		return nil, status.Errorf(codes.NotFound, "Could not get file information from %s: %+v", in.GetVolumePath(), err)
++		return nil, nodeStatsPathError(in.GetVolumePath(), err)
+ 	}
+ 
+ 	available, capacity, used, inodes, inodesFree, inodesUsed, err := getPVStats(in.GetVolumePath())
+ 	if err != nil {
+-		return nil, fmt.Errorf("get volume stats failed: %w", err)
++		return nil, nodeStatsPathError(in.GetVolumePath(), err)
+ 	}
+ 
+ 	klog.V(3).Infof("Capacity: %+v Used: %+v Available: %+v Inodes: %+v Free inodes: %+v Used inodes: %+v", capacity, used, available, inodes, inodesFree, inodesUsed)
+@@ -501,6 +501,18 @@
+ 	}, nil
+ }
+ 
++// nodeStatsPathError preserves a real missing path while reporting filesystem
++// failures without incorrectly claiming the volume disappeared.
++func nodeStatsPathError(path string, err error) error {
++	code := codes.Internal
++	if os.IsNotExist(err) {
++		code = codes.NotFound
++	} else if os.IsPermission(err) {
++		code = codes.PermissionDenied
++	}
++	return status.Errorf(code, "cannot get volume stats for %s: %v", path, err)
++}
++
+ func (hp *hostPath) NodeGetVolumeHealth(ctx context.Context, req *csi.NodeGetVolumeHealthRequest) (*csi.NodeGetVolumeHealthResponse, error) {
+ 	if len(req.GetVolumeId()) == 0 {
+ 		return nil, status.Error(codes.InvalidArgument, "Volume ID missing in request")
+--- /dev/null
++++ pkg/hostpath/node_stats_errors_test.go
+@@ -0,0 +1,62 @@
++//go:build freebsd || linux
++
++package hostpath
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"syscall"
++	"testing"
++
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++)
++
++func TestNodeStatsReportsPathErrors(t *testing.T) {
++	root := t.TempDir()
++	hp, err := NewHostPathDriver(Config{StateDir: root, Endpoint: "unix://unused", DriverName: "hostpath.csi.k8s.io", NodeID: "n"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = hp.state.UpdateVolume(state.Volume{VolID: "v", VolPath: root, VolAccessType: state.MountAccess}); err != nil {
++		t.Fatal(err)
++	}
++	loop := filepath.Join(root, "loop")
++	if err = os.Symlink("loop", loop); err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct {
++		name, path string
++		want       codes.Code
++	}{
++		{"missing", filepath.Join(root, "missing"), codes.NotFound},
++		{"symlink loop", loop, codes.Internal},
++		{"existing", root, codes.OK},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			_, err := hp.NodeGetVolumeStats(context.Background(), &csi.NodeGetVolumeStatsRequest{VolumeId: "v", VolumePath: tc.path})
++			if got := status.Code(err); got != tc.want {
++				t.Fatalf("got %v want %v: %v", got, tc.want, err)
++			}
++		})
++	}
++}
++
++func TestNodeStatsFilesystemErrorClassification(t *testing.T) {
++	for _, tc := range []struct {
++		err  error
++		want codes.Code
++	}{
++		{&os.PathError{Op: "statfs", Path: "/x", Err: syscall.ENOENT}, codes.NotFound},
++		{&os.PathError{Op: "statfs", Path: "/x", Err: syscall.EACCES}, codes.PermissionDenied},
++		{&os.PathError{Op: "statfs", Path: "/x", Err: syscall.EIO}, codes.Internal},
++		{&os.PathError{Op: "statfs", Path: "/x", Err: syscall.ELOOP}, codes.Internal},
++	} {
++		if got := status.Code(nodeStatsPathError("/x", tc.err)); got != tc.want {
++			t.Errorf("%v: got %v want %v", tc.err, got, tc.want)
++		}
++	}
++}

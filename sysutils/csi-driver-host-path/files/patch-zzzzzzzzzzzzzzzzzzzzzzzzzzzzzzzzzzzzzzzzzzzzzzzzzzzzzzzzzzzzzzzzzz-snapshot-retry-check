@@ -1,0 +1,142 @@
+--- pkg/hostpath/hostpath.go
++++ pkg/hostpath/hostpath.go
+@@ -165,6 +165,28 @@
+ 	return filepath.Join(hp.config.StateDir, fmt.Sprintf("%s%s", snapshotID, snapshotExt))
+ }
+ 
++// validateReadySnapshot checks only obvious missing or substituted artifacts.
++// It does not prove contents, durability, or ownership across writers.
++func (hp *hostPath) validateReadySnapshot(snapshot state.Snapshot) error {
++	if !snapshot.ReadyToUse {
++		return nil
++	}
++	if err := validateObjectID(snapshot.Id); err != nil || snapshot.Path != hp.getSnapshotPath(snapshot.Id) {
++		return status.Error(codes.FailedPrecondition, "invalid ready snapshot identity")
++	}
++	info, err := os.Lstat(snapshot.Path)
++	if os.IsNotExist(err) {
++		return status.Error(codes.FailedPrecondition, "ready snapshot artifact missing")
++	}
++	if err != nil {
++		return status.Errorf(codes.Internal, "inspect ready snapshot artifact: %v", err)
++	}
++	if !info.Mode().IsRegular() {
++		return status.Error(codes.FailedPrecondition, "ready snapshot artifact is not a regular file")
++	}
++	return nil
++}
++
+ // createVolume allocates capacity, creates the directory for the hostpath volume, and
+ // adds the volume to the list.
+ //
+--- pkg/hostpath/controllerserver.go
++++ pkg/hostpath/controllerserver.go
+@@ -750,6 +750,9 @@
+ 		// Since err is nil, it means the snapshot with the same name already exists need
+ 		// to check if the sourceVolumeId of existing snapshot is the same as in new request.
+ 		if exSnap.VolID == req.GetSourceVolumeId() {
++			if err := hp.validateReadySnapshot(exSnap); err != nil {
++				return nil, err
++			}
+ 			// same snapshot has been created.
+ 			return &csi.CreateSnapshotResponse{
+ 				Snapshot: &csi.Snapshot{
+--- pkg/hostpath/groupcontrollerserver.go
++++ pkg/hostpath/groupcontrollerserver.go
+@@ -81,6 +81,9 @@
+ 				return nil, err
+ 			}
+ 
++			if err := hp.validateReadySnapshot(snapshot); err != nil {
++				return nil, err
++			}
+ 			snapshots[i] = &csi.Snapshot{
+ 				SizeBytes:       snapshot.SizeBytes,
+ 				SnapshotId:      snapshot.Id,
+--- /dev/null
++++ pkg/hostpath/snapshot_retry_missing_test.go
+@@ -0,0 +1,84 @@
++package hostpath
++
++import (
++	"context"
++	csi "github.com/container-storage-interface/spec/lib/go/csi"
++	"github.com/kubernetes-csi/csi-driver-host-path/pkg/state"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestSnapshotRetryRejectsMissingOrReplacedArtifact(t *testing.T) {
++	for _, group := range []bool{false, true} {
++		for _, replacement := range []bool{false, true} {
++			t.Run(map[bool]string{false: "single", true: "group"}[group]+"/"+map[bool]string{false: "missing", true: "symlink"}[replacement], func(t *testing.T) {
++				root := t.TempDir()
++				cfg := Config{StateDir: root, Endpoint: "unix://unused", DriverName: "test", NodeID: "n"}
++				hp, err := NewHostPathDriver(cfg)
++				if err != nil {
++					t.Fatal(err)
++				}
++				source := filepath.Join(root, "source")
++				if err = os.Mkdir(source, 0700); err != nil {
++					t.Fatal(err)
++				}
++				if err = os.WriteFile(filepath.Join(source, "data"), []byte("original"), 0600); err != nil {
++					t.Fatal(err)
++				}
++				if err = hp.state.UpdateVolume(state.Volume{VolID: "vol", VolPath: source, VolAccessType: state.MountAccess}); err != nil {
++					t.Fatal(err)
++				}
++				var id string
++				if group {
++					r, e := hp.CreateVolumeGroupSnapshot(context.Background(), &csi.CreateVolumeGroupSnapshotRequest{Name: "snap", SourceVolumeIds: []string{"vol"}})
++					if e != nil {
++						t.Fatal(e)
++					}
++					id = r.GroupSnapshot.Snapshots[0].SnapshotId
++				} else {
++					r, e := hp.CreateSnapshot(context.Background(), &csi.CreateSnapshotRequest{Name: "snap", SourceVolumeId: "vol"})
++					if e != nil {
++						t.Fatal(e)
++					}
++					id = r.Snapshot.SnapshotId
++				}
++				// An intact snapshot remains idempotent before the failure is injected.
++				if group {
++					r, e := hp.CreateVolumeGroupSnapshot(context.Background(), &csi.CreateVolumeGroupSnapshotRequest{Name: "snap", SourceVolumeIds: []string{"vol"}})
++					if e != nil || r.GroupSnapshot.Snapshots[0].SnapshotId != id {
++						t.Fatalf("intact group retry: %v", e)
++					}
++				} else {
++					r, e := hp.CreateSnapshot(context.Background(), &csi.CreateSnapshotRequest{Name: "snap", SourceVolumeId: "vol"})
++					if e != nil || r.Snapshot.SnapshotId != id {
++						t.Fatalf("intact retry: %v", e)
++					}
++				}
++				path := hp.getSnapshotPath(id)
++				if err = os.Remove(path); err != nil {
++					t.Fatal(err)
++				}
++				if replacement {
++					if err = os.Symlink(source, path); err != nil {
++						t.Fatal(err)
++					}
++				}
++				hp, err = NewHostPathDriver(cfg)
++				if err != nil {
++					t.Fatal(err)
++				}
++				if group {
++					_, err = hp.CreateVolumeGroupSnapshot(context.Background(), &csi.CreateVolumeGroupSnapshotRequest{Name: "snap", SourceVolumeIds: []string{"vol"}})
++				} else {
++					_, err = hp.CreateSnapshot(context.Background(), &csi.CreateSnapshotRequest{Name: "snap", SourceVolumeId: "vol"})
++				}
++				if status.Code(err) != codes.FailedPrecondition {
++					t.Fatalf("retry returned success or wrong error: %v", err)
++				}
++			})
++		}
++	}
++}

@@ -1,0 +1,50 @@
+# SPIRE agent configuration for 5BSD.  See agent_full.conf in the SPIRE
+# source for every option.  Started by rc.d/spire_agent as user "spireagent"
+# (never as "spire", the server's user).
+agent {
+    data_dir = "/var/db/spire/agent"
+    log_level = "INFO"
+    server_address = "127.0.0.1"
+    server_port = "8081"
+    # The Workload API.  Every local user can connect; the unix workload
+    # attestor decides what each caller receives.
+    socket_path = "/var/run/spire/agent/public/api.sock"
+    trust_domain = "example.org"
+    # The server's CA bundle for the first connection, for example from
+    # "spire-server bundle show -socketPath ... > /usr/local/etc/spire/bootstrap.crt".
+    trust_bundle_path = "/usr/local/etc/spire/bootstrap.crt"
+    # A one-time token from "spire-server token generate" for the
+    # join_token node attestor.  Not needed once the agent has an SVID.
+    # join_token = ""
+}
+
+plugins {
+    NodeAttestor "join_token" {
+        plugin_data {
+        }
+    }
+
+    KeyManager "disk" {
+        plugin_data {
+            directory = "/var/db/spire/agent"
+        }
+    }
+
+    # Selectors: unix:uid, unix:user, unix:gid, unix:group,
+    # unix:supplementary_gid, unix:supplementary_group (the first 15
+    # supplementary groups), and with discover_workload_path, unix:path and
+    # unix:sha256.  A path or sha256 selector alone can be claimed by anyone
+    # who may execute that binary: pair it with a unix:uid that only the
+    # service uses.  See /usr/local/share/doc/spire/README.5BSD.
+    WorkloadAttestor "unix" {
+        plugin_data {
+            # discover_workload_path = true
+            # workload_size_limit = 0
+            # A caller in another jail than the agent: "refuse" (the
+            # default), or "qualify" to attest it with only
+            # unix:jail:<name>, unix:jail_uid:<name>:<uid> and
+            # unix:jail_gid:<name>:<gid>.
+            # jailed_callers = "refuse"
+        }
+    }
+}

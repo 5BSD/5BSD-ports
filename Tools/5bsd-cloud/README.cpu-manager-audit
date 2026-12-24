@@ -1,0 +1,171 @@
+CPU manager audit — source findings and proposal, not implemented/live proof
+==========================================================================
+
+Audit 2026-11-15. Kubernetes source root K is
+/usr/obj/5BSD-kubernetes-upstream/kubernetes, HEAD
+edf7be819240b65fd16808e216d17f89a3b849eb. Port root P is
+/usr/obj/5BSD-ports-kubernetes. Maintained P/sysutils/*/files patches must be
+applied in addition to K; hashes below identify inspected inputs, not installed
+binaries. No compilation, tests, host topology probing or guest changes occurred.
+
+Missing kubelet hooks
+--------------------
+K/pkg/kubelet/cadvisor/cadvisor_freebsd.go:99-129 supplies counts and a hardcoded
+one socket, but no MachineInfo.Topology. Its maintained port patch does not add
+CPU topology. Shared cm/cpumanager/topology/topology.go:341-377 builds CPUDetails
+from Topology; a nonzero NumCores alone can therefore produce an empty CPU set.
+Do not simply enable CPU manager against the existing MachineInfo.
+
+K/pkg/kubelet/cm/container_manager_freebsd.go:74 starts device manager only;
+110-138 constructs a fake topology manager; 144 returns empty NodeConfig despite
+storing the configuration; 201-205 report no exclusive CPUs; 234 supplies fresh
+fake CPU/memory/topology managers to the lifecycle; 255 uses noop admission;
+263-267 return nil CPU lists to pod-resources. There is no persistent CPU manager.
+internal_container_lifecycle_unsupported.go (build !linux && !windows) has noop
+PreCreate. A FreeBSD implementation must populate Linux.Resources.CpusetCpus
+from the SAME manager's GetCPUAffinity, including the shared pool, and exclude
+FreeBSD from that unsupported file. Ensure Linux/Resources pointers exist.
+
+Shared implementation and runtime support
+-----------------------------------------
+K/pkg/kubelet/cm/cpumanager/cpu_manager.go:172-275 already constructs none/static
+policies, validates static reservation, creates/validates checkpoints, and starts
+reconciliation only for static. Static rounds reserved milliCPU upward; reserve
+at least one CPU on a two-vCPU test worker. Reuse upstream allocation/checkpoint
+logic rather than implement another allocator. Lines 510-529 update last applied
+state only after a successful runtime call: failed changes must remain retryable.
+This cache is not a continuous kernel-state integrity audit: out-of-band affinity
+changes are not necessarily detected when desired state is unchanged.
+
+cpu_manager_others.go uses !windows and sends CRI Linux.CpusetCpus, already
+appropriate for FreeBSD CRI. topologymanager/scope.go:143-162 shows that real policy
+none STILL calls providers' Allocate; the fake manager/noop admission does not.
+Use a real topology manager with policy none, CPU provider registration, Start,
+shared lifecycle and pod-resources callbacks together. Initially reject unsupported
+topology policies, scopes/options and unqualified advanced CPU options explicitly.
+Memory manager remains out of scope, not falsely implemented.
+
+P/sysutils/ocijail/files/patch-ocijail_update.cpp:28-50 validates container state,
+locks it, verifies named jail/JID identity, and calls jail-wide cpuset_setaffinity.
+patch-ocijail_resources-create applies initial affinity before hooks/entry.
+patch-ocijail_update_resources.h strictly parses CPU IDs, treats empty CPUs as no
+change, and rejects nonempty unsupported fields before mutation. Both native and
+Linux image workloads use this jail mechanism; live parity is not established by
+source reading. CRI-O resource_cpuset/status/persist/config FreeBSD patches expose
+kernel affinity and persist CPU placement. Existing transactional resource patches
+remain necessary; do not send quota/memory changes as part of cpuset reconciliation.
+
+Topology input design — no kernel change yet justified
+-----------------------------------------------------
+/usr/src/sys/kern/sched_shim.c:181-260 exports kern.sched.topology_spec as scheduler
+cache/group XML. Do not equate nesting depth or cache groups with physical sockets.
+/usr/src/sys/x86/x86/mp_x86.c:679-722 provides cpu_physical_topology from the boot
+physical tree, with physical package/core and sibling masks; UP uses package -1.
+/usr/src/sys/compat/linsysfs/linsysfs.c:557-605,633-649 exports this on amd64 SMP
+through cpuN/topology/{physical_package_id,core_id,thread_siblings_list,
+core_siblings_list}. Availability on installed kernels/mounts is NOT verified.
+This requires an explicit trusted linsysfs mount/root preflight; no automatic
+mounting, guest filesystem assumptions, or guessed one-socket fallback.
+
+NUMA CPU membership is available natively: vm.ndomains in
+/usr/src/sys/vm/vm_phys.c:190 and cpuset_getaffinity(CPU_LEVEL_WHICH,
+CPU_WHICH_DOMAIN, domain) in /usr/src/sys/kern/kern_cpuset.c:2157-2162.
+Combine physical topology with domain masks and the actual online/allowed CPU set.
+Require disjoint, complete membership, symmetric sibling lists, consistent
+(package,core) IDs/counts, bounded sparse CPU IDs and stable snapshots. Normalize
+UP package -1 only with explicitly verified singleton topology. Unsupported or
+inconsistent topology must prevent static startup; do not fabricate physical
+cores. A native physical-topology sysctl may be a later preferable API, but would
+need separately reviewed ABI/kernel/build/guest qualification, not this batch.
+
+Guaranteed QoS is a blocking dependency, not a test workaround
+------------------------------------------------------------
+K/pkg/kubelet/cm/cpumanager/policy_static.go:717-742 requires Guaranteed QoS and
+integral CPU requests. Container-level Guaranteed requires equal positive CPU and
+memory requests/limits (including relevant init containers). A Burstable pod with
+CPU request only does not exercise exclusive allocation.
+
+P/sysutils/kubelet/files/patch-pkg_kubelet_kuberuntime_kuberuntime_container_freebsd.go
+currently forwards MemoryLimitInBytes but does not synthesize CPU quota/shares.
+P/sysutils/ocijail/files/patch-ocijail_update_resources.h rejects memory/quota
+updates. patch-ocijail_resource.h:17 explicitly calls the opt-in RSS annotation
+periodic enforcement, NOT a hard-memory-limit equivalent. Update rejection is not
+proof of create-time rejection: create_cpu_mask explicitly leaves other create
+fields to existing handling. Creation enforcement/rejection must be audited and
+qualified separately; a successful process start is not evidence of enforcement.
+
+Therefore static CPU manager cannot presently be called fully supported end to
+end by adding these hooks. Do not strip memory limits, weaken Guaranteed checks,
+use RSS as memory.max, or silently drop CPU limits to obtain a passing test.
+Cpuset confinement bounds integer CPU concurrency but is not general CPU quota,
+shares/fairness or host-process exclusion. Host services/interrupts and unrelated
+jails need separate reservation/operational policy; CPU manager alone does not
+remove them from allocated CPUs.
+
+Proposed dependency order and complete bounded batches
+-----------------------------------------------------
+1. Real topology discovery plus validation, reporting, tests and explicit refusal
+   of currently unimplemented static/non-none options. Keep default none usable;
+   topology failure must not unnecessarily break existing none workloads. This is
+   an independently useful complete batch, with no claim of exclusive scheduling.
+2. Resolve hard memory and CPU request/limit create/update enforcement and error
+   semantics in runtime/kernel as needed; maintain truthful status and failure
+   rollback. Prove legitimate Guaranteed Pods retain all requested semantics.
+3. Wire the existing CPU manager throughout construction/admission/lifecycle/
+   reconciliation/checkpoint/pod-resources. Scope initially none/static plus
+   topology policy none; use explicit reservations and reject unsupported options.
+   Enable static only once runtime/topology prerequisites are satisfied.
+No implementation is proposed before scope review.
+
+Tests proposed after each implementation batch
+----------------------------------------------
+Topology: table fixtures for UP, two-core, SMT, multi-socket repeated core IDs,
+sparse/offline CPU IDs, multiple NUMA domains, unknown/missing/malformed fields,
+overlap/holes/asymmetric siblings, restricted allowed CPUs, changing snapshot,
+and absent linsysfs. Assert discovered CPUDetails/socket/core/domain counts and
+no invented IDs. Inject sysctl/filesystem/cpuset providers; no host dependencies.
+
+Manager: real policy none admission allocation; unsupported config refusal;
+reservation rounding/explicit masks/out-of-range/exhaustion; Guaranteed integral
+eligibility versus fractional/Burstable; init/sidecar/restart allocation; shared
+pool shrinking/expanding; same manager through lifecycle and pod-resources;
+PreCreate initial affinity; failed CRI update then success; removal/reuse;
+checkpoint restart/corruption/topology-change rejection; kubelet restart identity.
+Run applicable upstream cm/cpumanager/topology/topologymanager tests as well as
+FreeBSD wiring tests, not only mocked successful calls.
+
+Later live: two-core disposable workers, one reserved CPU, native then Linux
+Guaranteed workloads only after enforcement qualification. Read jail AND process
+CPU masks, exercise fork/thread descendants, compare checkpoint/pod-resources/CRI
+status, create concurrent shared workload and verify masks after removal/restart.
+Use larger topology guests for multi-allocation/SMT/NUMA tests; a two-core success
+cannot establish those. Prove memory and CPU limit behavior separately. Avoid
+load-sensitive wall-clock throughput assertions as affinity correctness oracles.
+
+Build frontend assessment
+-------------------------
+Reviewed /usr/src/usr.sbin/bsd-build/build-bsd.c. This audit changes no build inputs,
+packaging/publication/security policy or backend contract; no frontend change is
+required. Any future new kernel API must be delivered and tested through maintained
+base/hardware build and verification paths under /usr/obj. No signing/boot claims.
+
+Source SHA256 inventory
+-----------------------
+031e12a535c9025c00d6e3c7d80318daa990bb9e6af7e27e07ef47a5531b6d6d  /usr/obj/5BSD-kubernetes-upstream/kubernetes/pkg/kubelet/cm/container_manager_freebsd.go
+c51454e162ffcaffb326469a66b40ba1a2d95c8b3eaa074502785f118bf3595e  /usr/obj/5BSD-kubernetes-upstream/kubernetes/pkg/kubelet/cm/cpumanager/cpu_manager.go
+9b4bc0b44afa7dcc00a1a225a69c0e20cc92ba0807064aab16ed7a249f5b120f  /usr/obj/5BSD-kubernetes-upstream/kubernetes/pkg/kubelet/cm/cpumanager/policy_static.go
+eda0aa17e801067d6b88532897a025b556f3418471eb5b876b4234714174b858  /usr/obj/5BSD-kubernetes-upstream/kubernetes/pkg/kubelet/cadvisor/cadvisor_freebsd.go
+b4b0e09d9c4c187ef206ad221e164008b538af973d539da17e0799f287306573  /usr/obj/5BSD-kubernetes-upstream/kubernetes/pkg/kubelet/cm/cpumanager/topology/topology.go
+0898bf0c6d4db4ef7f573e4c62bbda1b9e5ebb12a0a0bba760f72ca5a230498d  /usr/obj/5BSD-kubernetes-upstream/kubernetes/pkg/kubelet/cm/topologymanager/scope.go
+bf50b04b060cfc22656d669f2258001eb726ad6899d185ca5d71d9a2dcfca7f7  /usr/src/sys/x86/x86/mp_x86.c
+368102906ff22a797f713b54916002e40ac93e02449547f3580685997bcc89cd  /usr/src/sys/compat/linsysfs/linsysfs.c
+edc8e8b763cf84d2a5ac9770ecf379751bd006ee44dce8193552938a95cae82f  /usr/src/sys/kern/kern_cpuset.c
+1c49a031be6ccb8ce6700de20949be13572ced44428d0358455587351606eb4d  /usr/src/sys/kern/sched_shim.c
+ab7fad4bab866879b5fd9f7c1cb6e18573ac0883b6dceed39bfd7fc33fd8d50d  /usr/src/sys/vm/vm_phys.c
+4c407318980ccd3bb7478bd971a4d0cc7e1abeffadcaa07af692d5d18e608a23  /usr/src/usr.sbin/bsd-build/build-bsd.c
+1253b10ff582c965b83cf89b671529dab187237dbf1b69000b71bbb949babfbf  /usr/obj/5BSD-ports-kubernetes/sysutils/ocijail/files/patch-ocijail_update.cpp
+2d444570c70cf4e209df10c3a58645225027f212cc07c3d540598e57ba28aa50  /usr/obj/5BSD-ports-kubernetes/sysutils/ocijail/files/patch-ocijail_update_resources.h
+8795411a6f395f9f5e132fd911611fbfa1385f8948eac215f507e590ff7ad830  /usr/obj/5BSD-ports-kubernetes/sysutils/ocijail/files/patch-ocijail_resource.h
+4396165c45aa326dcc78f3501f243183fae021aae1631ca10b40ecb982fa0f2d  /usr/obj/5BSD-ports-kubernetes/sysutils/ocijail/files/patch-ocijail_resources-create
+78a2bcd9f9457b0912faf3c64ffd093f5d235a944fbcc5732bf0111474e400ca  /usr/obj/5BSD-ports-kubernetes/sysutils/kubelet/files/patch-pkg_kubelet_kuberuntime_kuberuntime_container_freebsd.go
+79195fc7affbcbb911ff041209f7a0cb95b3437f3ce8ca4336ec17d25b66ffdb  /usr/obj/5BSD-ports-kubernetes/sysutils/kubelet/files/patch-pkg_kubelet_cadvisor_cadvisor_freebsd.go

@@ -1,0 +1,158 @@
+Native topology observer lab runner
+==================================
+
+Status: maintained source/offline checks only. This runner has not executed
+against a guest. The canceled r2 queue created no build output; require a future
+completed reviewed receipt, not the earlier failed build or a queue record.
+
+run-kubelet-topology-observer-lab.py verifies a completed BUILT_NOT_RUN observer
+receipt against an explicitly provided SHA256. It checks exact builder/helper/
+package-receipt/ports input identities, saved builder, completed stage logs,
+current package proof through the maintained deployer, complete isolated source
+manifest, native cgo build metadata, generated observer source and binary hashes.
+This includes bulk package/source reads and belongs outside timed guest tests.
+After raw guest-result capture, inexpensive identity checks repeat for the runner,
+checker, config/SSH files, receipts and oracle/preflight evidence before success.
+A changed input leaves raw evidence retained and fails without rerun. Full source
+and package verification is performed before guest activity, not repeated in
+the observation window. It performs no build. Default mode prepares private host evidence and executable
+remote source for review; only --execute contacts a guest.
+
+Required host inputs (all under /usr/obj)
+---------------------------------------
+--ports: maintained ports checkout.
+--work: a new evidence directory (never reuse a prepared directory for execute).
+--build-report, --build-report-sha256: completed observer receipt and reviewed pin.
+--package-report: its qualified kubelet7 package result.json.
+--preflight: independently collected native identity/topology evidence directory.
+--preflight-summary-sha256, --oracle-sha256: reviewed pins, not values derived
+from observer output. Raw preflight evidence hashes are also checked.
+--collector-report, --collector-report-sha256: existing read-only PF collector
+build receipt and reviewed pin. Source, binary and installed pfvar.h must match.
+--identity-preflight, --identity-preflight-sha256: separately captured hostname,
+UUID, kernel version, boot time, boot file and guest pfvar.h hash. Kernel identity
+is checked on every connection and in both borrowed-state snapshots.
+--guest-config: JSON containing hostname, hostuuid, ssh_port, key, known_hosts.
+The SSH files must already exist under /usr/obj. No host-key enrollment occurs.
+--observer-deadline defaults120s, permitted10..300; --ssh-deadline defaults600s,
+permitted observer deadline+180 through900. They are observation limits only,
+never performance thresholds. Timeout is an inconclusive failure with no retry.
+
+The observed standalone guest config for review is:
+{
+ "hostname":"5bsd-crio-softupdates",
+ "hostuuid":"ef033967-f565-4699-a74d-7a3aab94e359",
+ "ssh_port":22250,
+ "key":"/usr/obj/5BSD-kubernetes-upstream/linux-control-plane/id_ed25519",
+ "known_hosts":"/usr/obj/5BSD-kubernetes-upstream/crio-softupdates-base-image-r1/known_hosts"
+}
+These historical values are checked again on every guest connection, along with
+/tests/5bsd-cloud-disposable, two CPUs, MAC enforcement1, and absent kubelet/critest.
+A replacement guest or changed host key must not be accepted by editing expected
+identity merely to make this command pass. Markers/UUIDs prevent routine wrong
+machine targeting; they do not defend against compromised guest or host root.
+
+Example preparation after observer build succeeds (substitute its reviewed
+receipt SHA, do not run the literal placeholder):
+  python3.12 run-kubelet-topology-observer-lab.py \
+    --ports /usr/obj/5BSD-ports-kubernetes \
+    --work /usr/obj/5BSD-kubernetes-upstream/topology-observer-plan-r1 \
+    --build-report /usr/obj/5BSD-kubernetes-upstream/kubelet-topology-observer-build-r2/result.json \
+    --build-report-sha256 REVIEWED_COMPLETED_OBSERVER_RECEIPT_SHA256 \
+    --package-report /usr/obj/5BSD-kubernetes-upstream/kubelet-topology-package-r1/result.json \
+    --preflight /usr/obj/5BSD-kubernetes-upstream/kubelet-topology-standalone-preflight-r1 \
+    --preflight-summary-sha256 e91c84f5a1acfe7007ad557c49fda1d7267827f9262ebb4233da2c6f670c6ca8 \
+    --oracle-sha256 1911c2916f8dd6ef9ed6cb7d55df87eddf0b8c814d83f6ecf44b07e3eeb3934f \
+    --collector-report /usr/obj/5BSD-kubernetes-upstream/pf-state-collector-build-r1/result.json \
+    --collector-report-sha256 a31f28d55bd236fa1901d7bc05b7fcf90a02277ff1ae1bfc1dfa894c4a05a43e \
+    --identity-preflight /usr/obj/5BSD-kubernetes-upstream/kubelet-topology-identity-preflight-r1/identity.json \
+    --identity-preflight-sha256 09984731f0d65be04577833770ea8b89e199234afd0aa21e090c5e06c8d3a27c \
+    --guest-config /usr/obj/REVIEWED-INPUTS/guest.json
+Review runner.py, remote.py, remote-config.json, oracle.json and result.json.
+Execute uses the same reviewed inputs and a different new --work, with --execute.
+
+Guest transaction and evidence limits
+------------------------------------
+The runner creates a unique private /tmp/5bsd-topology-observer-UUID directory
+and copies the observer and existing read-only PF inventory collector there. It never installs a package or modifies
+kubelet/CRI binaries, configuration, mounts, policies, or services. SHA256 is
+checked inside the guest before executing the observer and again afterward.
+Before and after observation use one SSH connection so an additional connection
+does not itself appear between the two PF snapshots. Captured views include:
+root filter/NAT rules, anchors/recursive rules/NAT, plain/verbose PF states,
+jail IDs/names, mount table, CRI-O PID/parent/start/command, pod/container IDs,
+and hashes of relevant runtime/kubelet/CNI/Kubernetes configuration files.
+Credentials are hashed locally in the guest; contents are never exported.
+
+Live PF state handling
+----------------------
+The read-only preflight found management SSH and DNS states; zero states would
+be an impossible prerequisite. The existing pf-state-inventory.c collector opens
+/dev/pf read-only and uses DIOCGETSTATES. Its exact binary, source and pfvar.h
+build hashes are pinned; the guest header must match. Existing receipt r1 does
+not preserve a full transitive-header hash manifest, so this is not a claim that
+all compiler/header inputs were independently reconstructed. Native record size
+264 and complete, bounded inventory schema are validated. No host installation
+or collector rebuild occurs. The marker is a conventional safety gate, not a
+protection against compromised root.
+
+Before inventory is collected after other baseline snapshots, immediately before
+the observer; after inventory precedes slower post-observation snapshots. Every
+baseline ID+creator must remain, with the same protocol, interface, direction,
+and both normalized wire/stack keys (address families, routing domains, endpoint
+addresses and ports). The actual SSH_CONNECTION tuple must occur in the baseline
+and remain represented. Duplicate identities, malformed/incomplete snapshots,
+changed ownership/keys or a missing baseline state cause inconclusive failure.
+Even plausible natural expiration is not silently accepted or retried. New
+state identities are recorded and allowed; observer/SSH/DNS may create them.
+
+Age, expiry and timeout-class fields are retained but excluded from identity
+comparison. Plain/verbose pfctl output is retained separately as observations,
+including changing counters/lifetimes; it is never the identity oracle. The
+existing typed collector does not export sync/state flags or counters, so those
+are not covered by the invariant claim. Snapshot comparison cannot prove that
+no transient state mutation occurred between observations; rule/state captures
+are not atomic. Root/anchor rules and NAT, anchors, jails, mounts, CRI process
+identity, pod/container sets, config hashes and kernel/boot identity must match
+exactly. Background CRI/config changes cause failure without repair.
+
+Private staging/evidence files are intentional exceptions to borrowed-state
+preservation and are retained; cleanup is not automatic or global.
+
+The remote command launches the read-only collector and production-path observer. Its
+stdout/stderr and actual exit status are retained separately in the guest and
+host report. A native observer deadline kills only its own new process group;
+failure to reap within30s is explicitly unconfirmed. SSH timeout leaves completion
+unknown; inspect the exact private directory and PID before any further action.
+No broad pkill/service stop, retries, or automatic repair occurs. Remote errors
+persist INCONCLUSIVE_FAILURE in the private result.json. Host failures retain
+raw transport logs and the exact guest evidence directory even if JSON retrieval
+was interrupted.
+
+After zero exit and successful borrowed-identity checks, the runner invokes
+the maintained offline checker logic on raw MachineInfo JSON and the pinned
+independent oracle. Counts alone cannot pass; all CPU/domain/socket/core/thread
+mapping must agree. NATIVE_MAPPING_AND_BORROWED_IDENTITIES_VERIFIED means precisely this
+native observation, mapping comparison and before/after state agreement. It does
+not qualify a kubelet startup, NodeReady, static allocation, resource enforcement,
+Kubernetes conformance, performance, or absence of all possible side effects.
+
+Offline checks
+--------------
+  python3.12 test-kubelet-topology-observer-lab.py
+The fixtures cover unfinished/changed receipt rejection, missing provenance,
+foreign guest/raw-oracle drift, incomplete state evidence, nonzero/timeout,
+management-state preservation, changed keys/creator/interface/protocol,
+new-state/lifetime acceptance, incomplete inventory/ABI/duplicate/clock rejection,
+changed kernel/boot/CRI/jail state, counts-only/wrong mapping,
+production remote snapshot command selection, and pinned SSH/identity guards.
+Snapshot commands are injected mocks; no guest, compiler or native observer
+execution is represented. Live native collection remains a separate reviewed
+step after build completion and reviewed pinned preflight inputs.
+
+Build frontend applicability
+----------------------------
+This helper consumes existing verified ports artifacts and stages temporary
+read-only observer/collector binaries only in a disposable guest. No base/hardware/build input, signing,
+publication, or normal build-bsd workflow contract changes. Existing builder,
+deployer, port sources and /usr/src remain untouched; no frontend change needed.

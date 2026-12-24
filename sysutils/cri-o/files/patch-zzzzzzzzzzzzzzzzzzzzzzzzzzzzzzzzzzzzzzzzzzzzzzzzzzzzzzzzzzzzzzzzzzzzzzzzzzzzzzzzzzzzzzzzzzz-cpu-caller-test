@@ -1,0 +1,105 @@
+--- /dev/null
++++ internal/lib/statsserver/cpu_caller_freebsd_test.go
+@@ -0,0 +1,102 @@
++//go:build freebsd && criostats_test
++
++package statsserver
++
++import (
++	"context"
++	"github.com/cri-o/cri-o/internal/hostport"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	"github.com/cri-o/cri-o/internal/lib/stats"
++	"github.com/cri-o/cri-o/internal/memorystore"
++	"github.com/cri-o/cri-o/internal/oci"
++	"github.com/cri-o/cri-o/pkg/config"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"testing"
++	"time"
++)
++
++type cpuRuntimeFixture struct {
++	oci.RuntimeImpl
++	samples []*stats.CgroupStats
++	at      int
++}
++
++func (f *cpuRuntimeFixture) CgroupStats(_ context.Context, _ *oci.Container, _ string) (*stats.CgroupStats, error) {
++	s := f.samples[f.at]
++	f.at++
++	return s, nil
++}
++func TestCPUResetThroughContainerStats(t *testing.T) {
++	b := sandbox.NewBuilder()
++	b.SetID("pod")
++	b.SetName("pod")
++	b.SetLogDir("test")
++	b.SetShmPath("test")
++	b.SetCreatedAt(time.Now())
++	b.SetNamespace("")
++	b.SetKubeName("")
++	b.SetMountLabel("")
++	b.SetProcessLabel("")
++	b.SetCgroupParent("")
++	b.SetRuntimeHandler("")
++	b.SetResolvPath("")
++	b.SetHostname("")
++	b.SetPortMappings([]*hostport.PortMapping{})
++	b.SetHostNetwork(false)
++	b.SetUsernsMode("")
++	b.SetPodLinuxOverhead(nil)
++	b.SetPodLinuxResources(nil)
++	b.SetPrivileged(false)
++	b.SetContainers(memorystore.New[*oci.Container]())
++	if err := b.SetCRISandbox(b.ID(), nil, nil, &types.PodSandboxMetadata{}); err != nil {
++		t.Fatal(err)
++	}
++	sb, err := b.GetSandbox()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = sb.SetInfraContainer(oci.NewSpoofedContainer("pod", "infra", nil, "pod", time.Now(), "")); err != nil {
++		t.Fatal(err)
++	}
++	c := oci.NewSpoofedContainer("child", "child", nil, sb.ID(), time.Now(), "")
++	c.StateNoLock().Status = oci.ContainerStateRunning
++	p := &cacheParent{sb: sb}
++	p.cfg.ContainerAttachSocketDir = t.TempDir()
++	p.cfg.DefaultRuntime = "test"
++	p.cfg.Runtimes = config.Runtimes{"test": &config.RuntimeHandler{}}
++	p.runtime, err = oci.New(&p.cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	sample := func(ts int64, v uint64) *stats.CgroupStats {
++		s := &stats.CgroupStats{SystemNano: ts}
++		s.CpuStats.CpuUsage.TotalUsage = v
++		return s
++	}
++	f := &cpuRuntimeFixture{samples: []*stats.CgroupStats{sample(100, 100), sample(200, 1), sample(1000000200, 1000000001)}}
++	p.runtime.InstallStatsFixture(c.ID(), f)
++	ss := &StatsServer{ctx: context.Background(), parentServerIface: p, ctrStats: map[string]*types.ContainerStats{}}
++	check := func(label string, sample *types.ContainerStats, cumulative uint64, rate *uint64) {
++		t.Helper()
++		if sample == nil || sample.Cpu == nil || sample.Cpu.UsageCoreNanoSeconds == nil {
++			t.Fatalf("%s: missing CPU sample: %v", label, sample)
++		}
++		if got := sample.Cpu.UsageCoreNanoSeconds.Value; got != cumulative {
++			t.Fatalf("%s: cumulative=%d want=%d", label, got, cumulative)
++		}
++		got := sample.Cpu.UsageNanoCores
++		if rate == nil {
++			if got != nil {
++				t.Fatalf("%s: unexpected rate %d", label, got.Value)
++			}
++			return
++		}
++		if got == nil || got.Value != *rate {
++			t.Fatalf("%s: rate=%v want=%d", label, got, *rate)
++		}
++	}
++	check("first", ss.updateContainerStats(c, sb), 100, nil)
++	check("reset", ss.updateContainerStats(c, sb), 1, nil)
++	want := uint64(1000000000)
++	check("recovered", ss.updateContainerStats(c, sb), 1000000001, &want)
++}

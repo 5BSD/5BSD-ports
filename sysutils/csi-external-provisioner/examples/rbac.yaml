@@ -1,0 +1,48 @@
+# Adapted from upstream v6.4.0 deploy/kubernetes/rbac.yaml for basic node-local
+# filesystem PVC provisioning only: no secrets, attachments, snapshots, capacity
+# objects or leader leases. Cluster watches are required by upstream controller.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: csi-hostpath-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: native-provisioner
+  namespace: csi-hostpath-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: native-hostpath-provisioner
+rules:
+- apiGroups: [""]
+  resources: ["persistentvolumes"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get", "list", "watch", "update"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["list", "watch", "create", "update", "patch"]
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["storage.k8s.io"]
+  resources: ["storageclasses", "csinodes", "volumeattributesclasses"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: native-hostpath-provisioner
+subjects:
+- kind: ServiceAccount
+  name: native-provisioner
+  namespace: csi-hostpath-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: native-hostpath-provisioner

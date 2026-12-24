@@ -1,0 +1,146 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -320,12 +320,25 @@
+ 	return nil
+ }
+ 
+-func bridgeByName(name string) (*net.Interface, error) {
+-	br, err := net.InterfaceByName(name)
++var errBridgeNotFound = errors.New("bridge interface not found")
++
++// An absent bridge and a failed interface enumeration have different effects:
++// only the former authorizes attempting bridge creation.
++func findBridgeByName(name string, enumerate func() ([]net.Interface, error)) (*net.Interface, error) {
++	interfaces, err := enumerate()
+ 	if err != nil {
+-		return nil, fmt.Errorf("could not lookup %q: %v", name, err)
++		return nil, fmt.Errorf("enumerate interfaces for bridge %q: %w", name, err)
+ 	}
+-	return br, nil
++	for i := range interfaces {
++		if interfaces[i].Name == name {
++			return &interfaces[i], nil
++		}
++	}
++	return nil, fmt.Errorf("bridge %q: %w", name, errBridgeNotFound)
++}
++
++func bridgeByName(name string) (*net.Interface, error) {
++	return findBridgeByName(name, net.Interfaces)
+ }
+ 
+ // createBridge handles two simultaneous ADDs racing to create the same
+@@ -387,24 +400,35 @@
+ 	return nil
+ }
+ 
+-func ensureBridge(brName string, mtu int, promiscMode, vlanFiltering bool) (*net.Interface, error) {
+-	existing, err := bridgeByName(brName)
++// ensureBridgePresent serializes the absence check and creation. Lookup
++// failures are not evidence that the interface is absent.
++func ensureBridgePresent(name string, lookup func(string) (*net.Interface, error), lock func(func() error) error, create func() error, verify func(*net.Interface) error) error {
++	existing, err := lookup(name)
+ 	if err == nil {
+-		if err := checkExistingBridge(brName, existing, bridgeByName, verifyBridgeType); err != nil {
+-			return nil, err
+-		}
+-	} else {
+-		err = withBridgeCreateLock("/var/run", 0, brName, func() error {
+-			if existing, err := bridgeByName(brName); err == nil {
+-				return checkExistingBridge(brName, existing, bridgeByName, verifyBridgeType)
+-			}
+-			return createBridge(brName,
+-				func() error { return exec.Command("ifconfig", "bridge", "create", "name", brName).Run() },
+-				bridgeByName, verifyBridgeType)
+-		})
+-		if err != nil {
+-			return nil, err
++		return checkExistingBridge(name, existing, lookup, verify)
++	}
++	if !errors.Is(err, errBridgeNotFound) {
++		return err
++	}
++	return lock(func() error {
++		existing, err := lookup(name)
++		if err == nil {
++			return checkExistingBridge(name, existing, lookup, verify)
+ 		}
++		if !errors.Is(err, errBridgeNotFound) {
++			return err
++		}
++		return createBridge(name, create, lookup, verify)
++	})
++}
++
++func ensureBridge(brName string, mtu int, promiscMode, vlanFiltering bool) (*net.Interface, error) {
++	err := ensureBridgePresent(brName, bridgeByName,
++		func(fn func() error) error { return withBridgeCreateLock("/var/run", 0, brName, fn) },
++		func() error { return exec.Command("ifconfig", "bridge", "create", "name", brName).Run() },
++		verifyBridgeType)
++	if err != nil {
++		return nil, err
+ 	}
+ 
+ 	// Re-fetch link to read all attributes and if it already existed,
+--- /dev/null
++++ plugins/freebsd/main/bridge/bridge_lookup_test.go
+@@ -0,0 +1,59 @@
++package main
++
++import (
++	"errors"
++	"net"
++	"syscall"
++	"testing"
++)
++
++func TestBridgeLookupDistinguishesEnumerationFailure(t *testing.T) {
++	enumerateError := func() ([]net.Interface, error) { return nil, syscall.ENOMEM }
++	if _, err := findBridgeByName("cni0", enumerateError); !errors.Is(err, syscall.ENOMEM) || errors.Is(err, errBridgeNotFound) {
++		t.Fatalf("lost enumeration error: %v", err)
++	}
++	enumerate := func() ([]net.Interface, error) { return []net.Interface{{Name: "other", Index: 2}}, nil }
++	if _, err := findBridgeByName("cni0", enumerate); !errors.Is(err, errBridgeNotFound) {
++		t.Fatalf("missing sentinel: %v", err)
++	}
++	enumerate = func() ([]net.Interface, error) { return []net.Interface{{Name: "cni0", Index: 3}}, nil }
++	if iface, err := findBridgeByName("cni0", enumerate); err != nil || iface == nil || iface.Index != 3 {
++		t.Fatalf("missing interface: %+v %v", iface, err)
++	}
++}
++
++func TestEnsureBridgeNeverCreatesOnLookupFailure(t *testing.T) {
++	for _, where := range []int{1, 2} {
++		t.Run(string(rune('0'+where)), func(t *testing.T) {
++			count, locks, creates := 0, 0, 0
++			lookup := func(string) (*net.Interface, error) {
++				count++
++				if count == where {
++					return nil, syscall.ENOMEM
++				}
++				return nil, errBridgeNotFound
++			}
++			lock := func(fn func() error) error { locks++; return fn() }
++			create := func() error { creates++; return nil }
++			err := ensureBridgePresent("cni0", lookup, lock, create, func(*net.Interface) error { return nil })
++			if !errors.Is(err, syscall.ENOMEM) || creates != 0 || locks != where-1 {
++				t.Fatalf("err=%v creates=%d locks=%d", err, creates, locks)
++			}
++		})
++	}
++}
++
++func TestEnsureBridgeCreatesOnlyAfterConfirmedAbsence(t *testing.T) {
++	count, creates := 0, 0
++	lookup := func(string) (*net.Interface, error) {
++		count++
++		if count <= 2 {
++			return nil, errBridgeNotFound
++		}
++		return &net.Interface{Name: "cni0", Index: 3}, nil
++	}
++	err := ensureBridgePresent("cni0", lookup, func(fn func() error) error { return fn() }, func() error { creates++; return nil }, func(*net.Interface) error { return nil })
++	if err != nil || creates != 1 {
++		t.Fatalf("err=%v creates=%d", err, creates)
++	}
++}

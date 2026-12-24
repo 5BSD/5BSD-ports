@@ -1,0 +1,84 @@
+ESP-IDF 6.1.1 bundled-license review (incomplete)
+
+These observations refer to files in the staged 6.1.1 SDK source tree. They
+are not a complete inventory, a package license expression, or a conclusion
+about redistribution. The port currently declares only the SDK root's
+Apache-2.0 license; file-specific and binary-component terms remain open.
+
+* components/linux/fls.c identifies itself as BSD-4-Clause-UC. Check the
+  applicable notice and package metadata; the SPDX label is in the file.
+* components/lwip/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib contains
+  58 shipped regular files, including 53 C# sources and an LGPL 2.1 text. Its
+  AssemblyInfo.cs states LGPL 2.1 or later, identifies #SNMP contributors and
+  reports assembly version 7.0.011207.31. lwIP src/apps/snmp/snmp_core.c
+  describes the MIB compiler as based on a heavily modified SharpSnmpLib
+  revision a4bd05c6afb4. The two evidence files and license text are
+  hash-checked. All 58 regular files match the subtree in Pico SDK 2.3.1 byte
+  for byte. Review individual file terms, use and distribution obligations;
+  this evidence does not establish the terms of every file in the tree.
+* Four files in examples/zigbee/light_sample/HA_on_off_light/main and
+  examples/zigbee/light_sample/HA_on_off_switch/main (light_driver.c/.h and
+  switch_driver.c/.h) carry LicenseRef-Included and their own notice. That
+  notice states conditions on source and binary redistribution and restricts
+  reverse engineering, modification and disassembly of software in binary form.
+* The same LicenseRef-Included tag appears in the two gateway files under
+  examples/zigbee/esp_zigbee_gateway/main and the two zcl_utility files under
+  examples/zigbee/zb_common_components/examples_utils. Their embedded notices
+  instead describe a public-domain or CC0 option. Do not classify files solely
+  by the shared LicenseRef-Included tag.
+* components/bt/controller/lib_esp32c6/esp32c6-bt-lib/NOTICE credits Apache
+  Mynewt NimBLE and Espressif modifications. Preserve the notice; review the
+  associated binaries and license files separately.
+
+The bundled radio-library trees contain more specific provenance evidence:
+* The README files in components/esp_wifi/lib, components/esp_phy/lib,
+  components/esp_coex/lib, components/openthread/lib and
+  components/bt/esp_ble_mesh/lib/lib describe their respective prebuilt
+  libraries as provided under the accompanying Apache-2.0 LICENSE. Each also
+  identifies Espressif copyright. These statements cover the libraries those
+  README files describe; they do not establish source availability or settle
+  terms for other firmware or bundled content.
+* components/bt/controller/lib_esp32c3_family/README.md makes the same
+  Apache-2.0 statement for its C3/S3 BLE libraries.
+* components/bt/esp_ble_audio/lib/lib/README.md describes Apache-2.0 binary
+  libraries and identifies Zephyr-derived code and an accompanying NOTICE.
+  The C5 and C6 controller README files identify Mynewt NimBLE-derived code
+  and point to their respective NOTICE files. Review those notices and any
+  other applicable third-party terms rather than treating the README summaries
+  as complete redistribution determinations.
+* The C2 and H2 controller README files also identify Mynewt NimBLE-derived
+  code and point to their respective NOTICE files. The H4 README describes
+  Apache-2.0 libraries and Mynewt NimBLE-derived code. The S31 README
+  describes Apache-2.0 libraries and identifies both Mynewt NimBLE- and
+  Zephyr-derived code, with references to notices and licensing exceptions.
+  The relevant NOTICE files and the H4 and S31 LICENSE files are inventoried;
+  assess their scope and other applicable terms separately.
+These thirteen README files are hash-checked in license-notice-inventory.txt.
+
+A staged-tree screen found 183 standard ar archives, five ELF files, 92 .bin
+files and three .hex files, including prebuilt chip libraries, firmware and
+test fixtures. Their paths and full-file hashes are in
+bundled-binary-inventory.txt; the port test detects changed files and new
+unlisted files matching those signatures or extensions. The archive inventory includes
+non-RISC-V chip content still present in the upstream SDK tree. Establish
+provenance, applicable terms, source availability, and whether to include each
+component before release. A further signature screen found 306 PNG, 64 JPEG,
+three PDF and one ZIP-format presentation file; their outer hashes are also
+checked. Two identical PDFs are Unity documentation copies, each alongside a
+separate MIT license notice with different copyright years. The presentation
+contains 37 ZIP entries and no entry named LICENSE, NOTICE or copyright; its
+nested content and rights remain unreviewed. The screen does not identify
+opaque files with other names or other binary formats, inspect nested archive
+contents, or establish redistribution rights.
+
+A standalone-marker screen records 13,969 SPDX entries with file paths and
+shebang-normalized hashes in spdx-marker-inventory.txt. It includes generic
+LicenseRef tags and an example placeholder; a marker can quote other material
+and does not establish a file's license. Binary files, other marker formats,
+and files without a marker require separate review. The port test checks the
+recorded screen.
+
+The filename-and-hash screen is in license-notice-inventory.txt. It does not
+identify every embedded notice, cover every binary, or establish whether all
+required texts and conditions are present. Complete a file and component
+review, including shipped binary libraries, before releasing the SDK package.

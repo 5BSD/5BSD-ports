@@ -42,6 +42,7 @@
     SUBDIR += epplets
     SUBDIR += euclid-wm
     SUBDIR += evilwm
+    SUBDIR += fastcompmgr
     SUBDIR += fbcmd
     SUBDIR += fluxbox
     SUBDIR += fluxter
@@ -114,7 +115,6 @@
     SUBDIR += subtle
     SUBDIR += sway
     SUBDIR += swayfx
-    SUBDIR += theseus-ship
     SUBDIR += tinywm
     SUBDIR += transset
     SUBDIR += twm

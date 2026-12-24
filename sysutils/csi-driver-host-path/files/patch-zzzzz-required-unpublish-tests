@@ -1,0 +1,98 @@
+--- pkg/hostpath/platform_mount_freebsd_test.go.orig
++++ pkg/hostpath/platform_mount_freebsd_test.go
+@@ -3,6 +3,8 @@
+ package hostpath
+ 
+ import (
++	"context"
++	"github.com/container-storage-interface/spec/lib/go/csi"
+ 	"errors"
+ 	"os"
+ 	"path/filepath"
+@@ -18,6 +20,7 @@
+ 	*mount.FakeMounter
+ 	listErr, errorUnmount error
+ 	unmounts              int
++	afterUnmount          func(string) error
+ }
+ 
+ func (m *nativeInventoryMounter) List() ([]mount.MountPoint, error) {
+@@ -31,7 +34,11 @@
+ 	if m.errorUnmount != nil {
+ 		return m.errorUnmount
+ 	}
+-	return m.FakeMounter.Unmount(p)
++	err := m.FakeMounter.Unmount(p)
++	if err == nil && m.afterUnmount != nil {
++		return m.afterUnmount(p)
++	}
++	return err
+ }
+ 
+ type nativeWriteState struct {
+@@ -331,3 +338,65 @@
+ 		})
+ 	}
+ }
++
++func TestFreeBSDCSIUnpublishUnexpectedTargetType(t *testing.T) {
++	for _, kind := range []string{"recorded-file", "recorded-symlink", "post-unmount-file", "post-unmount-symlink"} {
++		t.Run(kind, func(t *testing.T) {
++			hp, v, target, m, st := nativePublishFixture(t)
++			v.Published.Add(target)
++			outside := filepath.Join(filepath.Dir(target), "outside-proof")
++			if err := os.WriteFile(outside, []byte("outside intact"), 0600); err != nil {
++				t.Fatal(err)
++			}
++			change := func(path string) error {
++				if err := os.Remove(path); err != nil {
++					return err
++				}
++				if kind == "recorded-symlink" || kind == "post-unmount-symlink" {
++					return os.Symlink(outside, path)
++				}
++				return os.WriteFile(path, []byte("target intact"), 0600)
++			}
++			if kind == "recorded-file" || kind == "recorded-symlink" {
++				m.FakeMounter = mount.NewFakeMounter(nil)
++				if err := change(target); err != nil {
++					t.Fatal(err)
++				}
++			} else {
++				m.afterUnmount = change
++			}
++			_, err := hp.platformUnpublishVolume(v, target, m)
++			if status.Code(err) != codes.FailedPrecondition {
++				t.Fatalf("unexpected target not refused: %v", err)
++			}
++			info, err := os.Lstat(target)
++			if err != nil {
++				t.Fatal("target was removed", err)
++			}
++			if kind == "recorded-symlink" || kind == "post-unmount-symlink" {
++				if info.Mode()&os.ModeSymlink == 0 {
++					t.Fatal("symlink changed")
++				}
++			} else if data, err := os.ReadFile(target); err != nil || string(data) != "target intact" {
++				t.Fatal("target bytes changed", err)
++			}
++			if data, err := os.ReadFile(outside); err != nil || string(data) != "outside intact" {
++				t.Fatal("outside bytes changed", err)
++			}
++			if st.writes != 0 {
++				t.Fatal("unexpected target persisted completion")
++			}
++		})
++	}
++}
++
++func TestFreeBSDCSIUnknownVolumeUnpublish(t *testing.T) {
++	hp, _, target, _, st := nativePublishFixture(t)
++	_, err := hp.NodeUnpublishVolume(context.Background(), &csi.NodeUnpublishVolumeRequest{VolumeId: "missing", TargetPath: target})
++	if status.Code(err) != codes.NotFound {
++		t.Fatalf("unknown volume behavior changed: %v", err)
++	}
++	if _, err := os.Stat(target); err != nil || st.writes != 0 {
++		t.Fatal("unknown volume mutated target/state")
++	}
++}

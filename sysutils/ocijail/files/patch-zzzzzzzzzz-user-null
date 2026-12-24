@@ -1,0 +1,26 @@
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -56,10 +56,10 @@
+ 
+     if (process_json.contains("user")) {
+         auto user = process_json["user"];
+-        if (!user.is_null()) {
+-            if (!user.is_object()) {
+-                malformed_config("process.user must be an object");
+-            }
++        if (!user.is_object()) {
++            malformed_config("process.user must be an object");
++        }
++        {
+             if (!user["uid"].is_number()) {
+                 malformed_config("process.user.uid must be a number");
+             }
+@@ -256,7 +256,7 @@
+ }
+ 
+ void process::set_uid_gid() {
+-    if (::setgroups(gids_.size(), &gids_[0]) < 0) {
++    if (::setgroups(gids_.size(), gids_.data()) < 0) {
+         throw std::system_error{
+             errno, std::system_category(), "error calling setgroups"};
+     }
