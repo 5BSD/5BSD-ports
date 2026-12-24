@@ -34,6 +34,7 @@ P=$IN/ports
 PKG=$IN/pkg-static
 WRK=/tmp/openstack-wrk
 PACKAGES=/tmp/openstack-packages
+[ -s "$IN/PROVENANCE" ] || { echo "EXPORT_INCOMPLETE: missing PROVENANCE"; exit 1; }
 mkdir -p "$OUT" "$WRK" "$PACKAGES" /usr/local/sbin
 ln -sf "$PKG" /usr/local/sbin/pkg-static
 ln -sf "$PKG" /usr/local/sbin/pkg
@@ -44,16 +45,32 @@ MK="make PORTSDIR=$P WRKDIRPREFIX=$WRK PACKAGES=$PACKAGES BATCH=yes \
 # Per-port option choices the host staging used, if any.
 [ ! -f "$IN/options.conf" ] || MK="$MK __MAKE_CONF=$IN/options.conf"
 
+# Install the selected archive even when the test image carries an older
+# version of the same package. Keep dependency checks enabled and verify the
+# resulting identity: a successful no-op must not count as an upgrade.
+install_selected_package()
+{
+	archive=$1
+	wanted=$("$PKG" query -F "$archive" '%o %n-%v') || return 1
+	[ -n "$wanted" ] || { echo "PACKAGE_METADATA_FAIL $archive"; exit 1; }
+	"$PKG" add -q -f "$archive" || return 1
+	installed=$("$PKG" query '%o %n-%v' "${wanted#* }") || return 1
+	[ "$installed" = "$wanted" ] || {
+		echo "PACKAGE_IDENTITY_FAIL wanted=$wanted installed=$installed"
+		exit 1
+	}
+}
+
 # Register the test-stage packages the image already carries as files.
 for f in "$IN"/base-pkgs/*.pkg; do
-	"$PKG" add -q "$f"
+	install_selected_package "$f"
 done
 
 # Packages an earlier qualification run built from this tree, if any:
 # pkg add resolves their dependencies among themselves.
 for f in "$IN"/prebuilt/*.pkg; do
 	[ -e "$f" ] || continue
-	"$PKG" add -q "$f"
+	install_selected_package "$f"
 done
 
 n=0
@@ -78,7 +95,7 @@ while read -r origin tarball wrkdir pkgname; do
 		echo "PACKAGE_FAIL $origin"
 		exit 1
 	fi
-	"$PKG" add "$PACKAGES/All/$pkgname.pkg" >> "$log" 2>&1 || {
+	install_selected_package "$PACKAGES/All/$pkgname.pkg" >> "$log" 2>&1 || {
 		tail -40 "$log"
 		echo "PKG_ADD_FAIL $origin"
 		exit 1
@@ -89,6 +106,19 @@ while read -r origin tarball wrkdir pkgname; do
 	cp "$PACKAGES/All/$pkgname.pkg" "$OUT/packages/"
 	echo "PACKAGE_OK $origin $pkgname"
 done < "$IN/order.txt"
+
+# The export records the exact selected runtime packages, including packages
+# satisfied by the baseline and prebuilt archives. Old exports lack this file.
+if [ -f "$IN/expected-packages.txt" ]; then
+	while read -r origin pkgname; do
+		[ -n "$origin" ] || continue
+		installed=$("$PKG" query '%o %n-%v' "$pkgname")
+		[ "$installed" = "${origin%@*} $pkgname" ] || {
+			echo "RUNTIME_IDENTITY_FAIL $origin $pkgname: $installed"
+			exit 1
+		}
+	done < "$IN/expected-packages.txt"
+fi
 
 "$PKG" check -d -a
 "$PKG" query -a '%n-%v %o' | sort > "$OUT/installed.txt"

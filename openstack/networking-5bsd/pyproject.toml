@@ -1,0 +1,4 @@
+[build-system]
+requires = ["pbr>=6.1.1", "wheel"]
+build-backend = "pbr.build"
+

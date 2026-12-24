@@ -1,0 +1,335 @@
+--- pyproject.toml.orig
++++ pyproject.toml
+@@ -36,12 +36,14 @@
+ [project.entry-points."os_vif"]
+ "ovs" = "vif_plug_ovs.ovs:OvsPlugin"
+ "noop" = "vif_plug_noop.noop:NoOpPlugin"
++"bsd" = "vif_plug_bsd.bsd:BsdPlugin"
+ 
+ [tool.setuptools]
+ packages = [
+     "os_vif",
+     "vif_plug_noop",
+     "vif_plug_ovs",
++    "vif_plug_bsd",
+ ]
+ 
+ [tool.mypy]
+@@ -56,6 +58,7 @@
+     "os_vif",
+     "vif_plug_noop",
+     "vif_plug_ovs",
++    "vif_plug_bsd",
+ ]
+ exclude = "(?x)(doc | releasenotes)"
+ plugins = ["oslo_versionedobjects.mypy"]
+--- vif_plug_bsd/__init__.py.orig
++++ vif_plug_bsd/__init__.py
+@@ -0,0 +1,16 @@
++# Copyright (C) 2026 OpenStack Foundation
++# All Rights Reserved.
++#
++#    Licensed under the Apache License, Version 2.0 (the "License"); you may
++#    not use this file except in compliance with the License. You may obtain
++#    a copy of the License at
++#
++#         http://www.apache.org/licenses/LICENSE-2.0
++#
++#    Unless required by applicable law or agreed to in writing, software
++#    distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
++#    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
++#    License for the specific language governing permissions and limitations
++#    under the License.
++
++"""5BSD native network-fabric os-vif plugin."""
+--- vif_plug_bsd/bsd.py.orig
++++ vif_plug_bsd/bsd.py
+@@ -0,0 +1,190 @@
++# Copyright (C) 2026 OpenStack Foundation
++# All Rights Reserved.
++#
++#    Licensed under the Apache License, Version 2.0 (the "License"); you may
++#    not use this file except in compliance with the License. You may obtain
++#    a copy of the License at
++#
++#         http://www.apache.org/licenses/LICENSE-2.0
++#
++#    Unless required by applicable law or agreed to in writing, software
++#    distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
++#    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
++#    License for the specific language governing permissions and limitations
++#    under the License.
++
++from __future__ import annotations
++
++import ctypes
++import errno
++import os
++import secrets
++import threading
++from collections import OrderedDict
++from typing import Any
++
++from os_vif import exception
++from os_vif import objects
++from os_vif import plugin
++from os_vif.objects import host_info
++from os_vif.objects import vif as osv_vif
++
++
++_MIGRATION_NONE = 0
++_MIGRATION_DEST = 1
++_REQUEST_CACHE_LIMIT = 65536
++
++
++def _valid_tap_name(name: object) -> bool:
++    return (isinstance(name, str) and 4 <= len(name) <= 15 and
++            name.startswith("tap") and name.isascii() and
++            all(char.isalnum() or char in "_.-" for char in name[3:]))
++
++
++class _Networkcmp:
++    """Thin binding to libnetworkcmp's typed Fabric client."""
++
++    def __init__(self) -> None:
++        try:
++            self._lib = ctypes.CDLL("libnetworkcmp.so.1", use_errno=True)
++        except OSError:
++            # The platform may use an unversioned shared-library soname.
++            self._lib = ctypes.CDLL("libnetworkcmp.so", use_errno=True)
++        self._lib.networkcmp_fabric_client_open.argtypes = [
++            ctypes.POINTER(ctypes.c_void_p)]
++        self._lib.networkcmp_fabric_client_open.restype = ctypes.c_int
++        self._lib.networkcmp_fabric_client_close.argtypes = [ctypes.c_void_p]
++        self._lib.networkcmp_fabric_client_close.restype = None
++        self._lib.networkcmp_fabric_plug_port.argtypes = [
++            ctypes.c_void_p, ctypes.c_uint64, ctypes.c_char_p,
++            ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint8,
++            ctypes.POINTER(ctypes.c_uint64), ctypes.c_char_p]
++        self._lib.networkcmp_fabric_plug_port.restype = ctypes.c_int
++        self._lib.networkcmp_fabric_unplug_port.argtypes = [
++            ctypes.c_void_p, ctypes.c_uint64, ctypes.c_char_p,
++            ctypes.c_uint64]
++        self._lib.networkcmp_fabric_unplug_port.restype = ctypes.c_int
++
++    @staticmethod
++    def _raise_errno(operation: str) -> None:
++        error = ctypes.get_errno() or errno.EIO
++        raise OSError(error, f"{operation}: {os.strerror(error)}")
++
++    def _open(self) -> ctypes.c_void_p:
++        client = ctypes.c_void_p()
++        if self._lib.networkcmp_fabric_client_open(
++                ctypes.byref(client)) == -1:
++            self._raise_errno("open network fabric")
++        return client
++
++    def plug(self, request_id: int, port_id: str, instance_uuid: str,
++             mac: str, migration: int) -> tuple[str, int]:
++        client = self._open()
++        try:
++            generation = ctypes.c_uint64()
++            devname = ctypes.create_string_buffer(16)
++            if self._lib.networkcmp_fabric_plug_port(
++                    client, request_id, port_id.encode(),
++                    instance_uuid.encode(), mac.encode(), migration,
++                    ctypes.byref(generation), devname) == -1:
++                self._raise_errno("plug 5BSD tap")
++            return devname.value.decode("ascii"), generation.value
++        finally:
++            self._lib.networkcmp_fabric_client_close(client)
++
++    def unplug(self, request_id: int, port_id: str,
++               plug_gen: int) -> None:
++        client = self._open()
++        try:
++            if self._lib.networkcmp_fabric_unplug_port(
++                    client, request_id, port_id.encode(), plug_gen) == -1:
++                self._raise_errno("unplug 5BSD tap")
++        finally:
++            self._lib.networkcmp_fabric_client_close(client)
++
++
++class BsdPlugin(plugin.PluginBase):
++    """Plug broker-owned taps without running a privileged helper."""
++
++    def __init__(self, config: Any,
++                 networkcmp: _Networkcmp | None = None) -> None:
++        super().__init__(config)
++        # os_vif.initialize() loads plugins at process startup. Resolve the
++        # shared library then, before the Nova unit enters capability mode.
++        self._networkcmp = (networkcmp if networkcmp is not None else
++                            _Networkcmp())
++        self._ids: OrderedDict[tuple[Any, ...], int] = OrderedDict()
++        self._ids_lock = threading.Lock()
++
++    def _request_id(self, key: tuple[Any, ...]) -> int:
++        with self._ids_lock:
++            request_id = self._ids.get(key)
++            if request_id is not None:
++                self._ids.move_to_end(key)
++                return request_id
++            request_id = secrets.randbits(64) or 1
++            self._ids[key] = request_id
++            if len(self._ids) > _REQUEST_CACHE_LIMIT:
++                self._ids.popitem(last=False)
++            return request_id
++
++    def describe(self) -> objects.HostPluginInfo:
++        return host_info.HostPluginInfo(
++            plugin_name="bsd",
++            vif_info=[host_info.HostVIFInfo(
++                vif_object_name=osv_vif.VIFBsdTap.__name__,
++                min_version="1.0",
++                max_version=osv_vif.VIFBsdTap.VERSION,
++                supported_port_profiles=[])])
++
++    def plug(self, vif: objects.VIFBase,
++             instance_info: objects.InstanceInfo) -> None:
++        if not isinstance(vif, osv_vif.VIFBsdTap):
++            raise exception.PlugException(vif=str(vif),
++                                          err="unsupported VIF object")
++        migration = (vif.migration if vif.obj_attr_is_set("migration")
++                     else _MIGRATION_NONE)
++        if type(migration) is not int or migration not in (
++                _MIGRATION_NONE, _MIGRATION_DEST):
++            raise exception.PlugException(vif=str(vif),
++                                          err="invalid migration role")
++        key = ("plug", vif.id, instance_info.uuid, vif.address, migration)
++        try:
++            devname, plug_gen = self._networkcmp.plug(
++                self._request_id(key), str(vif.id), str(instance_info.uuid),
++                str(vif.address), migration)
++            if not _valid_tap_name(devname) or plug_gen <= 0:
++                raise OSError(errno.EPROTO, "invalid broker plug result")
++            vif.vif_name = devname
++            vif.plug_gen = plug_gen
++        except OSError as exc:
++            raise exception.PlugException(vif=str(vif), err=str(exc)) from exc
++
++    def unplug(self, vif: objects.VIFBase,
++               instance_info: objects.InstanceInfo) -> None:
++        if not isinstance(vif, osv_vif.VIFBsdTap):
++            raise exception.UnplugException(vif=str(vif),
++                                            err="unsupported VIF object")
++        if (vif.obj_attr_is_set("preserve_on_delete") and
++                vif.preserve_on_delete):
++            return
++        if not vif.vif_name and vif.plug_gen == 0:
++            return
++        if (not vif.vif_name or type(vif.plug_gen) is not int or
++                vif.plug_gen <= 0):
++            raise exception.UnplugException(
++                vif=str(vif), err="incomplete broker plug state")
++        key = ("unplug", vif.id, vif.plug_gen)
++        try:
++            self._networkcmp.unplug(
++                self._request_id(key), str(vif.id), vif.plug_gen)
++        except OSError as exc:
++            if exc.errno not in (errno.ENOENT, errno.ESTALE):
++                raise exception.UnplugException(vif=str(vif),
++                                                err=str(exc)) from exc
++        with self._ids_lock:
++            for request_key in tuple(self._ids):
++                if (request_key[0] == "plug" and
++                        request_key[1] == vif.id and
++                        request_key[2] == instance_info.uuid):
++                    del self._ids[request_key]
+--- os_vif/tests/unit/test_bsd_plugin.py.orig
++++ os_vif/tests/unit/test_bsd_plugin.py
+@@ -0,0 +1,95 @@
++# Copyright (C) 2026 OpenStack Foundation
++# All Rights Reserved.
++#
++#    Licensed under the Apache License, Version 2.0 (the "License"); you may
++#    not use this file except in compliance with the License. You may obtain
++#    a copy of the License at
++#
++#         http://www.apache.org/licenses/LICENSE-2.0
++#
++#    Unless required by applicable law or agreed to in writing, software
++#    distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
++#    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
++#    License for the specific language governing permissions and limitations
++#    under the License.
++
++from unittest import mock
++
++from os_vif import exception
++from os_vif import objects
++from os_vif.objects import instance_info
++from os_vif.objects import vif as osv_vif
++from os_vif.tests.unit import base
++
++from vif_plug_bsd import bsd
++
++
++class BsdPluginTestCase(base.TestCase):
++    def setUp(self):
++        super().setUp()
++        self.networkcmp = mock.Mock()
++        self.plugin = bsd.BsdPlugin(None, self.networkcmp)
++        self.vif = osv_vif.VIFBsdTap(
++            id="a8b3fb7d-7c9a-4c68-a593-dfb0f553d77f",
++            address="fa:16:3e:00:00:01", vif_name="", plug_gen=0,
++            plugin="bsd")
++        self.instance = instance_info.InstanceInfo(
++            uuid="c0a8018b-2a7c-4c40-8a32-2e9a3be9b3d3", name="guest",
++            project_id="project")
++
++    def test_describe(self):
++        info = self.plugin.describe()
++        self.assertEqual("bsd", info.plugin_name)
++        self.assertEqual([osv_vif.VIFBsdTap.__name__],
++                         [vif.vif_object_name for vif in info.vif_info])
++        self.assertEqual("1.0", info.vif_info[0].min_version)
++        self.assertEqual(osv_vif.VIFBsdTap.VERSION,
++                         info.vif_info[0].max_version)
++
++    def test_plug_persists_broker_state(self):
++        self.networkcmp.plug.return_value = ("tap0123456789a", 17)
++        self.plugin.plug(self.vif, self.instance)
++        self.assertEqual("tap0123456789a", self.vif.vif_name)
++        self.assertEqual(17, self.vif.plug_gen)
++        self.assertEqual(1, self.networkcmp.plug.call_count)
++
++    def test_plug_passes_migration_destination_role(self):
++        self.vif.migration = bsd._MIGRATION_DEST
++        self.networkcmp.plug.return_value = ("tap0123456789a", 17)
++
++        self.plugin.plug(self.vif, self.instance)
++
++        self.assertEqual(bsd._MIGRATION_DEST,
++                         self.networkcmp.plug.call_args.args[-1])
++
++    def test_plug_rejects_invalid_broker_device_names(self):
++        for devname in ("tap", "tap/../x", "tap name", "tapé"):
++            with self.subTest(devname=devname):
++                self.networkcmp.plug.return_value = (devname, 17)
++                self.assertRaises(exception.PlugException,
++                                  self.plugin.plug, self.vif, self.instance)
++
++    def test_retry_reuses_request_id(self):
++        self.networkcmp.plug.return_value = ("tap0123456789a", 17)
++        self.plugin.plug(self.vif, self.instance)
++        first = self.networkcmp.plug.call_args.args[0]
++        self.plugin.plug(self.vif, self.instance)
++        second = self.networkcmp.plug.call_args.args[0]
++        self.assertEqual(first, second)
++
++    def test_unplug_uses_fenced_generation(self):
++        self.vif.vif_name = "tap0123456789a"
++        self.vif.plug_gen = 17
++        self.plugin.unplug(self.vif, self.instance)
++        self.assertEqual((mock.ANY, str(self.vif.id), 17),
++                         self.networkcmp.unplug.call_args.args)
++
++    def test_unplug_skips_preplug_object(self):
++        self.plugin.unplug(self.vif, self.instance)
++        self.networkcmp.unplug.assert_not_called()
++
++    def test_unplug_rejects_incomplete_broker_state(self):
++        self.vif.vif_name = "tap0123456789a"
++        self.assertRaises(exception.UnplugException,
++                          self.plugin.unplug, self.vif, self.instance)
++

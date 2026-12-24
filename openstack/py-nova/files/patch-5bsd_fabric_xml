@@ -1,0 +1,62 @@
+--- nova/virt/libvirt/config.py.orig
++++ nova/virt/libvirt/config.py
+@@ -1934,8 +1934,6 @@
+         self.mtu = None
+         self.alias = None
+         self.managed = None
+-        self.bsd_port_id = None
+-        self.bsd_plug_gen = None
+ 
+     def __eq__(self, other):
+         if not isinstance(other, LibvirtConfigGuestInterface):
+@@ -1995,11 +1993,6 @@
+                 dev.append(drv_elem)
+ 
+         if self.net_type == "ethernet":
+-            if self.bsd_port_id is not None and self.bsd_plug_gen is not None:
+-                dev.append(etree.Element(
+-                    "source", dev=self.source_dev,
+-                    **{"bsd-port-id": self.bsd_port_id,
+-                       "bsd-plug-gen": str(self.bsd_plug_gen)}))
+             if self.script is not None:
+                 dev.append(etree.Element("script", path=self.script))
+             if self.mtu is not None:
+--- nova/virt/libvirt/vif.py.orig
++++ nova/virt/libvirt/vif.py
+@@ -454,8 +454,6 @@
+     def _set_config_VIFBsdTap(self, instance, vif, conf):
+         designer.set_vif_host_backend_ethernet_config(conf, vif.vif_name)
+         conf.managed = 'no'
+-        conf.bsd_port_id = str(vif.id)
+-        conf.bsd_plug_gen = vif.plug_gen
+ 
+     def _set_config_VIFBridge(self, instance, vif, conf):
+         conf.net_type = "bridge"
+--- nova/tests/unit/virt/libvirt/test_config.py.orig
++++ nova/tests/unit/virt/libvirt/test_config.py
+@@ -2168,18 +2168,19 @@
+ 
+ 
+ class LibvirtConfigGuestInterfaceTest(LibvirtConfigBaseTest):
+-    def test_config_bsd_tap_source_identity(self):
++    def test_config_bsd_tap_unmanaged_target(self):
++        # Match the designer's Ethernet target setup: source_dev stays None.
+         obj = config.LibvirtConfigGuestInterface()
+         obj.net_type = "ethernet"
+-        obj.source_dev = "tapdc0654973c8"
+-        obj.bsd_port_id = "dc065497-3c8d-4f44-8fb4-e1d33c16a536"
+-        obj.bsd_plug_gen = 19
++        obj.target_dev = "tapdc0654973c8"
++        obj.managed = "no"
++        obj.model = "virtio"
+         obj.mac_addr = "fa:16:3e:00:00:01"
+-
+         self.assertXmlEqual(obj.to_xml(), """
+             <interface type="ethernet">
+               <mac address="fa:16:3e:00:00:01"/>
+-              <source dev="tapdc0654973c8" bsd-port-id="dc065497-3c8d-4f44-8fb4-e1d33c16a536" bsd-plug-gen="19"/>
++              <model type="virtio"/>
++              <target dev="tapdc0654973c8" managed="no"/>
+             </interface>""")
+ 
+     def test_config_ethernet(self):

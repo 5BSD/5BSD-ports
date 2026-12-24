@@ -1,6 +1,6 @@
 PORTNAME=	nova
 DISTVERSION=	34.1.0
-PORTREVISION=	3
+PORTREVISION=	7
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -10,8 +10,9 @@ COMMENT=	OpenStack compute service
 WWW=		https://docs.openstack.org/nova/latest/
 
 # The control plane (nova-api, nova-conductor, nova-scheduler) is qualified
-# in README.5BSD, guest run OS-V11.  A libvirt bhyve compute path is packaged,
-# but nova-compute is not qualified: OS-C5 reached server creation and its
+# in README.5BSD, guest run OS-V11. The `bsd_tap` model/conversion and bhyve
+# plug-event wait are implemented, but the native plugin and broker are not
+# packaged and nova-compute is not qualified: OS-C5 reached server creation and its
 # nova-api worker timed out before compute inventory or scheduling checks.
 # See 5BSD-NOVA-BHYVE.md; do not claim VM boot or migration support from OS-C5.
 
@@ -99,6 +100,7 @@ OPTIONS_DEFINE=		LIBVIRT
 OPTIONS_DEFAULT=	LIBVIRT
 LIBVIRT_DESC=		nova-compute with libvirt's bhyve driver
 LIBVIRT_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}libvirt>=0:devel/py-libvirt@${PY_FLAVOR} \
+			libvirt>=12.9.0_3:devel/libvirt \
 			qemu-img:emulators/qemu@tools
 
 # Use the private build backend; the system setuptools remains unchanged.

@@ -1,0 +1,408 @@
+--- nova/network/model.py.orig
++++ nova/network/model.py
+@@ -41,6 +41,7 @@
+ VIF_TYPE_VROUTER = 'vrouter'
+ VIF_TYPE_OTHER = 'other'
+ VIF_TYPE_TAP = 'tap'
++VIF_TYPE_BSD_TAP = 'bsd_tap'
+ VIF_TYPE_MACVTAP = 'macvtap'
+ VIF_TYPE_AGILIO_OVS = 'agilio_ovs'
+ VIF_TYPE_BINDING_FAILED = 'binding_failed'
+--- nova/network/os_vif_util.py.orig
++++ nova/network/os_vif_util.py
+@@ -29,6 +29,12 @@
+ 
+ LOG = logging.getLogger(__name__)
+ CONF = cfg.CONF
++
++def _valid_bsd_tap_name(name):
++    return (isinstance(name, str) and 4 <= len(name) <= 15 and
++            name.startswith('tap') and name.isascii() and
++            all(char.isalnum() or char in '_.-' for char in name[3:]))
++
+ 
+ LEGACY_VIFS = {
+     model.VIF_TYPE_DVS, model.VIF_TYPE_IOVISOR, model.VIF_TYPE_802_QBG,
+@@ -544,6 +545,24 @@
+         vif_obj = _nova_to_osvif_vif_vhostuser(vif)
+     elif vif_type == model.VIF_TYPE_VROUTER:
+         vif_obj = _nova_to_osvif_vif_vrouter(vif)
++    elif vif_type == model.VIF_TYPE_BSD_TAP:
++        vif_details = vif.get('details') or {}
++        devname = vif_details.get('bsd_devname')
++        plug_gen = vif_details.get('bsd_plug_gen')
++        if (devname is None) != (plug_gen is None):
++            raise exception.NovaException(
++                '5BSD VIF has incomplete broker state')
++        if devname is not None and (
++                not isinstance(devname, str) or
++                not _valid_bsd_tap_name(devname) or
++                type(plug_gen) is not int or plug_gen <= 0):
++            raise exception.NovaException(
++                '5BSD VIF has invalid broker state')
++        migration = 1 if getattr(vif, '_bsd_migration_dest', False) else 0
++        vif_obj = _get_vif_instance(
++            vif, objects.vif.VIFBsdTap, plugin='bsd',
++            vif_name=devname or '', plug_gen=plug_gen or 0,
++            migration=migration)
+     else:
+         raise exception.NovaException('Unsupported VIF type %s' % vif_type)
+ 
+--- nova/tests/unit/network/test_os_vif_util.py.orig
++++ nova/tests/unit/network/test_os_vif_util.py
+@@ -432,6 +432,83 @@
+                           os_vif_util.nova_to_osvif_vif,
+                           vif)
+ 
++    def test_nova_to_osvif_vif_bsd_tap(self):
++        vif = model.VIF(
++            id='dc065497-3c8d-4f44-8fb4-e1d33c16a536',
++            type=model.VIF_TYPE_BSD_TAP,
++            address='22:52:25:62:e2:aa',
++            network=model.Network(
++                id='b82c1929-051e-481d-8110-4669916c7915',
++                label='Demo Net', subnets=[]),
++            details={model.VIF_DETAILS_PORT_FILTER: True,
++                     'bsd_devname': 'tapdc0654973c8', 'bsd_plug_gen': 19})
++
++        actual = os_vif_util.nova_to_osvif_vif(vif)
++
++        self.assertEqual('VIFBsdTap', actual.obj_name())
++        self.assertEqual('tapdc0654973c8', actual.vif_name)
++        self.assertEqual(19, actual.plug_gen)
++        self.assertEqual(0, actual.migration)
++        self.assertEqual('bsd', actual.plugin)
++
++    def test_nova_to_osvif_vif_bsd_tap_migration_destination(self):
++        vif = model.VIF(
++            id='dc065497-3c8d-4f44-8fb4-e1d33c16a536',
++            type=model.VIF_TYPE_BSD_TAP,
++            address='22:52:25:62:e2:aa',
++            network=model.Network(
++                id='b82c1929-051e-481d-8110-4669916c7915',
++                label='Demo Net', subnets=[]),
++            details={})
++        vif._bsd_migration_dest = True
++
++        actual = os_vif_util.nova_to_osvif_vif(vif)
++
++        self.assertEqual(1, actual.migration)
++
++    def test_nova_to_osvif_vif_bsd_tap_before_plug(self):
++        vif = model.VIF(
++            id='dc065497-3c8d-4f44-8fb4-e1d33c16a536',
++            type=model.VIF_TYPE_BSD_TAP,
++            address='22:52:25:62:e2:aa',
++            network=model.Network(
++                id='b82c1929-051e-481d-8110-4669916c7915',
++                label='Demo Net', subnets=[]),
++            details={})
++
++        actual = os_vif_util.nova_to_osvif_vif(vif)
++        self.assertEqual('VIFBsdTap', actual.obj_name())
++        self.assertEqual('', actual.vif_name)
++        self.assertEqual(0, actual.plug_gen)
++
++    def test_nova_to_osvif_vif_bsd_tap_rejects_zero_generation(self):
++        vif = model.VIF(
++            id='dc065497-3c8d-4f44-8fb4-e1d33c16a536',
++            type=model.VIF_TYPE_BSD_TAP,
++            address='22:52:25:62:e2:aa',
++            network=model.Network(
++                id='b82c1929-051e-481d-8110-4669916c7915',
++                label='Demo Net', subnets=[]),
++            details={model.VIF_DETAILS_PORT_FILTER: True,
++                     'bsd_devname': 'tapdc0654973c8', 'bsd_plug_gen': 0})
++
++        self.assertRaises(exception.NovaException,
++                          os_vif_util.nova_to_osvif_vif, vif)
++
++    def test_nova_to_osvif_vif_bsd_tap_rejects_invalid_device_name(self):
++        for devname in ('tap', 'tap/../x', 'tap name', 'tapé'):
++            with self.subTest(devname=devname):
++                vif = model.VIF(
++                    id='dc065497-3c8d-4f44-8fb4-e1d33c16a536',
++                    type=model.VIF_TYPE_BSD_TAP,
++                    address='22:52:25:62:e2:aa',
++                    network=model.Network(
++                        id='b82c1929-051e-481d-8110-4669916c7915',
++                        label='Demo Net', subnets=[]),
++                    details={'bsd_devname': devname, 'bsd_plug_gen': 19})
++                self.assertRaises(exception.NovaException,
++                                  os_vif_util.nova_to_osvif_vif, vif)
++
+     def test_nova_to_osvif_vif_agilio_ovs_fallthrough(self):
+         vif = model.VIF(
+             id="dc065497-3c8d-4f44-8fb4-e1d33c16a536",
+--- nova/tests/unit/virt/libvirt/test_config.py.orig
++++ nova/tests/unit/virt/libvirt/test_config.py
+@@ -2170,2 +2170,16 @@
+ class LibvirtConfigGuestInterfaceTest(LibvirtConfigBaseTest):
++    def test_config_bsd_tap_source_identity(self):
++        obj = config.LibvirtConfigGuestInterface()
++        obj.net_type = "ethernet"
++        obj.source_dev = "tapdc0654973c8"
++        obj.bsd_port_id = "dc065497-3c8d-4f44-8fb4-e1d33c16a536"
++        obj.bsd_plug_gen = 19
++        obj.mac_addr = "fa:16:3e:00:00:01"
++
++        self.assertXmlEqual(obj.to_xml(), """
++            <interface type="ethernet">
++              <mac address="fa:16:3e:00:00:01"/>
++              <source dev="tapdc0654973c8" bsd-port-id="dc065497-3c8d-4f44-8fb4-e1d33c16a536" bsd-plug-gen="19"/>
++            </interface>""")
++
+     def test_config_ethernet(self):
+@@ -4275,6 +4275,17 @@
+ 
+ 
+ class LibvirtConfigGuestMetadataNovaTest(LibvirtConfigBaseTest):
++    def test_config_bsd_port_metadata(self):
++        port = config.LibvirtConfigGuestMetaNovaPort(
++            'dc065497-3c8d-4f44-8fb4-e1d33c16a536',
++            bsd_devname='tapdc0654973c8', bsd_plug_gen=19)
++
++        self.assertXmlEqual(
++            "<nova:port xmlns:nova='http://openstack.org/xmlns/libvirt/nova/1.1' "
++            "uuid='dc065497-3c8d-4f44-8fb4-e1d33c16a536' "
++            "bsd-devname='tapdc0654973c8' bsd-plug-gen='19'/>",
++            port.to_xml())
++
+ 
+     def test_config_metadata_flavor_extra_specs(self):
+         meta = config.LibvirtConfigGuestMetaNovaInstance()
+--- nova/tests/unit/virt/libvirt/test_vif.py.orig
++++ nova/tests/unit/virt/libvirt/test_vif.py
+@@ -497,4 +497,5 @@
+-    def setUp(self):
++    @mock.patch('vif_plug_bsd.bsd._Networkcmp')
++    def setUp(self, mock_networkcmp):
+         super(LibvirtVifTestCase, self).setUp()
+ 
+         self.libvirt = self.useFixture(
+@@ -1529,6 +1529,34 @@
+     @mock.patch("nova.network.os_vif_util.nova_to_osvif_instance")
+     @mock.patch("nova.network.os_vif_util.nova_to_osvif_vif")
+     @mock.patch.object(os_vif, "plug")
++    def test_osvif_plug_bsd_persists_broker_state(
++            self, mock_plug, mock_convert_vif, mock_convert_inst):
++        bsd_obj = osv_objects.vif.VIFBsdTap(
++            id="dc065497-3c8d-4f44-8fb4-e1d33c16a536",
++            address="22:52:25:62:e2:aa", plugin="bsd",
++            vif_name="", plug_gen=0, network=self.os_vif_network)
++        mock_convert_vif.return_value = bsd_obj
++        mock_convert_inst.return_value = self.os_vif_inst_info
++
++        def plug_and_fill_state(vif_obj, instance_info):
++            self.assertIs(instance_info, self.os_vif_inst_info)
++            vif_obj.vif_name = "tap0123456789a"
++            vif_obj.plug_gen = 17
++
++        mock_plug.side_effect = plug_and_fill_state
++        info = network_model.VIF(
++            id="dc065497-3c8d-4f44-8fb4-e1d33c16a536",
++            address="22:52:25:62:e2:aa", network=self.network_ovs,
++            type=network_model.VIF_TYPE_BSD_TAP, details={})
++
++        vif.LibvirtGenericVIFDriver().plug(self.instance, info)
++
++        self.assertEqual("tap0123456789a", info["details"]["bsd_devname"])
++        self.assertEqual(17, info["details"]["bsd_plug_gen"])
++
++    @mock.patch("nova.network.os_vif_util.nova_to_osvif_instance")
++    @mock.patch("nova.network.os_vif_util.nova_to_osvif_vif")
++    @mock.patch.object(os_vif, "plug")
+     def test_osvif_plug_multiqueue_with_create_tap(self, mock_plug,
+                                                    mock_convert_vif,
+                                                    mock_convert_inst):
+--- nova/virt/libvirt/config.py.orig
++++ nova/virt/libvirt/config.py
+@@ -1935,5 +1935,7 @@
+         self.alias = None
+         self.managed = None
++        self.bsd_port_id = None
++        self.bsd_plug_gen = None
+ 
+     def __eq__(self, other):
+         if not isinstance(other, LibvirtConfigGuestInterface):
+@@ -1994,5 +1996,10 @@
+         if self.net_type == "ethernet":
++            if self.bsd_port_id is not None and self.bsd_plug_gen is not None:
++                dev.append(etree.Element(
++                    "source", dev=self.source_dev,
++                    **{"bsd-port-id": self.bsd_port_id,
++                       "bsd-plug-gen": str(self.bsd_plug_gen)}))
+             if self.script is not None:
+                 dev.append(etree.Element("script", path=self.script))
+             if self.mtu is not None:
+                 dev.append(etree.Element("mtu", size=str(self.mtu)))
+@@ -4210,16 +4210,22 @@
+ 
+ class LibvirtConfigGuestMetaNovaPort(LibvirtConfigObject):
+ 
+-    def __init__(self, uuid, ips=None):
++    def __init__(self, uuid, ips=None, bsd_devname=None, bsd_plug_gen=None):
+         super(LibvirtConfigGuestMetaNovaPort, self).__init__(
+             root_name="port", ns_prefix="nova", ns_uri=NOVA_NS)
+ 
+         self.uuid = uuid
+         self.ips = ips
++        self.bsd_devname = bsd_devname
++        self.bsd_plug_gen = bsd_plug_gen
+ 
+     def format_dom(self):
+         meta = self._new_node("port")
+         meta.set("uuid", str(self.uuid))
++        if self.bsd_devname is not None:
++            meta.set("bsd-devname", self.bsd_devname)
++        if self.bsd_plug_gen is not None:
++            meta.set("bsd-plug-gen", str(self.bsd_plug_gen))
+         for ip in self.ips or []:
+             meta.append(ip.format_dom())
+         return meta
+--- nova/virt/libvirt/driver.py.orig
++++ nova/virt/libvirt/driver.py
+@@ -90,6 +90,7 @@
+ from nova.image import glance
+ from nova.network import model as network_model
+ from nova.network import neutron
++from nova.network import os_vif_util
+ from nova import objects
+ from nova.objects import diagnostics as diagnostics_obj
+ from nova.objects import fields
+@@ -5003,10 +5004,23 @@
+                 # we create the domain but the alternative is an ugly mess
+                 self._get_or_create_secret_for_vtpm(context, instance)
+ 
+-        xml = self._get_guest_xml(context, instance, network_info,
+-                                  disk_info, image_meta,
+-                                  block_device_info=block_device_info,
+-                                  mdevs=mdevs, accel_info=accel_info)
++        # os-vif may fill in backend state needed in the domain XML during
++        # plug (for example, the broker-assigned 5BSD tap name and generation).
++        # Defer rendering only for that VIF type until
++        # _create_guest_with_network has registered the plug-event wait and
++        # called plug_vifs.
++        if any(vif.get('type') == network_model.VIF_TYPE_BSD_TAP
++               for vif in network_info or []):
++            xml = functools.partial(
++                self._get_guest_xml, context, instance, network_info,
++                disk_info, image_meta,
++                block_device_info=block_device_info,
++                mdevs=mdevs, accel_info=accel_info)
++        else:
++            xml = self._get_guest_xml(context, instance, network_info,
++                                      disk_info, image_meta,
++                                      block_device_info=block_device_info,
++                                      mdevs=mdevs, accel_info=accel_info)
+         self._create_guest_with_network(
+             context, xml, instance, network_info, block_device_info,
+             post_xml_callback=gen_confdrive,
+@@ -6443,8 +6457,19 @@
+                 for ip in subnet.get('ips', []):
+                     ips.append(vconfig.LibvirtConfigGuestMetaNovaIp(
+                         ip.get('type'), ip.get('address'), ip.get('version')))
+-            ports.append(vconfig.LibvirtConfigGuestMetaNovaPort(
+-                vif.get('id'), ips=ips))
++            port_meta = vconfig.LibvirtConfigGuestMetaNovaPort(
++                vif.get('id'), ips=ips)
++            if vif.get('type') == network_model.VIF_TYPE_BSD_TAP:
++                details = vif.get('details') or {}
++                devname = details.get('bsd_devname')
++                plug_gen = details.get('bsd_plug_gen')
++                if (not devname or type(plug_gen) is not int or
++                        plug_gen <= 0):
++                    raise exception.InternalError(
++                        _('5BSD port metadata is missing broker state'))
++                port_meta.bsd_devname = devname
++                port_meta.bsd_plug_gen = plug_gen
++            ports.append(port_meta)
+ 
+         meta.ports = vconfig.LibvirtConfigGuestMetaNovaPorts(ports)
+ 
+@@ -8502,7 +8527,7 @@
+     def _create_guest(
+         self,
+         context: nova_context.RequestContext,
+-        xml: str,
++        xml: str | Callable[[], str],
+         instance: 'objects.Instance',
+         power_on: bool = True,
+         pause: bool = False,
+@@ -8574,7 +8599,7 @@
+ 
+         timeout = CONF.vif_plugging_timeout
+         if (
+-            CONF.libvirt.virt_type in ('kvm', 'qemu') and
++            CONF.libvirt.virt_type in ('kvm', 'qemu', 'bhyve') and
+             not vifs_already_plugged and power_on and timeout
+         ):
+             events = (external_events if external_events
+@@ -8589,6 +8614,8 @@
+                 error_callback=self._neutron_failed_callback,
+             ):
+                 self.plug_vifs(instance, network_info)
++                if callable(xml):
++                    xml = xml()
+                 with self._lxc_disk_handler(
+                     context, instance, instance.image_meta, block_device_info,
+                 ):
+@@ -12101,7 +12128,12 @@
+                       'before live migration.', instance=instance)
+             vif_plug_nw_info = network_model.NetworkInfo([])
+             for migrate_vif in migrate_data.vifs:
+-                vif_plug_nw_info.append(migrate_vif.get_dest_vif())
++                dest_vif = migrate_vif.get_dest_vif()
++                if dest_vif['type'] == network_model.VIF_TYPE_BSD_TAP:
++                    # os-vif uses this local marker to request a destination
++                    # role from the 5BSD fabric during PlugPort.
++                    dest_vif._bsd_migration_dest = True
++                vif_plug_nw_info.append(dest_vif)
+         else:
+             LOG.debug('Plugging VIFs before live migration.',
+                       instance=instance)
+--- nova/virt/libvirt/vif.py.orig
++++ nova/virt/libvirt/vif.py
+@@ -451,6 +451,12 @@
+         dev = vif.vif_name
+         designer.set_vif_host_backend_ethernet_config(conf, dev)
+ 
++    def _set_config_VIFBsdTap(self, instance, vif, conf):
++        designer.set_vif_host_backend_ethernet_config(conf, vif.vif_name)
++        conf.managed = 'no'
++        conf.bsd_port_id = str(vif.id)
++        conf.bsd_plug_gen = vif.plug_gen
++
+     def _set_config_VIFBridge(self, instance, vif, conf):
+         conf.net_type = "bridge"
+         conf.source_dev = vif.bridge_name
+@@ -562,7 +566,9 @@
+             instance, vif.address, image_meta, flavor, virt_type, vnic_type)
+ 
+         # Do the VIF type specific config
+-        if isinstance(vif, osv_vifs.VIFGeneric):
++        if isinstance(vif, osv_vifs.VIFBsdTap):
++            self._set_config_VIFBsdTap(instance, vif, conf)
++        elif isinstance(vif, osv_vifs.VIFGeneric):
+             self._set_config_VIFGeneric(instance, vif, conf)
+         elif isinstance(vif, osv_vifs.VIFBridge):
+             self._set_config_VIFBridge(instance, vif, conf)
+@@ -777,6 +783,18 @@
+         vif_obj = os_vif_util.nova_to_osvif_vif(vif)
+         if vif_obj is not None:
+             self._plug_os_vif(instance, vif_obj)
++            if isinstance(vif_obj, osv_vifs.VIFBsdTap):
++                if (not vif_obj.vif_name or
++                        type(vif_obj.plug_gen) is not int or
++                        vif_obj.plug_gen <= 0):
++                    raise exception.InternalError(
++                        _('5BSD os-vif plugin returned incomplete port state'))
++                details = vif.get('details')
++                if details is None:
++                    details = {}
++                    vif['details'] = details
++                details['bsd_devname'] = vif_obj.vif_name
++                details['bsd_plug_gen'] = vif_obj.plug_gen
+             return
+ 
+         # Legacy non-os-vif codepath

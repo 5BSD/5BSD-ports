@@ -1,5 +1,6 @@
 PORTNAME=	os-vif
 PORTVERSION=	5.2.1
+PORTREVISION=	3
 CATEGORIES=	devel python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -32,6 +33,9 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}debtcollector>=1.19.0:devel/py-debtcollector
 
 USES=		python:3.11+
 USE_PYTHON=	autoplist concurrent pep517
+
+OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
+MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
 
 NO_ARCH=	yes
 

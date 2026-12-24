@@ -1,0 +1,225 @@
+--- neutron/agent/rpc.py.orig
++++ neutron/agent/rpc.py
+@@ -137,6 +137,7 @@
+               - update_device_list (indirectly, called from update_device_down
+                 and update_device_up)
+         1.10 - Fence update_device_up/down with the port binding generation.
++        1.11 - Read host-specific Fabric bindings, including inactive bindings.
+     """
+ 
+     def __init__(self, topic):
+@@ -176,6 +177,12 @@
+     def update_device_down(self, context, device, agent_id, host=None):
+         cctxt = self.client.prepare(version='1.9')
+         return cctxt.call(context, 'update_device_down', device=device,
++                          agent_id=agent_id, host=host)
++
++    def get_fabric_port_details(self, context, device, agent_id, host):
++        """Read a host's binding without updating global port status."""
++        cctxt = self.client.prepare(version='1.11')
++        return cctxt.call(context, 'get_fabric_port_details', device=device,
+                           agent_id=agent_id, host=host)
+ 
+     def update_device_down_fenced(self, context, device, agent_id, host,
+--- neutron/plugins/ml2/plugin.py.orig
++++ neutron/plugins/ml2/plugin.py
+@@ -2327,6 +2327,39 @@
+ 
+     @utils.transaction_guard
+     @db_api.retry_if_session_inactive(context_var_name='plugin_context')
++    def get_fabric_port_context(self, plugin_context, port_id, host):
++        """Read an exact host binding; do not bind or update port status.
++
++        The regular get_bound_port_context selects the active binding and may
++        perform binding work. Fabric recovery also needs the inactive migration
++        destination, with the revision and policy from this read transaction.
++        """
++        with db_api.CONTEXT_READER.using(plugin_context) as session:
++            port_db = (session.query(models_v2.Port).
++                       filter_by(id=port_id).one_or_none())
++            if port_db is None:
++                return None
++            bindings = [binding for binding in port_db.port_bindings
++                        if binding.host == host]
++            if not bindings:
++                return None
++            if len(bindings) != 1:
++                raise RuntimeError("Ambiguous host-specific Fabric binding")
++            binding = bindings[0]
++            if binding.status not in (const.ACTIVE, const.INACTIVE):
++                raise RuntimeError("Invalid host-specific binding status")
++            port = self._make_port_dict(port_db)
++            self._update_port_dict_binding(port, binding)
++            network = self.get_network(plugin_context, port['network_id'])
++            levels = db.get_binding_level_objs(
++                plugin_context, port_db.id, host)
++            port_context = driver_context.PortContext(
++                self, plugin_context, port, network, binding, levels)
++            role = 'ACTIVE' if binding.status == const.ACTIVE else 'STANDBY'
++            return port_context, role
++
++    @utils.transaction_guard
++    @db_api.retry_if_session_inactive(context_var_name='plugin_context')
+     def get_bound_port_context(self, plugin_context, port_id, host=None,
+                                cached_networks=None):
+         with db_api.CONTEXT_READER.using(plugin_context) as session:
+--- neutron/plugins/ml2/rpc.py.orig
++++ neutron/plugins/ml2/rpc.py
+@@ -64,7 +64,8 @@
+     #       - update_device_up
+     #       - update_device_list (indirectly, called from update_device_down
+     #         and update_device_up)
+-    target = oslo_messaging.Target(version='1.10')
++    #   1.11 Read host-specific Fabric bindings without status changes.
++    target = oslo_messaging.Target(version='1.11')
+ 
+     def __init__(self, notifier, type_manager):
+         self.setup_tunnel_callback_mixin(notifier, type_manager)
+@@ -91,6 +92,33 @@
+         if isinstance(device, list):  # RPC loads from agent_rpc.DeviceInfo
+             return device[0], device[1]
+         return device, None
++
++    def get_fabric_port_details(self, rpc_context, **kwargs):
++        """Return explicit absence, pending binding, or host-specific policy.
++
++        Unlike get_device_details, this does not update BUILD/DOWN status and
++        does not use the active host as a proxy for a migration destination.
++        """
++        agent_id, host, device = self._get_request_details(kwargs)
++        if not isinstance(host, str) or not host or not isinstance(device, str):
++            raise ValueError("Fabric details require a host and exact port ID")
++        result = directory.get_plugin().get_fabric_port_context(
++            rpc_context, device, host)
++        if result is None:
++            return {'device': device, 'binding_state': 'ABSENT'}
++        port_context, role = result
++        if port_context.vif_type in (portbindings.VIF_TYPE_UNBOUND,
++                                      portbindings.VIF_TYPE_BINDING_FAILED):
++            return {'device': device, 'binding_state': 'PENDING'}
++        if port_context.vif_type != 'bsd_tap':
++            return {'device': device, 'binding_state': 'FOREIGN'}
++        details = self._get_device_details(
++            rpc_context, agent_id, host, device, port_context)
++        if 'network_id' not in details:
++            return {'device': device, 'binding_state': 'PENDING'}
++        details.update(binding_state='BOUND', binding_role=role,
++                       binding_host=host)
++        return details
+ 
+     def get_device_details(self, rpc_context, **kwargs):
+         """Agent requests device details."""
+--- neutron/tests/unit/plugins/ml2/test_rpc.py.orig
++++ neutron/tests/unit/plugins/ml2/test_rpc.py
+@@ -53,6 +53,45 @@
+                                                  self.type_manager)
+         self.plugin = mock.MagicMock()
+         directory.add_plugin(plugin_constants.CORE, self.plugin)
++
++    def test_fabric_details_active_and_inactive_without_status_write(self):
++        for role in ('ACTIVE', 'STANDBY'):
++            with self.subTest(role=role):
++                port_context = mock.Mock(vif_type='bsd_tap')
++                self.plugin.get_fabric_port_context.return_value = (
++                    port_context, role)
++                details = {'device': 'port-id', 'network_id': 'network-id',
++                           'binding_generation': 17}
++                with mock.patch.object(self.callbacks, '_get_device_details',
++                                       return_value=details):
++                    result = self.callbacks.get_fabric_port_details(
++                        mock.Mock(), device='port-id', agent_id='agent',
++                        host='destination')
++                self.assertEqual('BOUND', result['binding_state'])
++                self.assertEqual(role, result['binding_role'])
++                self.assertEqual('destination', result['binding_host'])
++                self.plugin.update_port_status.assert_not_called()
++                self.plugin.get_bound_port_context.assert_not_called()
++
++    def test_fabric_details_distinguishes_absence_pending_and_foreign(self):
++        cases = [(None, 'ABSENT'),
++                 ((mock.Mock(vif_type=portbindings.VIF_TYPE_UNBOUND),
++                   'STANDBY'), 'PENDING'),
++                 ((mock.Mock(vif_type='ovs'), 'ACTIVE'), 'FOREIGN')]
++        for response, state in cases:
++            with self.subTest(state=state):
++                self.plugin.get_fabric_port_context.return_value = response
++                result = self.callbacks.get_fabric_port_details(
++                    mock.Mock(), device='port-id', agent_id='agent', host='host')
++                self.assertEqual({'device': 'port-id', 'binding_state': state},
++                                 result)
++                self.plugin.update_port_status.assert_not_called()
++
++    def test_fabric_details_requires_host(self):
++        with self.assertRaises(ValueError):
++            self.callbacks.get_fabric_port_details(
++                mock.Mock(), device='port-id', host=None)
++        self.plugin.get_fabric_port_context.assert_not_called()
+ 
+     def _test_update_device_up(self, host=None):
+         kwargs = {
+--- neutron/tests/unit/plugins/ml2/test_plugin.py.orig
++++ neutron/tests/unit/plugins/ml2/test_plugin.py
+@@ -2151,6 +2151,63 @@
+         super().setUp()
+         self.revision_plugin = revision_plugin.RevisionPlugin()
+ 
++    def test_fabric_context_reads_inactive_host_without_mutation(self):
++        ctx = context.get_admin_context()
++        plugin = directory.get_plugin()
++        with self.port(is_admin=True, arg_list=(portbindings.HOST_ID,),
++                       **{portbindings.HOST_ID: HOST}) as created:
++            port_id = created['port']['id']
++            with db_api.CONTEXT_WRITER.using(ctx):
++                ctx.session.add(models.PortBinding(
++                    port_id=port_id, host='destination',
++                    vnic_type=portbindings.VNIC_NORMAL, vif_type='bsd_tap',
++                    profile='{"migration": "destination"}', vif_details='{}',
++                    status=constants.INACTIVE))
++            before = plugin.get_port(ctx, port_id)
++            with mock.patch.object(plugin, '_bind_port_if_needed') as bind:
++                source, source_role = plugin.get_fabric_port_context(
++                    ctx, port_id, HOST)
++                destination, destination_role = plugin.get_fabric_port_context(
++                    ctx, port_id, 'destination')
++                bind.assert_not_called()
++            self.assertEqual('ACTIVE', source_role)
++            self.assertEqual(HOST, source.host)
++            self.assertEqual('STANDBY', destination_role)
++            self.assertEqual('destination', destination.host)
++            self.assertEqual('bsd_tap', destination.vif_type)
++            self.assertEqual({'migration': 'destination'},
++                             destination.current[portbindings.PROFILE])
++            self.assertEqual(before['revision_number'],
++                             destination.current['revision_number'])
++            after = plugin.get_port(ctx, port_id)
++            self.assertEqual(before['revision_number'], after['revision_number'])
++            self.assertEqual(before['status'], after['status'])
++            self.assertEqual(HOST, after[portbindings.HOST_ID])
++
++    def test_fabric_context_requires_exact_port_and_host(self):
++        ctx = context.get_admin_context()
++        plugin = directory.get_plugin()
++        with self.port(is_admin=True, arg_list=(portbindings.HOST_ID,),
++                       **{portbindings.HOST_ID: HOST}) as created:
++            port_id = created['port']['id']
++            self.assertIsNone(plugin.get_fabric_port_context(
++                ctx, port_id, 'absent-host'))
++            self.assertIsNone(plugin.get_fabric_port_context(
++                ctx, port_id[:8], HOST))
++            with db_api.CONTEXT_WRITER.using(ctx):
++                ctx.session.add(models.PortBinding(
++                    port_id=port_id, host='destination',
++                    vnic_type=portbindings.VNIC_NORMAL, vif_type='bsd_tap',
++                    profile='{}', vif_details='{}', status=constants.INACTIVE))
++            self.assertIsNotNone(plugin.get_fabric_port_context(
++                ctx, port_id, 'destination'))
++            with db_api.CONTEXT_WRITER.using(ctx):
++                binding = ctx.session.query(models.PortBinding).filter_by(
++                    port_id=port_id, host='destination').one()
++                ctx.session.delete(binding)
++            self.assertIsNone(plugin.get_fabric_port_context(
++                ctx, port_id, 'destination'))
++
+     def test_update_port_status_bumps_revision(self):
+         ctx = context.get_admin_context()
+         plugin = directory.get_plugin()

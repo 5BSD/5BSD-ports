@@ -10,7 +10,7 @@ services on an exposed system.
 The category registers Glance, Keystone, Nova, Neutron, Placement, cotyledon,
 neutron-lib, os-ken, os-resource-classes and os-traits, plus a private build
 backend. Keystone, Placement and cotyledon passed the guest qualification of
-2026-12-19, and Glance, Neutron (as an API server only), neutron-lib and
+2026-12-19, and Glance, Neutron (qualified as an API server), neutron-lib and
 os-ken that of 2026-12-20; they are no longer BROKEN (see "Finish
 progress" at the end).  Nova remains BROKEN pending the work below. Paragraphs below that describe earlier isolated tests are kept as
 history. The library versions os-resource-classes 1.1.0 and os-traits
@@ -165,11 +165,13 @@ Phase 4 - Neutron (with py-neutron-lib, py-os-ken):
     2.17.12 (below the 3.3 baseline).  Updating net/openvswitch to 3.x and
     building py-ovs from it is a dependency task.
   * os-ken carries Linux-only VRRP code paths; neutron-lib needs its closure.
-  * Native networking backend, privilege separation (privsep/rootwrap) and
-    agent shape are design decisions for the owner: see 5BSD-NETWORKING.md.
-    The Neutron API server alone (ML2 with no agent, or a noop backend) can
-    be packaged and tested against Keystone without those decisions; ports
-    that need an agent stay BROKEN.
+  * The API-only Neutron server remains the qualified deployment. A separate
+    `py-networking-5bsd` package contains the `5bsd` ML2 mechanism driver and
+    `neutron-5bsd-agent` foreground entry point. The agent requires the
+    `system.Network.Fabric` service, whose BSDNetwork server is not implemented
+    yet, so it fails startup when that endpoint is unavailable. Do not
+    configure this as a live backend until the provider and runtime
+    qualification land; see 5BSD-NETWORKING.md.
 
 Phase 5 - Nova:
   * Nova's libvirt driver rejects non-Linux hosts and bhyve virt_type; the
@@ -188,6 +190,26 @@ Glance: neutron-server API-only (no port binding) and the Nova control
 plane (api, conductor, scheduler); then the ML2 driver, agent and network
 broker (base design item); then nova-compute on libvirt/bhyve with
 migration.
+
+Native ML2 mechanism slice (2026-12-21)
+---------------------------------------
+
+Added a separate `py-networking-5bsd` package with the Neutron ML2 entry point
+`5bsd` and `FiveBSDMechanismDriver`. The driver refuses dead or admin-down
+agents, unsupported VNICs and network types, missing physnet/VLAN mappings, VLAN IDs outside the
+agent's reported range, and port-security bindings unless both `MAC_SPOOF`
+and `ARP_SPA` are advertised. It binds accepted ports as `bsd_tap` with L2
+connectivity and port filtering. Its first package artifact omitted the
+Neutron entry point because the wheel build reused an extracted source copy;
+after changing setup.cfg to `[options.entry_points]`, cleaning and rebuilding
+the port produced `entry_points.txt` with the `5bsd` mechanism registration.
+The package builds in BATCH mode, but `NO_DEPENDS=yes` leaves Neutron and
+neutron-lib unregistered, so dependency closure and installability remain
+unproved. With the pinned staged Neutron packages and
+`EVENTLET_NO_GREENDNS=yes`, the driver suite passes 5/5 and the built wheel's
+`5bsd` entry point loads `FiveBSDMechanismDriver`. This exercises local plugin
+import and binding decisions only; the agent, BSDNetwork endpoints, dependency
+closure, and guest runtime remain unqualified.
 
 Progress against this plan is recorded in "Finish progress" below.
 
@@ -481,3 +503,291 @@ processes; QEMU did power the guest off normally, and the provider's final
 Kyua control case passed.  Do not interpret this as a Nova compute driver
 failure: the request did not reach the compute assertions, and a TCG guest
 cannot run bhyve here.
+
+Compute-test flow correction (2026-12-21)
+-----------------------------------------
+
+The OS-C5 log shows the server-create request that timed out occurred before
+`guest-nova-api.py` started libvirtd or nova-compute. `--compute` had
+unconditionally run the separate no-host control-plane create first, even
+though OS-V11 already qualifies that case. The compute run now skips that
+no-host create and proceeds directly from API authorization checks to starting
+libvirtd/nova-compute, then tests compute registration and a server build.
+This removes redundant work from the compute path; it does not establish why
+the pre-compute request exceeded the API worker timeout, and does not remove
+any evidence requirement because the no-host case remains in OS-V11. Python
+3.12 syntax compilation and `git diff --check` pass. No guest rerun is claimed;
+the available QEMU guest still lacks nested SVM for bhyve execution.
+
+Port metadata audit (2026-12-21)
+--------------------------------
+
+`check-service-deps.py` passes for the five service source archives and
+current BROKEN-state policy. `check-port-versions.py` initially rejected
+Nova's `qemu-img:emulators/qemu@tools` executable dependency because it only
+understood version-qualified package declarations. The checker now separates
+versioned package requirements, absolute executable paths, and bare
+command/package patterns. For a bare requirement it checks the selected
+origin/flavor is available, accepts a matching PKGBASE pattern, or verifies
+the command appears in the flavor's PLIST. Both scripts now pass: 236
+versioned declarations and one executable declaration across 97
+origin/flavor pairs, with zero problems. This validates metadata and port
+availability only, not a fresh build or package closure.
+
+Nova/os-vif VIF boundary follow-up (2026-12-21)
+-----------------------------------------------
+
+The `vif_plug_bsd` plugin and Nova's `bsd_tap` conversion now reject broker
+interface names that are too short, contain path separators or whitespace,
+or contain non-ASCII characters. The valid form is a 4-15 character ASCII
+`tap` name followed by alphanumeric, underscore, dot or hyphen characters.
+New malformed-name cases pass in the os-vif plugin and Nova conversion suites.
+The full affected modules pass 8/8 plugin tests and 283/283 Nova VIF and
+libvirt metadata tests.
+
+Both current ports stage and package with `NO_DEPENDS=yes`; package metadata
+identifies `py312-os-vif-5.2.1_3` and `py312-nova-34.1.0_5`. The maintained
+host staging driver also reports `STAGED` and passes `check-plist` for
+`devel/py-os-vif@py312`. The current version audit reports 244 versioned and
+one executable declaration across 98 origin/flavor pairs, with zero
+problems. These checks do not establish package dependency closure, Fabric
+broker operation, or nova-compute qualification. No `/usr/src` package,
+staging, signing, verification or publication inputs changed, so no
+`build-bsd` frontend/backend update is required.
+
+Neutron binding-generation RPC slice (2026-12-21)
+------------------------------------------------
+
+The Neutron port is now at `29.0.0_1` and adds the RPC 1.10 server/client
+surface for binding-generation fencing. Device details carry the current port
+revision. Fenced up/down calls require that generation for `bsd_tap`; the
+ML2 plugin locks the port row and checks both the revision and requesting
+host's binding before changing status. The normal RPC path for other VIF
+types remains unchanged. Focused RPC and ML2 database fencing tests pass (8/8); the wider agent plus ML2 RPC modules report 70 passing tests with two
+unrelated oslo-config setup errors (`[AGENT].report_interval` not registered
+in this direct unittest invocation). The maintained `stage.py` driver stages
+Neutron and passes `check-plist`; a `NO_DEPENDS=yes` package builds. The ML2
+database cases cover stale-generation and wrong-host refusal. The custom
+foreground agent still needs to send these generations, and migration/restart
+fencing remains unqualified.
+
+
+ML2 agent protocol-version gate (2026-12-21)
+------------------------------------------
+
+The native mechanism driver now requires `configurations.bsd_fabric_version`
+to be exactly integer version 1 before binding any network. Missing, obsolete,
+future, boolean and string values fail closed. The driver tests pass 6/6. A maintained 252-port Neutron-plus-driver plan was generated at
+`/usr/obj/5BSD-openstack-work/logs/plan-neutron-networking.json`. Forced
+staging of `py-networking-5bsd` passed, including `check-plist`, and the staged
+`5bsd` entry point loads `FiveBSDMechanismDriver`. Guest dependency closure
+and API integration still need to consume the new plan. A fresh version audit
+checks 244 versioned and one executable declarations across 98 service
+origin/flavor pairs with zero problems. This does not provide the missing
+Neutron agent or BSDNetwork service.
+
+
+Neutron native Fabric client adapter (2026-12-21)
+-------------------------------------------------
+
+Added `networking_5bsd.fabric`, a ctypes adapter for the current
+`libnetworkcmp` Fabric ABI. It opens only the SwitchBoard-resolved native
+client and provides typed ensure/delete/bind/unbind/policy/group/get calls.
+It validates Neutron policy inputs, holds backing arrays through native calls,
+and lets an operation retain its request ID across a retry. An ABI layout
+probe compiled against the current `networkcmp.h` matched all ctypes struct
+sizes and offsets on this host. Six adapter ABI/policy/request-ID tests and six
+ML2 binding tests pass. The maintained Neutron-plus-driver staging plan
+force-stages the package and passes `check-plist`. No live native library or
+BSDNetwork Fabric server is present in this host test, and no foreground
+Neutron agent uses the adapter yet; this is the transport binding groundwork,
+not an operational broker qualification.
+
+
+Neutron Fabric event processor (2026-12-21)
+------------------------------------------
+
+Added `FabricEventProcessor` to consume the core actions needed by a
+foreground Neutron agent: resync host ports, fetch each bound port and its
+security-group policy, update remote-group members, ensure the network, and
+record a generation-fenced bind. It does not report a port up from the bind
+reply. `process_port_ready` and `process_fabric_reconciled` require a broker
+readiness event and verify the exact binding generation first; this avoids
+the Nova tap-creation race without device polling. Port delete uses the
+current fabric generation. Nine event-processor tests pass, covering ordering,
+resync, stale generations, unmapped physnets, unsupported address-group
+policy, host-scoped binding callbacks, and broker-derived agent state. Neutron fanout callbacks now cover
+port/network/binding and security-group notifications, and
+`start_neutron_consumers` registers them on Neutron's agent topics. This helper
+does not own a service lifecycle or call Neutron's agent `report_state`; it
+also has no native Fabric Watch subscription connected to the reconciliation
+callback. `build_agent_state` now derives feature flags and VLAN ranges from
+the negotiated Fabric protocol snapshot and rejects configured physnets absent
+from that snapshot. `FabricAgentService` below owns report-state and consumer
+lifecycle. The broker Watch transport and live BSDNetwork integration remain
+open.
+
+Neutron foreground service entry point (2026-12-21)
+---------------------------------------------------
+
+Added `neutron-5bsd-agent` as a console entry point. `FabricAgentService`
+opens the SwitchBoard-resolved Fabric client, builds state only from the
+broker's negotiated capabilities, registers Neutron RPC consumers, reports
+its state and server-assigned agent ID, resyncs host bindings, and sends
+periodic heartbeats. Startup fails if Fabric negotiation or the initial
+Neutron state report fails. Configuration uses Neutron's normal config files
+plus `[5BSD] physical_interface_mappings = physnet:interface`; every mapping
+must be present in the broker's physnet snapshot. The entry point and source
+are in the forced staged package, whose `check-plist` passes. Service tests
+pass 3/3 with the Neutron 29 staged API modules; the processor suite passes
+9/9 and Fabric adapter suite 6/6. The maintained 252-entry plan now stages
+252/252 ports. `py-google-re2` initially exposed a pathspec optional-backend
+import failure while its extension was still building; pathspec now treats
+any RE2 import failure as unavailable and selects its fallback, and both
+ports stage successfully. The staging helper treats unresolved graphs as
+failure, seeds completed overlay markers, and the Python build-tool bootstrap
+cycle was staged in order. Live message-bus testing, Fabric Watch
+notifications and the BSDNetwork Fabric server remain open, so this does not
+qualify the agent for deployment.
+
+Guest export identity checks (2026-12-22; qualification pending)
+--------------------------------------------------------------
+The runtime-closure/export helpers under /usr/obj/5BSD-openstack-work/tools
+now retain RUN/LIB dependency edges and fail on metadata-command errors.
+The exporter omits a runtime port only when its origin and exact selected
+package identity are present in the baseline archives. An older package of
+the same origin is not satisfaction (the current baseline has Python
+3.12.15_1 while the refreshed staging plan selects 3.12.15_2).
+
+Exports pin the checked clean git commit, check archive creation and
+extraction separately, reject a stale closure or checkout changes during
+export, and record expected-packages.txt. PROVENANCE is the completion
+marker; the guest refuses an input tree without it. Partial exports use
+runtime dependency edges when supplied by the updated closure helper.
+
+The guest installs selected archives with pkg add -f (dependency checks
+remain enabled), verifies each installed origin/package identity, then
+checks the export's expected runtime identities before pkg check -d -a.
+This permits a selected package to replace an older baseline version without
+counting a successful no-op as an upgrade. Existing completed exports without
+expected-packages.txt retain per-archive checks. These changes have passed
+syntax checks only; baseline-upgrade and complete closure qualification are
+pending a new committed export and guest run.
+
+Snapshot-based agent recovery (2026-12-22; live qualification pending)
+-------------------------------------------------------------------
+The Python Fabric adapter now copies a complete native Snapshot into immutable
+records and releases the native allocation before returning. The service takes
+that capture before reconciling Neutron state, then starts Watch at the captured
+high watermark. Startup, cursor expiry and reconnection use the same sequence.
+A failed reconciliation leaves the cursor unset, so recovery is retried before
+consuming events. Captured network generations seed the processor's deletion
+fences without overwriting generations learned by newer RPC processing.
+
+The [5BSD] options snapshot_max_networks (default 256) and snapshot_max_ports
+(default 1024) bound capture allocation. Configure them to cover the provider's
+inventory limits. An oversized inventory fails recovery; it is never truncated.
+These options do not increase the provider's configured capacity.
+
+Captured port inventory still needs migration-aware orphan reconciliation;
+this change does not delete compute-owned taps or qualify full recovery.
+The BSDNetwork provider, native client build/guest qualification, and live
+concurrent event/recovery qualification remain required. The adapter requires
+libnetworkcmp's Snapshot API; an older installed library is not sufficient.
+
+Host-specific migration recovery (2026-12-22; qualification pending)
+------------------------------------------------------------------
+Neutron RPC 1.11 adds get_fabric_port_details. The maintained
+patch-5bsd_fabric_binding_details reads the exact port/host binding, including
+INACTIVE destinations, without binding the port or changing its global status.
+Responses distinguish ABSENT, PENDING, FOREIGN and BOUND; BOUND includes the
+host, ACTIVE/STANDBY role and revision used for generation fencing. This also
+avoids using get_device_details' status-changing read for Fabric recovery.
+Deploying the revised agent requires the correspondingly patched server.
+
+The agent now resolves every host-list candidate through this RPC: a list
+entry can project the source binding's VIF type despite a destination binding
+on this host. Snapshot's ports supplement those candidates. Fresh absent or
+foreign bindings revoke only a captured nonzero expectation generation;
+PENDING bindings and compute-only plugs are retained. ESTALE propagates so
+service recovery takes another capture instead of deleting a newer binding.
+
+This supersedes the captured-port cleanup limitation above, but does not
+complete migration. Destination readiness notification for the inactive
+binding, database concurrency, message-bus integration, live provider
+qualification, and rebuilt matching packages remain required. Current RPC
+checks use mocked port contexts; they are not database concurrency evidence.
+
+Fenced destination readiness (2026-12-22; live qualification pending)
+------------------------------------------------------------------
+The agent now reports STANDBY readiness after observing the matching Fabric
+binding generation. RPC 1.11 carries binding_role=STANDBY; the server verifies
+the exact destination host's inactive bsd_tap binding and port revision under
+row locks, captures the instance identity, leaves the transaction, and queues
+Nova's existing network-vif-plugged notification. Source status and active
+binding are unchanged. Disabled/missing notification support is an error;
+agent readiness remains pending if notification raises. ACTIVE retains the
+existing fenced status-update path.
+
+Three database unit cases cover inactive-host reads, exact identity/deletion,
+and destination readiness fences without source status/revision changes. Five
+RPC cases cover binding responses and notification behavior; the successful
+readiness case invokes the real Nova notifier with a mocked event queue.
+All eight pass. These are SQLite-backed unit checks, not MariaDB concurrency,
+a live message bus, or evidence that Nova received an event.
+
+Package identities advance to py312-neutron-29.0.0_2 and
+py312-networking-5bsd-1.0.0_1; the agent requires neutron>=29.0.0_2. RPC version
+negotiation also requires the matching server for the new methods. Packages
+must still be rebuilt and qualified before deployment. This supersedes the
+missing readiness-notification implementation noted above; live migration,
+provider/VIF integration and production database concurrency remain open.
+
+Libvirt Fabric descriptor handoff (2026-12-22; linked build pending)
+-----------------------------------------------------------------
+The devel/libvirt patch-5bsd_fabric adds an explicit driver_bhyve_fabric Meson
+feature, enabled with the port's BHYVE option. Configuration requires the base
+networkcmp Fabric API and cap_process API; it does not silently build without
+the requested support. The installed host networkcmp header currently lacks
+that API, so a matching isolated base SDK/stage is required for the full build.
+
+For unmanaged virtio Ethernet targets, the bhyve command builder reads exactly
+one matching port record from Nova's namespaced domain metadata, uses the
+domain UUID plus port UUID/plug generation to call OpenPortData, and passes
+the returned endpoint via virCommandPassFD(CLOSE_PARENT) as tapfd:<fd>.
+Request IDs are monotonic across sessions in the libvirtd process. A child
+pre-exec syscall installs an explicit no-discovery-route context. Cleanup
+leaves these taps to Nova/Fabric instead of deleting them as managed bridges.
+
+Nova's patch-5bsd_fabric_xml removes the redundant, unnamespaced source element:
+the Ethernet designer sets target_dev, while that element read source_dev,
+which was unset. Identity stays in the namespaced metadata. Direct isolated
+checks of the real config/designer modules pass. Revisions are
+libvirt-12.9.0_3 and py312-nova-34.1.0_7; Nova's LIBVIRT option requires the new
+libvirt revision.
+
+Helper, command-builder and cleanup files pass compiler syntax checks using
+the existing libvirt compile flags and matching source headers. XML-to-command
+fixtures cover a valid capture identity, zero generation and duplicate target
+metadata; they have not run. Linked build, descriptor inheritance/lifetime,
+no-route child behavior, actual domain boot and migration callbacks remain
+required. These changes do not establish provider readiness or live migration.
+
+Fabric Python request identity (2026-12-22)
+-----------------------------------------
+The networking_5bsd.fabric module shares its request-ID allocator across
+FabricClient instances and reconnects in the service process. Closing a client
+does not reset it. Allocate with new_request_id(), retain the ID for retries
+of that same operation, and do not assign it to a different operation. An
+explicit retry ID advances the automatic allocator past that value to prevent
+later reuse; the provider must still validate request identity and contents.
+A fork child gets a fresh allocator/lock through the at-fork hook, but inherited
+client objects remain unusable. A new child client still needs service admission;
+this allocator does not grant launched-main authority. Exhaustion refuses new
+IDs without wrapping, while explicit retries remain available.
+
+This is a client allocation fix, not provider journal/replay qualification.
+The provider's bounded retention/eviction contract and persistent operation
+journal remain unfinished. The shared Python allocator covers this module's
+clients in the service interpreter; any independent native caller must
+coordinate its request IDs within the same process identity too.

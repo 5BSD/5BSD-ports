@@ -1,0 +1,368 @@
+--- src/bhyve/bhyve_command.c.orig
++++ src/bhyve/bhyve_command.c
+@@ -26,6 +26,7 @@
+ #include "bhyve_capabilities.h"
+ #include "bhyve_command.h"
+ #include "bhyve_domain.h"
++#include "bhyve_fabric.h"
+ #include "bhyve_conf.h"
+ #include "bhyve_driver.h"
+ #include "domain_validate.h"
+@@ -101,6 +102,9 @@
+                                net->info.addr.pci.slot, nic_model, macaddr);
+         return 0;
+     case VIR_DOMAIN_NET_TYPE_ETHERNET:
++#ifdef WITH_BHYVE_FABRIC
++        return bhyveFabricBuildNet(def, net, cmd, dryRun);
++#endif
+     case VIR_DOMAIN_NET_TYPE_DIRECT:
+     case VIR_DOMAIN_NET_TYPE_VHOSTUSER:
+     case VIR_DOMAIN_NET_TYPE_SERVER:
+@@ -1130,6 +1134,10 @@
+     unsigned nisacontrollers = 0;
+     unsigned nvcpus = virDomainDefGetVcpus(def);
+     size_t ncells = virDomainNumaGetNodeCount(def->numa);
++
++#ifdef WITH_BHYVE_FABRIC
++    virCommandSetPreExecHook(cmd, bhyveFabricNoRoute, NULL);
++#endif
+ 
+     /* Monitor mode */
+     if (!driver->privileged) {
+--- src/bhyve/meson.build.orig
++++ src/bhyve/meson.build
+@@ -3,6 +3,7 @@
+   'bhyve_command.c',
+   'bhyve_conf.c',
+   'bhyve_firmware.c',
++  'bhyve_fabric.c',
+   'bhyve_parse_command.c',
+   'bhyve_device.c',
+   'bhyve_domain.c',
+@@ -16,6 +17,17 @@
+ stateful_driver_source_files += bhyve_sources
+ 
+ if conf.has('WITH_BHYVE')
++  bhyve_fabric_dep = []
++  if get_option('driver_bhyve_fabric').enabled()
++    bhyve_fabric_dep = cc.find_library('networkcmp', required: true)
++    if not cc.has_header('networkcmp.h') or not cc.has_header('sys/cap_process.h')
++      error('5BSD Fabric requires the matching base development headers')
++    endif
++    if not cc.has_function('networkcmp_fabric_open_port_data', prefix: '#include <networkcmp.h>', dependencies: bhyve_fabric_dep) or not cc.has_function('cap_process', prefix: '#include <sys/cap_process.h>')
++      error('5BSD Fabric requires the matching base client and cap_process ABI')
++    endif
++    conf.set('WITH_BHYVE_FABRIC', 1)
++  endif
+   bhyve_driver_impl = static_library(
+     'virt_driver_bhyve_impl',
+     [
+@@ -23,6 +35,7 @@
+     ],
+     dependencies: [
+       access_dep,
++      bhyve_fabric_dep,
+       libkvm_dep,
+       libutil_dep,
+       src_dep,
+--- src/bhyve/bhyve_process.c.orig
++++ src/bhyve/bhyve_process.c
+@@ -83,6 +83,12 @@
+         virDomainNetDef *net = vm->def->nets[i];
+         virDomainNetType actualType = virDomainNetGetActualType(net);
+ 
++#ifdef WITH_BHYVE_FABRIC
++        /* Nova/Fabric own the tap. libvirt owns only its passed data end. */
++        if (actualType == VIR_DOMAIN_NET_TYPE_ETHERNET &&
++            net->managed_tap == VIR_TRISTATE_BOOL_NO)
++            continue;
++#endif
+         if (net->ifname) {
+             ignore_value(virNetDevBridgeRemovePort(
+                              virDomainNetGetActualBridgeName(net),
+--- meson_options.txt.orig
++++ meson_options.txt
+@@ -146,3 +146,5 @@
+ option('ssh_proxy', type: 'feature', value: 'auto', description: 'Build ssh-proxy for ssh over vsock')
+ option('sysctl_config', type: 'feature', value: 'auto', description: 'Whether to install sysctl configs')
+ option('tls_priority', type: 'string', value: 'auto', description: 'set the default TLS session priority string')
++
++option('driver_bhyve_fabric', type: 'feature', value: 'disabled', description: '5BSD Fabric data descriptors for bhyve')
+--- /dev/null
++++ src/bhyve/bhyve_fabric.c
+@@ -0,0 +1,130 @@
++/* 5BSD Fabric descriptor handoff. SPDX-License-Identifier: LGPL-2.1-or-later */
++#include <config.h>
++#ifdef WITH_BHYVE_FABRIC
++#include <errno.h>
++#include <stdatomic.h>
++#include <stdint.h>
++#include <unistd.h>
++#include <sys/cap_process.h>
++#include <networkcmp.h>
++#include <libxml/xpathInternals.h>
++#include "bhyve_fabric.h"
++#include "virerror.h"
++#include "virstring.h"
++#include "viruuid.h"
++#include "virxml.h"
++
++#define VIR_FROM_THIS VIR_FROM_BHYVE
++#define NOVA_NS "http://openstack.org/xmlns/libvirt/nova/1.1"
++
++/* The provider journal keys requests by process, not by session. */
++static _Atomic uint64_t nextRequest = 1;
++
++int
++bhyveFabricNoRoute(void *opaque G_GNUC_UNUSED)
++{
++    /* Direct syscall only: this hook executes in the forked child. */
++    return cap_process(MAC_CAP_PROCESS_SET_NONE, -1, 0, NULL);
++}
++
++static int
++bhyveFabricIdentity(const virDomainDef *def, const virDomainNetDef *net,
++                    char portID[VIR_UUID_STRING_BUFLEN], uint64_t *generation)
++{
++    g_autoptr(xmlXPathContext) ctxt = NULL;
++    g_autofree xmlNodePtr *nodes = NULL;
++    unsigned char uuid[VIR_UUID_BUFLEN];
++    unsigned long long value;
++    bool found = false;
++    int count;
++    int i;
++
++    if (!net->ifname || net->managed_tap != VIR_TRISTATE_BOOL_NO ||
++        net->model != VIR_DOMAIN_NET_MODEL_VIRTIO || !def->metadata)
++        goto invalid;
++    ctxt = xmlXPathNewContext(def->metadata->doc);
++    if (!ctxt)
++        goto invalid;
++    ctxt->node = def->metadata;
++    if (xmlXPathRegisterNs(ctxt, BAD_CAST "nova", BAD_CAST NOVA_NS) < 0)
++        goto invalid;
++    count = virXPathNodeSet("./nova:instance/nova:ports/nova:port", ctxt, &nodes);
++    if (count < 0)
++        return -1;
++    for (i = 0; i < count; i++) {
++        g_autofree char *name = virXMLPropString(nodes[i], "bsd-devname");
++        g_autofree char *id = NULL;
++        if (!name || STRNEQ(name, net->ifname))
++            continue;
++        id = virXMLPropString(nodes[i], "uuid");
++        if (found || !id || strlen(id) != VIR_UUID_STRING_BUFLEN - 1 ||
++            virUUIDParse(id, uuid) < 0 ||
++            virXMLPropULongLong(nodes[i], "bsd-plug-gen", 10,
++                               VIR_XML_PROP_REQUIRED, &value) < 0 || !value)
++            goto invalid;
++        virUUIDFormat(uuid, portID);
++        *generation = value;
++        found = true;
++    }
++    if (found)
++        return 0;
++ invalid:
++    virReportError(VIR_ERR_XML_ERROR, "%s",
++                   "5BSD Fabric requires an unmanaged virtio Ethernet target "
++                   "and one matching Nova port UUID/plug generation");
++    return -1;
++}
++
++int
++bhyveFabricBuildNet(const virDomainDef *def, const virDomainNetDef *net,
++                   virCommand *cmd, bool dryRun)
++{
++    struct networkcmp_fabric_client *client = NULL;
++    char portID[VIR_UUID_STRING_BUFLEN];
++    char instanceID[VIR_UUID_STRING_BUFLEN];
++    char mac[VIR_MAC_STRING_BUFLEN];
++    uint64_t generation, request;
++    int fd = -1;
++    int error;
++
++    if (bhyveFabricIdentity(def, net, portID, &generation) < 0)
++        return -1;
++    virUUIDFormat(def->uuid, instanceID);
++    virMacAddrFormat(&net->mac, mac);
++    if (dryRun) {
++        /* Command fixture placeholder only; no session or data endpoint opens. */
++        fd = 3;
++    } else {
++        request = atomic_load_explicit(&nextRequest, memory_order_relaxed);
++        do {
++            if (request == UINT64_MAX) {
++                virReportSystemError(EOVERFLOW, "%s", "Fabric request IDs exhausted");
++                return -1;
++            }
++        } while (!atomic_compare_exchange_weak_explicit(
++                     &nextRequest, &request, request + 1,
++                     memory_order_relaxed, memory_order_relaxed));
++        if (networkcmp_fabric_client_open(&client) < 0)
++            goto failed;
++        if (networkcmp_fabric_open_port_data(client, request, instanceID,
++                                            portID, generation, &fd) < 0)
++            goto failed;
++        networkcmp_fabric_client_close(client);
++        client = NULL;
++        /* virCommand owns the descriptor even if command construction fails. */
++        virCommandPassFD(cmd, fd, VIR_COMMAND_PASS_FD_CLOSE_PARENT);
++    }
++    virCommandAddArg(cmd, "-s");
++    virCommandAddArgFormat(cmd, "%d:0,virtio-net,tapfd:%d,mac=%s",
++                          net->info.addr.pci.slot, fd, mac);
++    return 0;
++ failed:
++    error = errno;
++    if (client)
++        networkcmp_fabric_client_close(client);
++    if (fd >= 0)
++        close(fd);
++    virReportSystemError(error, "%s", "Cannot open 5BSD Fabric port data");
++    return -1;
++}
++#endif
+--- /dev/null
++++ src/bhyve/bhyve_fabric.h
+@@ -0,0 +1,9 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#pragma once
++#include "domain_conf.h"
++#include "vircommand.h"
++#ifdef WITH_BHYVE_FABRIC
++int bhyveFabricBuildNet(const virDomainDef *def, const virDomainNetDef *net,
++                       virCommand *cmd, bool dryRun);
++int bhyveFabricNoRoute(void *opaque);
++#endif
+--- tests/bhyvexml2argvtest.c.orig
++++ tests/bhyvexml2argvtest.c
+@@ -22,6 +22,7 @@
+     FLAG_EXPECT_PARSE_ERROR     = 1 << 1,
+     FLAG_EXPECT_PREPARE_ERROR   = 1 << 2,
+     FLAG_UNPRIVILEGED           = 1 << 3,
++    FLAG_FABRIC_DRY_RUN          = 1 << 4,
+ } virBhyveXMLToArgvTestFlags;
+ 
+ static int testCompareXMLToArgvFiles(const char *xml,
+@@ -70,7 +71,8 @@
+         goto out;
+     }
+ 
+-    cmd = virBhyveProcessBuildBhyveCmd(&driver, vm->def, false);
++    cmd = virBhyveProcessBuildBhyveCmd(
++        &driver, vm->def, (flags & FLAG_FABRIC_DRY_RUN) != 0);
+     if (vm->def->os.loader)
+         ldcmd = virCommandNew("dummy");
+     else
+@@ -230,6 +232,11 @@
+     virBhyveCapsSet(driver.bhyvecaps, BHYVE_CAP_LPC_TPM);
+ 
+     DO_TEST("base");
++#ifdef WITH_BHYVE_FABRIC
++    DO_TEST_FULL("fabric", FLAG_FABRIC_DRY_RUN);
++    DO_TEST_FULL("fabric-zero-generation", FLAG_FABRIC_DRY_RUN | FLAG_EXPECT_FAILURE);
++    DO_TEST_FULL("fabric-duplicate", FLAG_FABRIC_DRY_RUN | FLAG_EXPECT_FAILURE);
++#endif
+     DO_TEST_UNPRIVILEGED_FAILURE("base");
+     DO_TEST("bootorder");
+     DO_TEST_FAILURE("bootorder-invalid-index");
+--- /dev/null
++++ tests/bhyvexml2argvdata/x86_64/bhyvexml2argv-fabric.xml
+@@ -0,0 +1,24 @@
++<domain type='bhyve'>
++  <name>bhyve</name>
++  <uuid>df3be7e7-a104-11e3-aeb0-50e5492bd3dc</uuid>
++  <memory>219136</memory>
++  <vcpu>1</vcpu>
++  <os>
++    <type>hvm</type>
++  </os>
++<metadata><nova:instance xmlns:nova='http://openstack.org/xmlns/libvirt/nova/1.1'><nova:ports><nova:port uuid='dc065497-3c8d-4f44-8fb4-e1d33c16a536' bsd-devname='tapdc0654973c8' bsd-plug-gen='19'/></nova:ports></nova:instance></metadata>
++  <devices>
++    <disk type='file'>
++      <driver name='file' type='raw'/>
++      <source file='/tmp/freebsd.img'/>
++      <target dev='hda' bus='sata'/>
++      <address type='drive' controller='0' bus='0' target='2' unit='0'/>
++    </disk>
++    <interface type='ethernet'>
++      <mac address='52:54:00:b9:94:02'/>
++      <model type='virtio'/>
++      <target dev='tapdc0654973c8' managed='no'/>
++      <address type='pci' domain='0x0000' bus='0x00' slot='0x03' function='0x0'/>
++    </interface>
++  </devices>
++</domain>
+--- /dev/null
++++ tests/bhyvexml2argvdata/x86_64/bhyvexml2argv-fabric-zero-generation.xml
+@@ -0,0 +1,24 @@
++<domain type='bhyve'>
++  <name>bhyve</name>
++  <uuid>df3be7e7-a104-11e3-aeb0-50e5492bd3dc</uuid>
++  <memory>219136</memory>
++  <vcpu>1</vcpu>
++  <os>
++    <type>hvm</type>
++  </os>
++<metadata><nova:instance xmlns:nova='http://openstack.org/xmlns/libvirt/nova/1.1'><nova:ports><nova:port uuid='dc065497-3c8d-4f44-8fb4-e1d33c16a536' bsd-devname='tapdc0654973c8' bsd-plug-gen='0'/></nova:ports></nova:instance></metadata>
++  <devices>
++    <disk type='file'>
++      <driver name='file' type='raw'/>
++      <source file='/tmp/freebsd.img'/>
++      <target dev='hda' bus='sata'/>
++      <address type='drive' controller='0' bus='0' target='2' unit='0'/>
++    </disk>
++    <interface type='ethernet'>
++      <mac address='52:54:00:b9:94:02'/>
++      <model type='virtio'/>
++      <target dev='tapdc0654973c8' managed='no'/>
++      <address type='pci' domain='0x0000' bus='0x00' slot='0x03' function='0x0'/>
++    </interface>
++  </devices>
++</domain>
+--- /dev/null
++++ tests/bhyvexml2argvdata/x86_64/bhyvexml2argv-fabric-duplicate.xml
+@@ -0,0 +1,24 @@
++<domain type='bhyve'>
++  <name>bhyve</name>
++  <uuid>df3be7e7-a104-11e3-aeb0-50e5492bd3dc</uuid>
++  <memory>219136</memory>
++  <vcpu>1</vcpu>
++  <os>
++    <type>hvm</type>
++  </os>
++<metadata><nova:instance xmlns:nova='http://openstack.org/xmlns/libvirt/nova/1.1'><nova:ports><nova:port uuid='dc065497-3c8d-4f44-8fb4-e1d33c16a536' bsd-devname='tapdc0654973c8' bsd-plug-gen='19'/><nova:port uuid='dc065497-3c8d-4f44-8fb4-e1d33c16a536' bsd-devname='tapdc0654973c8' bsd-plug-gen='19'/></nova:ports></nova:instance></metadata>
++  <devices>
++    <disk type='file'>
++      <driver name='file' type='raw'/>
++      <source file='/tmp/freebsd.img'/>
++      <target dev='hda' bus='sata'/>
++      <address type='drive' controller='0' bus='0' target='2' unit='0'/>
++    </disk>
++    <interface type='ethernet'>
++      <mac address='52:54:00:b9:94:02'/>
++      <model type='virtio'/>
++      <target dev='tapdc0654973c8' managed='no'/>
++      <address type='pci' domain='0x0000' bus='0x00' slot='0x03' function='0x0'/>
++    </interface>
++  </devices>
++</domain>
+--- /dev/null
++++ tests/bhyvexml2argvdata/x86_64/bhyvexml2argv-fabric.args
+@@ -0,0 +1,10 @@
++bhyve \
++-c 1 \
++-m 214 \
++-u \
++-H \
++-P \
++-s 0:0,hostbridge \
++-s 2:0,ahci,hd:/tmp/freebsd.img \
++-s 3:0,virtio-net,tapfd:3,mac=52:54:00:b9:94:02 \
++bhyve
+--- /dev/null
++++ tests/bhyvexml2argvdata/x86_64/bhyvexml2argv-fabric.ldargs
+@@ -0,0 +1,4 @@
++bhyveload \
++-m 214 \
++-d /tmp/freebsd.img \
++bhyve

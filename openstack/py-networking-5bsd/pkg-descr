@@ -1,0 +1,3 @@
+Native OpenStack Neutron ML2 mechanism driver for the 5BSD network fabric.
+It binds only ports whose live agent advertises the segment and port-security
+features required by the configured network policy.

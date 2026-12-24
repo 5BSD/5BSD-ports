@@ -1,0 +1,194 @@
+--- neutron/agent/rpc.py.orig
++++ neutron/agent/rpc.py
+@@ -137,7 +137,7 @@
+               - update_device_list (indirectly, called from update_device_down
+                 and update_device_up)
+         1.10 - Fence update_device_up/down with the port binding generation.
+-        1.11 - Read host-specific Fabric bindings, including inactive bindings.
++        1.11 - Read host-specific Fabric bindings and fence standby readiness.
+     """
+ 
+     def __init__(self, topic):
+@@ -198,7 +198,15 @@
+                           agent_id=agent_id, host=host)
+ 
+     def update_device_up_fenced(self, context, device, agent_id, host,
+-                                binding_generation):
++                                binding_generation, *, role='ACTIVE'):
++        if role not in ('ACTIVE', 'STANDBY'):
++            raise ValueError("Invalid Fabric binding role")
++        if role == 'STANDBY':
++            cctxt = self.client.prepare(version='1.11')
++            return cctxt.call(context, 'update_device_up', device=device,
++                              agent_id=agent_id, host=host,
++                              binding_generation=binding_generation,
++                              binding_role=role)
+         cctxt = self.client.prepare(version='1.10')
+         return cctxt.call(context, 'update_device_up', device=device,
+                           agent_id=agent_id, host=host,
+--- neutron/plugins/ml2/plugin.py.orig
++++ neutron/plugins/ml2/plugin.py
+@@ -2326,6 +2326,36 @@
+         self.notifier.port_delete(context, port['id'])
+ 
+     @utils.transaction_guard
++    @db_api.retry_if_session_inactive()
++    def get_fabric_standby_notification(self, context, port_id, host,
++                                        binding_generation):
++        """Capture notification identity under the port revision fence.
++
++        No port status or binding is changed. Queue the notification only after
++        leaving this transaction, using the returned values, not a re-read.
++        """
++        with db_api.CONTEXT_WRITER.using(context) as session:
++            port = (session.query(models_v2.Port).filter_by(id=port_id).
++                    with_for_update().one_or_none())
++            if (port is None or type(binding_generation) is not int or
++                    binding_generation <= 0 or
++                    port.revision_number != binding_generation or
++                    not port.device_id or not uuidutils.is_uuid_like(
++                        port.device_id) or not port.device_owner.startswith(
++                        const.DEVICE_OWNER_COMPUTE_PREFIX)):
++                return None
++            binding = (session.query(models.PortBinding).
++                       filter_by(port_id=port_id, host=host).
++                       with_for_update().one_or_none())
++            if (binding is None or binding.status != const.INACTIVE or
++                    binding.vif_type != 'bsd_tap' or
++                    binding.vnic_type != portbindings.VNIC_NORMAL):
++                return None
++            return {'id': port.id, 'device_id': port.device_id,
++                    'device_owner': port.device_owner,
++                    'binding_generation': port.revision_number}
++
++    @utils.transaction_guard
+     @db_api.retry_if_session_inactive(context_var_name='plugin_context')
+     def get_fabric_port_context(self, plugin_context, port_id, host):
+         """Read an exact host binding; do not bind or update port status.
+--- neutron/plugins/ml2/rpc.py.orig
++++ neutron/plugins/ml2/rpc.py
+@@ -32,6 +32,7 @@
+ from neutron.api.rpc.handlers import dvr_rpc
+ from neutron.api.rpc.handlers import securitygroups_rpc as sg_rpc
+ from neutron.db import l3_hamode_db
++from neutron.db import models_v2
+ from neutron.db import provisioning_blocks
+ from neutron.plugins.ml2 import db as ml2_db
+ from neutron.plugins.ml2.drivers import type_tunnel
+@@ -357,6 +358,25 @@
+         port_id = plugin._device_to_port_id(rpc_context, mac_or_device,
+                                             pci_slot=pci_slot)
+         binding_generation = kwargs.get('binding_generation')
++        role = kwargs.get('binding_role', 'ACTIVE')
++        if role not in ('ACTIVE', 'STANDBY'):
++            raise ValueError("Invalid Fabric readiness role")
++        if role == 'STANDBY':
++            if not isinstance(host, str) or not host:
++                raise ValueError("Standby readiness requires a host")
++            notification = plugin.get_fabric_standby_notification(
++                rpc_context, port_id, host, binding_generation)
++            if notification is None:
++                return {'accepted': False, 'binding_generation': None}
++            if (not cfg.CONF.notify_nova_on_port_status_changes or
++                    not hasattr(plugin, 'nova_notifier')):
++                raise RuntimeError("Standby readiness requires Nova notification")
++            plugin.nova_notifier.notify_port_active_direct(
++                models_v2.Port(id=notification['id'],
++                               device_id=notification['device_id'],
++                               device_owner=notification['device_owner']))
++            return {'accepted': True,
++                    'binding_generation': notification['binding_generation']}
+         current = ml2_db.get_port(rpc_context, port_id)
+         if (current and (current.get(portbindings.VIF_TYPE) == 'bsd_tap' or
+                          binding_generation is not None)):
+--- neutron/tests/unit/plugins/ml2/test_plugin.py.orig
++++ neutron/tests/unit/plugins/ml2/test_plugin.py
+@@ -2151,6 +2151,37 @@
+         super().setUp()
+         self.revision_plugin = revision_plugin.RevisionPlugin()
+ 
++    def test_fabric_standby_notification_is_host_and_revision_fenced(self):
++        ctx = context.get_admin_context()
++        plugin = directory.get_plugin()
++        with self.port(is_admin=True, arg_list=(portbindings.HOST_ID,),
++                       device_owner='compute:nova',
++                       device_id='00000000-0000-0000-0000-000000000001',
++                       **{portbindings.HOST_ID: HOST}) as created:
++            port_id = created['port']['id']
++            with db_api.CONTEXT_WRITER.using(ctx):
++                ctx.session.add(models.PortBinding(
++                    port_id=port_id, host='destination',
++                    vnic_type=portbindings.VNIC_NORMAL, vif_type='bsd_tap',
++                    profile='{}', vif_details='{}', status=constants.INACTIVE))
++            before = plugin.get_port(ctx, port_id)
++            generation = before['revision_number']
++            self.assertIsNone(plugin.get_fabric_standby_notification(
++                ctx, port_id, HOST, generation))
++            self.assertIsNone(plugin.get_fabric_standby_notification(
++                ctx, port_id, 'absent', generation))
++            self.assertIsNone(plugin.get_fabric_standby_notification(
++                ctx, port_id, 'destination', generation - 1))
++            notice = plugin.get_fabric_standby_notification(
++                ctx, port_id, 'destination', generation)
++            self.assertEqual(port_id, notice['id'])
++            self.assertEqual(before['device_id'], notice['device_id'])
++            self.assertEqual(generation, notice['binding_generation'])
++            after = plugin.get_port(ctx, port_id)
++            self.assertEqual(before['status'], after['status'])
++            self.assertEqual(generation, after['revision_number'])
++            self.assertEqual(HOST, after[portbindings.HOST_ID])
++
+     def test_fabric_context_reads_inactive_host_without_mutation(self):
+         ctx = context.get_admin_context()
+         plugin = directory.get_plugin()
+--- neutron/tests/unit/plugins/ml2/test_rpc.py.orig
++++ neutron/tests/unit/plugins/ml2/test_rpc.py
+@@ -53,6 +53,48 @@
+                                                  self.type_manager)
+         self.plugin = mock.MagicMock()
+         directory.add_plugin(plugin_constants.CORE, self.plugin)
++
++    def test_fabric_standby_ready_notifies_without_source_status_update(self):
++        cfg.CONF.set_override('notify_nova_on_port_status_changes', True)
++        self.plugin._device_to_port_id.return_value = 'port-id'
++        self.plugin.get_fabric_standby_notification.return_value = {
++            'id': 'port-id',
++            'device_id': '00000000-0000-0000-0000-000000000001',
++            'device_owner': 'compute:nova', 'binding_generation': 17}
++        from neutron.notifiers import nova
++        notifier = object.__new__(nova.Notifier)
++        notifier.batch_notifier = mock.Mock()
++        self.plugin.nova_notifier = notifier
++        result = self.callbacks.update_device_up(
++            mock.Mock(), device='port-id', agent_id='agent', host='destination',
++            binding_generation=17, binding_role='STANDBY')
++        self.assertEqual({'accepted': True, 'binding_generation': 17}, result)
++        notifier.batch_notifier.queue_event.assert_called_once_with({
++            'server_uuid': '00000000-0000-0000-0000-000000000001',
++            'name': 'network-vif-plugged', 'status': 'completed',
++            'tag': 'port-id'})
++        self.plugin.update_port_status_if_revision.assert_not_called()
++        self.plugin.update_port_status.assert_not_called()
++        self.plugin.port_bound_to_host.assert_not_called()
++
++    def test_fabric_standby_ready_stale_or_disabled_never_completes(self):
++        self.plugin._device_to_port_id.return_value = 'port-id'
++        self.plugin.get_fabric_standby_notification.return_value = None
++        result = self.callbacks.update_device_up(
++            mock.Mock(), device='port-id', host='destination',
++            binding_generation=17, binding_role='STANDBY')
++        self.assertFalse(result['accepted'])
++        self.plugin.nova_notifier.notify_port_active_direct.assert_not_called()
++        cfg.CONF.set_override('notify_nova_on_port_status_changes', False)
++        self.plugin.get_fabric_standby_notification.return_value = {
++            'id': 'port-id',
++            'device_id': '00000000-0000-0000-0000-000000000001',
++            'device_owner': 'compute:nova', 'binding_generation': 17}
++        with self.assertRaises(RuntimeError):
++            self.callbacks.update_device_up(
++                mock.Mock(), device='port-id', host='destination',
++                binding_generation=17, binding_role='STANDBY')
++        self.plugin.nova_notifier.notify_port_active_direct.assert_not_called()
+ 
+     def test_fabric_details_active_and_inactive_without_status_write(self):
+         for role in ('ACTIVE', 'STANDBY'):

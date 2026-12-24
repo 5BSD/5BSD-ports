@@ -1,0 +1,322 @@
+--- neutron/agent/rpc.py.orig
++++ neutron/agent/rpc.py
+@@ -136,6 +136,7 @@
+               - update_device_up
+               - update_device_list (indirectly, called from update_device_down
+                 and update_device_up)
++        1.10 - Fence update_device_up/down with the port binding generation.
+     """
+ 
+     def __init__(self, topic):
+@@ -177,10 +178,24 @@
+         return cctxt.call(context, 'update_device_down', device=device,
+                           agent_id=agent_id, host=host)
+ 
++    def update_device_down_fenced(self, context, device, agent_id, host,
++                                  binding_generation):
++        cctxt = self.client.prepare(version='1.10')
++        return cctxt.call(context, 'update_device_down', device=device,
++                          agent_id=agent_id, host=host,
++                          binding_generation=binding_generation)
++
+     def update_device_up(self, context, device, agent_id, host=None):
+         cctxt = self.client.prepare(version='1.9')
+         return cctxt.call(context, 'update_device_up', device=device,
+                           agent_id=agent_id, host=host)
++
++    def update_device_up_fenced(self, context, device, agent_id, host,
++                                binding_generation):
++        cctxt = self.client.prepare(version='1.10')
++        return cctxt.call(context, 'update_device_up', device=device,
++                          agent_id=agent_id, host=host,
++                          binding_generation=binding_generation)
+ 
+     def update_device_list(self, context, devices_up, devices_down,
+                            agent_id, host, refresh_tunnels=False):
+--- neutron/plugins/ml2/plugin.py.orig
++++ neutron/plugins/ml2/plugin.py
+@@ -2441,6 +2441,39 @@
+ 
+     @utils.transaction_guard
+     @db_api.retry_if_session_inactive()
++    def update_port_status_if_revision(self, context, port_id, status, host,
++                                       binding_generation):
++        """Update status only while the active binding generation matches."""
++        full = db.partial_port_ids_to_full_ids(context, [port_id])
++        if port_id not in full:
++            return None
++        port_id = full[port_id]
++        with db_api.CONTEXT_WRITER.using(context):
++            port = (context.session.query(models_v2.Port).
++                    filter_by(id=port_id).with_for_update().one_or_none())
++            if (port is None or type(binding_generation) is not int or
++                    port.revision_number != binding_generation):
++                return None
++            binding = p_utils.get_port_binding_by_status_and_host(
++                port.port_bindings, const.ACTIVE, raise_if_not_found=False,
++                port_id=port_id)
++            if binding is None:
++                binding = p_utils.get_port_binding_by_status_and_host(
++                    port.port_bindings, const.INACTIVE,
++                    raise_if_not_found=False, port_id=port_id)
++                if binding is not None and binding.host == host:
++                    return False
++            if binding is None or binding.host != host:
++                return None
++            updated_id = self._safe_update_individual_port_db_status(
++                context, port, status, host)
++            if updated_id is None:
++                return None
++            return {'port_id': updated_id,
++                    'binding_generation': port.revision_number}
++
++    @utils.transaction_guard
++    @db_api.retry_if_session_inactive()
+     def update_port_statuses(self, context, port_id_to_status, host=None):
+         result = {}
+         port_ids = port_id_to_status.keys()
+--- neutron/plugins/ml2/rpc.py.orig
++++ neutron/plugins/ml2/rpc.py
+@@ -64,7 +64,7 @@
+     #       - update_device_up
+     #       - update_device_list (indirectly, called from update_device_down
+     #         and update_device_up)
+-    target = oslo_messaging.Target(version='1.9')
++    target = oslo_messaging.Target(version='1.10')
+ 
+     def __init__(self, notifier, type_manager):
+         self.setup_tunnel_callback_mixin(notifier, type_manager)
+@@ -165,6 +165,7 @@
+         entry = {'device': device,
+                  'network_id': port['network_id'],
+                  'port_id': port['id'],
++                 'binding_generation': port.get('revision_number'),
+                  'mac_address': port['mac_address'],
+                  'admin_state_up': port['admin_state_up'],
+                  'network_type': segment[api.NETWORK_TYPE],
+@@ -262,6 +263,35 @@
+         mac_or_device, pci_slot = self._device_to_mac_pci_slot(device)
+         port_id = plugin._device_to_port_id(rpc_context, mac_or_device,
+                                             pci_slot=pci_slot)
++        binding_generation = kwargs.get('binding_generation')
++        current = ml2_db.get_port(rpc_context, port_id)
++        if (current and (current.get(portbindings.VIF_TYPE) == 'bsd_tap' or
++                         binding_generation is not None)):
++            if (type(binding_generation) is not int or
++                    binding_generation <= 0):
++                LOG.warning("Ignoring unfenced 5BSD down completion for %s",
++                            mac_or_device)
++                raise exc.StaleDataError("missing 5BSD binding generation")
++            port_exists = plugin.update_port_status_if_revision(
++                rpc_context, port_id, n_const.PORT_STATUS_DOWN, host,
++                binding_generation)
++            if port_exists is None:
++                current = ml2_db.get_port(rpc_context, port_id)
++                return {'device': mac_or_device, 'exists': bool(current),
++                        'accepted': False,
++                        'binding_generation': current.get('revision_number')
++                        if current else None}
++            if port_exists is False:
++                current = ml2_db.get_port(rpc_context, port_id)
++                return {'device': mac_or_device, 'exists': bool(current),
++                        'accepted': False,
++                        'binding_generation': current.get('revision_number')
++                        if current else None}
++            self.notify_l2pop_port_wiring(
++                port_id, rpc_context, n_const.PORT_STATUS_DOWN, host)
++            return {'device': mac_or_device, 'exists': True,
++                    'accepted': True,
++                    'binding_generation': port_exists['binding_generation']}
+         port_exists = True
+         if (host and not plugin.port_bound_to_host(rpc_context,
+                                                    port_id, host)):
+@@ -298,6 +328,31 @@
+         mac_or_device, pci_slot = self._device_to_mac_pci_slot(device)
+         port_id = plugin._device_to_port_id(rpc_context, mac_or_device,
+                                             pci_slot=pci_slot)
++        binding_generation = kwargs.get('binding_generation')
++        current = ml2_db.get_port(rpc_context, port_id)
++        if (current and (current.get(portbindings.VIF_TYPE) == 'bsd_tap' or
++                         binding_generation is not None)):
++            if (type(binding_generation) is not int or
++                    binding_generation <= 0):
++                LOG.warning("Ignoring unfenced 5BSD up completion for %s",
++                            mac_or_device)
++                raise exc.StaleDataError("missing 5BSD binding generation")
++            updated = plugin.update_port_status_if_revision(
++                rpc_context, port_id, n_const.PORT_STATUS_ACTIVE, host,
++                binding_generation)
++            if updated is None:
++                LOG.info("Ignoring stale 5BSD up completion for %s",
++                         mac_or_device)
++                current = ml2_db.get_port(rpc_context, port_id)
++                return {'accepted': False,
++                        'binding_generation': current.get('revision_number')
++                        if current else None}
++            if updated is not False:
++                self.notify_l2pop_port_wiring(
++                    port_id, rpc_context, n_const.PORT_STATUS_ACTIVE, host,
++                    refresh_tunnels)
++                return {'accepted': True,
++                        'binding_generation': updated['binding_generation']}
+         port = plugin.port_bound_to_host(rpc_context, port_id, host)
+         if host and not port:
+             LOG.debug("Device %(device)s not bound to the"
+@@ -311,7 +366,7 @@
+             # agent did not provide a full one.
+             if not port:
+                 LOG.debug("Port %s not found, will not notify nova.", port_id)
+-                return
++                return {'accepted': False, 'binding_generation': None}
+             if port.device_owner.startswith(
+                     n_const.DEVICE_OWNER_COMPUTE_PREFIX):
+                 # NOTE(haleyb): It is possible for a test to override a
+@@ -320,6 +375,9 @@
+                 if (cfg.CONF.notify_nova_on_port_status_changes and
+                         hasattr(plugin, 'nova_notifier')):
+                     plugin.nova_notifier.notify_port_active_direct(port)
++                if binding_generation is not None:
++                    return {'accepted': True,
++                            'binding_generation': port.get('revision_number')}
+                 return
+         else:
+             self.update_port_status_to_active(port, rpc_context, port_id, host)
+--- neutron/tests/unit/agent/test_rpc.py.orig
++++ neutron/tests/unit/agent/test_rpc.py
+@@ -69,6 +69,27 @@
+ 
+     def test_update_device_down(self):
+         self._test_rpc_call('update_device_down')
++
++    def _test_fenced_rpc_call(self, method, rpc_method):
++        agent = rpc.PluginApi('fake_topic')
++        ctxt = oslo_context.RequestContext(user_id='fake_user',
++                                           project_id='fake_project')
++        with mock.patch.object(agent.client, 'call') as mock_call, \
++                mock.patch.object(agent.client, 'prepare') as mock_prepare:
++            mock_prepare.return_value = agent.client
++            getattr(agent, method)(ctxt, 'device', 'agent', 'host', 17)
++        mock_prepare.assert_called_once_with(version='1.10')
++        mock_call.assert_called_once_with(
++            ctxt, rpc_method, device='device', agent_id='agent', host='host',
++            binding_generation=17)
++
++    def test_update_device_up_fenced(self):
++        self._test_fenced_rpc_call('update_device_up_fenced',
++                                   'update_device_up')
++
++    def test_update_device_down_fenced(self):
++        self._test_fenced_rpc_call('update_device_down_fenced',
++                                   'update_device_down')
+ 
+     def test_tunnel_sync(self):
+         self._test_rpc_call('tunnel_sync')
+--- neutron/tests/unit/plugins/ml2/test_plugin.py.orig
++++ neutron/tests/unit/plugins/ml2/test_plugin.py
+@@ -2172,6 +2172,41 @@
+             self.assertGreater(updated_ports[0]['revision_number'],
+                                port['revision_number'])
+ 
++    def test_update_port_status_if_revision_fences_stale_generation(self):
++        ctx = context.get_admin_context()
++        plugin = directory.get_plugin()
++        host_arg = {portbindings.HOST_ID: HOST}
++        with self.port(is_admin=True,
++                       arg_list=(portbindings.HOST_ID,),
++                       **host_arg) as created:
++            port_id = created['port']['id']
++            before = plugin.get_port(ctx, port_id)['revision_number']
++            updated = plugin.update_port_status_if_revision(
++                ctx, port_id, constants.PORT_STATUS_ACTIVE, HOST, before)
++            self.assertEqual(port_id, updated['port_id'])
++            self.assertEqual(before + 1, updated['binding_generation'])
++            current = plugin.get_port(ctx, port_id)['revision_number']
++            self.assertGreater(current, before)
++            self.assertIsNone(plugin.update_port_status_if_revision(
++                ctx, port_id, constants.PORT_STATUS_DOWN, HOST, before))
++            self.assertEqual(constants.PORT_STATUS_ACTIVE,
++                             plugin.get_port(ctx, port_id)['status'])
++
++    def test_update_port_status_if_revision_rejects_wrong_host(self):
++        ctx = context.get_admin_context()
++        plugin = directory.get_plugin()
++        host_arg = {portbindings.HOST_ID: HOST}
++        with self.port(is_admin=True,
++                       arg_list=(portbindings.HOST_ID,),
++                       **host_arg) as created:
++            port_id = created['port']['id']
++            generation = plugin.get_port(ctx, port_id)['revision_number']
++            self.assertIsNone(plugin.update_port_status_if_revision(
++                ctx, port_id, constants.PORT_STATUS_ACTIVE, 'other-host',
++                generation))
++            self.assertEqual(constants.PORT_STATUS_DOWN,
++                             plugin.get_port(ctx, port_id)['status'])
++
+     def test_bind_port_bumps_revision(self):
+         updated_ports = []
+         created_ports = []
+--- neutron/tests/unit/plugins/ml2/test_rpc.py.orig
++++ neutron/tests/unit/plugins/ml2/test_rpc.py
+@@ -77,6 +77,62 @@
+         self.plugin.port_bound_to_host.return_value = False
+         notify = self._test_update_device_up('host')
+         self.assertFalse(notify.call_count)
++
++    @mock.patch('neutron.plugins.ml2.rpc.ml2_db.get_port')
++    def test_5bsd_update_device_up_requires_binding_generation(self,
++                                                               get_port):
++        get_port.return_value = {
++            'id': 'port-id', portbindings.VIF_TYPE: 'bsd_tap'}
++        self.plugin._device_to_port_id.return_value = 'port-id'
++        with mock.patch.object(self.callbacks,
++                               'notify_l2pop_port_wiring') as notify:
++            self.assertRaises(
++                exc.StaleDataError, self.callbacks.update_device_up,
++                mock.Mock(), agent_id='agent', host='host',
++                device='tapport-id')
++        self.plugin.update_port_status_if_revision.assert_not_called()
++        notify.assert_not_called()
++
++    @mock.patch('neutron.plugins.ml2.rpc.ml2_db.get_port')
++    def test_5bsd_update_device_up_ignores_stale_generation(self, get_port):
++        get_port.return_value = {
++            'id': 'port-id', portbindings.VIF_TYPE: 'bsd_tap'}
++        self.plugin._device_to_port_id.return_value = 'port-id'
++        self.plugin.update_port_status_if_revision.return_value = None
++        with mock.patch.object(self.callbacks,
++                               'notify_l2pop_port_wiring') as notify:
++            result = self.callbacks.update_device_up(
++                mock.Mock(), agent_id='agent', host='host',
++                device='tapport-id', binding_generation=17)
++        self.plugin.update_port_status_if_revision.assert_called_once_with(
++            mock.ANY, 'port-id', constants.PORT_STATUS_ACTIVE, 'host', 17)
++        notify.assert_not_called()
++        self.assertFalse(result['accepted'])
++
++    @mock.patch('neutron.plugins.ml2.rpc.ml2_db.get_port')
++    def test_5bsd_update_device_down_requires_binding_generation(self,
++                                                                 get_port):
++        get_port.return_value = {
++            'id': 'port-id', portbindings.VIF_TYPE: 'bsd_tap'}
++        self.plugin._device_to_port_id.return_value = 'port-id'
++        self.assertRaises(
++            exc.StaleDataError, self.callbacks.update_device_down,
++            mock.Mock(), agent_id='agent', host='host', device='tapport-id')
++        self.plugin.update_port_status_if_revision.assert_not_called()
++
++    @mock.patch('neutron.plugins.ml2.rpc.ml2_db.get_port')
++    def test_5bsd_update_device_up_returns_new_generation(self, get_port):
++        get_port.return_value = {
++            'id': 'port-id', portbindings.VIF_TYPE: 'bsd_tap'}
++        self.plugin._device_to_port_id.return_value = 'port-id'
++        self.plugin.update_port_status_if_revision.return_value = {
++            'port_id': 'port-id', 'binding_generation': 18}
++        with mock.patch.object(self.callbacks,
++                               'notify_l2pop_port_wiring'):
++            result = self.callbacks.update_device_up(
++                mock.Mock(), agent_id='agent', host='host',
++                device='tapport-id', binding_generation=17)
++        self.assertEqual({'accepted': True, 'binding_generation': 18}, result)
+ 
+     def test_get_device_details_without_port_context(self):
+         self.plugin.get_bound_port_context.return_value = None

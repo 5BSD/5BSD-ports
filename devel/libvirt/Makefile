@@ -1,6 +1,6 @@
 PORTNAME=	libvirt
 DISTVERSION=	12.9.0
-PORTREVISION=	2
+PORTREVISION=	3
 CATEGORIES=	devel
 MASTER_SITES=	http://libvirt.org/sources/ \
 		ftp://libvirt.org/libvirt/
@@ -42,7 +42,7 @@ ZFS_DESC=	ZFS storage driver
 
 OPTIONS_SUB=	yes
 
-BHYVE_MESON_ENABLED=	driver_bhyve
+BHYVE_MESON_ENABLED=	driver_bhyve driver_bhyve_fabric
 
 QEMU_MESON_ENABLED=	driver_qemu
 QEMU_RUN_DEPENDS=	dmidecode:sysutils/dmidecode \

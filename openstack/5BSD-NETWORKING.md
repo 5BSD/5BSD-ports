@@ -1,8 +1,37 @@
-# 5BSD native Neutron integration: research and initial slice
+# 5BSD native Neutron integration: research and implementation direction
 
-Status: source analysis, not implemented or verified. Applies to Neutron
-29.0.0 and Nova 34.1.0 release sources. Existing
-service recipes remain BROKEN. This document does not authorize deployment.
+Status: research findings below remain useful, but the candidate architecture
+and first-slice proposal have been superseded by the owner-approved design at
+`/home/koryheard/5bsd-designs/network-stacks-and-broker.md` (rev 1.3a).
+Applies to Neutron 29.0.0, Nova 34.1.0 and os-vif 5.2.1 release sources.
+The branch contains an unqualified `bsd_tap` VIF conversion, a `vif_plug_bsd`
+plugin calling libnetworkcmp, Nova plug-before-XML ordering, destination
+migration-role propagation through Nova to a versioned os-vif field, and a
+fail-closed `5bsd` ML2 mechanism driver. The `neutron-5bsd-agent` entry point
+and service lifecycle are implemented, with explicit `workers=1, no_fork=True`
+to keep the serving process in the launched main identity under either
+oslo.service backend. BSDNetwork still has no serving Fabric endpoint, and
+libvirt has no descriptor-only tap fd handoff. Native SwitchBoard unit
+packaging and live service integration remain incomplete; the legacy Nova
+and libvirt rc scripts still daemonize. Removing those flags without a
+native supervisor path would block legacy rc startup. The network service
+recipes remain BROKEN and no end-to-end deployment is qualified.
+
+The libvirt 12.9.0 source audit narrows the handoff gap: its bhyve command
+builder supports `network` and `bridge` by creating/opening a tap through
+`virNetDevTapCreateInBridgePort`, then passes the resulting interface name
+to bhyve. Its `ethernet` type falls through to `VIR_ERR_CONFIG_UNSUPPORTED`.
+The current Nova VIF patch renders a libvirt host-backend `ethernet`
+interface and now includes the broker port UUID and plug generation on its
+`<source>` element. This prepares the per-interface metadata libvirt needs,
+but libvirt 12.9.0 does not parse those attributes yet, so it still does not
+provide a working interface path or call
+`networkcmp_fabric_open_port_data`.
+The first bhyve `tapfd:<fd>` backend now consumes an inherited tap data
+descriptor without reopening its device path and requires a stable
+`checkpoint_identity` for migration. Libvirt does not yet request or pass that
+descriptor, and BSDNetwork still does not serve the Fabric endpoint. Keep the
+VIF unqualified until those paths are implemented and tested.
 
 ## Findings
 
@@ -42,41 +71,57 @@ service recipes remain BROKEN. This document does not authorize deployment.
   will not deliver DHCP, routing, metadata, floating IPs, security groups,
   multi-host overlay, or deployable OpenStack networks.
 
-## Candidate architecture
+## ML2 binding unit checks
 
-Use an out-of-tree, versioned native L2 package, with a Neutron ML2 mechanism
-driver, a host agent and a small privileged network broker. The broker accepts
-narrow typed operations using authenticated caller identity; it does not expose
-an arbitrary command runner or remove oslo privilege checks. Evaluate 5BSD
-capability channels and SwitchBoard for transport and confinement; verify
-their availability and how service restart affects outstanding operations
-before choosing them. The broker keeps owned-object identity, request
-idempotency, operation generation, and reconciles after process/host restart.
-Never delete or adopt an interface merely because its short name matches.
-The agent reports capabilities only after verifying the matching broker and
-policy backend. A missing, stale, failed, or unsupported security backend must
-leave protected ports unbound or down, not silently remove the requested
-policy. Reconciliation must withdraw readiness if policy installation fails.
+The mechanism driver's fail-closed segment checks have focused unit tests in
+`openstack/tests/test_networking_5bsd.py`. With Neutron and neutron-lib staged
+in `OPENSTACK_SITE`, run them from the ports worktree with:
 
-Start with single-host local-segment test networks in a disposable guest,
-with two bhyve guests and no external bridge uplink. The first slice needs a
-real, explicit policy contract before any port is reported usable. Either
-implement the required security-group, allowed-address-pair and anti-spoof
-semantics for the requested port, or refuse it. An explicitly unprotected
-port may only be considered as a separate administrator-controlled test case
-after confirming the complete Neutron contract; it is not a substitute for
-supporting default protected ports. Do not change global firewall sysctls on
-the host as a side effect of the test.
+```sh
+EVENTLET_NO_GREENDNS=yes \
+PYTHONPATH="$OPENSTACK_SITE:$PWD/openstack/networking-5bsd" \
+python3.12 openstack/tests/test_networking_5bsd.py -v
+```
 
-Use a coordinated Nova VIF and 5BSD os-vif driver contract; avoid reporting an
-OVS binding when OVS is not actually in use. Decide whether to introduce a
-new VIF type or explicitly reintroduce bridge support scoped to a native
-backend only after examining Nova, neutron-lib API extension/versioning,
-os-vif plugin discovery, libvirt bhyve XML and live capabilities. Keep the
-Neutron mechanism driver independent of exact OS interface names, or make
-any mapping allocated, collision-detected, ownership-checked and durable.
+These checks cover live/admin agent state, supported segment and physnet,
+valid VLAN ranges and IDs, malformed agent feature/configuration payloads,
+both required protected-port enforcement features, and the binding payload.
+They do not exercise Neutron RPC, a live agent,
+BSDNetwork, or kernel networking, and do not qualify the driver for runtime.
 
-## First concrete implementation and qualification slice
+## Current implementation direction
+
+Implement the native Neutron ML2 mechanism driver and foreground agent from
+the approved contract in design sections 7-8. The privileged broker is part
+of BSDNetwork's existing `system.Network` provider, exposed through typed
+Fabric and Stack endpoints over SwitchBoard channels. Broker authorization
+uses the authenticated service identity and design policy; it is not an
+arbitrary command runner and does not bypass oslo privilege checks. Persist
+object identity and generations, reconcile after worker restart, and never
+adopt or delete an interface based only on its short name.
+
+The Fabric client protocol now defines a cursor-based `Watch` call. Its
+`PORT_BOUND` event carries the exact binding and port generations, allowing
+the agent to finish Neutron readiness after either ordering of tap creation
+and policy bind. A zero cursor establishes a baseline; an expired cursor
+requires object resync. The client ABI and Neutron-side watch loop are
+implemented. BSDNetwork still needs to retain and emit these events.
+
+Nova uses the new `bsd_tap` VIF type and a matching 5BSD os-vif plugin. The
+ML2 driver binds only when the live agent reports compatible features and
+physnet. Protected ports remain unbound/down until the required bridge input
+filtering, security policy, anti-spoof checks, and lifecycle contract are
+implemented. The accepted v1 configuration uses config drive with static
+network data. Qualification proceeds through NS0-NS6, OC-1, SB1, NB0-NB2,
+BV1, then OS1-OS3 in the design's stated order. VM boot and migration require
+the physical VT-x/AMD-V qualification gate; TCG did not provide nested SVM.
+
+## Historical first-slice proposal (superseded)
+
+The numbered proposal below is retained as source-analysis context. Its
+out-of-tree broker recommendation, defer-to-future decisions, and suggested
+slice order are not the current plan; use the approved design's NS/NB/BV/OS
+sequence and decisions instead.
 
 1. Specify the port lifecycle and its exact Neutron/Nova responsibilities:
    bind generation, host and network mapping, allocation, broker authorization,
@@ -128,6 +173,21 @@ broker restart are fenced end-to-end; an agent-local generation alone cannot
 prove that the stock server accepts only current completions. Treat migration
 as unsupported until this is designed and tested. Do not claim that adding a
 client-side number to the existing RPC changes the server's semantics.
+
+Implementation update (2026-12-21): the maintained Neutron port now carries
+an opt-in RPC 1.10 extension for binding-generation fencing.
+`get_device_details` returns the port's current revision as
+`binding_generation`; `update_device_up_fenced` and
+`update_device_down_fenced` send it back. Neutron requires the generation for
+`bsd_tap`, and `update_port_status_if_revision` locks the port row, compares
+the current revision, and checks the requesting host's active or inactive
+binding before accepting a status completion. Missing and stale generations
+do not update status; other VIF types retain the stock RPC path. Focused RPC
+tests pass. The native agent does not yet use this extension, and the DB
+integration tests for the row lock have not run because the host staging
+overlay lacks Neutron's `WebTest` test dependency. This is server-side
+groundwork, not end-to-end fencing qualification; migration notifications and
+broker restart still need integration tests.
 
 Neutron's port details include fixed IPs, allowed address pairs, security
 groups and port_security_enabled, with missing security state defaulting to

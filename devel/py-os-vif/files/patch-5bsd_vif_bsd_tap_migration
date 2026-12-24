@@ -1,0 +1,47 @@
+--- os_vif/objects/vif.py.orig
++++ os_vif/objects/vif.py
+@@ -89,7 +89,8 @@
+     """A 5BSD tap managed by the native network fabric."""
+ 
+     # Version 1.0: Initial release
+-    VERSION = '1.0'
++    # Version 1.1: Add an explicit destination-migration role.
++    VERSION = '1.1'
+ 
+     fields = {
+         #: Host interface name assigned by the 5BSD fabric.
+@@ -97,7 +98,17 @@
+ 
+         #: Neutron binding generation fenced by the fabric.
+         'plug_gen': fields.IntegerField(),
+-    }
++
++        #: Fabric plug role: 0 for an ordinary plug, 1 for migration target.
++        'migration': fields.IntegerField(default=0),
++    }
++
++    def obj_make_compatible(self, primitive, target_version):
++        super(VIFBsdTap, self).obj_make_compatible(
++            primitive, target_version)
++        target = versionutils.convert_version_to_tuple(target_version)
++        if target < (1, 1):
++            primitive.pop('migration', None)
+ 
+ 
+ @base.VersionedObjectRegistry.register
+--- os_vif/tests/unit/test_vif.py.orig
++++ os_vif/tests/unit/test_vif.py
+@@ -54,6 +54,13 @@
+                        vif_name="tap0123456789a",
+                        plug_gen=17)
+ 
++    def test_vif_bsd_tap_backport_1_0(self):
++        vif = objects.vif.VIFBsdTap(
++            vif_name="tap0123456789a", plug_gen=17, migration=1)
++        primitive = vif.obj_to_primitive(target_version='1.0')
++        self.assertEqual('1.0', primitive['versioned_object.version'])
++        self.assertNotIn('migration', primitive['versioned_object.data'])
++
+     def test_vif_bridge_plain(self):
+         self._test_vif(objects.vif.VIFBridge,
+                        vif_name="vif123",

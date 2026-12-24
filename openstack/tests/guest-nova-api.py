@@ -19,7 +19,9 @@ checks that:
   * a member's server create is accepted (202), the scheduler asks
     Placement for allocation candidates, finds no host (there is no
     compute service), and the server ends in ERROR with a "No valid host"
-    fault; it then deletes cleanly (404).
+    fault; it then deletes cleanly (404). This control-plane-only case is
+    skipped with --compute, because that run starts its compute service
+    before testing server creation.
 
 With --compute, libvirtd (the only privileged daemon) is started by rc.d
 with its read-write socket open to the nova group, and nova-compute by
@@ -361,25 +363,29 @@ flavor = keystone
           'admin flavor visible to the member, instance quota set and read',
           flush=True)
 
-    status, headers, data = call('POST', NOVA + '/servers', demo, {'server': {
-        'name': 'guest-server', 'imageRef': image['id'], 'flavorRef': flavor_id,
-        'networks': 'none'}}, nova_version='2.37')
-    assert status == 202, (status, data)
-    server = data['server']['id']
-    wait_log('/var/log/nova/nova-conductor.log', '/var/run/nova/nova_conductor.pid',
-             r'compute_task\.build_instances',
-             # The conductor logs the scheduling failure's traceback before
-             # the notification, so only its exit counts as a failure here.
-             r'(?!)')
-    _, _, data = call('GET', NOVA + '/servers/' + server, demo, expect=200)
-    assert data['server']['status'] == 'ERROR', data
-    assert 'No valid host' in data['server']['fault']['message'], data
-    access = open('/var/log/placement/access.log').read()
-    assert 'GET /allocation_candidates' in access, 'scheduler did not ask Placement'
-    call('DELETE', NOVA + '/servers/' + server, demo, expect=204)
-    call('GET', NOVA + '/servers/' + server, demo, expect=404)
-    print('PASS nova: server accepted, Placement asked for allocation '
-          'candidates, ERROR with "No valid host", deleted', flush=True)
+    if not COMPUTE:
+        status, _, data = call('POST', NOVA + '/servers', demo, {'server': {
+            'name': 'guest-server', 'imageRef': image['id'],
+            'flavorRef': flavor_id, 'networks': 'none'}}, nova_version='2.37')
+        assert status == 202, (status, data)
+        server = data['server']['id']
+        wait_log('/var/log/nova/nova-conductor.log',
+                 '/var/run/nova/nova_conductor.pid',
+                 r'compute_task\.build_instances',
+                 # The conductor logs the scheduling failure's traceback
+                 # before the notification, so only its exit counts as a
+                 # failure here.
+                 r'(?!)')
+        _, _, data = call('GET', NOVA + '/servers/' + server, demo, expect=200)
+        assert data['server']['status'] == 'ERROR', data
+        assert 'No valid host' in data['server']['fault']['message'], data
+        access = open('/var/log/placement/access.log').read()
+        assert 'GET /allocation_candidates' in access, \
+            'scheduler did not ask Placement'
+        call('DELETE', NOVA + '/servers/' + server, demo, expect=204)
+        call('GET', NOVA + '/servers/' + server, demo, expect=404)
+        print('PASS nova: server accepted, Placement asked for allocation '
+              'candidates, ERROR with "No valid host", deleted', flush=True)
 
     if COMPUTE:
         compute(admin, demo, image, flavor_id)
