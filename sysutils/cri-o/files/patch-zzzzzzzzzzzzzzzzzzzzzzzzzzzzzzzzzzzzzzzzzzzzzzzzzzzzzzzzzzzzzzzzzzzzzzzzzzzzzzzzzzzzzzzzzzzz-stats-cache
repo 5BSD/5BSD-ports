@@ -1,0 +1,11 @@
+--- internal/lib/statsserver/stats_server_freebsd.go
++++ internal/lib/statsserver/stats_server_freebsd.go
+@@ -77,6 +77,8 @@
+ 		if oldcStats, ok := ss.ctrStats[c.ID()]; ok {
+ 			updateUsageNanoCores(oldcStats.GetCpu(), cStats.GetCpu())
+ 		}
++
++		ss.ctrStats[c.ID()] = cStats
+ 
+ 		containerStats = append(containerStats, cStats)
+ 

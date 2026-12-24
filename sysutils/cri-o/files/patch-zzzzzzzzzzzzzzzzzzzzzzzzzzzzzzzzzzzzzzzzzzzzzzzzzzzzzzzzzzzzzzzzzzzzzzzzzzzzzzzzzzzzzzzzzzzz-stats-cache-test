@@ -1,0 +1,118 @@
+--- internal/lib/statsserver/metrics_snapshot_freebsd_test.go
++++ internal/lib/statsserver/metrics_snapshot_freebsd_test.go
+@@ -268,5 +268,115 @@
+ 		if f.got != want {
+ 			t.Fatalf("realInfra=%v jail=%q want %q", realInfra, f.got, want)
+ 		}
++	}
++}
++
++type advancingSample struct {
++	oci.RuntimeImpl
++	n uint64
++}
++
++func (f *advancingSample) CgroupStats(_ context.Context, _ *oci.Container, _ string) (*stats.CgroupStats, error) {
++	f.n++
++	s := &stats.CgroupStats{SystemNano: int64(f.n) * 1000000000}
++	s.CpuStats.CpuUsage.TotalUsage = f.n * 500000000
++	if f.n >= 3 {
++		s.CpuStats.CpuUsage.TotalUsage = 1 + (f.n-3)*500000000
++	}
++	return s, nil
++}
++func TestPeriodicRefreshPublishesContainerStats(t *testing.T) {
++	b := sandbox.NewBuilder()
++	b.SetID("pod")
++	b.SetName("pod")
++	b.SetLogDir("test")
++	b.SetShmPath("test")
++	b.SetCreatedAt(time.Now())
++	b.SetNamespace("")
++	b.SetKubeName("")
++	b.SetMountLabel("")
++	b.SetProcessLabel("")
++	b.SetCgroupParent("")
++	b.SetRuntimeHandler("")
++	b.SetResolvPath("")
++	b.SetHostname("")
++	b.SetPortMappings([]*hostport.PortMapping{})
++	b.SetHostNetwork(false)
++	b.SetUsernsMode("")
++	b.SetPodLinuxOverhead(nil)
++	b.SetPodLinuxResources(nil)
++	b.SetPrivileged(false)
++	b.SetContainers(memorystore.New[*oci.Container]())
++	if err := b.SetCRISandbox(b.ID(), nil, nil, &types.PodSandboxMetadata{}); err != nil {
++		t.Fatal(err)
++	}
++	sb, err := b.GetSandbox()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := sb.SetInfraContainer(oci.NewSpoofedContainer("pod", "infra", nil, "pod", time.Now(), "")); err != nil {
++		t.Fatal(err)
++	}
++	c := oci.NewSpoofedContainer("child", "child", nil, sb.ID(), time.Now(), "")
++	c.StateNoLock().Status = oci.ContainerStateRunning
++	sb.AddContainer(context.Background(), c)
++	p := &cacheParent{sb: sb}
++	p.cfg.ContainerAttachSocketDir = t.TempDir()
++	p.cfg.DefaultRuntime = "test"
++	p.cfg.Runtimes = config.Runtimes{"test": &config.RuntimeHandler{}}
++	p.runtime, err = oci.New(&p.cfg)
++	if err != nil {
++		t.Fatal(err)
+ 	}
++	f := &advancingSample{}
++	p.runtime.InstallStatsFixture(c.ID(), f)
++	ss := &StatsServer{ctx: context.Background(), parentServerIface: p, collectionPeriod: time.Second, sboxStats: map[string]*types.PodSandboxStats{}, ctrStats: map[string]*types.ContainerStats{}, sboxMetrics: map[string]*SandboxMetrics{}}
++	// Initial lookup populates the cache; periodic scans must refresh it.
++	first := ss.StatsForContainer(c, sb)
++	if first == nil || first.Cpu.GetUsageCoreNanoSeconds().GetValue() != 500000000 {
++		t.Fatal("missing initial sample")
++	}
++	ss.update()
++	pod := ss.StatsForSandbox(sb)
++	current := ss.StatsForContainer(c, sb)
++	if current.Cpu.GetUsageCoreNanoSeconds().GetValue() != 1000000000 {
++		t.Fatalf("stale individual stats %v", current.Cpu)
++	}
++	if current.Cpu.GetUsageNanoCores().GetValue() != 500000000 {
++		t.Fatalf("incorrect CPU rate %v", current.Cpu)
++	}
++	if pod.Linux.Containers[0] != current {
++		t.Fatal("pod and individual snapshots disagree")
++	}
++	if first.Cpu.GetUsageCoreNanoSeconds().GetValue() != 500000000 {
++		t.Fatal("prior published snapshot changed")
++	}
++	ss.update()
++	reset := ss.StatsForContainer(c, sb)
++	if reset.Cpu.UsageNanoCores != nil {
++		t.Fatalf("counter reset published rate: %v", reset.Cpu)
++	}
++	ss.update()
++	recovered := ss.StatsForContainer(c, sb)
++	if recovered.Cpu.GetUsageNanoCores().GetValue() != 500000000 {
++		t.Fatalf("rate did not recover: %v", recovered.Cpu)
++	}
++	var wg sync.WaitGroup
++	for i := 0; i < 10; i++ {
++		wg.Add(2)
++		go func() { defer wg.Done(); ss.update() }()
++		go func() { defer wg.Done(); _ = ss.StatsForContainer(c, sb) }()
++	}
++	wg.Wait()
++	if first.Cpu.GetUsageCoreNanoSeconds().GetValue() != 500000000 {
++		t.Fatal("concurrent refresh mutated old snapshot")
++	}
++	ss.RemoveStatsForContainer(c)
++	if _, ok := ss.ctrStats[c.ID()]; ok {
++		t.Fatal("removal retained cache entry")
++	}
++	afterRemoval := ss.StatsForContainer(c, sb)
++	if afterRemoval == nil || afterRemoval.Cpu.UsageNanoCores != nil {
++		t.Fatal("first sample after removal must have no rate")
++	}
+ }

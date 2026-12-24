@@ -1,0 +1,129 @@
+--- /dev/null
++++ internal/lib/statsserver/cri_network_usage_freebsd_test.go
+@@ -0,0 +1,126 @@
++//go:build freebsd && criostats_test
++
++package statsserver
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"github.com/cri-o/cri-o/internal/hostport"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	"github.com/cri-o/cri-o/internal/memorystore"
++	"github.com/cri-o/cri-o/internal/oci"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++	"time"
++)
++
++func TestCRINetstatChild(t *testing.T) {
++	if os.Getenv("CHILD") != "yes" {
++		return
++	}
++	i := 0
++	for i < len(os.Args) && os.Args[i] != "--" {
++		i++
++	}
++	if i == len(os.Args) {
++		os.Exit(5)
++	}
++	want := []string{"-bi", "-n", "--libxo", "json"}
++	if os.Getenv("JAIL") != "" {
++		want = append(want, "-j", os.Getenv("JAIL"))
++	}
++	if !reflect.DeepEqual(os.Args[i+1:], want) {
++		fmt.Fprintln(os.Stderr, "bad argv", os.Args[i+1:])
++		os.Exit(6)
++	}
++	switch os.Getenv("MODE") {
++	case "large":
++		os.Stdout.Write(bytes.Repeat([]byte("x"), 4*1024*1024+1))
++	case "wait":
++		time.Sleep(30 * time.Second)
++	default:
++		fmt.Print(`{"statistics":{"interface":[{"mtu":1500}]}}`)
++	}
++	os.Exit(0)
++}
++func TestCRINetworkUsageBounded(t *testing.T) {
++	exe, e := os.Executable()
++	if e != nil {
++		t.Fatal(e)
++	}
++	d := t.TempDir()
++	if e = os.WriteFile(filepath.Join(d, "netstat"), []byte("#!/bin/sh\nexec \"$TESTEXE\" -test.run=^TestCRINetstatChild$ -- \"$@\"\n"), 0700); e != nil {
++		t.Fatal(e)
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("TESTEXE", exe)
++	t.Setenv("CHILD", "yes")
++	for _, tc := range []struct {
++		name, jail, mode string
++		host             bool
++		fail             bool
++	}{{"host", "", "", true, false}, {"jail", "pod;literal", "", false, false}, {"large", "pod", "large", false, true}, {"cancel", "pod", "wait", false, true}} {
++		t.Run(tc.name, func(t *testing.T) {
++			t.Setenv("JAIL", tc.jail)
++			t.Setenv("MODE", tc.mode)
++			ctx := context.Background()
++			if tc.mode == "wait" {
++				var cancel context.CancelFunc
++				ctx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
++				defer cancel()
++			}
++			ss := &StatsServer{ctx: ctx}
++			out := &types.PodSandboxStats{Linux: &types.LinuxPodSandboxStats{}}
++			e := ss.populateNetworkUsage(out, criTestSandbox(t, tc.host, tc.jail))
++			if (e != nil) != tc.fail {
++				t.Fatalf("err %v", e)
++			}
++			if !tc.fail && (out.Linux.Network == nil || out.Linux.Network.DefaultInterface == nil) {
++				t.Fatal("missing parsed interface")
++			}
++			if tc.fail && out.Linux.Network != nil {
++				t.Fatal("partial output")
++			}
++		})
++	}
++}
++
++func criTestSandbox(t *testing.T, host bool, id string) *sandbox.Sandbox {
++	t.Helper()
++	if id == "" {
++		id = "pod"
++	}
++	b := sandbox.NewBuilder()
++	b.SetID(id)
++	b.SetName("pod")
++	b.SetLogDir("test")
++	b.SetShmPath("test")
++	b.SetCreatedAt(time.Now())
++	b.SetNamespace("")
++	b.SetKubeName("")
++	b.SetMountLabel("")
++	b.SetProcessLabel("")
++	b.SetCgroupParent("")
++	b.SetRuntimeHandler("")
++	b.SetResolvPath("")
++	b.SetHostname("")
++	b.SetPortMappings([]*hostport.PortMapping{})
++	b.SetHostNetwork(host)
++	b.SetUsernsMode("")
++	b.SetPodLinuxOverhead(nil)
++	b.SetPodLinuxResources(nil)
++	b.SetPrivileged(false)
++	b.SetContainers(memorystore.New[*oci.Container]())
++	if err := b.SetCRISandbox(b.ID(), nil, nil, &types.PodSandboxMetadata{}); err != nil {
++		t.Fatal(err)
++	}
++	sb, err := b.GetSandbox()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return sb
++}

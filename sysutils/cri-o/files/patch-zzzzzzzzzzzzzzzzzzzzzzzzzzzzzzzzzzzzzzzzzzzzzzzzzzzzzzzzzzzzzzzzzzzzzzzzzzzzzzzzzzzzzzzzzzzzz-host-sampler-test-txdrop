@@ -1,0 +1,110 @@
+--- internal/lib/statsserver/network_metrics_freebsd.go
++++ internal/lib/statsserver/network_metrics_freebsd.go
+@@ -1,7 +1,9 @@
+ package statsserver
+ 
+ import (
++	"bytes"
+ 	"encoding/json"
++	"fmt"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ 	"os/exec"
+ 	"strconv"
+@@ -35,15 +37,69 @@
+ 	SentBytes   uint64 `json:"sent-bytes"`
+ 	SentErrors  uint64 `json:"send-errors"`
+ 
+-	DroppedPackets uint64 `json:"dropped-packets"`
++	DroppedPackets        uint64 `json:"dropped-packets"`
++	SentDroppedPackets    uint64 `json:"-"`
++	hasSentDroppedPackets bool
+ 
+ 	Collisions uint64 `json:"collisions"`
+ }
+ 
++// netstat -d emits the same libxo key twice on link rows: input queue
++// drops first and output queue drops second. Decode as a token stream because
++// unmarshalling into a struct otherwise keeps only the last value.
++func (a *NetstatAddress) UnmarshalJSON(data []byte) error {
++	type plain NetstatAddress
++	var v plain
++	if err := json.Unmarshal(data, &v); err != nil {
++		return err
++	}
++	dec := json.NewDecoder(bytes.NewReader(data))
++	if _, err := dec.Token(); err != nil {
++		return err
++	}
++	n := 0
++	sawSent := false
++	for dec.More() {
++		key, err := dec.Token()
++		if err != nil {
++			return err
++		}
++		var raw json.RawMessage
++		if err := dec.Decode(&raw); err != nil {
++			return err
++		}
++		if key == "sent-packets" {
++			sawSent = true
++		}
++		if key != "dropped-packets" {
++			continue
++		}
++		n++
++		if n > 2 || (n == 1 && sawSent) || (n == 2 && !sawSent) || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
++			return fmt.Errorf("invalid dropped-packets fields")
++		}
++		var drops uint64
++		if err := json.Unmarshal(raw, &drops); err != nil {
++			return err
++		}
++		if n == 1 {
++			v.DroppedPackets = drops
++		} else {
++			v.SentDroppedPackets = drops
++			v.hasSentDroppedPackets = true
++		}
++	}
++	if _, err := dec.Token(); err != nil {
++		return err
++	}
++	*a = NetstatAddress(v)
++	return nil
++}
++
+ func (ss *StatsServer) GenerateNetworkMetrics(sb *sandbox.Sandbox) []*types.Metric {
+ 	var metrics []*types.Metric
+ 
+-	args := []string{"-bi", "-n", "--libxo", "json"}
++	args := []string{"-bdi", "-n", "--libxo", "json"}
+ 	if !sb.HostNetwork() {
+ 		args = append(args, "-j", sb.ID())
+ 	}
+@@ -164,6 +220,14 @@
+ 		},
+ 	}
+ 
++	if attr.hasSentDroppedPackets {
++		networkMetrics = append(networkMetrics, &containerMetric{
++			desc: containerNetworkTransmitPacketsDroppedTotal,
++			valueFunc: func() metricValues {
++				return metricValues{{value: attr.SentDroppedPackets, labels: []string{attr.Name}, metricType: types.MetricType_COUNTER}}
++			},
++		})
++	}
+ 	return computeSandboxMetrics(sb, networkMetrics)
+ }
+ 
+--- internal/lib/statsserver/host_network_sampler_freebsd.go
++++ internal/lib/statsserver/host_network_sampler_freebsd.go
+@@ -91,7 +91,7 @@
+ func collectHostNetworkContext(parent context.Context, timeout time.Duration) ([]byte, error) {
+ 	ctx, cancel := context.WithTimeout(parent, timeout)
+ 	defer cancel()
+-	cmd := exec.CommandContext(ctx, "netstat", "-bi", "-n", "--libxo", "json")
++	cmd := exec.CommandContext(ctx, "netstat", "-bdi", "-n", "--libxo", "json")
+ 	cmd.WaitDelay = time.Second
+ 	var out limitedHostOutput
+ 	cmd.Stdout = &out

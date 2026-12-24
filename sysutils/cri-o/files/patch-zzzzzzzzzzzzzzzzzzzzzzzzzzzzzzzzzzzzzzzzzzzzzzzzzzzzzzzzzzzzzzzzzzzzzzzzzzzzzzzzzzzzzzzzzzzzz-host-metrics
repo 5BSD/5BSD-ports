@@ -1,0 +1,71 @@
+--- internal/lib/statsserver/network_metrics_freebsd.go
++++ internal/lib/statsserver/network_metrics_freebsd.go
+@@ -4,6 +4,9 @@
+ 	"encoding/json"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+ 	"os/exec"
++	"strconv"
++	"strings"
++	"time"
+ 
+ 	"github.com/cri-o/cri-o/internal/lib/sandbox"
+ 	"github.com/cri-o/cri-o/internal/log"
+@@ -44,11 +47,22 @@
+ 	if !sb.HostNetwork() {
+ 		args = append(args, "-j", sb.ID())
+ 	}
+-	cmd := exec.Command("netstat", args...)
+-	out, err := cmd.Output()
+-	if err != nil {
+-		log.Errorf(ss.ctx, "failed to get network stats from %s: %v", sb.ID(), err)
+-		return nil
++	var out []byte
++	var collectedAt time.Time
++	if sb.HostNetwork() {
++		var ok bool
++		out, collectedAt, ok = sharedHostNetworkSample.snapshot(ss.collectionPeriod)
++		if !ok {
++			return nil
++		}
++	} else {
++		cmd := exec.Command("netstat", args...)
++		var err error
++		out, err = cmd.Output()
++		if err != nil {
++			log.Errorf(ss.ctx, "failed to get network stats from %s: %v", sb.ID(), err)
++			return nil
++		}
+ 	}
+ 	stats := Netstat{}
+ 	if err := json.Unmarshal(out, &stats); err != nil {
+@@ -57,7 +71,17 @@
+ 	}
+ 
+ 	for _, attrs := range stats.Statistics.Interface {
++		// netstat labels AF_LINK records as <Link#N>; reject address rows
++		// even if a future kernel also provides an MTU on those rows.
++		if !collectedAt.IsZero() && !isHostLinkRow(attrs.Network) {
++			continue
++		}
+ 		networkMetrics := generateSandboxNetworkMetrics(sb, &attrs)
++		if !collectedAt.IsZero() {
++			for _, metric := range networkMetrics {
++				metric.Timestamp = collectedAt.UnixNano()
++			}
++		}
+ 		metrics = append(metrics, networkMetrics...)
+ 	}
+ 
+@@ -142,3 +166,12 @@
+ 
+ 	return computeSandboxMetrics(sb, networkMetrics)
+ }
++
++func isHostLinkRow(network string) bool {
++	if !strings.HasPrefix(network, "<Link#") || !strings.HasSuffix(network, ">") {
++		return false
++	}
++	number := strings.TrimSuffix(strings.TrimPrefix(network, "<Link#"), ">")
++	index, err := strconv.ParseUint(number, 10, 32)
++	return err == nil && index > 0
++}

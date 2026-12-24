@@ -1,0 +1,44 @@
+--- internal/lib/statsserver/stats_server_freebsd.go
++++ internal/lib/statsserver/stats_server_freebsd.go
+@@ -46,6 +46,10 @@
+ 
+ 	if err := jail.PopulateSandboxStats(sb.ID(), sandboxStats); err != nil {
+ 		logrus.Errorf("Error getting sandbox stats %s: %v", sb.ID(), err)
++	}
++
++	if err := ss.populateNetworkUsage(sandboxStats, sb); err != nil {
++		log.Errorf(ss.ctx, "Error adding network stats for sandbox %s: %v", sb.ID(), err)
+ 	}
+ 
+ 	// Network metrics are collected at pod level only.
+--- internal/lib/statsserver/cri_network_usage_freebsd_test.go
++++ internal/lib/statsserver/cri_network_usage_freebsd_test.go
+@@ -124,3 +124,28 @@
+ 	}
+ 	return sb
+ }
++
++func TestUpdateSandboxPublishesNetworkUsage(t *testing.T) {
++	exe, err := os.Executable()
++	if err != nil {
++		t.Fatal(err)
++	}
++	d := t.TempDir()
++	if err = os.WriteFile(filepath.Join(d, "netstat"), []byte("#!/bin/sh\nexec \"$TESTEXE\" -test.run=^TestCRINetstatChild$ -- \"$@\"\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("TESTEXE", exe)
++	t.Setenv("CHILD", "yes")
++	t.Setenv("JAIL", "pod")
++	sb := criTestSandbox(t, false, "pod")
++	parent := &cacheParent{sb: sb}
++	ss := &StatsServer{ctx: context.Background(), parentServerIface: parent, sboxStats: map[string]*types.PodSandboxStats{}, ctrStats: map[string]*types.ContainerStats{}, sboxMetrics: map[string]*SandboxMetrics{}}
++	got := ss.updateSandbox(sb)
++	if got == nil || got.Linux == nil || got.Linux.Network == nil || got.Linux.Network.DefaultInterface == nil {
++		t.Fatalf("missing published network: %+v", got)
++	}
++	if ss.sboxStats[sb.ID()] != got {
++		t.Fatal("result not published")
++	}
++}

@@ -1,0 +1,105 @@
+--- /dev/null
++++ internal/lib/statsserver/host_network_sampler_freebsd.go
+@@ -0,0 +1,102 @@
++package statsserver
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"os/exec"
++	"sync"
++	"time"
++)
++
++// One shared host-network worker prevents slow or stuck commands from holding
++// the stats mutex or spawning one subprocess per host-network sandbox. A stuck
++// child can consume the single worker indefinitely; no further work is queued.
++type hostNetworkSampler struct {
++	mu        sync.Mutex
++	sample    []byte
++	at, retry time.Time
++	running   bool
++	now       func() time.Time
++	run       func() ([]byte, error)
++}
++
++const hostStatsMinTTL = 30 * time.Second
++const hostStatsRefresh = 10 * time.Second
++
++var sharedHostNetworkSample = &hostNetworkSampler{now: time.Now, run: collectHostNetwork}
++
++// Keep a sample usable across slow collection periods; saturate before multiplication.
++func hostStatsTTL(period time.Duration) time.Duration {
++	const maxDuration = time.Duration(1<<63 - 1)
++	if period <= 0 {
++		return hostStatsMinTTL
++	}
++	if period > maxDuration/3 {
++		return maxDuration
++	}
++	ttl := period * 3
++	if ttl < hostStatsMinTTL {
++		return hostStatsMinTTL
++	}
++	return ttl
++}
++func (s *hostNetworkSampler) snapshot(period time.Duration) ([]byte, time.Time, bool) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	now := s.now()
++	fresh := s.sample != nil && !now.Before(s.at) && now.Sub(s.at) < hostStatsTTL(period)
++	var result []byte
++	if fresh {
++		result = append([]byte(nil), s.sample...)
++	}
++	if !s.running && !now.Before(s.retry) {
++		s.running = true
++		// Advance before starting, so failures do not spin on frequent requests.
++		s.retry = now.Add(hostStatsRefresh)
++		go func() {
++			b, err := s.run()
++			var parsed Netstat
++			if err == nil {
++				err = json.Unmarshal(b, &parsed)
++			}
++			s.mu.Lock()
++			defer s.mu.Unlock()
++			finished := s.now()
++			if err == nil && b != nil {
++				s.sample = append([]byte(nil), b...)
++				s.at = finished
++			}
++			s.retry = finished.Add(hostStatsRefresh)
++			s.running = false
++		}()
++	}
++	return result, s.at, fresh
++}
++
++type limitedHostOutput struct{ bytes.Buffer }
++
++func (b *limitedHostOutput) Write(p []byte) (int, error) {
++	const maxOutput = 4 * 1024 * 1024
++	if len(p) > maxOutput-b.Len() {
++		return 0, errors.New("host network stats output exceeds limit")
++	}
++	return b.Buffer.Write(p)
++}
++func collectHostNetwork() ([]byte, error) {
++	return collectHostNetworkContext(context.Background(), 10*time.Second)
++}
++
++func collectHostNetworkContext(parent context.Context, timeout time.Duration) ([]byte, error) {
++	ctx, cancel := context.WithTimeout(parent, timeout)
++	defer cancel()
++	cmd := exec.CommandContext(ctx, "netstat", "-bi", "-n", "--libxo", "json")
++	cmd.WaitDelay = time.Second
++	var out limitedHostOutput
++	cmd.Stdout = &out
++	if err := cmd.Run(); err != nil {
++		return nil, err
++	}
++	return append([]byte(nil), out.Bytes()...), nil
++}

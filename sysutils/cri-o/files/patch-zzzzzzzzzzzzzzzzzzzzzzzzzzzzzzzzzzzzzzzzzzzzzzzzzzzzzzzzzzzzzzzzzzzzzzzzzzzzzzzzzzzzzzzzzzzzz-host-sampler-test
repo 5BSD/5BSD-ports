@@ -1,0 +1,199 @@
+--- /dev/null
++++ internal/lib/statsserver/host_network_sampler_freebsd_test.go
+@@ -0,0 +1,196 @@
++//go:build freebsd && criostats_test
++
++package statsserver
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/cri-o/cri-o/internal/hostport"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	"github.com/cri-o/cri-o/internal/memorystore"
++	"github.com/cri-o/cri-o/internal/oci"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++
++func hostTestSandbox(t *testing.T) *sandbox.Sandbox {
++	t.Helper()
++	b := sandbox.NewBuilder()
++	b.SetID("pod")
++	b.SetName("pod")
++	b.SetLogDir("test")
++	b.SetShmPath("test")
++	b.SetCreatedAt(time.Now())
++	b.SetNamespace("")
++	b.SetKubeName("")
++	b.SetMountLabel("")
++	b.SetProcessLabel("")
++	b.SetCgroupParent("")
++	b.SetRuntimeHandler("")
++	b.SetResolvPath("")
++	b.SetHostname("")
++	b.SetPortMappings([]*hostport.PortMapping{})
++	b.SetHostNetwork(true)
++	b.SetUsernsMode("")
++	b.SetPodLinuxOverhead(nil)
++	b.SetPodLinuxResources(nil)
++	b.SetPrivileged(false)
++	b.SetContainers(memorystore.New[*oci.Container]())
++	if err := b.SetCRISandbox(b.ID(), nil, nil, &types.PodSandboxMetadata{}); err != nil {
++		t.Fatal(err)
++	}
++	sb, err := b.GetSandbox()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return sb
++}
++func TestHostMetricsAsyncBoundedAndFresh(t *testing.T) {
++	enter := make(chan struct{})
++	release := make(chan struct{})
++	done := make(chan struct{})
++	var calls atomic.Int32
++	s := &hostNetworkSampler{now: time.Now, run: func() ([]byte, error) {
++		calls.Add(1)
++		close(enter)
++		<-release
++		close(done)
++		return []byte(`{"statistics":{"interface":[{"name":"test0","mtu":1500,"network":"<Link#1>","received-bytes":123},{"name":"test0","mtu":1500,"network":"192.0.2.0/24","received-bytes":999}]}}`), nil
++	}}
++	prior := sharedHostNetworkSample
++	sharedHostNetworkSample = s
++	defer func() { sharedHostNetworkSample = prior }()
++	ss := &StatsServer{ctx: context.Background()}
++	sb := hostTestSandbox(t)
++	if len(ss.GenerateNetworkMetrics(sb)) != 0 {
++		t.Fatal("first sample should be absent")
++	}
++	<-enter
++	for i := 0; i < 50; i++ {
++		if len(ss.GenerateNetworkMetrics(sb)) != 0 {
++			t.Fatal("unfinished sample returned")
++		}
++	}
++	if calls.Load() != 1 {
++		t.Fatalf("spawned %d workers", calls.Load())
++	}
++	close(release)
++	<-done
++	deadline := time.Now().Add(time.Second)
++	for {
++		ms := ss.GenerateNetworkMetrics(sb)
++		if len(ms) > 0 {
++			if len(ms) != 7 {
++				t.Fatalf("duplicate interface metrics: %d", len(ms))
++			}
++			s.mu.Lock()
++			collected := s.at.UnixNano()
++			s.mu.Unlock()
++			for _, m := range ms {
++				if m.Timestamp != collected {
++					t.Fatalf("timestamp %d != collection %d", m.Timestamp, collected)
++				}
++			}
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("sample not published")
++		}
++		time.Sleep(time.Millisecond)
++	}
++	a, _, ok := s.snapshot(0)
++	if !ok {
++		t.Fatal("fresh sample missing")
++	}
++	a[0] = 'x'
++	b, _, ok := s.snapshot(0)
++	if !ok || b[0] == 'x' {
++		t.Fatal("caller modified shared sample")
++	}
++}
++func TestHostMetricsFailureKeepsFreshAndExpires(t *testing.T) {
++	now := time.Unix(100, 0)
++	done := make(chan struct{})
++	s := &hostNetworkSampler{now: func() time.Time { return now }, sample: []byte(`{"statistics":{}}`), at: now, retry: now, run: func() ([]byte, error) { defer close(done); return nil, errors.New("failed") }}
++	if _, _, ok := s.snapshot(0); !ok {
++		t.Fatal("expected prior sample")
++	}
++	<-done
++	for {
++		s.mu.Lock()
++		running := s.running
++		s.mu.Unlock()
++		if !running {
++			break
++		}
++		time.Sleep(time.Millisecond)
++	}
++	now = now.Add(time.Second)
++	if sample, _, ok := s.snapshot(0); !ok || string(sample) != `{"statistics":{}}` {
++		t.Fatal("failed refresh discarded fresh sample")
++	}
++	now = now.Add(hostStatsMinTTL)
++	s.mu.Lock()
++	s.retry = now.Add(time.Minute)
++	s.mu.Unlock()
++	if _, _, ok := s.snapshot(0); ok {
++		t.Fatal("expired sample returned")
++	}
++}
++func TestHostStatsOutputBound(t *testing.T) {
++	var b limitedHostOutput
++	if _, err := b.Write([]byte(strings.Repeat("x", 4*1024*1024))); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := b.Write([]byte("x")); err == nil {
++		t.Fatal("excess output accepted")
++	}
++}
++
++func TestHostStatsTTLForSlowCollection(t *testing.T) {
++	if got := hostStatsTTL(time.Minute); got != 3*time.Minute {
++		t.Fatalf("ttl=%s", got)
++	}
++	if got := hostStatsTTL(-1); got != hostStatsMinTTL {
++		t.Fatalf("negative period ttl=%s", got)
++	}
++	if got := hostStatsTTL(time.Duration(1<<63 - 1)); got != time.Duration(1<<63-1) {
++		t.Fatalf("overflow ttl=%s", got)
++	}
++}
++
++func TestHostStatsCommandCancellation(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.WriteFile(filepath.Join(dir, "netstat"), []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", dir)
++	start := time.Now()
++	if _, err := collectHostNetworkContext(context.Background(), 100*time.Millisecond); err == nil {
++		t.Fatal("timed command unexpectedly succeeded")
++	}
++	if elapsed := time.Since(start); elapsed > 5*time.Second {
++		t.Fatalf("timed command took %s", elapsed)
++	}
++}
++
++func TestHostStatsDefaultCommandCancellation(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.WriteFile(filepath.Join(dir, "netstat"), []byte("#!/bin/sh\nexec /bin/sleep 60\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", dir)
++	start := time.Now()
++	if _, err := collectHostNetwork(); err == nil {
++		t.Fatal("default timed command unexpectedly succeeded")
++	}
++	if elapsed := time.Since(start); elapsed < 9*time.Second || elapsed > 30*time.Second {
++		t.Fatalf("default timed command took %s", elapsed)
++	}
++}

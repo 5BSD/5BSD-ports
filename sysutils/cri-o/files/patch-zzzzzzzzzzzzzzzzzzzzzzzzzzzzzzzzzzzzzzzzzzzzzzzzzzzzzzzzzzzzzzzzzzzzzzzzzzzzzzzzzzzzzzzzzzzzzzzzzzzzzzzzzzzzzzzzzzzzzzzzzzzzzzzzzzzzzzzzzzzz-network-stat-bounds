@@ -1,0 +1,184 @@
+--- internal/lib/statsserver/host_network_sampler_freebsd.go
++++ internal/lib/statsserver/host_network_sampler_freebsd.go
+@@ -75,15 +75,17 @@
+ 	return result, s.at, fresh
+ }
+ 
+-type limitedHostOutput struct{ bytes.Buffer }
++type limitedHostOutput struct{ buf bytes.Buffer }
+ 
+ func (b *limitedHostOutput) Write(p []byte) (int, error) {
+ 	const maxOutput = 4 * 1024 * 1024
+-	if len(p) > maxOutput-b.Len() {
++	if len(p) > maxOutput-b.buf.Len() {
+ 		return 0, errors.New("host network stats output exceeds limit")
+ 	}
+-	return b.Buffer.Write(p)
++	return b.buf.Write(p)
+ }
++func (b *limitedHostOutput) Bytes() []byte { return b.buf.Bytes() }
++
+ func collectHostNetwork() ([]byte, error) {
+ 	return collectHostNetworkContext(context.Background(), 10*time.Second)
+ }
+--- internal/lib/statsserver/network_metrics_freebsd.go
++++ internal/lib/statsserver/network_metrics_freebsd.go
+@@ -5,7 +5,6 @@
+ 	"encoding/json"
+ 	"fmt"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+-	"os/exec"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+@@ -99,10 +98,6 @@
+ func (ss *StatsServer) GenerateNetworkMetrics(sb *sandbox.Sandbox) []*types.Metric {
+ 	var metrics []*types.Metric
+ 
+-	args := []string{"-bdi", "-n", "--libxo", "json"}
+-	if !sb.HostNetwork() {
+-		args = append(args, "-j", sb.ID())
+-	}
+ 	var out []byte
+ 	var collectedAt time.Time
+ 	if sb.HostNetwork() {
+@@ -112,9 +107,8 @@
+ 			return nil
+ 		}
+ 	} else {
+-		cmd := exec.Command("netstat", args...)
+ 		var err error
+-		out, err = cmd.Output()
++		out, err = collectSandboxNetwork(ss.ctx, sb.ID())
+ 		if err != nil {
+ 			log.Errorf(ss.ctx, "failed to get network stats from %s: %v", sb.ID(), err)
+ 			return nil
+--- /dev/null
++++ internal/lib/statsserver/sandbox_network_collector_freebsd.go
+@@ -0,0 +1,26 @@
++package statsserver
++
++import (
++	"context"
++	"os/exec"
++	"time"
++)
++
++// collectSandboxNetwork runs a bounded collection scoped to its caller. The
++// jail identifier is passed as one argv element, never interpreted by a shell.
++func collectSandboxNetwork(parent context.Context, jail string) ([]byte, error) {
++	return collectSandboxNetworkCommand(parent, 10*time.Second, "netstat", []string{"-bdi", "-n", "--libxo", "json", "-j", jail})
++}
++
++func collectSandboxNetworkCommand(parent context.Context, timeout time.Duration, binary string, args []string) ([]byte, error) {
++	ctx, cancel := context.WithTimeout(parent, timeout)
++	defer cancel()
++	cmd := exec.CommandContext(ctx, binary, args...)
++	cmd.WaitDelay = time.Second
++	var out limitedHostOutput
++	cmd.Stdout = &out
++	if err := cmd.Run(); err != nil {
++		return nil, err
++	}
++	return append([]byte(nil), out.Bytes()...), nil
++}
+--- /dev/null
++++ internal/lib/statsserver/sandbox_network_collector_freebsd_test.go
+@@ -0,0 +1,97 @@
++package statsserver
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++)
++
++func TestCollectorSubprocess(t *testing.T) {
++	if mode := os.Getenv("HOST_CHILD"); mode != "" {
++		count := 4 * 1024 * 1024
++		if mode == "over" {
++			count++
++		}
++		os.Stdout.Write(bytes.Repeat([]byte("x"), count))
++		os.Exit(0)
++	}
++	if os.Getenv("COLLECTOR_CHILD") != "1" {
++		return
++	}
++	switch os.Args[len(os.Args)-1] {
++	case "small":
++		os.Stdout.WriteString(`{"statistics":{"interface":[]}}`)
++	case "large":
++		os.Stdout.Write(bytes.Repeat([]byte("x"), 4*1024*1024+1))
++	case "wait":
++		time.Sleep(30 * time.Second)
++	case "exit":
++		os.Exit(12)
++	}
++	os.Exit(0)
++}
++func TestBoundedSandboxCollector(t *testing.T) {
++	t.Setenv("COLLECTOR_CHILD", "1")
++	exe, err := os.Executable()
++	if err != nil {
++		t.Fatal(err)
++	}
++	run := func(ctx context.Context, timeout time.Duration, mode string) ([]byte, error) {
++		return collectSandboxNetworkCommand(ctx, timeout, exe, []string{"-test.run=^TestCollectorSubprocess$", "--", mode})
++	}
++	out, err := run(context.Background(), time.Second*10, "small")
++	if err != nil || !strings.Contains(string(out), "statistics") {
++		t.Fatalf("small=%q %v", out, err)
++	}
++	out, err = run(context.Background(), time.Second*10, "large")
++	if err == nil || out != nil {
++		t.Fatalf("large accepted: %d %v", len(out), err)
++	}
++	out, err = run(context.Background(), time.Second*10, "exit")
++	var ee *exec.ExitError
++	if !errors.As(err, &ee) || out != nil {
++		t.Fatalf("exit=%v", err)
++	}
++	start := time.Now()
++	out, err = run(context.Background(), 100*time.Millisecond, "wait")
++	if err == nil || out != nil || time.Since(start) > 5*time.Second {
++		t.Fatalf("timeout=%v duration=%v", err, time.Since(start))
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	out, err = run(ctx, time.Second, "wait")
++	if err == nil || out != nil {
++		t.Fatalf("cancel=%v", err)
++	}
++}
++
++func TestHostCollectorOutputLimit(t *testing.T) {
++	exe, err := os.Executable()
++	if err != nil {
++		t.Fatal(err)
++	}
++	dir := t.TempDir()
++	if strings.Contains(exe, "'") {
++		t.Fatal("unsafe executable path")
++	}
++	if err := os.WriteFile(filepath.Join(dir, "netstat"), []byte("#!/bin/sh\nexec '"+exe+"' -test.run=^TestCollectorSubprocess$\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", dir)
++	t.Setenv("HOST_CHILD", "exact")
++	out, err := collectHostNetworkContext(context.Background(), 10*time.Second)
++	if err != nil || len(out) != 4*1024*1024 {
++		t.Fatalf("exact: bytes=%d err=%v", len(out), err)
++	}
++	t.Setenv("HOST_CHILD", "over")
++	out, err = collectHostNetworkContext(context.Background(), 10*time.Second)
++	if err == nil || out != nil {
++		t.Fatalf("oversize accepted: bytes=%d err=%v", len(out), err)
++	}
++}
