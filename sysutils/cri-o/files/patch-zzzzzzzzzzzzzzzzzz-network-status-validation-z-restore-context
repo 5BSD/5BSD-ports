@@ -1,0 +1,11 @@
+--- server/sandbox_network.go
++++ server/sandbox_network.go
+@@ -222,7 +222,7 @@
+ 		return nil, err
+ 	}
+ 
+-	podNetworkStatus, err := s.config.CNIPlugin().GetPodNetworkStatus(podNetwork)
++	podNetworkStatus, err := s.config.CNIPlugin().GetPodNetworkStatusWithContext(ctx, podNetwork)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to get network status for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
+ 	}

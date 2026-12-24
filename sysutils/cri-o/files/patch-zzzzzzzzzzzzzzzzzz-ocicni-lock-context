@@ -1,0 +1,102 @@
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni.go
+@@ -75,7 +75,7 @@
+ 	refcount uint
+ 
+ 	// Lock to synchronize operations for this specific pod
+-	mu sync.Mutex
++	permit chan struct{}
+ }
+ 
+ func buildFullPodName(podNetwork *PodNetwork) string {
+@@ -85,20 +85,42 @@
+ // Lock network operations for a specific pod.  If that pod is not yet in
+ // the pod map, it will be added.  The reference count for the pod will
+ // be increased.
+-func (plugin *cniNetworkPlugin) podLock(podNetwork *PodNetwork) {
++func (plugin *cniNetworkPlugin) podLock(ctx context.Context, podNetwork *PodNetwork) error {
++	if err := ctx.Err(); err != nil {
++		return err
++	}
+ 	plugin.podsLock.Lock()
+-
+ 	fullPodName := buildFullPodName(podNetwork)
+-
+ 	lock, ok := plugin.pods[fullPodName]
+ 	if !ok {
+-		lock = &podLock{}
++		lock = &podLock{permit: make(chan struct{}, 1)}
++		lock.permit <- struct{}{}
+ 		plugin.pods[fullPodName] = lock
+ 	}
+-
+ 	lock.refcount++
+ 	plugin.podsLock.Unlock()
+-	lock.mu.Lock()
++	select {
++	case <-ctx.Done():
++		plugin.releasePodRef(fullPodName, lock)
++		return ctx.Err()
++	case <-lock.permit:
++		if err := ctx.Err(); err != nil {
++			lock.permit <- struct{}{}
++			plugin.releasePodRef(fullPodName, lock)
++			return err
++		}
++		return nil
++	}
++}
++
++// releasePodRef removes a canceled waiter without releasing another holder.
++func (plugin *cniNetworkPlugin) releasePodRef(name string, lock *podLock) {
++	plugin.podsLock.Lock()
++	defer plugin.podsLock.Unlock()
++	lock.refcount--
++	if lock.refcount == 0 {
++		delete(plugin.pods, name)
++	}
+ }
+ 
+ // Unlock network operations for a specific pod.  The reference count for the
+@@ -124,7 +146,7 @@
+ 	}
+ 
+ 	lock.refcount--
+-	lock.mu.Unlock()
++	lock.permit <- struct{}{}
+ 
+ 	if lock.refcount == 0 {
+ 		delete(plugin.pods, fullPodName)
+@@ -640,7 +662,9 @@
+ 	plugin.gcLock.RLock()
+ 	defer plugin.gcLock.RUnlock()
+ 
+-	plugin.podLock(&podNetwork)
++	if err := plugin.podLock(ctx, &podNetwork); err != nil {
++		return nil, err
++	}
+ 	defer plugin.podUnlock(&podNetwork)
+ 
+ 	// Set up loopback interface
+@@ -780,7 +804,9 @@
+ 	plugin.gcLock.RLock()
+ 	defer plugin.gcLock.RUnlock()
+ 
+-	plugin.podLock(&podNetwork)
++	if err := plugin.podLock(ctx, &podNetwork); err != nil {
++		return err
++	}
+ 	defer plugin.podUnlock(&podNetwork)
+ 
+ 	return plugin.forEachNetwork(ctx, &podNetwork, true, func(network *cniNetwork, podNetwork *PodNetwork, rt *libcni.RuntimeConf) error {
+@@ -814,7 +840,9 @@
+ //
+ //nolint:gocritic // would be an API change
+ func (plugin *cniNetworkPlugin) GetPodNetworkStatusWithContext(ctx context.Context, podNetwork PodNetwork) ([]NetResult, error) {
+-	plugin.podLock(&podNetwork)
++	if err := plugin.podLock(ctx, &podNetwork); err != nil {
++		return nil, err
++	}
+ 	defer plugin.podUnlock(&podNetwork)
+ 
+ 	if err := checkLoopback(podNetwork.NetNS); err != nil {

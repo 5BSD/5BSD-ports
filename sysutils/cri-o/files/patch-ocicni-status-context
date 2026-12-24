@@ -1,0 +1,162 @@
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni.go
+@@ -900,6 +900,9 @@
+ }
+ 
+ func (network *cniNetwork) checkNetwork(ctx context.Context, rt *libcni.RuntimeConf, cni *libcni.CNIConfig, nsManager *nsManager, netns string) (cnitypes.Result, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
+ 	gtet, err := cniversion.GreaterThanOrEqualTo(network.config.CNIVersion, "0.4.0")
+ 	if err != nil {
+ 		return nil, err
+@@ -925,6 +928,9 @@
+ 
+ 		return nil, err
+ 	} else if result != nil {
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
+ 		return result, nil
+ 	}
+ 
+@@ -937,7 +943,13 @@
+ 	errs := []error{}
+ 
+ 	for _, version := range []string{"4", "6"} {
+-		ip, mac, err := getContainerDetails(nsManager, netns, rt.IfName, "-"+version)
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
++		ip, mac, err := getContainerDetails(ctx, nsManager, netns, rt.IfName, "-"+version)
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
+ 		if err == nil {
+ 			if cniInterface == nil {
+ 				cniInterface = &cniv1.Interface{
+@@ -956,6 +968,9 @@
+ 		}
+ 	}
+ 
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
+ 	if cniInterface == nil || len(ips) == 0 {
+ 		return nil, fmt.Errorf("neither IPv4 nor IPv6 found when retrieving network status: %v", errs)
+ 	}
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/util_freebsd.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/util_freebsd.go
+@@ -4,6 +4,7 @@
+ package ocicni
+ 
+ import (
++	"context"
+ 	"fmt"
+ 	"net"
+ 	"os/exec"
+@@ -104,20 +105,23 @@
+ 	return nil
+ }
+ 
+-func getContainerDetails(nsm *nsManager, netnsJailName, interfaceName, addrType string) (*net.IPNet, *net.HardwareAddr, error) {
++func getContainerDetails(ctx context.Context, nsm *nsManager, netnsJailName, interfaceName, addrType string) (*net.IPNet, *net.HardwareAddr, error) {
+ 	// Try to retrieve ip inside container network namespace
+ 	if addrType == "-4" {
+ 		addrType = "inet"
+ 	} else {
+ 		addrType = "inet6"
+ 	}
+-	output, err := exec.Command(
++	output, err := exec.CommandContext(ctx,
+ 		"ifconfig", "-j", netnsJailName,
+ 		"-f", "inet:cidr,inet6:cidr",
+ 		interfaceName,
+ 		addrType).CombinedOutput()
+ 	if err != nil {
+-		return nil, nil, fmt.Errorf("Unexpected command output %s with error: %v", output, err)
++		if ctx.Err() != nil {
++			return nil, nil, ctx.Err()
++		}
++		return nil, nil, fmt.Errorf("unexpected command output %s with error: %w", output, err)
+ 	}
+ 
+ 	ipNet, err := parseAddress(output, interfaceName, addrType)
+@@ -126,12 +130,15 @@
+ 	}
+ 
+ 	// Try to retrieve MAC inside container network namespace
+-	output, err = exec.Command(
++	output, err = exec.CommandContext(ctx,
+ 		"ifconfig", "-j", netnsJailName, "-f", "inet:cidr,inet6:cidr",
+ 		interfaceName,
+ 		"ether").CombinedOutput()
+ 	if err != nil {
+-		return nil, nil, fmt.Errorf("unexpected ifconfig command output %s with error: %v", output, err)
++		if ctx.Err() != nil {
++			return nil, nil, ctx.Err()
++		}
++		return nil, nil, fmt.Errorf("unexpected ifconfig command output %s with error: %w", output, err)
+ 	}
+ 
+ 	mac, err := parseMAC(output, interfaceName)
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/util_linux.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/util_linux.go
+@@ -4,6 +4,7 @@
+ package ocicni
+ 
+ import (
++	"context"
+ 	"errors"
+ 	"fmt"
+ 	"net"
+@@ -27,11 +28,14 @@
+ 	return err
+ }
+ 
+-func getContainerDetails(nsm *nsManager, netnsPath, interfaceName, addrType string) (*net.IPNet, *net.HardwareAddr, error) {
++func getContainerDetails(ctx context.Context, nsm *nsManager, netnsPath, interfaceName, addrType string) (*net.IPNet, *net.HardwareAddr, error) {
+ 	// Try to retrieve ip inside container network namespace
+-	output, err := exec.Command(nsm.nsenterPath, "--net="+netnsPath, "-F", "--",
++	output, err := exec.CommandContext(ctx, nsm.nsenterPath, "--net="+netnsPath, "-F", "--",
+ 		"ip", "-o", addrType, "addr", "show", "dev", interfaceName, "scope", "global").CombinedOutput()
+ 	if err != nil {
++		if ctx.Err() != nil {
++			return nil, nil, ctx.Err()
++		}
+ 		return nil, nil, fmt.Errorf("unexpected command output %s with error: %w", output, err)
+ 	}
+ 
+@@ -57,9 +61,12 @@
+ 	}
+ 
+ 	// Try to retrieve MAC inside container network namespace
+-	output, err = exec.Command(nsm.nsenterPath, "--net="+netnsPath, "-F", "--",
++	output, err = exec.CommandContext(ctx, nsm.nsenterPath, "--net="+netnsPath, "-F", "--",
+ 		"ip", "link", "show", "dev", interfaceName).CombinedOutput()
+ 	if err != nil {
++		if ctx.Err() != nil {
++			return nil, nil, ctx.Err()
++		}
+ 		return nil, nil, fmt.Errorf("unexpected 'ip link' command output %s with error: %w", output, err)
+ 	}
+ 
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/util_unsupported.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/util_unsupported.go
+@@ -4,6 +4,7 @@
+ package ocicni
+ 
+ import (
++	"context"
+ 	"errors"
+ 	"net"
+ )
+@@ -17,7 +18,7 @@
+ 	return nil
+ }
+ 
+-func getContainerDetails(nsm *nsManager, netnsPath, interfaceName, addrType string) (*net.IPNet, *net.HardwareAddr, error) {
++func getContainerDetails(ctx context.Context, nsm *nsManager, netnsPath, interfaceName, addrType string) (*net.IPNet, *net.HardwareAddr, error) {
+ 	return nil, nil, errUnsupportedPlatform
+ }
+ 
