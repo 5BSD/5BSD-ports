@@ -22,6 +22,9 @@ Status: open | taken (<branch>) | landed (<dev merge hash>) | declined (<why>)
 
 ## Already owned by the kernel machine (no entry needed)
 
+The committed parts are in the snapshot branch `ports-kernel/2026-12-24`
+(5BSD/5BSD); the branch names below are the kernel machine's local names.
+
 - KB1 `kern/rdom-e4a-1b`, KB2 `fix/vm-provider-knob-batch`, KB3 memory flip
   (amd64 only), KB4 rctl picks, KB5/KB6 tests: into p5 or later.
 - NS0/NS1 (`test/netstack-ns0`, `kern/netstack-ns1`, pins, eth-unr fix):
