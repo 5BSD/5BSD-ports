@@ -66,4 +66,15 @@ if full_pass:
   repeat_pass=(first_report.get('payload_sha256')==repeated_report.get('payload_sha256') and
                (full_output/'payload.tar').read_bytes()==(repeated_output/'payload.tar').read_bytes())
 results.append({'case':'identical-package-selection-reproduces-payload-digest','pass':repeat_pass})
+# The repeat above passes on unfixed headers whenever both runs fall in one
+# second under one umask; the headers themselves are checked here (review 1 L9),
+# red on any time-, owner- or mode-dependent field.
+header_pass=False
+if full_pass:
+ import tarfile
+ with tarfile.open(full_output/'payload.tar') as tar:
+  members=tar.getmembers()
+ header_pass=bool(members) and all(m.mtime==0 and m.uid==0 and m.gid==0 and m.uname=='root' and m.gname=='wheel' and
+                                   m.mode==(0o555 if m.name.endswith('/pkg-static') else 0o644) for m in members)
+results.append({'case':'payload-headers-carry-no-file-system-time-owner-or-mode','pass':header_pass})
 r={'result':'PASS' if all(x['pass'] for x in results) else 'FAIL','scope':'Offline positive and negative package-set assembly/provenance validation only; no package installation or runtime qualification','helper_sha256':hashlib.sha256(helper.read_bytes()).hexdigest(),'cases':results};(w/'result.json').write_text(json.dumps(r,indent=2)+'\n');print(json.dumps(r,indent=2));raise SystemExit(r['result']!='PASS')

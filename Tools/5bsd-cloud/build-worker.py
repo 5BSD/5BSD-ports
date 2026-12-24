@@ -22,12 +22,14 @@ from worker_mtree import (apply_metalog_ownership, copy_staged_root,
                           write_generated_file, write_root_ownership_mtree)
 from worker_rootfs import (link_rescue_commands, verify_root_copy_receipt,
                            write_root_copy_receipt)
+from worker_image_receipt import discard_image_outputs, write_image_receipt
 
 BUILDER_INPUTS = (
     'build-worker.py', 'worker_kernel.py', 'worker_packages.py',
     'worker_base_repository.py', 'worker_provenance.py', 'worker_boot_config.py',
     'worker_mtree.py', 'worker_rootfs.py', 'worker_package_build_provenance.py',
     'crio_build_provenance.py', 'crio_full_source_gate.py', 'guest-worker.sh',
+    'worker_image_receipt.py',
 )
 
 
@@ -114,6 +116,12 @@ def copy(src, dst):
     dst.chmod(Path(src).stat().st_mode & 0o7777)
     return str(dst)
 b.mkdir(mode=0o700, parents=True, exist_ok=True)
+# A resumed build rewrites inputs.json: first remove the image, its receipt and
+# the old inputs, so that a build that fails later leaves no old image beside
+# new inputs (E5-3 review 1 M3).  A new work directory has none of them.
+discard_image_outputs(b)
+if (b / 'inputs.json').exists():
+    (b / 'inputs.json').unlink()
 r = b / 'root'
 copy_receipt = b / 'root-copy.json'
 if a.resume_root:
@@ -223,3 +231,6 @@ manifest = {'scope':'source-bound staged base and provenance-classified package 
 (b / 'inputs.json').write_text(json.dumps(manifest,indent=2) + '\n')
 subprocess.run(['makefs','-Z','-t','ffs','-o','version=2','-s',f'{a.root_size_gib}g','-F',str(b/'ownership.mtree'),str(b/'root.ufs'),str(r)],check=True)
 subprocess.run(['mkimg','-s','gpt','-b',str(r/'boot/pmbr'),'-p','freebsd-boot:='+str(r/'boot/gptboot'),'-p','freebsd-ufs:='+str(b/'root.ufs'),'-o',str(b/'guest.img')],check=True)
+# The receipt binds guest.img to this inputs.json and the staged kernel; written
+# last and atomically, so only a completed build has one (worker_image_provenance.py).
+write_image_receipt(b, kernel_evidence['sha256'])

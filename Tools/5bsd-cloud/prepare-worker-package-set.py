@@ -74,7 +74,10 @@ script+='./pkg-static query -a "%n %v"\n'
 (w/'manifests.json').write_text(json.dumps(manifests,indent=2)+'\n')
 with tarfile.open(w/'payload.tar','w') as tar:
  for f in sorted(payload.iterdir()):
-  info=tar.gettarinfo(str(f),arcname='5bsd-worker-packages-r1/'+f.name);info.uid=info.gid=0;info.uname='root';info.gname='wheel';info.mtime=0
+  # Every header field is fixed (E5-3 review 1 L9): owner, time and mode come
+  # from no file system, so the same selection gives the same bytes at any time
+  # and under any umask.
+  info=tar.gettarinfo(str(f),arcname='5bsd-worker-packages-r1/'+f.name);info.uid=info.gid=0;info.uname='root';info.gname='wheel';info.mtime=0;info.mode=0o555 if f.name=='pkg-static' else 0o644
   with f.open('rb') as stream:tar.addfile(info,stream)
 (w/'crio_build_provenance.py').write_bytes(Path(__file__).with_name('crio_build_provenance.py').read_bytes())
 (w/'worker_package_build_provenance.py').write_bytes(Path(__file__).with_name('worker_package_build_provenance.py').read_bytes())

@@ -9905,3 +9905,20 @@ are also rehashed from `PKGDIR` against the package-set result. `test-worker-ima
 inputs and rejects stale package-set, package, source receipt, repository
 receipt, generation, catalog, base archive, and image hashes. This is offline provenance validation;
 guest boot and runtime resource enforcement still require their separate gates.
+
+2026-12-24 (E5-3 review 1 M3, L9): the image is bound to a receipt, not to the
+host sidecar.  `build-worker.py` removes `image-receipt.json`, `guest.img`,
+`root.ufs`, the sidecar and the old `inputs.json` before it writes new inputs
+(a resumed or failed build never leaves an old image beside new inputs), and
+writes `image-receipt.json` atomically after `mkimg`
+(`worker_image_receipt.py`: schema, `inputs_sha256`, `image_sha256`,
+`kernel_sha256`).  `worker_image_provenance.py` requires the receipt to match
+`sha256(inputs.json)`, `sha256(guest.img)` and the inputs' kernel digest, the
+image root's kernel and the staged kernel to still hash to that digest, and a
+sidecar, when present, to name this image and hash.  The worker package
+revisions are the selected package set's; `--require-revision NAME=_N` pins
+one (the limits driver passes its profile's).  What `kern.rdom.features` the
+kernel reports stays a boot check of the run.  The test adds the regenerated
+sidecar, resumed-failed build, old image beside new inputs, receipt for other
+inputs, sidecar for another file, kernel drift and CPU-profile package-set
+cases.  Images built before this change have no receipt and must be rebuilt.

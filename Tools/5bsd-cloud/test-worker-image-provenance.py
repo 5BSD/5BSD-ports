@@ -19,6 +19,7 @@ spec = importlib.util.spec_from_file_location('worker_image_provenance', module_
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 import worker_base_repository
+import worker_image_receipt
 
 source_commit = '8c99bb349c726e5a57a6e9d4c2c4f33f00a98e8b'
 base_path = work / 'base-provenance.json'
@@ -84,10 +85,19 @@ result_path.write_text(json.dumps(result))
 image_path = work / 'guest.img'
 image_path.write_bytes(b'disposable worker image fixture')
 image_sha = hashlib.sha256(image_path.read_bytes()).hexdigest()
-(work / 'guest.img.host-sha256').write_text(f'SHA256 ({image_path}) = {image_sha}\n')
+sidecar_path = work / 'guest.img.host-sha256'
+sidecar_path.write_text(f'SHA256 ({image_path}) = {image_sha}\n')
 inputs_path = work / 'inputs.json'
+# The staged kernel and its copy in the image root (build-worker.py's root/).
+staged_kernel_dir = work / 'stage/boot/kernel'
+staged_kernel_dir.mkdir(parents=True)
+(staged_kernel_dir / 'kernel').write_bytes(b'fixture kernel')
+(work / 'root/boot/kernel').mkdir(parents=True)
+(work / 'root/boot/kernel/kernel').write_bytes(b'fixture kernel')
+kernel_sha = hashlib.sha256(b'fixture kernel').hexdigest()
 
-def save_inputs(result_sha=None, payload_sha=None, commit=None, selected=None):
+def save_inputs(result_sha=None, payload_sha=None, commit=None, selected=None,
+                receipt=True, extra=None):
     selected = selected or {p['name']: {'version': p['version'], 'sha256': p['sha256']}
                             for p in packages}
     inputs = {
@@ -101,9 +111,21 @@ def save_inputs(result_sha=None, payload_sha=None, commit=None, selected=None):
                             'package_set_identity': {
                                 'name': '5BSD-set-base', 'version': '16.fixture',
                                 'file': package_path.name, 'sha256': package_sha}},
-        'kernel': {'sha256': 'e' * 64},
+        'kernel': {'sha256': kernel_sha, 'source': str(staged_kernel_dir)},
     }
+    inputs.update(extra or {})
     inputs_path.write_text(json.dumps(inputs))
+    if receipt:  # what a completed build-worker.py run leaves
+        worker_image_receipt.write_image_receipt(work, kernel_sha)
+
+
+def rejects(label, needle, **kwargs):
+    try:
+        helper.verify_worker_image(work, result_path, base_path, package_dir, source_commit, **kwargs)
+        ok = False
+    except ValueError as error:
+        ok = needle in str(error)
+    cases.append({'case': label, 'pass': ok})
 
 cases = []
 save_inputs()
@@ -215,12 +237,70 @@ cases.append({'case': 'rejects-stale-package-version', 'pass': stale_package})
 
 save_inputs()
 image_path.write_bytes(b'modified worker image')
-try:
-    helper.verify_worker_image(work, result_path, base_path, package_dir, source_commit)
-    image_drift = False
-except ValueError as error:
-    image_drift = 'does not match its host hash sidecar' in str(error)
-cases.append({'case': 'rejects-image-hash-drift', 'pass': image_drift})
+rejects('rejects-image-hash-drift', 'does not match its receipt')
+
+# E5-3 review 1 M3.  Each case below was accepted by the r30-era verifier,
+# which bound the image only to the host sidecar.
+# A regenerated sidecar no longer vouches for a replaced image.
+sidecar_path.write_text(f'SHA256 ({image_path}) = {hashlib.sha256(image_path.read_bytes()).hexdigest()}\n')
+rejects('rejects-replaced-image-with-regenerated-sidecar', 'does not match its receipt')
+image_path.write_bytes(b'disposable worker image fixture')
+sidecar_path.write_text(f'SHA256 ({image_path}) = {image_sha}\n')
+
+# A resumed build that failed after rewriting inputs.json: build-worker.py
+# removed the image and receipt first, so nothing verifies...
+save_inputs()
+worker_image_receipt.discard_image_outputs(work)
+save_inputs(receipt=False, extra={'resumed_root_copy': True})
+rejects('rejects-resumed-build-that-failed-before-the-image', 'missing or symlinked: guest.img')
+# ...and an old image put back beside the new inputs has no receipt for them.
+image_path.write_bytes(b'disposable worker image fixture')
+rejects('rejects-old-image-beside-new-inputs', 'missing or symlinked: image-receipt.json')
+sidecar_path.write_text(f'SHA256 ({image_path}) = {image_sha}\n')
+
+# The receipt is for the inputs it was written with.
+save_inputs()
+save_inputs(receipt=False, extra={'hostname': 'another-build'})
+rejects('rejects-receipt-for-other-inputs', 'receipt is for other build inputs')
+
+# The sidecar, when present, must name this image.
+save_inputs()
+sidecar_path.write_text(f'SHA256 ({work / "other.img"}) = {image_sha}\n')
+rejects('rejects-sidecar-naming-another-file', 'names another file')
+sidecar_path.write_text(f'SHA256 ({image_path}) = {image_sha}\n')
+
+# The kernel in the image root and the staged kernel are still the inputs'.
+(work / 'root/boot/kernel/kernel').write_bytes(b'other kernel')
+rejects('rejects-image-root-kernel-drift', 'root kernel does not match')
+(work / 'root/boot/kernel/kernel').write_bytes(b'fixture kernel')
+(staged_kernel_dir / 'kernel').write_bytes(b'rebuilt kernel')
+rejects('rejects-staged-kernel-drift', 'staged kernel is missing or changed')
+(staged_kernel_dir / 'kernel').write_bytes(b'fixture kernel')
+
+# Review 1 L9: the revisions come from the selected package set (the CPU
+# profile's _29/_69 set passes), and a caller can pin them.
+cpu_packages = [dict(p) for p in packages]
+cpu_versions = {'ocijail': '0.6.1.20261016_29', 'cri-o': '1.37.0.g20260806_69'}
+for package in cpu_packages:
+    if package['name'] in cpu_versions:
+        package['version'] = cpu_versions[package['name']]
+        archive = package_dir / (package['name'] + '-' + package['version'] + '.pkg')
+        archive.write_bytes(('fixture ' + package['name'] + ' cpu').encode())
+        package['sha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()
+saved_result = result_path.read_text()
+result_path.write_text(json.dumps({**result, 'packages': cpu_packages}))
+save_inputs(selected={p['name']: {'version': p['version'], 'sha256': p['sha256']} for p in cpu_packages})
+cases.append({'case': 'accepts-the-cpu-profile-package-set',
+              'pass': helper.verify_worker_image(
+                  work, result_path, base_path, package_dir, source_commit,
+                  {'ocijail': '_29', 'cri-o': '_69', 'kubelet': '_39'})['result'] == 'PASS'})
+rejects('rejects-a-required-revision-the-set-lacks', 'required _31',
+        require_revisions={'ocijail': '_31'})
+result_path.write_text(saved_result)
+save_inputs()
+cases.append({'case': 'accepts-again-after-restoring',
+              'pass': helper.verify_worker_image(
+                  work, result_path, base_path, package_dir, source_commit)['result'] == 'PASS'})
 
 result_report = {'result': 'PASS' if all(case['pass'] for case in cases) else 'FAIL',
                  'scope': 'Offline worker image, package-set and base-source provenance only',

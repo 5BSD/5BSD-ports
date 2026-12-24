@@ -6,18 +6,17 @@ import json
 import re
 from pathlib import Path
 from worker_base_repository import verify_base_repository
+from worker_image_receipt import IMAGE, RECEIPT, SCHEMA, sha256
 
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open('rb') as source:
-        for block in iter(lambda: source.read(1024 * 1024), b''):
-            digest.update(block)
-    return digest.hexdigest()
+# The worker packages the limits run needs.  Their revisions are the selected
+# package set's (review 1 L9: hard-coding them made every bump, and the CPU
+# profile's earlier set, fail here); a caller pins a revision with
+# require_revisions / --require-revision.
+WORKER_PACKAGES = ('ocijail', 'cri-o', 'kubelet')
 
 
 def verify_worker_image(work, package_set_result, base_repository_provenance,
-                        package_dir, base_source_commit):
+                        package_dir, base_source_commit, require_revisions=None):
     work = Path(work)
     result_path = Path(package_set_result)
     base_path = Path(base_repository_provenance)
@@ -32,9 +31,10 @@ def verify_worker_image(work, package_set_result, base_repository_provenance,
         raise ValueError('current package-set payload digest is invalid')
 
     inputs_path = work / 'inputs.json'
-    image_path = work / 'guest.img'
+    image_path = work / IMAGE
+    receipt_path = work / RECEIPT
     sidecar_path = work / 'guest.img.host-sha256'
-    for path in (inputs_path, image_path, sidecar_path):
+    for path in (inputs_path, image_path, receipt_path):
         if not path.is_file() or path.is_symlink():
             raise ValueError(f'worker build artifact is missing or symlinked: {path.name}')
     inputs = json.loads(inputs_path.read_text())
@@ -62,16 +62,21 @@ def verify_worker_image(work, package_set_result, base_repository_provenance,
     actual_packages = package_set.get('packages')
     if not isinstance(actual_packages, dict) or actual_packages != expected_packages:
         raise ValueError('worker package identities do not match current package set')
-    required = {'ocijail': '_30', 'cri-o': '_70', 'kubelet': '_39'}
-    for name, suffix in required.items():
+    for name in WORKER_PACKAGES:
         entry = actual_packages.get(name)
-        if not isinstance(entry, dict) or not entry.get('version', '').endswith(suffix):
-            raise ValueError(f'worker package set lacks required {name} {suffix}')
+        if not isinstance(entry, dict):
+            raise ValueError(f'worker package set lacks {name}')
+        suffix = (require_revisions or {}).get(name)
+        if suffix is not None and not entry.get('version', '').endswith(suffix):
+            raise ValueError(f'worker package set has {name} {entry.get("version")}, required {suffix}')
         archive = Path(package_dir) / (name + '-' + entry['version'] + '.pkg')
         if archive.is_symlink() or not archive.is_file():
             raise ValueError(f'current worker package archive is missing or indirect: {archive.name}')
         if sha256(archive) != entry['sha256']:
             raise ValueError(f'current worker package archive hash mismatch: {archive.name}')
+    for name in (require_revisions or {}):
+        if name not in WORKER_PACKAGES:
+            raise ValueError(f'no revision rule for {name}')
 
     source = inputs.get('source_provenance')
     if not isinstance(source, dict) or source.get('git_commit') != base_source_commit:
@@ -92,14 +97,43 @@ def verify_worker_image(work, package_set_result, base_repository_provenance,
     if not isinstance(kernel, dict) or not re.fullmatch(
             r'[0-9a-f]{64}', kernel.get('sha256') or ''):
         raise ValueError('worker build inputs lack a staged kernel digest')
+    # The kernel in the image root, and the staged kernel it was copied from,
+    # are still the one the inputs name (review 1 M3 item 4).  What
+    # kern.rdom.features that kernel reports is a boot check in the run, not
+    # something an offline verifier can read (design 7).
+    root_kernel = work / 'root/boot/kernel/kernel'
+    if root_kernel.is_symlink() or not root_kernel.is_file() or sha256(root_kernel) != kernel['sha256']:
+        raise ValueError('worker image root kernel does not match the build inputs')
+    staged = Path(kernel.get('source') or '') / 'kernel'
+    if not kernel.get('source') or staged.is_symlink() or not staged.is_file() or sha256(staged) != kernel['sha256']:
+        raise ValueError('staged kernel is missing or changed since the worker build')
 
+    # The receipt build-worker.py writes after mkimg binds the image bytes to
+    # these inputs and this kernel (review 1 M3): a resumed build removes it
+    # with the image before rewriting inputs.json, so an old image never passes
+    # under new inputs.
+    try:
+        receipt = json.loads(receipt_path.read_text())
+    except json.JSONDecodeError as error:
+        raise ValueError('worker image receipt is malformed') from error
+    if not isinstance(receipt, dict) or receipt.get('schema') != SCHEMA or receipt.get('image') != IMAGE:
+        raise ValueError('worker image receipt has the wrong schema')
+    if receipt.get('inputs_sha256') != sha256(inputs_path):
+        raise ValueError('worker image receipt is for other build inputs')
     image_sha = sha256(image_path)
-    sidecar = sidecar_path.read_text().strip()
-    sidecar_sha = sidecar.rsplit('=', 1)[-1].strip()
-    if not re.fullmatch(r'[0-9a-f]{64}', sidecar_sha):
-        raise ValueError('worker image host hash sidecar is malformed')
-    if image_sha != sidecar_sha:
-        raise ValueError('worker image does not match its host hash sidecar')
+    if receipt.get('image_sha256') != image_sha:
+        raise ValueError('worker image does not match its receipt')
+    if receipt.get('kernel_sha256') != kernel['sha256']:
+        raise ValueError('worker image receipt names another kernel')
+    # The lab's host-side sidecar, if present, must name this image and hash.
+    if sidecar_path.exists() or sidecar_path.is_symlink():
+        if sidecar_path.is_symlink() or not sidecar_path.is_file():
+            raise ValueError('worker image host hash sidecar is not a regular file')
+        m = re.fullmatch(r'SHA256 \((.+)\) = ([0-9a-f]{64})', sidecar_path.read_text().strip())
+        if not m or Path(m.group(1)).name != IMAGE or Path(m.group(1)).resolve() != image_path.resolve():
+            raise ValueError('worker image host hash sidecar names another file')
+        if m.group(2) != image_sha:
+            raise ValueError('worker image does not match its host hash sidecar')
     return {
         'result': 'PASS',
         'image_sha256': image_sha,
@@ -118,11 +152,19 @@ def main():
     parser.add_argument('--package-dir', type=Path, required=True,
                         help='directory holding the selected ocijail, CRI-O and kubelet archives')
     parser.add_argument('--base-source-commit', required=True)
+    parser.add_argument('--require-revision', action='append', default=[], metavar='NAME=SUFFIX',
+                        help='require a worker package revision, for example ocijail=_31')
     args = parser.parse_args()
+    revisions = {}
+    for item in args.require_revision:
+        name, sep, suffix = item.partition('=')
+        if not sep or name not in WORKER_PACKAGES or not re.fullmatch(r'_[0-9]+', suffix):
+            parser.error(f'--require-revision {item!r}: NAME=_N with NAME one of {", ".join(WORKER_PACKAGES)}')
+        revisions[name] = suffix
     try:
         print(json.dumps(verify_worker_image(
             args.work, args.package_set_result, args.base_repository_provenance,
-            args.package_dir, args.base_source_commit), sort_keys=True))
+            args.package_dir, args.base_source_commit, revisions), sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         print(f'worker image provenance failed: {error}')
         raise SystemExit(1)

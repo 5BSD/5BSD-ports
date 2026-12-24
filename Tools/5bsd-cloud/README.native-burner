@@ -19,8 +19,18 @@ It prints a ready line before optional resident-memory allocation. Use
 `--memory-mib N --memory-kind tmpfs --memory-dir DIR` for a memory-backed
 emptyDir mounted at DIR. The tmpfs mapping uses an unlinked backing file and
 stays mapped until exit. `--memory-delay-ms N` waits after the ready line and
-before allocation (0-60000 ms); the E5-3 pod uses 15000 ms so the runtime and
-driver can record domain baselines before the allocation crosses its limit.
+before allocation (0-60000 ms); the E5-3 pod uses 15000 ms so the driver can
+take its "before" readback and CRI stats while the process is alive and under
+its limit (ocijail itself needs no baseline under option A: a container's
+domain is fresh, its oomerr starts at 0).  The 15 s is a guessed wall-clock
+bound (E5-3 review 1 L8), recorded, not fixed here: the replacement is a start
+handshake (the burner blocks on a FIFO in a shared emptyDir that the driver
+opens after its readings, `kubectl exec ... /burner --signal-fifo`), which
+changes the binary and so needs an image r4 build and a new registry pin; the
+CPU-limits run (KP2) uses the pinned r3 image, so the change waits for the
+first combined (memory) run.  The default `--memory-dir` is `/dev/shm`, a
+Linux path with no meaning on FreeBSD; every tmpfs use passes `--memory-dir`
+(the emptyDir mount), and the default goes with the same r4 change.
 Maximum 1024 threads and 512 MiB. The memory-backed
 emptyDir behavior must still be qualified in the guest; host tests only verify
 that both mapping paths run and the temporary file is unlinked.
@@ -34,8 +44,9 @@ Build and record the digest
 
 The build is deterministic (same source and compiler: same manifest digest). If
 the digest changes, update the pin in probe-registry.py (IMAGES) and rerun
-set-burner-digest.py; the test fails when the two disagree. The r1 image remains
-available for runs pinned to it. Note
+set-burner-digest.py; the test fails when the two disagree. probe-registry.py
+serves only the pinned r3 image under 5bsd/native-burner: a run pinned to the r1
+digest needs a registry of its own that serves r1 (review 1 L8). Note
 `run-limits-e2e.sh prepare` regenerates manifests from BURNER_IMAGE; set it first.
 
 Not proven: the image has not run under CRI-O/ocijail on a worker, nor been
