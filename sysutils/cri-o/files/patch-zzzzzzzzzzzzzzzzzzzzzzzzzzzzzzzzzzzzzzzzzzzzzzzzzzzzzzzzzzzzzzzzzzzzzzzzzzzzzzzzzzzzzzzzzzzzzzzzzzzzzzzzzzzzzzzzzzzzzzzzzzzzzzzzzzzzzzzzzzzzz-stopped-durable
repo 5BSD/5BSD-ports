@@ -1,0 +1,228 @@
+--- internal/lib/sandbox/sandbox.go.orig
++++ internal/lib/sandbox/sandbox.go
+@@ -387,14 +387,23 @@
+ 		return errors.New("missing infra directory")
+ 	}
+ 	path := filepath.Join(dir, name)
+-	fd, err := unix.Open(path, unix.O_CREAT|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
++	fd, err := unix.Open(path, unix.O_CREAT|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0600)
+ 	if err != nil {
+ 		return err
+ 	}
+ 	f := os.NewFile(uintptr(fd), path)
+ 	st, err := f.Stat()
+-	if err == nil && (!st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() != 0) {
+-		err = errors.New("invalid stopping marker")
++	if err == nil {
++		var raw unix.Stat_t
++		err = unix.Fstat(fd, &raw)
++		modeOK := st.Mode().Perm() == 0600
++		if name == sbStoppedFilename {
++			// SetStopped historically creates a 0644 marker under umask 022.
++			modeOK = st.Mode().Perm()&0022 == 0
++		}
++		if err == nil && (!st.Mode().IsRegular() || !modeOK || st.Size() != 0 || raw.Uid != uint32(os.Geteuid()) || raw.Nlink != 1) {
++			err = errors.New("invalid state marker")
++		}
+ 	}
+ 	if err == nil {
+ 		err = f.Sync()
+@@ -429,6 +438,12 @@
+ 	if s.teardownComplete {
+ 		return nil
+ 	}
++	// Completion implies a durably stopped sandbox after restoration. The
++	// legacy SetStopped API reports marker failures only in its log.
++	if err := s.persistMarker(sbStoppedFilename); err != nil {
++		return fmt.Errorf("persist stopped state: %w", err)
++	}
++	s.stopped = true
+ 	if err := s.persistMarker(sbTeardownCompleteFilename); err != nil {
+ 		return err
+ 	}
+@@ -454,7 +469,15 @@
+ 
+ 	s.stopped = true
+ 	if createFile {
+-		if err := s.createFileInInfraDir(ctx, sbStoppedFilename); err != nil {
++		var err error
++		if runtime.GOOS == "freebsd" {
++			if s.created {
++				err = s.persistMarker(sbStoppedFilename)
++			}
++		} else {
++			err = s.createFileInInfraDir(ctx, sbStoppedFilename)
++		}
++		if err != nil {
+ 			log.Errorf(ctx, "Failed to create stopped file in container state. Restore may fail: %v", err)
+ 		}
+ 	}
+@@ -593,7 +616,9 @@
+ 			s.stopping = true
+ 			logrus.Warnf("invalid stopped marker: %v", err)
+ 		}
+-		s.stopped = stopped
++		// Older versions could persist completion after the stopped marker
++		// failed. A valid completion marker proves the stop has finished.
++		s.stopped = stopped || complete
+ 		networkStopped, err := s.validLegacyMarker(sbNetworkStoppedFilename)
+ 		if err != nil {
+ 			s.stopping = true
+--- internal/lib/sandbox/stopping_freebsd_test.go.orig
++++ internal/lib/sandbox/stopping_freebsd_test.go
+@@ -197,3 +197,103 @@
+ 		})
+ 	}
+ }
++
++func TestCompleteTeardownPersistsStoppedForRestore(t *testing.T) {
++	dir := t.TempDir()
++	s := stoppingSandbox(t, dir)
++	if err := s.BeginStopping(); err != nil {
++		t.Fatal(err)
++	}
++	// Simulate SetStopped failing to create its legacy marker. It logs and sets
++	// the in-memory state, so a subsequent completion must repair persistence.
++	if err := os.Mkdir(filepath.Join(dir, sbStoppedFilename), 0700); err != nil {
++		t.Fatal(err)
++	}
++	s.SetStopped(context.Background(), true)
++	if err := os.Remove(filepath.Join(dir, sbStoppedFilename)); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.CompleteTeardown(); err != nil {
++		t.Fatal(err)
++	}
++	restored := stoppingSandbox(t, dir)
++	restored.RestoreStopped()
++	if !restored.Stopped() || !restored.TeardownComplete() {
++		t.Fatalf("restored stopped=%v complete=%v", restored.Stopped(), restored.TeardownComplete())
++	}
++}
++
++func TestCompleteTeardownStoppedMarkerFailureRetries(t *testing.T) {
++	dir := t.TempDir()
++	s := stoppingSandbox(t, dir)
++	if err := s.BeginStopping(); err != nil {
++		t.Fatal(err)
++	}
++	marker := filepath.Join(dir, sbStoppedFilename)
++	if err := os.Mkdir(marker, 0700); err != nil {
++		t.Fatal(err)
++	}
++	s.SetStopped(context.Background(), true)
++	if err := s.CompleteTeardown(); err == nil {
++		t.Fatal("expected marker failure")
++	}
++	if s.TeardownComplete() {
++		t.Fatal("completion recorded despite stopped marker failure")
++	}
++	if err := os.Remove(marker); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.CompleteTeardown(); err != nil {
++		t.Fatal(err)
++	}
++	r := stoppingSandbox(t, dir)
++	r.RestoreStopped()
++	if !r.Stopped() || !r.TeardownComplete() {
++		t.Fatalf("restored stopped=%v complete=%v", r.Stopped(), r.TeardownComplete())
++	}
++}
++
++func TestRestoreLegacyCompletionWithoutStoppedMarker(t *testing.T) {
++	dir := t.TempDir()
++	s := stoppingSandbox(t, dir)
++	if err := s.BeginStopping(); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.persistMarker(sbTeardownCompleteFilename); err != nil {
++		t.Fatal(err)
++	}
++	restored := stoppingSandbox(t, dir)
++	restored.RestoreStopped()
++	if !restored.Stopped() || !restored.TeardownComplete() || !restored.Stopping() {
++		t.Fatalf("restored stopped=%v complete=%v stopping=%v", restored.Stopped(), restored.TeardownComplete(), restored.Stopping())
++	}
++}
++
++func TestCompleteTeardownLegacyStoppedMode(t *testing.T) {
++	for _, tc := range []struct {
++		mode os.FileMode
++		ok   bool
++	}{{0600, true}, {0644, true}, {0666, false}} {
++		t.Run(tc.mode.String(), func(t *testing.T) {
++			dir := t.TempDir()
++			s := stoppingSandbox(t, dir)
++			if err := s.BeginStopping(); err != nil {
++				t.Fatal(err)
++			}
++			p := filepath.Join(dir, sbStoppedFilename)
++			if err := os.WriteFile(p, nil, 0600); err != nil {
++				t.Fatal(err)
++			}
++			if err := os.Chmod(p, tc.mode); err != nil {
++				t.Fatal(err)
++			}
++			err := s.CompleteTeardown()
++			if (err == nil) != tc.ok {
++				t.Fatalf("mode %v err=%v", tc.mode, err)
++			}
++			if s.TeardownComplete() != tc.ok {
++				t.Fatal("unexpected completion")
++			}
++		})
++	}
++}
+--- server/sandbox_stop_retry_freebsd_test.go.orig
++++ server/sandbox_stop_retry_freebsd_test.go
+@@ -327,5 +327,49 @@
+ 		_, err = sut.StopPodSandbox(context.Background(), &types.StopPodSandboxRequest{PodSandboxId: restored.ID()})
+ 		Expect(err).NotTo(HaveOccurred())
+ 	})
++
++	for _, markerKind := range []string{"symlink", "hardlink", "nonempty"} {
++		kind := markerKind
++		It("rejects a "+kind+" stopped marker without modifying it on the stop path", func() {
++			setupStoppingInfra()
++			Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++			infra := testSandbox.InfraContainer()
++			marker := filepath.Join(infra.Dir(), "stopped")
++			target := filepath.Join(GinkgoT().TempDir(), "target")
++			contents := []byte("do not truncate")
++			if kind == "hardlink" {
++				contents = []byte{} // isolate link-count validation from size validation
++			}
++			Expect(os.WriteFile(target, contents, 0600)).To(Succeed())
++			switch kind {
++			case "symlink":
++				Expect(os.Symlink(target, marker)).To(Succeed())
++			case "hardlink":
++				Expect(os.Link(target, marker)).To(Succeed())
++			default:
++				Expect(os.WriteFile(marker, contents, 0600)).To(Succeed())
++			}
++			sut.Runtime().SetImagePolicyTestRuntime(infra, ociRuntimeMock)
++			ociRuntimeMock.EXPECT().StopContainer(gomock.Any(), infra, gomock.Any()).Return(oci.ErrContainerStopped).Times(2)
++			cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network").Times(1)
++			cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(nil).Times(1)
++			req := &types.StopPodSandboxRequest{PodSandboxId: testSandbox.ID()}
++			_, err := sut.StopPodSandbox(context.Background(), req)
++			Expect(err).To(MatchError(ContainSubstring("persist stopped state")))
++			Expect(testSandbox.TeardownComplete()).To(BeFalse())
++			got, err := os.ReadFile(target)
++			Expect(err).NotTo(HaveOccurred())
++			Expect(got).To(Equal(contents))
++			if kind == "nonempty" {
++				got, err = os.ReadFile(marker)
++				Expect(err).NotTo(HaveOccurred())
++				Expect(got).To(Equal(contents))
++			}
++			Expect(os.Remove(marker)).To(Succeed())
++			_, err = sut.StopPodSandbox(context.Background(), req)
++			Expect(err).NotTo(HaveOccurred())
++			Expect(testSandbox.TeardownComplete()).To(BeTrue())
++		})
++	}
+ 
+ })
