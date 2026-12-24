@@ -1,0 +1,146 @@
+--- internal/lib/statsserver/network_metrics_freebsd.go
++++ internal/lib/statsserver/network_metrics_freebsd.go
+@@ -3,7 +3,7 @@
+ import (
+ 	"encoding/json"
+ 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+-	"os/exec"
++	"time"
+ 
+ 	"github.com/cri-o/cri-o/internal/lib/sandbox"
+ 	"github.com/cri-o/cri-o/internal/log"
+@@ -44,8 +44,7 @@
+ 	if !sb.HostNetwork() {
+ 		args = append(args, "-j", sb.ID())
+ 	}
+-	cmd := exec.Command("netstat", args...)
+-	out, err := cmd.Output()
++	out, err := collectBoundedNetstat(ss.ctx, 10*time.Second, args...)
+ 	if err != nil {
+ 		log.Errorf(ss.ctx, "failed to get network stats from %s: %v", sb.ID(), err)
+ 		return nil
+--- /dev/null
++++ internal/lib/statsserver/netstat_bounded_freebsd.go
+@@ -0,0 +1,35 @@
++package statsserver
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"os/exec"
++	"time"
++)
++
++const netstatMaxOutput = 4 * 1024 * 1024
++
++type boundedNetstatOutput struct{ buf bytes.Buffer }
++
++func (b *boundedNetstatOutput) Write(p []byte) (int, error) {
++	if len(p) > netstatMaxOutput-b.buf.Len() {
++		return 0, errors.New("network stats output exceeds limit")
++	}
++	return b.buf.Write(p)
++}
++
++// Bound the direct netstat child and its accepted output. WaitDelay bounds
++// waiting on inherited pipes, but does not terminate descendant processes.
++func collectBoundedNetstat(parent context.Context, timeout time.Duration, args ...string) ([]byte, error) {
++	ctx, cancel := context.WithTimeout(parent, timeout)
++	defer cancel()
++	cmd := exec.CommandContext(ctx, "netstat", args...)
++	cmd.WaitDelay = time.Second
++	var out boundedNetstatOutput
++	cmd.Stdout = &out
++	if err := cmd.Run(); err != nil {
++		return nil, err
++	}
++	return append([]byte(nil), out.buf.Bytes()...), nil
++}
+--- /dev/null
++++ internal/lib/statsserver/netstat_bounded_freebsd_test.go
+@@ -0,0 +1,84 @@
++package statsserver
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func TestBoundedNetstatWriterLimit(t *testing.T) {
++	var w boundedNetstatOutput
++	if _, err := w.Write(bytes.Repeat([]byte{'a'}, netstatMaxOutput)); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := w.Write([]byte{'x'}); err == nil {
++		t.Fatal("overflow accepted")
++	}
++	if w.buf.Len() != netstatMaxOutput {
++		t.Fatal("overflow changed accepted bytes")
++	}
++}
++
++func TestBoundedNetstatCommand(t *testing.T) {
++	d := t.TempDir()
++	path := filepath.Join(d, "netstat")
++	t.Setenv("PATH", d)
++	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\"\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	out, err := collectBoundedNetstat(context.Background(), time.Second, "-bi", "-n", "--libxo", "json", "-j", "jail")
++	if err != nil || string(out) != "-bi -n --libxo json -j jail\n" {
++		t.Fatalf("out=%q err=%v", out, err)
++	}
++	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec /bin/sleep 10\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	if _, err := collectBoundedNetstat(ctx, time.Second); !errors.Is(err, context.Canceled) {
++		t.Fatalf("cancel: %v", err)
++	}
++	start := time.Now()
++	if _, err := collectBoundedNetstat(context.Background(), 30*time.Millisecond); err == nil {
++		t.Fatal("timeout accepted")
++	}
++	if time.Since(start) > 5*time.Second {
++		t.Fatal("child was not bounded")
++	}
++}
++
++func TestBoundedNetstatRejectsOversizedSubprocess(t *testing.T) {
++	d := t.TempDir()
++	path := filepath.Join(d, "netstat")
++	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec /usr/bin/head -c 4194305 /dev/zero\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	if _, err := collectBoundedNetstat(context.Background(), 5*time.Second); err == nil {
++		t.Fatal("oversized stdout accepted")
++	}
++}
++
++func TestBoundedNetstatExactLimitAndExitFailure(t *testing.T) {
++	d := t.TempDir()
++	path := filepath.Join(d, "netstat")
++	t.Setenv("PATH", d)
++	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec /usr/bin/head -c 4194304 /dev/zero\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	out, err := collectBoundedNetstat(context.Background(), 10*time.Second)
++	if err != nil || len(out) != netstatMaxOutput {
++		t.Fatalf("len=%d err=%v", len(out), err)
++	}
++	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf partial\nexit 23\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	out, err = collectBoundedNetstat(context.Background(), 10*time.Second)
++	if err == nil || out != nil {
++		t.Fatalf("partial output leaked: %q, %v", out, err)
++	}
++}
