@@ -1,7 +1,7 @@
 PORTNAME=	containernetworking-plugins
 DISTVERSIONPREFIX=	freebsd-v
 DISTVERSION=	0.6
-PORTREVISION=	63
+PORTREVISION=	64
 CATEGORIES=	net
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -29,8 +29,8 @@ do-build:
 # The FreeBSD loopback tests exercise error paths without entering a jail.
 do-test:
 	cd ${WRKSRC} && ${SETENV} ${GO_ENV} GO111MODULE=on GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
-		${GO_CMD} test -mod=vendor -count=1 -v \
-		-run '^(TestAddStopsWhenJailAttachFails|TestAttachJailReportsLookupAndAttach|TestAddReturnsMissingLoopbackError|TestDeleteDoesNotAttachOrChangeNetwork)$$' \
+		${GO_CMD} test -mod=vendor -p 1 -count=1 -v \
+		-run '^(TestAddStopsWhenJailAttachFails|TestAttachJailReportsLookupAndAttach|TestAddReturnsMissingLoopbackError|TestDeleteDoesNotAttachOrChangeNetwork|TestAddReadsConfiguredAddresses|TestAddReadbackFailureDoesNotPublish|TestAddPreservesPreviousResult|TestAddRejectsMissingConfiguredAddress|TestAddConfigureFailureReportsPossibleMutation|TestAddPrintFailureReportsPossibleMutation|TestAddReadbackMaskAndMultipleAddresses)$$' \
 		./plugins/freebsd/main/loopback
 
 do-install:

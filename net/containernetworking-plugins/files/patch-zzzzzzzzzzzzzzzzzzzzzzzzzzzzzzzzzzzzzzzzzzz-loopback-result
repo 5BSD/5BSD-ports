@@ -1,0 +1,341 @@
+--- plugins/freebsd/main/loopback/loopback.go
++++ plugins/freebsd/main/loopback/loopback.go
+@@ -52,6 +52,27 @@
+ }
+ 
+ var lookupInterface = net.InterfaceByName
++var interfaceAddrs = func(iface *net.Interface) ([]net.Addr, error) { return iface.Addrs() }
++var configureLoopback = func(name string) error { return exec.Command("ifconfig", name, "inet", "127.0.0.1/8").Run() }
++var printLoopbackResult = types.PrintResult
++
++func scanLoopback(addrs []net.Addr) (v4, v6 *net.IPNet, err error) {
++	for _, a := range addrs {
++		addr, ok := a.(*net.IPNet)
++		if !ok || addr.String() == "fe80::1/64" {
++			continue
++		}
++		if !addr.IP.IsLoopback() {
++			return nil, nil, fmt.Errorf("loopback interface found with non-loopback address %q", addr.IP)
++		}
++		if addr.IP.To4() != nil {
++			v4 = addr
++		} else {
++			v6 = addr
++		}
++	}
++	return v4, v6, nil
++}
+ 
+ type jailAttacher interface{ Attach() error }
+ 
+@@ -88,31 +109,41 @@
+ 	if err != nil {
+ 		return fmt.Errorf("lookup loopback interface: %w", err)
+ 	}
+-	addrs, err := iface.Addrs()
+-	if err != nil {
++	addrs, err := interfaceAddrs(iface)
++	if err != nil {
++		return fmt.Errorf("read loopback addresses: %w", err)
++	}
++	if _, _, err := scanLoopback(addrs); err != nil {
+ 		return err
+ 	}
+-	for _, a := range addrs {
+-		switch addr := a.(type) {
+-		case *net.IPNet:
+-			// Ignore fe80::1 - FreeBSD adds this as the link-local loopback address
+-			if addr.String() == "fe80::1/64" {
+-				continue
++
++	// Read back the configured addresses; the pre-configuration view can be empty.
++	if err := configureLoopback(args.IfName); err != nil {
++		return fmt.Errorf("failed to add 127.0.0.1 address to %s (configuration may be partially applied): %w", args.IfName, err)
++	}
++	if conf.PrevResult == nil {
++		addrs, err = interfaceAddrs(iface)
++		if err != nil {
++			return fmt.Errorf("read configured loopback addresses (configuration may be partially applied): %w", err)
++		}
++		v4Addr, v6Addr, err = scanLoopback(addrs)
++		if err != nil {
++			return fmt.Errorf("configured loopback validation (configuration may be partially applied): %w", err)
++		}
++		found := false
++		for _, a := range addrs {
++			if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.Equal(net.IPv4(127, 0, 0, 1)) {
++				ones, bits := ipnet.Mask.Size()
++				if ones == 8 && bits == 32 {
++					found = true
++					v4Addr = ipnet
++					break
++				}
+ 			}
+-			if addr.IP.To4() != nil {
+-				v4Addr = addr
+-			} else {
+-				v6Addr = addr
+-			}
+-			if !addr.IP.IsLoopback() {
+-				return fmt.Errorf("loopback interface found with non-loopback address %q", addr.IP)
+-			}
+-		}
+-	}
+-	// New vnet loopback interfaces don't have 127.0.0.1 or ::1
+-	// configured. Adding 127.0.0.1 will add ::1 as a side effect
+-	if err := exec.Command("ifconfig", args.IfName, "inet", "127.0.0.1/8").Run(); err != nil {
+-		return fmt.Errorf("failed to add 127.0.0.1 address to %s: %v", args.IfName, err)
++		}
++		if !found {
++			return fmt.Errorf("configured loopback address 127.0.0.1/8 not observed (configuration may be partially applied)")
++		}
+ 	}
+ 
+ 	var result types.Result
+@@ -149,7 +180,10 @@
+ 		result = r
+ 	}
+ 
+-	return types.PrintResult(result, conf.CNIVersion)
++	if err := printLoopbackResult(result, conf.CNIVersion); err != nil {
++		return fmt.Errorf("publish loopback result (configuration may be partially applied; output may be partial): %w", err)
++	}
++	return nil
+ }
+ 
+ func cmdDel(args *skel.CmdArgs) error {
+--- /dev/null
++++ plugins/freebsd/main/loopback/result_readback_test.go
+@@ -0,0 +1,232 @@
++package main
++
++import (
++	"errors"
++	"net"
++	"reflect"
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++	"github.com/containernetworking/cni/pkg/types"
++	current "github.com/containernetworking/cni/pkg/types/100"
++)
++
++func TestAddReadsConfiguredAddresses(t *testing.T) {
++	oldJ, oldI, oldA, oldC, oldP := lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult
++	defer func() {
++		lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult = oldJ, oldI, oldA, oldC, oldP
++	}()
++	lookupJail = func(string) (jailAttacher, error) { return &fakeJail{}, nil }
++	lookupInterface = func(string) (*net.Interface, error) { return &net.Interface{Name: "lo0"}, nil }
++	reads := 0
++	configured := false
++	interfaceAddrs = func(*net.Interface) ([]net.Addr, error) {
++		reads++
++		if !configured {
++			return nil, nil
++		}
++		_, n, _ := net.ParseCIDR("127.0.0.1/8")
++		n.IP = net.ParseIP("127.0.0.1")
++		return []net.Addr{n}, nil
++	}
++	configureLoopback = func(string) error { configured = true; return nil }
++	printed := false
++	printLoopbackResult = func(r types.Result, version string) error {
++		printed = true
++		got, err := current.NewResultFromResult(r)
++		if err != nil {
++			return err
++		}
++		if len(got.IPs) != 1 || got.IPs[0].Address.String() != "127.0.0.1/8" {
++			t.Fatalf("wrong result: %+v", got.IPs)
++		}
++		return nil
++	}
++	err := cmdAdd(&skel.CmdArgs{Netns: "test", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback"}`)})
++	if err != nil || reads != 2 || !printed {
++		t.Fatalf("err=%v reads=%d printed=%v", err, reads, printed)
++	}
++}
++
++func TestAddReadbackFailureDoesNotPublish(t *testing.T) {
++	oldJ, oldI, oldA, oldC, oldP := lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult
++	defer func() {
++		lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult = oldJ, oldI, oldA, oldC, oldP
++	}()
++	lookupJail = func(string) (jailAttacher, error) { return &fakeJail{}, nil }
++	lookupInterface = func(string) (*net.Interface, error) { return &net.Interface{Name: "lo0"}, nil }
++	failure := errors.New("readback failed")
++	reads := 0
++	interfaceAddrs = func(*net.Interface) ([]net.Addr, error) {
++		reads++
++		if reads == 2 {
++			return nil, failure
++		}
++		return nil, nil
++	}
++	configureLoopback = func(string) error { return nil }
++	printLoopbackResult = func(types.Result, string) error { t.Fatal("published after readback failure"); return nil }
++	err := cmdAdd(&skel.CmdArgs{Netns: "test", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback"}`)})
++	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "configuration may be partially applied") {
++		t.Fatalf("err=%v", err)
++	}
++}
++
++func TestAddPreservesPreviousResult(t *testing.T) {
++	oldJ, oldI, oldA, oldC, oldP := lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult
++	defer func() {
++		lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult = oldJ, oldI, oldA, oldC, oldP
++	}()
++	lookupJail = func(string) (jailAttacher, error) { return &fakeJail{}, nil }
++	lookupInterface = func(string) (*net.Interface, error) { return &net.Interface{Name: "lo0"}, nil }
++	reads := 0
++	interfaceAddrs = func(*net.Interface) ([]net.Addr, error) {
++		reads++
++		if reads > 1 {
++			return nil, errors.New("unexpected second read")
++		}
++		return nil, nil
++	}
++	configureLoopback = func(string) error { return nil }
++	printed := false
++	printLoopbackResult = func(r types.Result, version string) error {
++		printed = true
++		got, err := current.NewResultFromResult(r)
++		if err != nil {
++			return err
++		}
++		want, err := current.NewResult([]byte(`{"cniVersion":"1.0.0","interfaces":[{"name":"previous0"}],"ips":[{"address":"192.0.2.3/24","interface":0}],"dns":{"nameservers":["192.0.2.53"]}}`))
++		if err != nil || !reflect.DeepEqual(got, want) {
++			t.Fatalf("previous result changed: got=%+v want=%+v err=%v", got, want, err)
++		}
++		return nil
++	}
++	err := cmdAdd(&skel.CmdArgs{Netns: "test", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback","prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"previous0"}],"ips":[{"address":"192.0.2.3/24","interface":0}],"dns":{"nameservers":["192.0.2.53"]}}}`)})
++	if err != nil || !printed || reads != 1 {
++		t.Fatalf("err=%v printed=%v reads=%d", err, printed, reads)
++	}
++}
++
++func TestAddRejectsMissingConfiguredAddress(t *testing.T) {
++	oldJ, oldI, oldA, oldC, oldP := lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult
++	defer func() {
++		lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult = oldJ, oldI, oldA, oldC, oldP
++	}()
++	lookupJail = func(string) (jailAttacher, error) { return &fakeJail{}, nil }
++	lookupInterface = func(string) (*net.Interface, error) { return &net.Interface{Name: "lo0"}, nil }
++	interfaceAddrs = func(*net.Interface) ([]net.Addr, error) { return nil, nil }
++	configured := false
++	configureLoopback = func(string) error { configured = true; return nil }
++	printLoopbackResult = func(types.Result, string) error { t.Fatal("published missing address"); return nil }
++	err := cmdAdd(&skel.CmdArgs{Netns: "test", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback"}`)})
++	if !configured || err == nil || (!strings.Contains(err.Error(), "not observed") || !strings.Contains(err.Error(), "configuration may be partially applied")) {
++		t.Fatalf("configured=%v err=%v", configured, err)
++	}
++}
++
++func TestAddReadbackMaskAndMultipleAddresses(t *testing.T) {
++	cases := []struct {
++		name    string
++		cidrs   []string
++		success bool
++		wantV6  bool
++	}{
++		{"correct-mask", []string{"127.0.0.1/8"}, true, false},
++		{"wrong-mask", []string{"127.0.0.1/32"}, false, false},
++		{"other-ipv4", []string{"127.0.0.2/8"}, false, false},
++		{"empty", nil, false, false},
++		{"multiple-with-configured-last", []string{"127.0.0.2/8", "127.0.0.1/8", "::1/128"}, true, true},
++		{"multiple-with-configured-first", []string{"127.0.0.1/8", "127.0.0.2/8", "::1/128"}, true, true},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			oldJ, oldI, oldA, oldC, oldP := lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult
++			defer func() {
++				lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult = oldJ, oldI, oldA, oldC, oldP
++			}()
++			lookupJail = func(string) (jailAttacher, error) { return &fakeJail{}, nil }
++			lookupInterface = func(string) (*net.Interface, error) { return &net.Interface{Name: "lo0"}, nil }
++			reads := 0
++			interfaceAddrs = func(*net.Interface) ([]net.Addr, error) {
++				reads++
++				if reads == 1 {
++					return nil, nil
++				}
++				out := make([]net.Addr, 0, len(tc.cidrs))
++				for _, s := range tc.cidrs {
++					ip, n, err := net.ParseCIDR(s)
++					if err != nil {
++						t.Fatal(err)
++					}
++					n.IP = ip
++					out = append(out, n)
++				}
++				return out, nil
++			}
++			configureLoopback = func(string) error { return nil }
++			printed := false
++			printLoopbackResult = func(r types.Result, version string) error {
++				printed = true
++				got, err := current.NewResultFromResult(r)
++				if err != nil {
++					return err
++				}
++				if len(got.IPs) == 0 || got.IPs[0].Address.String() != "127.0.0.1/8" {
++					t.Fatalf("wrong IPv4 result: %+v", got.IPs)
++				}
++				if tc.wantV6 && (len(got.IPs) != 2 || got.IPs[1].Address.String() != "::1/128") {
++					t.Fatalf("wrong IPv6 result: %+v", got.IPs)
++				}
++				return nil
++			}
++			err := cmdAdd(&skel.CmdArgs{Netns: "test", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback"}`)})
++			if (err == nil) != tc.success || printed != tc.success || reads != 2 {
++				t.Fatalf("success=%v printed=%v reads=%d err=%v", tc.success, printed, reads, err)
++			}
++		})
++	}
++}
++
++func TestAddConfigureFailureReportsPossibleMutation(t *testing.T) {
++	oldJ, oldI, oldA, oldC, oldP := lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult
++	defer func() {
++		lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult = oldJ, oldI, oldA, oldC, oldP
++	}()
++	lookupJail = func(string) (jailAttacher, error) { return &fakeJail{}, nil }
++	lookupInterface = func(string) (*net.Interface, error) { return &net.Interface{Name: "lo0"}, nil }
++	interfaceAddrs = func(*net.Interface) ([]net.Addr, error) { return nil, nil }
++	failure := errors.New("configure error")
++	configureLoopback = func(string) error { return failure }
++	printLoopbackResult = func(types.Result, string) error { t.Fatal("published on configure failure"); return nil }
++	err := cmdAdd(&skel.CmdArgs{Netns: "test", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback"}`)})
++	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "configuration may be partially applied") {
++		t.Fatalf("err=%v", err)
++	}
++}
++
++func TestAddPrintFailureReportsPossibleMutation(t *testing.T) {
++	oldJ, oldI, oldA, oldC, oldP := lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult
++	defer func() {
++		lookupJail, lookupInterface, interfaceAddrs, configureLoopback, printLoopbackResult = oldJ, oldI, oldA, oldC, oldP
++	}()
++	lookupJail = func(string) (jailAttacher, error) { return &fakeJail{}, nil }
++	lookupInterface = func(string) (*net.Interface, error) { return &net.Interface{Name: "lo0"}, nil }
++	reads := 0
++	interfaceAddrs = func(*net.Interface) ([]net.Addr, error) {
++		reads++
++		if reads == 1 {
++			return nil, nil
++		}
++		ip, n, _ := net.ParseCIDR("127.0.0.1/8")
++		n.IP = ip
++		return []net.Addr{n}, nil
++	}
++	configureLoopback = func(string) error { return nil }
++	failure := errors.New("write failed")
++	printLoopbackResult = func(types.Result, string) error { return failure }
++	err := cmdAdd(&skel.CmdArgs{Netns: "test", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"loopback"}`)})
++	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "configuration may be partially applied") || !strings.Contains(err.Error(), "output may be partial") {
++		t.Fatalf("err=%v", err)
++	}
++}
