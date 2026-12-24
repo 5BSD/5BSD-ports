@@ -8,7 +8,8 @@ from worker_package_build_provenance import verify_port_package_build
 
 REQUIRED = ('checksum', 'patch', 'stage', 'check-plist', 'package',
             'test-ocijail-user', 'test-ocijail-id-validation',
-            'resource-test-build', 'resource-test', 'upstream-create-test')
+            'resource-test-build', 'resource-test', 'rss-path-removed',
+            'upstream-create-test')
 
 GATE_FILES = ('test-ocijail-user.py', 'ocijail-user-test.cpp',
               'test-ocijail-id-validation.py', 'ocijail-id-validation-test.cpp')
@@ -16,6 +17,8 @@ GATE_MARKERS = {
     'test-ocijail-user.log': 'PASS: omitted and valid users accepted; explicit null rejected',
     'test-ocijail-id-validation.log': 'PASS: OCI uid and gid integer boundaries and invalid inputs',
     'resource-test.log': 'PASS 63 resource validation cases (no jail syscalls)',
+    # E5-3 (ocijail r31): build-ocijail-package.py's static RSS-path check.
+    'rss-path-removed.log': 'PASS rss path removed',
 }
 
 def require_digest(value, description):

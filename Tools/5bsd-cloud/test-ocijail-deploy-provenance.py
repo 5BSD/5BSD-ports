@@ -22,6 +22,9 @@ class Verify(unittest.TestCase):
  def test_missing_test(self):
   self.report['test-ocijail-user']='FAIL'
   with self.assertRaises(ValueError):self.call()
+ def test_rss_path_check_required(self):
+  del self.report['rss-path-removed']
+  with self.assertRaises(ValueError):self.call()
  def test_payload(self):
   self.report['stage_binary_sha256']='0'*64
   with self.assertRaises(ValueError):self.call()
@@ -83,6 +86,9 @@ class Evidence(unittest.TestCase):
   with self.assertRaises(ValueError):m.verify_gate_evidence(self.report,self.result,self.tools)
  def test_zero_create_tests(self):
   (self.result/'upstream-create-test.log').write_text('Ran 0 tests in 0.001s\n\nOK\n')
+  with self.assertRaises(ValueError):m.verify_gate_evidence(self.report,self.result,self.tools)
+ def test_rss_log_missing_marker(self):
+  (self.result/'rss-path-removed.log').write_text('rss-path-removed: RCTL memory path in create.cpp\n')
   with self.assertRaises(ValueError):m.verify_gate_evidence(self.report,self.result,self.tools)
  def test_skipped_create_tests(self):
   (self.result/'upstream-create-test.log').write_text('Ran 12 tests in 1.000s\n\nOK (skipped=12)\n')
