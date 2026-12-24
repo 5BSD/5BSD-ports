@@ -29,14 +29,14 @@ E=${E:-/usr/obj/5BSD-k8sbase-evidence/$RUN}
 #           control).  Needs kernel bits 0x1|0x8, the _29/_69/_39 package set and an
 #           E5-2 mutation binary; no memory gate, no memory pod, no E5-3/E4a marker.
 # combined: adds the E5-3 memory pod (128 MiB cap, OOMKilled, own-domain mem_oomerr);
-#           needs bit 0x4 (the owner-held flip), _30/_70/_39 and the E53/E4A markers.
+#           needs bit 0x4 (the owner-held flip), _31/_71/_40 (E5-3 review 1 fixes:
+#           ocijail r31, CRI-O r71, kubelet r40) and the E53/E4A markers.
 PROFILE=${PROFILE:-combined}
 case "$PROFILE" in
-cpu)      pkgset_default=package-set-result.before-e53.json; want_ocijail=_29; want_crio=_69; mut_default=ocijail-mut-e5-2; want_bits=9 ;;
-combined) pkgset_default=package-set-result.json; want_ocijail=_30; want_crio=_70; mut_default=ocijail-mut-e5-3; want_bits=13 ;;
+cpu)      pkgset_default=package-set-result.before-e53.json; want_ocijail=_29; want_crio=_69; want_kubelet=_39; mut_default=ocijail-mut-e5-2; want_bits=9 ;;
+combined) pkgset_default=package-set-result.json; want_ocijail=_31; want_crio=_71; want_kubelet=_40; mut_default=ocijail-mut-e5-3; want_bits=13 ;;
 *) echo "PROFILE must be cpu or combined (got '$PROFILE')" >&2; exit 2 ;;
 esac
-want_kubelet=_39
 
 # ---- inputs (the prerequisites; see the runbook, section 2) ---------------------------------
 PORTS=${PORTS:-/usr/obj/5BSD-ports-e5lab}               # current local E5-3 candidate + merged E5-2 tooling
@@ -48,12 +48,12 @@ KERNEL_E2N=${KERNEL_E2N:-ee0b74adae1}                   # dev merge of kern/rdom
 BASE_SOURCE_HEAD_FILE=${BASE_SOURCE_HEAD_FILE:-$W/inputs/BASE_SOURCE_HEAD}   # one line: the /usr/src commit the base repo was built from
 BASE_PROVENANCE=${BASE_PROVENANCE:-$W/inputs/system-packages-provenance.json}
 PACKAGE_SET_RESULT=${PACKAGE_SET_RESULT:-$W/inputs/$pkgset_default}  # prepare-worker-package-set.py result.json (schema 2)
-PKGDIR=${PKGDIR:-$W/packages}                            # the three E5 archives: ocijail _29, cri-o _69, kubelet _39
+PKGDIR=${PKGDIR:-$W/packages}                            # the three E5 archives of the profile (cpu: _29/_69/_39, combined: _31/_71/_40)
 E51_GREEN=${E51_GREEN:-$W/evidence/E51_GREEN}            # lane marker: E5-1 gates green
 E52_GREEN=${E52_GREEN:-$W/evidence/E52_GREEN}            # lane marker: E5-2 gates green
 E53_GREEN=${E53_GREEN:-$W/evidence/E53_GREEN}            # lane marker: E5-3 focused gates green, exact ports candidate recorded
 E4A_GREEN=${E4A_GREEN:-$W/evidence/E4A_GREEN}            # E4a-1a/1b kernel guest, WITNESS and exact OOM counter gates
-WORKER_DIR=${WORKER_DIR:-$W/worker}                      # guest.img (+ .guest-sha256, known_hosts, inputs.json) of the NEW image
+WORKER_DIR=${WORKER_DIR:-$W/worker}                      # guest.img, image-receipt.json, inputs.json (+ known_hosts) of the NEW image
 CP_DIR=${CP_DIR:-$W/cp}                                 # run 24b CP with run 29 fixups
 CP_SSH_PORT=${CP_SSH_PORT:-25471}
 CP_LINK_PORT=${CP_LINK_PORT:-22464}
@@ -169,6 +169,8 @@ PY
 	    --work "$WORKER_DIR" --package-set-result "$PACKAGE_SET_RESULT" \
 	    --base-repository-provenance "$BASE_PROVENANCE" \
 	    --package-dir "$PKGDIR" \
+	    --require-revision "ocijail=$want_ocijail" --require-revision "cri-o=$want_crio" \
+	    --require-revision "kubelet=$want_kubelet" \
 	    --base-source-commit "$bh" 2>&1); then
 		ok W03 "worker image and builder inputs bind current package set/base: $worker_check"
 	else miss W03 "$worker_check" "worker-image lane (rebuild from current packages and base)"; fi
