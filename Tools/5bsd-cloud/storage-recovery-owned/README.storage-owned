@@ -1,0 +1,45 @@
+# Owned r16 storage qualification candidate
+
+This is an explicitly scoped disposable `.56` lab tool, not a general cluster
+or production storage test. It targets the pinned native control plane and
+r16 worker, uses uniquely generated object names in `default`, verifies cached
+r4 native and Linux fixture images, and preserves an append-only journal.
+The prior r16 run demonstrated ConfigMap read and read-only denial, emptyDir
+write, and retention through a CRI container restart for both image OSes.
+It verified API object, CRI sandbox and host-local lease cleanup; it did not
+test persistent volumes, reboot, quotas, cluster-wide conformance, or a hostile
+root/same-UID process. The revised generic-name runner and additional image and
+non-root guards have offline tests, but were not part of that live run.
+
+All source, Go toolchain and r4 OCI input paths used by the r4 verifier are
+fixed to the current qualified lab. The tool requires the two original v2
+baseline Pods to remain present and Running with their pinned UIDs. SSH uses
+hash-checked credential copies in a private temporary directory; OpenSSH
+closes inherited fds, so a same-UID adversary or transient in-place mutation
+is outside its guarantee. API and worker identity checks are point-in-time,
+not atomic fences. Use only a trusted private local environment.
+
+Run the offline tests:
+
+    python3.12 -m unittest discover -s <candidate-directory> -p 'test_*.py' -v
+
+A new run requires a pre-existing, absolute work-root directory owned by the
+caller with mode 0700; no live work occurs without explicit `--execute`:
+
+    python3.12 run_r16_storage_lab.py --work-root <private-work-root> --execute
+
+The runner records each create intent before API creation, stores returned UIDs,
+records stop intent before stopping a container, and verifies API/sandbox/lease
+cleanup after UID-preconditioned deletes. On error it preserves the journal and
+owned objects rather than blindly cleaning or repeating an ambiguous operation.
+Resume is limited to an unambiguous journal from this revised runner and its
+exact generated fixture snapshot:
+
+    python3.12 run_r16_storage_lab.py --work-root <private-work-root> --resume-dir <run-directory>
+
+An uncertain create, unacknowledged delete, an unobserved stop, invalid journal,
+changed cluster identity, missing fixture snapshot, or changed plan fails
+closed and requires evidence-based inspection. An accepted delete is not
+considered cleaned until observed. A prior pre-snapshot run cannot be resumed by
+this revised CLI. A failed run can leave lab objects; do not delete them by name
+without verifying the journaled UID and runtime state.

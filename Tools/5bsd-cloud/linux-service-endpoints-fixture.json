@@ -1,0 +1,35 @@
+{
+  "metadata": {
+    "ownerReferences": [
+      {
+        "kind": "Service",
+        "uid": "service-uid"
+      }
+    ]
+  },
+  "ports": [
+    {
+      "name": "udp",
+      "port": 18888,
+      "protocol": "UDP"
+    },
+    {
+      "name": "tcp",
+      "port": 18888,
+      "protocol": "TCP"
+    }
+  ],
+  "endpoints": [
+    {
+      "conditions": {
+        "ready": true
+      },
+      "targetRef": {
+        "uid": "pod-uid"
+      },
+      "addresses": [
+        "192.0.2.10"
+      ]
+    }
+  ]
+}

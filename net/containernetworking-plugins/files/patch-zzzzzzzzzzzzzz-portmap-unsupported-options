@@ -1,0 +1,18 @@
+--- plugins/freebsd/meta/portmap/portmap.go.orig
++++ plugins/freebsd/meta/portmap/portmap.go
+@@ -230,6 +230,15 @@
+ 		return types.PrintResult(netConf.PrevResult, netConf.CNIVersion)
+ 	}
+ 
++	// The Linux portmap options below have no PF equivalent here.  Silently
++	// ignoring conditions can expose a host port beyond the requested scope.
++	if (netConf.ConditionsV4 != nil && len(*netConf.ConditionsV4) != 0) ||
++		(netConf.ConditionsV6 != nil && len(*netConf.ConditionsV6) != 0) {
++		return fmt.Errorf("portmap conditions are unsupported by the PF backend")
++	}
++	if netConf.ExternalSetMarkChain != nil {
++		return fmt.Errorf("externalSetMarkChain is unsupported by the PF backend")
++	}
+ 	if err := validateResultReferences(result); err != nil {
+ 		return err
+ 	}

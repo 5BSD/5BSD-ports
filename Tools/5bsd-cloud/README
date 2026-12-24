@@ -1674,27 +1674,26 @@ when claiming 5BSD test coverage.
 Upstream PodSpec OS validation accepts linux and windows, not freebsd.
 Do not set spec.os.name=freebsd. Native 5BSD workloads use the existing Pod API
 without that field and native image platform metadata. The runtime can also
-select Linux images through the host Linux ABI. On the currently qualified
-worker, Linux workloads must also omit spec.os: the pinned kubelet admission
-check compares an explicit OS name with runtime.GOOS (freebsd), so
-spec.os.name=linux is rejected with PodOSNotSupported. A Linux image and an
-explicit Linux Pod OS field are therefore not interchangeable compatibility
-claims. Do not relabel the 5BSD node as kubernetes.io/os=linux to work around
-this check. Workloads selecting Linux nodes need deliberate scheduling changes
-to target the 5BSD worker and its taint toleration. Clusters whose admission
-policy requires an explicit Linux Pod OS need further worker compatibility
-work; current qualification does not establish support for that policy.
-Successful tested images do not establish compatibility with arbitrary Linux
-applications or syscalls. Source: pinned kubelet pkg/kubelet/lifecycle/predicate.go
-(rejectPodAdmissionBasedOnOSField), and pkg/apis/core/validation/validation.go
-(validOS). No control-plane fork is required for the demonstrated omitted-OS
-configuration.
+select Linux images through the host Linux ABI. The maintained kubelet r23
+candidate now accepts explicit spec.os.name=linux on a FreeBSD worker while
+continuing to reject Windows and unknown OS values. This is source-test and
+package-build evidence only; it still needs a fresh joined-worker test with an
+explicit Linux Pod OS field. Do not relabel the 5BSD node as
+kubernetes.io/os=linux. Workloads must target the worker's FreeBSD node label
+and tolerate its 5bsd.io/os=freebsd:NoSchedule taint. Linux userland compatibility
+remains limited by Linuxulator support and the documented capability, seccomp,
+resource, device, and namespace differences. Source: pinned kubelet
+pkg/kubelet/lifecycle/predicate.go (rejectPodAdmissionBasedOnOSField). No
+control-plane fork is required for either omitted-OS or explicit-Linux-OS
+worker configuration, but only the former has historical live-worker proof.
 
 Current networking proof uses explicit lab pod subnets/routes and the 5BSD PF
 proxy/CNI configuration. It does not establish compatibility with an existing
 company's chosen CNI, NetworkPolicy provider, CSI driver or admission policies.
 Requested seccomp/AppArmor profiles are rejected; silently dropping a profile
-is not supported behavior. Namespaces requiring those profiles need further
+is not supported behavior. Privileged CRI containers and pod sandboxes are also
+rejected because Linux capability/device privilege semantics are not implemented
+by the FreeBSD runtime. Namespaces requiring these controls need further
 implementation and qualification, not a claim of equivalent jail protection.
 Production image publication, credential renewal, resource enforcement and
 the broader acceptance gates below remain open.
@@ -2354,15 +2353,34 @@ now consumes /var/db/kubelet/config.yaml and kubeadm-flags.env, matching the
 FreeBSD kubeadm port. No base build/publication input changed; build-bsd
 integration remains unnecessary for these application/fixture changes.
 
-Worker fixture helpers: build-worker.py --work NEW_DIR --oci-root OCI_ROOT
+Worker fixture helpers: build-worker.py --work NEW_DIR
 --source-root STAGED_BASE --package-set-result PACKAGE_SET_RESULT
 --source-provenance SOURCE_PROVENANCE_JSON
 --base-repository-provenance SYSTEM_PACKAGES_PROVENANCE_JSON
 --pkg-static PKG_STATIC
---authorized-key PUBKEY;
+--authorized-key PUBKEY --hostname UNIQUE_NODE_NAME;
 run-worker.py --work NEW_DIR. SSH defaults to loopback port 22241; the private
 Ethernet link connects to the control-plane listener at loopback port 22443.
-The fixture is plane-off and stages a base tree checked against the stable
+The pre-join image records the unique DNS-label hostname, configures DHCP on
+its QEMU NAT interface, and enables sshd. QEMU supplies a VirtIO entropy
+device from the host, and the image loads
+`virtio_random` before startup entropy collection. The launch tests verify the
+constructed command and image settings; SSH, DHCP and node join still require
+separate live-guest qualification.
+For the isolated Linux-control-plane lab, pass `--cluster-ip 172.30.55.N`
+with a unique worker address (not `.1`). This configures vtnet1 as an alias
+without replacing QEMU's per-worker MAC and adds IPv4 forwarding to the
+image's sysctl.conf. Without `--cluster-ip`, the builder preserves any
+forwarding setting already present in the verified base stage. The option
+accepts only usable addresses in 172.30.55.0/24; it is not a general
+production network configuration.
+The builder also sets `kern.elf64.fallback_brand=3` so ordinary Linux ELF files
+with the common SYSV OSABI run under linux64. OCI `os=linux` metadata does not
+brand the executable itself; `build-probe-images.py` now applies `brandelf`
+to each generated Linux probe, including optional UDP and NNP helpers.
+The builder seeds the entire image root from the exact provenance-verified
+full base stage, avoiding a second older base tree underneath the worker. The
+fixture is plane-off and stages a base tree checked against the stable
 `--source-provenance` receipt produced by build-bsd. The builder checks the
 receipt's source-stability flag, stage path, and deterministic complete-stage
 digest before creating output, then records the receipt hash and source commit
@@ -2372,6 +2390,11 @@ all of `/usr/lib`, are copied from that verified stage. The builder no longer
 uses host `ldd` output or host library files to satisfy staged executables.
 This removes host library injection, but does not yet prove the package set is
 from the same current ports tree or make the full image hermetic.
+For slow 9P-backed builders, `--local-workdisk` may place the disposable image
+root and a verified byte-for-byte stage copy under the mounted local
+`/mnt/workdisk`. The package installer and kernel copier accept only a child
+of that mounted filesystem; the build-bsd stage identity and provenance
+receipts remain under `/usr/obj`. The stage digest is still checked in full.
 `test-worker-provenance.py` checks acceptance, post-build stage mutation,
 wrong-stage receipts, unstable source, and symlink rejection. Guest acceptance
 must still verify the loaded kernel identity. `test-worker-base.py` verifies
@@ -2384,15 +2407,30 @@ payload files equal the copies named by the receipt. The assembler installs
 them with `pkg-static -r <image-root> add --force --no-scripts`, with the root
 confined to a real directory under `/usr/obj`; it clears inherited CNI plugins
 and removes other conflicts only for paths owned by selected archives under
-`/usr/local`. Package-set schema 1 records provenance classification for every
-archive. Required custom worker packages are checked against the maintained
-port's current `PKGNAME` and static input digest, including cached sources;
-that proves version freshness only, not that an archive was built from those
-inputs. Other cached dependencies remain hash-pinned existing artifacts. Only
-CRI-O has a checked current-port build report. The older reusable receipt at
+`/usr/local`. Package-set schema 2 requires each of the eight worker runtime
+packages to carry a passing build report bound to the selected archive hash,
+current port inputs, retained builder, and any frozen external build inputs.
+CRI-O also must pass its full-source candidate-record gate. cri-tools may state
+that Linux guest execution remains pending; that remains a separate
+qualification limit. `worker_packages.py` rechecks build reports and live port
+inputs before image assembly. Cached dependencies remain hash-pinned and
+version-flexible. The older reusable receipt at
 `/usr/obj/5BSD-kubernetes-upstream/worker-lab-r19-r12-package-set-r1/result.json`
-lacks schema 1 and is intentionally rejected; regenerate it before image
+lacks schema 2 and is intentionally rejected; regenerate it before image
 assembly.
+For a current CNI build receipt, use
+`run-heavy-build.py --work /usr/obj/<queue> --source /usr/obj/5BSD-ports-k8s-integration-r2 -- python3.12 -B Tools/5bsd-cloud/build-cni-package.py --ports /usr/obj/5BSD-ports-k8s-integration-r2 --work /usr/obj/<build> --expected-portrevision 21`.
+The builder runs checksum, patch, build, stage, plist and package with all
+logical CPUs, then binds the exact archive and seven plugin payload hashes to
+the current port inputs. It does not install packages or claim CNI runtime
+qualification; run the marked-worker networking suite against that exact
+package before treating the networking result as current.
+For a current kubeadm build, use the serialized queue with
+`Tools/5bsd-cloud/build-kubeadm-package.py --ports /usr/obj/5BSD-ports-k8s-integration-r2 --work /usr/obj/<build> --expected-portrevision 1`.
+It runs the port's Go test target (`./...`) before staging and packaging,
+retains JSON test results and skips, and binds the archive to current kubeadm
+port inputs. A passing package does not prove `kubeadm init` or join behavior;
+those remain guest qualification gates.
 `test-worker-packages.py` covers tampering, identity/ABI checks, install-root
 containment, script suppression and package-owned-path cleanup. No new worker
 image has been built from this change. A disposable install attempt using the
@@ -2405,8 +2443,8 @@ The current stage has an empty /var/db/pkg and available latest-built predates
 that stage. A valid worker root requires a matching source-bound stage/base
 repository. `build-worker.py` now requires a build-bsd `system-packages`
 repository receipt, pins the resolved `latest-built` generation, checks its
-ABI, source-provenance digest and source identity, and hashes `meta.conf`,
-`packagesite.pkg`, `digests`, and the `5BSD-set-base` archive. It writes an
+ABI, source-provenance digest and source identity, and hashes `meta`, `meta.conf`, `packagesite.pkg`, `data.pkg`, and the
+`5BSD-set-base` archive. It writes an
 isolated pkg repository config, installs `5BSD-set-base` before worker
 archives, then checks dependency closure and the registered base/worker
 package names. Missing, stale, or mismatched receipts fail closed. The
@@ -5906,6 +5944,42 @@ r1 original hashes, confirming full binary rollback before the corrected run.
 This is verified package-payload deployment, not package registration in the
 minimal guest (which has no installed pkg binary).
 
+The maintained updater now accepts --ssh-port and --ssh-key for workers whose
+forwarded SSH endpoint and identity differ from the control-plane fixture. Its
+transaction preserves a stopped kubelet instead of requiring or starting it;
+the free-space check requires the staged payload plus a 256 MiB reserve. The
+expanded cni-update-rollback-r5-state test passes nine cases, including
+successful install with kubelet stopped and all injected failure rollbacks.
+matching-network-guard-tests-r2-current also passes its fail-closed inventory
+checks. The live r2 worker install is recorded at
+cni-package-deploy-r4-current/result.json: all seven revision-21 hashes match,
+CRI-O restarted, kubelet stayed stopped, and existing PF anchors were
+unchanged.
+
+matching-network-config-r2-worker-r2 applies the previously guarded
+bridge/host-local/portmap and PF sample configuration on that worker for
+10.246.4.0/24. network-post-config-r2 records CRI-O RuntimeReady=true and
+NetworkReady=true, PF enabled, local filtering and forwarding enabled, and
+MAC capability isolation enforcement still enabled. This proves package and
+configuration readiness only. No sandbox or traffic has been tested on this
+worker; Service, DNS, UDP, NetworkPolicy, IPv6, cross-node traffic and cluster
+join remain unproven. At that observation only the native pause image was
+cached and kubelet remained stopped. These are application/lab changes; no
+build-bsd or base backend change is required.
+
+The first attempt to run unchanged upstream CRI PodSandbox specs correctly
+stopped before guest service changes: the test harness reserved 20% of the
+whole root filesystem just to stage its 39 MiB test binary. The runner now
+reserves the greater of 256 MiB or the exact payload size for this staging
+step; test-cri-suite-budget.py checks both sides of that boundary. The
+subsequent standalone run passed all four selected cri-tools v1.36.0
+PodSandbox specs in 324.763 seconds with the pinned native pause image. It
+proved sandbox create/stop/remove/attributes and CNI ADD/DEL on the r2 worker;
+before/after sandbox, container, mount and jail inventories matched, and
+kubelet remained absent. See cri-sandbox-cni-r3/result.json. This is not pod
+traffic, Service/DNS/UDP, NetworkPolicy, cross-node networking, Linux
+workload, or Kubernetes join qualification.
+
 cni-package-cri-regression-r1 PASS: native and Linux each passed all three
 unchanged networking/port-forward specs with exact package hashes before and
 after, unchanged inventories, restored PF and restored kubelet.
@@ -7270,11 +7344,11 @@ runtime dependency closure, assembly/boot and capability enforcement remain
 required. Source configuration excludes base tests; application acceptance
 suites remain separate. Capability staging is explicitly unsigned, with no
 verified-boot or compromised-root protection claim. No build, publication,
-host install or guest replacement was performed. Future lab preparation must
-consume these staged files without importing host base libraries; the current
-build-worker.py path still explicitly produces a mixed-base fixture and must
-not be relabeled as matching-base qualification. Build-bsd package dispatch
-was inspected; this read-only audit changes no build/publication interfaces.
+host install or guest replacement was performed in that Nov 14 audit. The
+Dec 1 worker builder now seeds its full image root from the exact
+source-matched stage; image construction and boot remain unqualified. The
+build-bsd package-stage integration described later supersedes that audit's
+statement that no publication interface changed.
 
 Native service recovery r6 terminal result: FAIL at controller-manager fresh
 workload deadline. Strict service stop/start, initial API readiness and baseline
@@ -9888,3 +9962,17 @@ changes only lab image assembly and orchestration, not base build inputs,
 security policy, package publication or staging. No build-bsd frontend or
 backend change is required. No image was built, no guest was started/stopped,
 and no host upgrade or reboot occurred.
+
+2026-12-02: Linux fixture resource selection and PodCIDR guards
+-------------------------------------------------------------
+run-linux-control-plane.py accepts --cpus (1..16, default 2) and
+--memory-mib (1024..16384, role-specific defaults); run-command.json records
+the selected values. Mocked configuration and rejection checks pass in
+linux-guest-resource-tests-r1/result.json. Guest sizing is not readiness or
+performance qualification. The existing two-vCPU control plane is unchanged.
+
+guest-align-podcidr.py is a separate disposable-guest helper that requires an
+independently observed Node PodCIDR and peer details. It rejects overlapping
+interfaces, nonempty runtime/leases and bridge state, verifies bridge and route
+postconditions, and reports rollback failures. Eight simulated-guest tests
+pass; it has not been used on the live worker or proven cross-node traffic.

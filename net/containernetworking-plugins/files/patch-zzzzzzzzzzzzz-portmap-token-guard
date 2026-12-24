@@ -1,0 +1,37 @@
+--- plugins/freebsd/meta/portmap/portmap.go.orig
++++ plugins/freebsd/meta/portmap/portmap.go
+@@ -139,6 +139,14 @@
+ // rule for a requested host address family.
+ func validateForwardTargets(config *PortMapConf) error {
+ 	for _, mapping := range config.RuntimeConfig.PortMaps {
++		if mapping.Protocol == "" {
++			return fmt.Errorf("empty protocol for host port %d", mapping.HostPort)
++		}
++		for _, c := range mapping.Protocol {
++			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
++				return fmt.Errorf("invalid protocol token for host port %d", mapping.HostPort)
++			}
++		}
+ 		if mapping.HostIP == "" {
+ 			if config.ContIPv4.IP == nil && config.ContIPv6.IP == nil {
+ 				return fmt.Errorf("no container IP for host port %d", mapping.HostPort)
+@@ -153,6 +161,19 @@
+ 			return fmt.Errorf("no container IP matching host IP %s", mapping.HostIP)
+ 		}
+ 	}
++	// PF parses this name inside a dynamic-address expression.  Restrict it
++	// to a single unambiguous token without PF modifiers or metacharacters.
++	if len(config.RuntimeConfig.PortMaps) > 0 && (config.SNAT == nil || *config.SNAT) {
++		name := config.BrName
++		if len(name) == 0 || len(name) >= 16 || !((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z')) {
++			return fmt.Errorf("invalid bridge interface name for PF dynamic address")
++		}
++		for _, c := range name {
++			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
++				return fmt.Errorf("invalid bridge interface name for PF dynamic address")
++			}
++		}
++	}
+ 	return nil
+ }
+ 

@@ -1,0 +1,103 @@
+Disposable native control-plane phased 5BSD worker join
+======================================================
+
+These steps are for the isolated .56 test topology and must only run on the
+explicitly built disposable guests. They do not change a user's cluster. The
+hostnames and node names differ: worker image hostname worker-qualification-r3;
+Kubernetes node name 5bsd-native-worker. The Linux worker is
+linux-native-worker at 172.30.56.2. Native CP is 172.30.56.1 and the 5BSD
+worker is 172.30.56.3. Attach them to the same private switch with unique MACs.
+Verify image provenance, SSH host keys, process ownership, reachability and
+that all paths/ports below refer to these guests before any mutation. Generate
+fresh PKI and bootstrap only when the CP is ready; tokens and archives are
+private and must never appear in arguments or logs.
+
+Use distinct new evidence directories under /usr/obj for each phase. Record all
+result.json files; success in a phase is not proof of later phases. Commands
+below assume the variables are resolved to reviewed paths under /usr/obj.
+
+1. Configure the unaddressed 5BSD worker underlay:
+
+  python3.12 Tools/5bsd-cloud/native-worker-address.py \
+    --worker "$BSD_IMAGE" --key "$BSD_KEY" --port "$BSD_PORT" \
+    --hostname worker-qualification-r3 --address 172.30.56.3 --work "$ADDRESS_EVIDENCE"
+
+The address tool requires the disposable marker, exact hostname, no existing
+vtnet1 IPv4 address or netif rc override and a stopped kubelet. It does not
+configure CNI or prove networking.
+
+2. Configure PF alone before join:
+
+  python3.12 Tools/5bsd-cloud/native-pf-phases.py --phase pf \
+    --worker "$BSD_IMAGE" --key "$BSD_KEY" --ssh-port "$BSD_PORT" \
+    --hostname worker-qualification-r3 --pf-sample "$PF_SAMPLE" --work "$PF_EVIDENCE"
+
+This requires the maintained sample, clean PF, empty sandbox/CNI state, and
+capability isolation. It captures both the sample and active rule hashes for
+later use. Stop on refusal. Root-owned backups remain in the guest.
+
+3. Use fresh prepared bootstrap material (worker OS 5bsd, node name
+5bsd-native-worker, node IP 172.30.56.3) to run kubeadm once:
+
+  python3.12 Tools/5bsd-cloud/join-native-5bsd-worker.py \
+    --control-plane "$CP_IMAGE" --control-plane-key "$CP_KEY" --control-plane-port "$CP_PORT" \
+    --worker "$BSD_IMAGE" --worker-key "$BSD_KEY" --worker-port "$BSD_PORT" \
+    --configuration "$BSD_BOOTSTRAP" --node-name 5bsd-native-worker --node-ip 172.30.56.3 \
+    --register-only --work "$JOIN_EVIDENCE"
+
+NODE_REGISTERED_NOT_READY_QUALIFIED means the API showed the expected node,
+OS, IP and allocated pod /24; it does not mean Ready. A failure can follow a
+successful kubeadm join. Check kubeadm_join_succeeded and inspect guest and API
+state before doing anything else; never retry the join blindly.
+
+4. Only after that result, install native CNI using the recorded assignment:
+
+  python3.12 Tools/5bsd-cloud/native-pf-phases.py --phase cni \
+    --worker "$BSD_IMAGE" --key "$BSD_KEY" --ssh-port "$BSD_PORT" \
+    --hostname worker-qualification-r3 --pf-result "$PF_EVIDENCE/result.json" \
+    --join-result "$JOIN_EVIDENCE/result.json" --work "$BSD_CNI_EVIDENCE"
+
+The CNI phase requires the same pinned worker SSH identity and checks the
+prior PF sample and active rule hashes; it does not guess the subnet. Bridge
+masquerading is disabled, so external pod egress is not configured. The Linux
+worker separately needs a stock kubeadm join and an assigned CIDR, then the
+maintained configure-native-linux-worker-network.py can configure its CNI and
+reciprocal routes after checking both API node identities and assignments.
+
+5. Wait for the 5BSD node without rerunning kubeadm:
+
+  python3.12 Tools/5bsd-cloud/check-registered-native-worker.py \
+    --join-result "$JOIN_EVIDENCE/result.json" --control-plane "$CP_IMAGE" \
+    --key "$CP_KEY" --port "$CP_PORT" --work "$READY_EVIDENCE"
+
+NODE_READY is an API identity/CIDR/readiness observation only. Test actual
+pod traffic in both directions with the pinned workload-probe images and
+unique request tokens. Compare each sender pod's API IP to the receiving pod's
+request log using source-ip-evidence.py; bind the supplied log and address to
+the exact pods. The offline checker does not collect that evidence itself.
+No phase proves NetworkPolicy, Service routing, external egress, or upstream
+conformance.
+
+Optional Linux external egress preparation (separate qualification)
+-----------------------------------------------------------------
+Once the Linux CNI and reciprocal-route tool has produced a successful receipt
+for the authenticated Linux worker, its receipt records the cluster CIDR read
+from the API kubeadm-config, assigned worker /24, pinned host-key digest and
+exact installed CNI configuration digest. The optional external NAT helper
+uses only that recorded cluster CIDR; any caller-provided --cluster-cidr is an
+assertion and must match. It rechecks the live CNI configuration before
+installing a dedicated oneshot systemd service and a POSTROUTING rule for
+traffic sourced from that worker's pod /24, destined outside the entire pod
+CIDR, and leaving nat0:
+
+  python3.12 Tools/5bsd-cloud/configure-native-linux-external-nat.py \
+    --worker "$LINUX_IMAGE" --ssh-port "$LINUX_PORT" \
+    --cni-result "$LINUX_CNI_EVIDENCE/result.json" --work "$NAT_EVIDENCE"
+
+It refuses existing service/script paths. A failed run may have partially
+changed the guest; inspect its stage, service and rules before any retry. The
+rule has been exercised only in an ephemeral Linux network namespace, including
+synthetic preceding chains; service unit syntax and mocked lifecycle tests
+passed. That does not prove compatibility with the actual cluster's rules,
+receiver-visible pod source IP, live external delivery or persistence across a
+guest reboot. Independently qualify those before claiming external egress.

@@ -1,0 +1,41 @@
+# Disposable lab registry SSH forward
+
+`connect-registry.py` owns two foreground SSH children: a host loopback local
+forward to an existing Linux guest's loopback registry and a remote loopback
+forward on the marked 5BSD worker to that host port. It does not create or
+secure the registry, publish images, install certificates, pull images, or
+change workload scheduling. The registry and the explicit worker-only insecure
+localhost configuration must already exist. HTTP is protected only on the SSH
+segments; local processes on either guest or the host can reach their respective
+loopback listeners. This is not registry authentication or production trust.
+
+All guest keys, `known_hosts` paths and SSH ports and the host local port are
+mandatory: there are no guessed identity or port defaults. Paths are restricted
+to existing non-symlink lab files under /usr/obj; the evidence directory must
+be new under /usr/obj. The key lookup and actual SSH require the specified
+loopback host/port entries and StrictHostKeyChecking. Both disposable guest
+markers are checked before starting any tunnel. Forward setup uses
+ExitOnForwardFailure and checks host HTTP and worker HTTP health before READY.
+READY checks connectivity at that time, not continuously or registry identity;
+the foreground parent monitors both SSH children and closes its peer on exit.
+
+Use a unique evidence directory and free host port. Preserve the parent process
+and its two SSH children while images need delivery. On SIGINT/SIGTERM the
+parent asks both owned children to exit, waits and escalates to SIGKILL on
+wait timeout; it records STOPPED and reaping status. An error or a child exit
+is FAILED and the peer is stopped. A replacement guest needs a newly verified
+host key and explicit new identity/port, and a new helper run; never reuse an
+old `known_hosts` entry for a different guest without checking its console.
+The registry process is separate and is not stopped by the tunnel.
+
+Integration candidates: `connect-registry.py`, `test-connect-registry.py`,
+and this short operating note. Twelve offline tests pass including marker
+failure before listener creation, invalid/missing options, unknown host-key
+failure, partial spawn, dead forward, host/worker health failures, signal
+cleanup and a real child that ignores SIGTERM. These mocks do not prove SSH
+or registry correctness. Live run evidence under
+`/usr/obj/5BSD-kubernetes-upstream/registry-recovery-r2-tunnel-r1` records the
+previous helper revision (runner.py SHA256 7849514e16e6e8c3925179f251048e2d68dfcd3e2c51a95b697bc71dc43e1f23),
+whose parent and children remained live at review. The candidate differs by
+recording failed host-key preflight and allowing the cleanup timeout to be
+injected in tests. Do not restart the existing tunnel to test these edits.

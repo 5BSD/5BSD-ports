@@ -1,0 +1,77 @@
+--- server/sandbox_network.go
++++ server/sandbox_network.go
+@@ -267,35 +267,38 @@
+ 		}
+ 	}
+ 
+-	// Check if the network namespace file exists and is valid before attempting CNI teardown.
+-	// If the file doesn't exist or is invalid, we should still attempt CNI teardown using cached information
+-	// to prevent IP leaks, but we'll mark the network as stopped regardless of the outcome.
++	// On Linux, validate the namespace file before CNI teardown.
++	// The existing Linux fallback marks the network stopped if it is invalid.
+ 	netnsValid := true
+-
+-	if podNetwork.NetNS == "" {
+-		// Network namespace path is unexpectedly empty. This can happen when:
+-		// 1) infra container process died
+-		// 2) namespace not properly initialized
+-		// 3) namespace was already cleaned up
+-		log.Warnf(ctx, "Network namespace path is empty for pod sandbox %s(%s), attempting CNI teardown with cached info",
+-			sb.Name(), sb.ID())
+ 
+-		netnsValid = false
+-	} else {
+-		if _, statErr := os.Stat(podNetwork.NetNS); statErr != nil {
+-			// Network namespace file doesn't exist, but we should still attempt CNI teardown
+-			log.Debugf(ctx, "Network namespace file %s does not exist for pod sandbox %s(%s), attempting CNI teardown with cached info",
+-				podNetwork.NetNS, sb.Name(), sb.ID())
+-
+-			netnsValid = false
+-		} else if validateErr := s.validateNetworkNamespace(podNetwork.NetNS); validateErr != nil {
+-			// Network namespace file exists but is invalid (e.g., corrupted or fake file)
+-			log.Warnf(ctx, "Network namespace file %s is invalid for pod sandbox %s(%s): %v, removing and attempting CNI teardown with cached info",
+-				podNetwork.NetNS, sb.Name(), sb.ID(), validateErr)
+-			s.cleanupNetns(ctx, podNetwork.NetNS, sb)
++	// FreeBSD NetNS identifies a jail, not a namespace file on the host.
++	if runtime.GOOS != "freebsd" {
++		if podNetwork.NetNS == "" {
++			// Network namespace path is unexpectedly empty. This can happen when:
++			// 1) infra container process died
++			// 2) namespace not properly initialized
++			// 3) namespace was already cleaned up
++			log.Warnf(ctx, "Network namespace path is empty for pod sandbox %s(%s), attempting CNI teardown with cached info",
++				sb.Name(), sb.ID())
+ 
+ 			netnsValid = false
++		} else {
++			if _, statErr := os.Stat(podNetwork.NetNS); statErr != nil {
++				// Network namespace file doesn't exist, but we should still attempt CNI teardown
++				log.Debugf(ctx, "Network namespace file %s does not exist for pod sandbox %s(%s), attempting CNI teardown with cached info",
++					podNetwork.NetNS, sb.Name(), sb.ID())
++
++				netnsValid = false
++			} else if validateErr := s.validateNetworkNamespace(podNetwork.NetNS); validateErr != nil {
++				// Network namespace file exists but is invalid (e.g., corrupted or fake file)
++				log.Warnf(ctx, "Network namespace file %s is invalid for pod sandbox %s(%s): %v, removing and attempting CNI teardown with cached info",
++					podNetwork.NetNS, sb.Name(), sb.ID(), validateErr)
++				s.cleanupNetns(ctx, podNetwork.NetNS, sb)
++
++				netnsValid = false
++			}
+ 		}
++
+ 	}
+ 
+ 	// Always attempt CNI teardown to prevent IP leaks, even if netns is invalid.
+@@ -303,6 +306,11 @@
+ 		if experimentalRecord != nil {
+ 			return fmt.Errorf("generation-bound CNI teardown failed for sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
+ 		}
++		if runtime.GOOS == "freebsd" {
++			// Return without marking network stopped or explicitly cleaning up the jail or CNI cache.
++			// The CNI implementation may already have changed its own state.
++			return fmt.Errorf("CNI teardown failed for sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
++		}
+ 		if !netnsValid {
+ 			// This is expected when the network namespace is missing/invalid.
+ 			log.Debugf(ctx, "CNI teardown failed due to missing/invalid network namespace for pod sandbox %s(%s): %v", sb.Name(), sb.ID(), err)

@@ -75,6 +75,36 @@ publication change. No host installation or reboot occurred.
 ocijail resource updates
 ========================
 
+CRI no-quota serialization follow-up (2026-11-30)
+--------------------------------------------------
+The current dirty CRI-O candidate maps CRI `CpuQuota=0` to OCI `quota=-1`
+on FreeBSD. Kubelet uses zero for no CPU quota; OCIJail accepts -1 as the
+unlimited sentinel and rejects zero, so direct CRI-O serialization otherwise
+breaks the default container path. A clean CRI-O `make clean patch` succeeds.
+The patched container package test binary compiles, and a standalone probe of
+`SpecSetLinuxContainerResources` passes with the exact default
+shares=2/period=100000 tuple and verifies OCI quota=-1. The focused Ginkgo
+regression could not run because CRI-O's existing device test inspects
+`/dev` during spec-tree construction and returns EACCES for the current uid;
+the approved elevated context remains uid 1001. The regression spec is present
+but still needs execution in a privileged guest/package test environment.
+
+This normalization fixes only the no-quota wire representation. `CpuShares=2`
+remains ambiguous between no request and a tiny request rounded to kubelet's
+minimum. Non-default weights and finite quotas remain rejected because current
+jail cpuset/RCTL controls do not provide scheduler weight or period quota.
+
+The current dirty CRI-O update candidate now applies the same fail-closed rule
+to container and pod resource updates: non-default CPU shares, finite quota,
+and non-default period are rejected before ocijail or persisted pod state can
+change. This closes a cross-layer mismatch where CRI-O accepted inputs that
+ocijail cannot enforce. The tagged Go helper tests and the nine focused pod
+API specs pass after correcting fixtures to use the neutral CPU tuple. CPU
+weight/quota enforcement remains unsupported; this guard is not evidence of
+enforcement or a live CRI request-path test.
+The dirty CRI-O/OCIJail resource candidate remains uncommitted; no kernel or
+build-bsd/backend change was made for this follow-up.
+
 Current qualification (2026-11-15)
 ----------------------------------
 The standalone two-vCPU guest now has ocijail revision4 and CRI-O revision14.
@@ -136,13 +166,60 @@ no-ops, accommodating CRI-O's serialized resource defaults. Other resource
 fields are rejected, including memory limits, CPU quota/period/shares, NUMA
 placement, PIDs, devices and unified cgroup settings. Combining cpu.cpus with
 an unsupported field rejects the whole update. This is CPU placement, not
-CPU-time quota, reservation or hard memory enforcement. Initial create-time
-resource enforcement and Kubernetes in-place resize remain separate work.
+CPU-time quota, reservation or hard memory enforcement.
+
+The current create-time validator applies the same fail-closed rule
+before jail creation. It accepts CPU affinity plus CRI-O's neutral default
+shares=2/quota=-1/period=100000 tuple and empty memory objects; it rejects
+non-default weights, finite quotas, direct OCI memory limits and unsupported
+controllers. CRI-O now rejects positive standard CRI memory limits until a hard
+kernel/runtime controller exists; the lower-level private periodic RSS
+annotation remains an experimental standalone OCI option. The base CRI
+create/update validators also
+reject nonzero swap limits, OOM-score adjustments and NUMA memory-node
+affinity; accepting those fields without matching FreeBSD enforcement would
+silently weaken the request. NRI create adjustments now have a separate
+FreeBSD preflight for memory, CPU weight/quota, NUMA memory affinity, PIDs,
+hugepages, unified controls, OOM score, devices and other unsupported resource
+mutations. Focused helper tests cover rejection and the supported CPU-affinity
+and neutral CPU tuple cases; the NRI service path and plugin-backed guest are
+not yet integration-tested. The updated
+no-syscall parser suite passes 63 cases;
+the ocijail revision-13 port applies cleanly, builds, passes check-plist and
+produces a package. A live guest test remains outstanding, as does Kubernetes
+in-place resize. CRI-O revision 35 has focused tagged Go tests but its package
+build remains outstanding. A follow-up review found positive and negative hard-memory updates were
+only being rejected downstream by ocijail. The dirty CRI-O candidate now rejects
+them in the early FreeBSD update validator; `make clean patch` and the focused
+tagged create/update/NRI tests pass. The full package and live request-path
+qualification remain outstanding.
 No new kernel or build-bsd/backend contract is introduced by this port change.
 
-The unprivileged ocijail-update-resources-test.cpp covers 39 parser cases.
-Compile with the freshly patched WRKSRC and its bundled json headers; the
-port package build report records those inputs. The guest regression test
+Revision-13 package and parser recheck (2026-11-30)
+--------------------------------------------------
+The current ocijail revision-13 candidate passed normal clean checksum,
+patch, build, stage, check-plist and package targets. The parser harness compiled
+against the patched WRKSRC plus staged third-party headers and passed all 63
+create/update resource-validation cases. The staged executable and the
+`/usr/local/bin/ocijail` package payload have the same SHA256
+`ab60e9e7b57717756170f04f4322d20e07ddc778ae9af84ac1e9d30f599dcbeb`; package
+SHA256 is
+`056f230cdfab8c6f0e4d83082a1fb06c812de9fe0a933ae7de4a2f6075043f0b`.
+The command-line executable in WRKSRC is unstripped and has a different hash.
+This qualifies compilation, packaging and parser behavior only. It was not
+installed, and native/Linux live jail updates, NRI service callbacks and the
+combined CRI-O runtime package remain unqualified.
+
+Compile the parser test after normal port patching with:
+
+```
+c++ -std=c++20 -Wall -Wextra -Werror -IWRKSRC -isystem WRKDIR/headers/include \
+  Tools/5bsd-cloud/ocijail-update-resources-test.cpp -o /tmp/ocijail-update-resources-test
+/tmp/ocijail-update-resources-test
+```
+
+The historical revision-3 qualification covered 39 parser cases; the current
+candidate extends that suite to 63 cases. The guest regression test
 runs an uninstalled runtime beside native/Linux probes in an otherwise idle,
 marked two-core disposable guest. It must be copied to a fresh directory
 with ocijail, probe-freebsd and probe-linux. It preserves command results,
@@ -669,3 +746,97 @@ panic release; they do not exercise live NRI callbacks. Snapshot tests prove
 old modified branches are preserved, not general immutability of the OCI spec.
 Deployment and full native/Linux resource/rejection/recovery testing are the
 next gates. No measured candidate-versus-baseline performance result exists.
+
+Resource candidate qualification (2026-11-30 22:44 UTC)
+-------------------------------------------------------
+The current revision-35 CRI-O, revision-22 kubelet, and revision-13 ocijail
+candidate sources apply through the ports patch phase. The kubelet binary
+build, stage, and package target passed; the patched `pkg/kubelet/cm/...`
+subtree passed all 14 packages with an isolated `TMPDIR` (some packages have
+no test files). The two-vCPU static CPU manager unit case is included in that
+pass, but no jail-affinity guest, checkpoint recovery or runtime workload was
+tested. The ocijail parser harness passed 63 cases and its package build
+passed. The CRI-O production binary compiled and staged into a package with
+`NO_DEPENDS=yes`; `pkg info -F` read its metadata. The normal dependency path
+could not configure conmon because this user cannot write `/var/db/ports`.
+
+Focused CRI-O server resource guard tests and the zero-quota-to-unlimited
+container spec case passed. The full `internal/factory/container` Ginkgo suite
+ran after excluding Linux host-device tests, then reported 55 passed, 22
+failed and one skipped. The failures span Linux-specific mount/SELinux/capability
+expectations, Linux cgroup memory behavior, and namespace fixtures whose fake
+network jail does not match the required pod resource parent. They are not
+counted as passes or dismissed as environmental; they need platform-by-platform
+classification and FreeBSD behavior tests. No CRI-O tests were run inside an
+installed package or guest, and no package was installed. The candidate batch
+remains uncommitted until these failures and static CPU cross-layer semantics
+are resolved.
+
+CRI-O memory preflight follow-up (2026-11-30)
+--------------------------------------------
+The broad container suite exposed a real FreeBSD defect: its
+`VerifyMemoryIsEnough` implementation accepted a nonzero limit below CRI-O's
+minimum. The FreeBSD port patch now follows upstream's boundary semantics and
+has a native unit test for below/equal/above-minimum, zero-as-unlimited, and
+negative limits. `make clean patch` passes, and `go126 test -mod=vendor
+-count=1 ./internal/config/cgmgr` passes. The revision-36 CRI-O production
+package build/stage/package target passes with `NO_DEPENDS=yes`; package SHA256
+is `d14a91fe7d6a8f8400a269e4005179847a04144c3e1902a7d5ae4046a7e7eae1`.
+This is package construction plus focused unit coverage, not installation or
+runtime qualification. Explicit OCI capability handling remains a substantive
+gap; the broader container-suite failures are not all resolved.
+
+CRI-O platform capability behavior (2026-11-30)
+----------------------------------------------
+Source review of `/usr/src/sys/compat/linux/linux_misc.c` confirms the current
+Linuxulator's `capget` reports zero effective/permitted/inheritable bits and
+`capset` rejects nonzero sets. CRI-O's non-Linux `capabilities.Default()` is
+already empty, so the new FreeBSD default helper preserves that behavior and
+prevents CRI-O from trying to install the Linux default set. Container setup
+now returns an explicit unsupported-platform error when a pod or operator
+requests Linux capability additions/drops rather than calling a valid Linux
+capability name unknown. This does not implement Linux capability semantics
+or establish least-privilege equivalence with a Linux runtime; workloads that
+set capability fields are unsupported pending kernel/runtime enforcement.
+The new FreeBSD default and explicit-request tests pass, along with the cgmgr
+suite and focused container tests. The full `pkg/config` Ginkgo suite was also
+run and failed 14 of 196 executed specs (182 passed, 7 skipped); those failures
+cover unrelated Linux-only device/runtime/seccomp validation expectations and
+remain open. Revision-37 package build/stage/package passes with
+`NO_DEPENDS=yes`; SHA256 `3cc19052a965def3eab9b079b223d88f3c36ed4ae279c528e9c9d56c1598324f`.
+No package installation or runtime qualification occurred.
+
+Resource update validation correction (2026-11-30)
+---------------------------------------------------
+The revision-37 CRI-O resource guard initially rejected a positive memory value
+while composing a pod CPU update, even when that memory value was unchanged and
+already acknowledged. The FreeBSD pod CPU composition path now validates only
+unsupported non-CPU fields there; the serialized sandbox transaction still
+requires the effective memory/RSS value to equal its persisted value before
+applying CPU changes. Per-container hard memory changes and unsupported NUMA
+memory affinity remain fail-closed. The shared upstream resource-update test
+now expects FreeBSD's NUMA rejection for its request, which includes
+`CpusetMems`; Linux retains the original update expectations.
+
+A complete event-stream test run also exposed an upstream test isolation race:
+a delayed goroutine closed `sut.ContainerEventsChan` through the mutable suite
+global and could close a later test's channel. The test now captures its own
+channel before starting the goroutine. After both corrections, `make clean
+patch PORTSDIR=/usr/obj/5BSD-ports-k8s-integration-r2` passes and the combined
+CRI-O `server`, `internal/config/cgmgr`, `internal/factory/container`, and
+`pkg/config` test command passes with `-count=1` (server 205 specs: 204 pass,
+15 skip; the other packages pass). These are source tests, not a fresh package
+build, guest install, or live CRI request-path qualification. The port changes
+remain uncommitted and uninstalled.
+
+Post-correction package build (2026-11-30)
+------------------------------------------
+After the resource-validation and event-test patches, `make package
+NO_DEPENDS=yes PORTSDIR=/usr/obj/5BSD-ports-k8s-integration-r2` completed
+successfully. `pkg info -F` verifies `cri-o-1.37.0.g20260806_37`, origin
+`sysutils/cri-o`, architecture `FreeBSD:16:amd64`, and prefix `/usr/local`.
+Package SHA256:
+`58fdc34cc82a884c1b168866d98b558fcfa25920aeea53c9bee76638195b08ac`.
+The artifact is under `/usr/obj/5BSD-ports-k8s-integration-r2/sysutils/cri-o/work/pkg/`;
+`NO_DEPENDS=yes` means this is package construction without dependency
+registration checks. It remains uninstalled and untested in a guest.

@@ -1,0 +1,60 @@
+--- /dev/null
++++ plugins/freebsd/meta/portmap/conditions_guard_test.go
+@@ -0,0 +1,57 @@
++package main
++
++import (
++	"fmt"
++	"github.com/containernetworking/cni/pkg/skel"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestUnsupportedConditionsFailBeforePFAndPermitDelete(t *testing.T) {
++	cases := []struct {
++		name, option string
++		valid        bool
++	}{
++		{"v4", `"conditionsV4":["-s","192.0.2.0/24"],`, false},
++		{"v6", `"conditionsV6":["-s","2001:db8::/32"],`, false},
++		{"chain", `"externalSetMarkChain":"private-mark",`, false},
++		{"empty conditions", `"conditionsV4":[],"conditionsV6":[],`, true},
++		{"absent", ``, true},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			dir := t.TempDir()
++			marker := filepath.Join(dir, "called")
++			script := "#!/bin/sh\n: > \"$PF_MARKER\"\n/bin/cat >/dev/null\n"
++			if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte(script), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", dir)
++			t.Setenv("PF_MARKER", marker)
++			cfg := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"portmap",%s"runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp","hostIP":"192.0.2.1"}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"bridge0"},{"name":"eth0","sandbox":"jail"}],"ips":[{"address":"10.0.0.2/24","interface":1}]}}`, tc.option)
++			args := &skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(cfg)}
++			err := cmdAdd(args)
++			if (err == nil) != tc.valid {
++				t.Fatalf("ADD valid=%v err=%v", tc.valid, err)
++			}
++			_, err = os.Stat(marker)
++			if (err == nil) != tc.valid {
++				t.Fatalf("ADD PF call: %v", err)
++			}
++			if err := cmdDel(args); err != nil {
++				t.Fatalf("DEL must flush: %v", err)
++			}
++			if _, err := os.Stat(marker); err != nil {
++				t.Fatalf("DEL did not call PF: %v", err)
++			}
++		})
++	}
++}
++func TestUnsupportedConditionsWithoutMappingsRemainsNoop(t *testing.T) {
++	cfg := `{"cniVersion":"1.0.0","name":"test","type":"portmap","conditionsV4":["-s","192.0.2.0/24"],"prevResult":{"cniVersion":"1.0.0"}}`
++	if err := cmdAdd(&skel.CmdArgs{IfName: "eth0", StdinData: []byte(cfg)}); err != nil {
++		t.Fatal(err)
++	}
++}

@@ -1,0 +1,160 @@
+--- plugins/freebsd/main/bridge/bridge.go.orig
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -49,6 +49,8 @@
+ var addIPAM = ipam.ExecAdd
+ var delIPAM = ipam.ExecDel
+ var addConfigureIface = ipam.ConfigureIface
++var addEnsureAddr = ensureAddr
++var addEnableIPForward = enableIPForward
+ var addSetL2InterfaceUp = setL2InterfaceUp
+ var addPrintResult = types.PrintResult
+ 
+@@ -149,15 +151,16 @@
+ 		case ipc.Address.IP.To4() != nil:
+ 			gws = gwsV4
+ 			gws.family = AF_INET
+-			defaultNet.IP = net.IPv4zero
++			defaultNet.IP = net.IPv4zero.To4()
++			defaultNet.Mask = net.CIDRMask(0, 32)
+ 		case len(ipc.Address.IP) == net.IPv6len:
+ 			gws = gwsV6
+ 			gws.family = AF_INET6
+ 			defaultNet.IP = net.IPv6zero
++			defaultNet.Mask = net.CIDRMask(0, 128)
+ 		default:
+ 			return nil, nil, fmt.Errorf("Unknown IP object: %v", ipc)
+ 		}
+-		defaultNet.Mask = net.IPMask(defaultNet.IP)
+ 
+ 		// All IPs currently refer to the container interface
+ 		ipc.Interface = current.Int(2)
+@@ -172,7 +175,7 @@
+ 		// gateway address if necessary.
+ 		if n.IsDefaultGW && !gws.defaultRouteFound {
+ 			for _, route := range result.Routes {
+-				if route.GW != nil && defaultNet.String() == route.Dst.String() {
++				if route != nil && defaultNet.String() == route.Dst.String() {
+ 					gws.defaultRouteFound = true
+ 					break
+ 				}
+@@ -613,14 +616,14 @@
+ 					if gw.IP.To4() != nil && firstV4Addr == nil {
+ 						firstV4Addr = gw.IP
+ 					}
+-					err = ensureAddr(br, gws.family, &gw, n.ForceAddress)
++					err = addEnsureAddr(br, gws.family, &gw, n.ForceAddress)
+ 					if err != nil {
+ 						return fmt.Errorf("failed to set bridge addr: %v", err)
+ 					}
+ 				}
+ 
+ 				if gws.gws != nil {
+-					if err = enableIPForward(gws.family); err != nil {
++					if err = addEnableIPForward(gws.family); err != nil {
+ 						return fmt.Errorf("failed to enable forwarding: %v", err)
+ 					}
+ 				}
+--- /dev/null
++++ plugins/freebsd/main/bridge/default_route_test.go
+@@ -0,0 +1,101 @@
++package main
++
++import (
++	"net"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++	"github.com/containernetworking/cni/pkg/types"
++	current "github.com/containernetworking/cni/pkg/types/100"
++	"github.com/gizahNL/gojail"
++)
++
++func testIPNet(t *testing.T, s string) net.IPNet {
++	t.Helper()
++	ip, n, e := net.ParseCIDR(s)
++	if e != nil {
++		t.Fatal(e)
++	}
++	n.IP = ip
++	return *n
++}
++func TestDefaultGatewayDoesNotDuplicateExistingRoute(t *testing.T) {
++	for _, tc := range []struct {
++		name         string
++		addr         string
++		routes       []*types.Route
++		want4, want6 int
++	}{
++		{"v4 nil gateway", "192.0.2.10/24", []*types.Route{{Dst: testIPNet(t, "0.0.0.0/0")}}, 1, 0},
++		{"v6 nil gateway", "2001:db8::10/64", []*types.Route{{Dst: testIPNet(t, "::/0")}}, 0, 1},
++		{"v4 explicit gateway", "192.0.2.10/24", []*types.Route{{Dst: testIPNet(t, "0.0.0.0/0"), GW: net.ParseIP("192.0.2.1")}}, 1, 0},
++		{"other family", "192.0.2.10/24", []*types.Route{{Dst: testIPNet(t, "::/0")}}, 1, 1},
++		{"nondefault", "192.0.2.10/24", []*types.Route{{Dst: testIPNet(t, "198.51.100.0/24")}}, 1, 0},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			r := &current.Result{IPs: []*current.IPConfig{{Address: testIPNet(t, tc.addr)}}, Routes: tc.routes}
++			_, _, err := calcGateways(r, &NetConf{IsGW: true, IsDefaultGW: true})
++			if err != nil {
++				t.Fatal(err)
++			}
++			v4, v6 := 0, 0
++			for _, rt := range r.Routes {
++				if rt == nil {
++					continue
++				}
++				ones, bits := rt.Dst.Mask.Size()
++				if ones == 0 && bits == 32 {
++					v4++
++				} else if ones == 0 && bits == 128 {
++					v6++
++				}
++			}
++			if v4 != tc.want4 || v6 != tc.want6 {
++				t.Fatalf("default routes v4=%d v6=%d routes=%v", v4, v6, r.Routes)
++			}
++			if tc.routes != nil && tc.routes[0].Dst.String() == "0.0.0.0/0" && tc.routes[0].GW == nil && r.Routes[0].GW != nil {
++				t.Fatal("rewrote existing nil gateway")
++			}
++		})
++	}
++}
++
++func TestCmdAddDefaultRoutes(t *testing.T) {
++	ob, oj, oe := addSetupBridge, addFindJail, addSetupEpair
++	oa, od, oc, op := addIPAM, delIPAM, addConfigureIface, addPrintResult
++	og, of := addEnsureAddr, addEnableIPForward
++	defer func() {
++		addSetupBridge, addFindJail, addSetupEpair = ob, oj, oe
++		addIPAM, delIPAM, addConfigureIface, addPrintResult = oa, od, oc, op
++		addEnsureAddr, addEnableIPForward = og, of
++	}()
++	addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) {
++		return &net.Interface{Name: "testbr"}, &current.Interface{Name: "testbr"}, nil
++	}
++	addFindJail = func(string) (gojail.Jail, error) { return nil, nil }
++	addSetupEpair = func(gojail.Jail, *net.Interface, string, int, int, string) (*current.Interface, *current.Interface, error) {
++		return &current.Interface{Name: "host"}, &current.Interface{Name: "eth0"}, nil
++	}
++	addEnsureAddr = func(_ *net.Interface, _ int, _ *net.IPNet, _ bool) error { return nil }
++	addEnableIPForward = func(int) error { return nil }
++	addIPAM = func(string, []byte) (types.Result, error) {
++		return &current.Result{CNIVersion: current.ImplementedSpecVersion, IPs: []*current.IPConfig{{Address: testIPNet(t, "192.0.2.10/24")}, {Address: testIPNet(t, "2001:db8::10/64")}}, Routes: []*types.Route{{Dst: testIPNet(t, "0.0.0.0/0")}, {Dst: testIPNet(t, "::/0")}}}, nil
++	}
++	delIPAM = func(string, []byte) error { t.Error("unexpected IPAM rollback"); return nil }
++	called := false
++	addConfigureIface = func(_ gojail.Jail, _ string, r *current.Result) error {
++		called = true
++		if len(r.Routes) != 2 || r.Routes[0].GW != nil || r.Routes[1].GW != nil {
++			t.Errorf("routes changed: %+v", r.Routes)
++		}
++		if !r.IPs[0].Gateway.Equal(net.ParseIP("192.0.2.1")) || !r.IPs[1].Gateway.Equal(net.ParseIP("2001:db8::1")) {
++			t.Errorf("gateway selection: %v %v", r.IPs[0].Gateway, r.IPs[1].Gateway)
++		}
++		return nil
++	}
++	addPrintResult = func(types.Result, string) error { return nil }
++	err := cmdAdd(&skel.CmdArgs{Netns: "test", IfName: "eth0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","isDefaultGateway":true,"ipam":{"type":"host-local"}}`)})
++	if err != nil || !called {
++		t.Fatalf("cmdAdd err=%v configured=%v", err, called)
++	}
++}

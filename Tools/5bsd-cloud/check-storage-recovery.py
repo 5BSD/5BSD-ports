@@ -2,6 +2,12 @@
 """Exercise emptyDir, read-only ConfigMap mounts and CRI-stop recovery in the lab."""
 import argparse,json,shlex,subprocess,time
 from pathlib import Path
+
+# Fixed-name fixtures previously overwrote existing cluster objects.
+# Keep this disabled until an ownership-safe lifecycle is integrated.
+if __name__ == "__main__":
+ print("storage recovery helper disabled: fixture ownership is not yet safe", file=__import__("sys").stderr)
+ raise SystemExit(2)
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--control-plane',type=Path,required=True)
 p.add_argument('--worker',type=Path,required=True)

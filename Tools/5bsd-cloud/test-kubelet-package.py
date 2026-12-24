@@ -55,6 +55,10 @@ class Evidence(unittest.TestCase):
         }
         self.assertTrue(required.issubset(builder.POLICY_TESTS))
 
+    def test_linux_pod_os_admission_is_a_required_package_gate(self):
+        self.assertEqual(builder.OS_ADMISSION_TESTS,
+                         {'TestRejectPodAdmissionBasedOnOSFieldForOS'})
+
     def test_real_named_completion(self):
         log = '\n'.join(['make preamble', event('run', 'TestA'), event('pass', 'TestA'), event('pass')])
         self.assertEqual(builder.verify_go_tests(log, PACKAGE, {'TestA'}), ['TestA'])

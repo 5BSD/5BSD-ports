@@ -1,0 +1,3457 @@
+--- /dev/null
++++ internal/cnifexec/launcher/launcher.c
+@@ -0,0 +1,17 @@
++#include <stdio.h>
++#include <unistd.h>
++
++extern char **environ;
++
++/* fd 3 is a private, already-verified CNI executable supplied by the parent. */
++int
++main(int argc, char **argv)
++{
++	if (argc < 2) {
++		fputs("missing plugin argv0\n", stderr);
++		return 64;
++	}
++	fexecve(3, argv + 1, environ);
++	perror("fexecve");
++	return 126;
++}
+--- /dev/null
++++ internal/cnifexec/pinned_freebsd.go
+@@ -0,0 +1,245 @@
++//go:build freebsd
++
++// Package cnifexec provides an experimental descriptor-pinned CNI executor.
++// The launcher.c helper must be built, installed in a trusted root-owned path,
++// and configured explicitly. It is not selected by default.
++package cnifexec
++
++import (
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"sync"
++	"syscall"
++
++	"github.com/containernetworking/cni/pkg/invoke"
++	"github.com/containernetworking/cni/pkg/types"
++	"github.com/containernetworking/cni/pkg/version"
++	"github.com/cri-o/ocicni/pkg/ocicni"
++)
++
++type PinnedExec struct {
++	launcher string
++	tempDir  string
++	base     *invoke.DefaultExec
++
++	mu           sync.Mutex
++	identities   map[string]map[string]ocicni.ExperimentalPluginIdentity
++	beforeLaunch func() // test seam for pathname replacement after descriptor pinning
++}
++
++var _ ocicni.ExperimentalIdentityBinder = (*PinnedExec)(nil)
++
++func New(launcher, tempDir string) (*PinnedExec, error) {
++	launcher, err := filepath.Abs(launcher)
++	if err != nil {
++		return nil, err
++	}
++	launcherInfo, err := os.Lstat(launcher)
++	if err != nil {
++		return nil, fmt.Errorf("inspect CNI fexec launcher: %w", err)
++	}
++	if !launcherInfo.Mode().IsRegular() || launcherInfo.Mode().Perm()&0111 == 0 || launcherInfo.Mode().Perm()&0022 != 0 || !ownedByEUID(launcherInfo) {
++		return nil, errors.New("CNI fexec launcher must be an executable regular file owned by the service user and not group/world writable")
++	}
++	tempDir, err = filepath.Abs(tempDir)
++	if err != nil {
++		return nil, err
++	}
++	st, err := os.Lstat(tempDir)
++	if err != nil {
++		return nil, fmt.Errorf("inspect CNI fexec temporary directory: %w", err)
++	}
++	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0700 || !ownedByEUID(st) {
++		return nil, errors.New("CNI fexec temporary directory must be owned by the service user with mode 0700")
++	}
++	return &PinnedExec{
++		launcher:   launcher,
++		tempDir:    tempDir,
++		base:       &invoke.DefaultExec{RawExec: &invoke.RawExec{Stderr: os.Stderr}},
++		identities: make(map[string]map[string]ocicni.ExperimentalPluginIdentity),
++	}, nil
++}
++
++func ownedByEUID(info os.FileInfo) bool {
++	stat, ok := info.Sys().(*syscall.Stat_t)
++	return ok && int(stat.Uid) == os.Geteuid()
++}
++
++func (e *PinnedExec) Decode(b []byte) (version.PluginInfo, error) { return e.base.Decode(b) }
++
++func (e *PinnedExec) FindInPath(plugin string, paths []string) (string, error) {
++	return e.base.FindInPath(plugin, paths)
++}
++
++// BindExperimentalIdentity makes plugin invocations carrying this generation
++// require the exact configured executable paths and bytes. The returned
++// release function must bracket one CNI ADD/DEL operation.
++func (e *PinnedExec) BindExperimentalNetworkIdentity(generation string, identity ocicni.ExperimentalNetworkIdentity) (func(), error) {
++	if generation == "" || identity.NetworkName == "" || !validDigest(identity.ConfigSHA256) || len(identity.Plugins) == 0 {
++		return nil, errors.New("incomplete generation-bound CNI identity")
++	}
++	plugins := make(map[string]ocicni.ExperimentalPluginIdentity, len(identity.Plugins))
++	for _, p := range identity.Plugins {
++		if p.Type == "" || !filepath.IsAbs(p.Path) || !validDigest(p.SHA256) {
++			return nil, errors.New("invalid generation-bound CNI plugin identity")
++		}
++		if _, exists := plugins[p.Type]; exists {
++			return nil, fmt.Errorf("duplicate plugin identity %q", p.Type)
++		}
++		plugins[p.Type] = p
++	}
++	e.mu.Lock()
++	if _, exists := e.identities[generation]; exists {
++		e.mu.Unlock()
++		return nil, errors.New("generation already has an execution binding")
++	}
++	e.identities[generation] = plugins
++	e.mu.Unlock()
++	return func() {
++		e.mu.Lock()
++		delete(e.identities, generation)
++		e.mu.Unlock()
++	}, nil
++}
++
++func validDigest(s string) bool {
++	if len(s) != sha256.Size*2 {
++		return false
++	}
++	_, err := hex.DecodeString(s)
++	return err == nil
++}
++
++func generationFromEnv(env []string) string {
++	for _, item := range env {
++		if !strings.HasPrefix(item, "CNI_ARGS=") {
++			continue
++		}
++		for _, pair := range strings.Split(strings.TrimPrefix(item, "CNI_ARGS="), ";") {
++			key, value, ok := strings.Cut(pair, "=")
++			if ok && key == "5BSD_NETWORK_GENERATION" {
++				return value
++			}
++		}
++	}
++	return ""
++}
++
++func (e *PinnedExec) expected(generation, pluginPath string) (ocicni.ExperimentalPluginIdentity, bool) {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	p, ok := e.identities[generation][filepath.Base(pluginPath)]
++	return p, ok
++}
++
++func (e *PinnedExec) snapshot(pluginPath string, expected ocicni.ExperimentalPluginIdentity) (*os.File, error) {
++	abs, err := filepath.Abs(pluginPath)
++	if err != nil || abs != expected.Path {
++		return nil, fmt.Errorf("CNI plugin path changed for %q", expected.Type)
++	}
++	info, err := os.Lstat(abs)
++	if err != nil {
++		return nil, fmt.Errorf("inspect CNI plugin %q: %w", expected.Type, err)
++	}
++	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
++		return nil, fmt.Errorf("CNI plugin %q is not an executable regular file", expected.Type)
++	}
++	source, err := os.Open(abs)
++	if err != nil {
++		return nil, err
++	}
++	defer source.Close()
++	opened, err := source.Stat()
++	if err != nil {
++		return nil, fmt.Errorf("stat opened CNI plugin %q: %w", expected.Type, err)
++	}
++	if !os.SameFile(info, opened) {
++		return nil, fmt.Errorf("CNI plugin %q changed while opening", expected.Type)
++	}
++	tmp, err := os.CreateTemp(e.tempDir, "cni-plugin-")
++	if err != nil {
++		return nil, err
++	}
++	tmpPath := tmp.Name()
++	cleanup := func() { _ = os.Remove(tmpPath) }
++	h := sha256.New()
++	if _, err := io.Copy(io.MultiWriter(tmp, h), source); err != nil {
++		_ = tmp.Close()
++		cleanup()
++		return nil, err
++	}
++	if hex.EncodeToString(h.Sum(nil)) != expected.SHA256 {
++		_ = tmp.Close()
++		cleanup()
++		return nil, fmt.Errorf("CNI plugin executable identity changed for %q", expected.Type)
++	}
++	if err := tmp.Sync(); err != nil {
++		_ = tmp.Close()
++		cleanup()
++		return nil, err
++	}
++	if err := tmp.Chmod(0500); err != nil {
++		_ = tmp.Close()
++		cleanup()
++		return nil, err
++	}
++	if err := tmp.Close(); err != nil {
++		cleanup()
++		return nil, err
++	}
++	pinned, err := os.Open(tmpPath)
++	if err != nil {
++		cleanup()
++		return nil, err
++	}
++	if err := os.Remove(tmpPath); err != nil {
++		_ = pinned.Close()
++		cleanup()
++		return nil, err
++	}
++	return pinned, nil
++}
++
++func (e *PinnedExec) ExecPlugin(ctx context.Context, pluginPath string, stdinData []byte, environ []string) ([]byte, error) {
++	generation := generationFromEnv(environ)
++	if generation == "" {
++		return e.base.RawExec.ExecPlugin(ctx, pluginPath, stdinData, environ)
++	}
++	expected, ok := e.expected(generation, pluginPath)
++	if !ok {
++		return nil, fmt.Errorf("no pinned CNI executable for generation %q and plugin %q", generation, filepath.Base(pluginPath))
++	}
++	pinned, err := e.snapshot(pluginPath, expected)
++	if err != nil {
++		return nil, err
++	}
++	defer pinned.Close()
++	if e.beforeLaunch != nil {
++		e.beforeLaunch()
++	}
++	cmd := exec.CommandContext(ctx, e.launcher, pluginPath)
++	cmd.ExtraFiles = []*os.File{pinned}
++	cmd.Env = environ
++	cmd.Stdin = bytes.NewReader(stdinData)
++	var stdout, stderr bytes.Buffer
++	cmd.Stdout = &stdout
++	cmd.Stderr = &stderr
++	if err := cmd.Run(); err != nil {
++		pluginErr := types.Error{}
++		if stdout.Len() > 0 && json.Unmarshal(stdout.Bytes(), &pluginErr) == nil && pluginErr.Msg != "" {
++			return nil, &pluginErr
++		}
++		return nil, fmt.Errorf("CNI fexec launcher/plugin failed: %w: %s", err, stderr.String())
++	}
++	return stdout.Bytes(), nil
++}
+--- /dev/null
++++ internal/cnifexec/pinned_freebsd_test.go
+@@ -0,0 +1,120 @@
++//go:build freebsd
++
++package cnifexec
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/hex"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/cri-o/ocicni/pkg/ocicni"
++)
++
++func buildC(t *testing.T, dir, name, source string) string {
++	t.Helper()
++	src := filepath.Join(dir, name+".c")
++	out := filepath.Join(dir, name)
++	if err := os.WriteFile(src, []byte(source), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if output, err := exec.Command("cc", "-Wall", "-Wextra", "-Werror", "-o", out, src).CombinedOutput(); err != nil {
++		t.Fatalf("compile %s: %v\n%s", name, err, output)
++	}
++	return out
++}
++
++func fileDigest(t *testing.T, path string) string {
++	t.Helper()
++	b, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	h := sha256.Sum256(b)
++	return hex.EncodeToString(h[:])
++}
++
++func buildLauncher(t *testing.T, dir string) string {
++	t.Helper()
++	source, err := filepath.Abs(filepath.Join("launcher", "launcher.c"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	output := filepath.Join(dir, "launcher")
++	if out, err := exec.Command("cc", "-Wall", "-Wextra", "-Werror", "-o", output, source).CombinedOutput(); err != nil {
++		t.Fatalf("compile launcher: %v\n%s", err, out)
++	}
++	return output
++}
++
++func TestPinnedExecRunsDescriptorSnapshotAfterPathReplacement(t *testing.T) {
++	dir := t.TempDir()
++	launcher := buildLauncher(t, dir)
++	plugin := buildC(t, dir, "bridge", `#include <stdio.h>
++int main(void) { puts("plugin-A"); return 0; }`)
++	replacement := buildC(t, dir, "replacement", `#include <stdio.h>
++int main(void) { puts("plugin-B"); return 0; }`)
++	privateDir := filepath.Join(dir, "private")
++	if err := os.Mkdir(privateDir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	identity := ocicni.ExperimentalNetworkIdentity{NetworkName: "net", ConfigSHA256: strings.Repeat("a", 64), Plugins: []ocicni.ExperimentalPluginIdentity{{Type: "bridge", Path: plugin, SHA256: fileDigest(t, plugin)}}}
++	executor, err := New(launcher, privateDir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	release, err := executor.BindExperimentalNetworkIdentity("generation-1", identity)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer release()
++	backup := filepath.Join(dir, "bridge-original")
++	executor.beforeLaunch = func() {
++		if err := os.Rename(plugin, backup); err != nil {
++			t.Fatal(err)
++		}
++		if err := copyExecutable(replacement, plugin); err != nil {
++			t.Fatal(err)
++		}
++	}
++	output, err := executor.ExecPlugin(context.Background(), plugin, nil, []string{"CNI_COMMAND=DEL", "CNI_ARGS=5BSD_NETWORK_GENERATION=generation-1"})
++	if err != nil {
++		t.Fatalf("ExecPlugin: %v", err)
++	}
++	if string(output) != "plugin-A\n" {
++		t.Fatalf("executed replacement by path instead of pinned descriptor: %q", output)
++	}
++}
++
++func TestPinnedExecRejectsMismatchedPluginBeforeLaunch(t *testing.T) {
++	dir := t.TempDir()
++	launcher := buildLauncher(t, dir)
++	plugin := buildC(t, dir, "bridge", `int main(void) { return 0; }`)
++	privateDir := filepath.Join(dir, "private")
++	if err := os.Mkdir(privateDir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	executor, err := New(launcher, privateDir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, err = executor.BindExperimentalNetworkIdentity("generation-2", ocicni.ExperimentalNetworkIdentity{NetworkName: "net", ConfigSHA256: strings.Repeat("a", 64), Plugins: []ocicni.ExperimentalPluginIdentity{{Type: "bridge", Path: plugin, SHA256: strings.Repeat("0", 64)}}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := executor.ExecPlugin(context.Background(), plugin, nil, []string{"CNI_COMMAND=DEL", "CNI_ARGS=5BSD_NETWORK_GENERATION=generation-2"}); err == nil || !strings.Contains(err.Error(), "identity changed") {
++		t.Fatalf("mismatched executable result = %v", err)
++	}
++}
++
++func copyExecutable(src, dst string) error {
++	b, err := os.ReadFile(src)
++	if err != nil {
++		return err
++	}
++	return os.WriteFile(dst, b, 0755)
++}
+--- internal/config/cnimgr/cnimgr.go
++++ internal/config/cnimgr/cnimgr.go
+@@ -7,6 +7,7 @@
+ 	"sync"
+ 	"time"
+ 
++	cniinvoke "github.com/containernetworking/cni/pkg/invoke"
+ 	"github.com/cri-o/ocicni/pkg/ocicni"
+ 	"github.com/sirupsen/logrus"
+ 	"k8s.io/apimachinery/pkg/util/wait"
+@@ -37,7 +38,22 @@
+ 	if err != nil {
+ 		return nil, fmt.Errorf("initialize CNI plugin: %w", err)
+ 	}
++	return newManager(plugin), nil
++}
+ 
++// NewWithExec initializes CNI with an explicitly supplied executor. Ordinary
++// callers must continue to use New. Experimental callers need this entrypoint
++// to supply an executor that satisfies ocicni.ExperimentalIdentityBinder;
++// generation-tagged work fails closed otherwise.
++func NewWithExec(defaultNetwork, networkDir, cacheDir string, exec cniinvoke.Exec, pluginDirs ...string) (*CNIManager, error) {
++	plugin, err := ocicni.InitCNIWithExec(defaultNetwork, networkDir, cacheDir, exec, pluginDirs...)
++	if err != nil {
++		return nil, fmt.Errorf("initialize CNI plugin with explicit executor: %w", err)
++	}
++	return newManager(plugin), nil
++}
++
++func newManager(plugin ocicni.CNIPlugin) *CNIManager {
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 
+ 	mgr := &CNIManager{
+@@ -50,7 +66,7 @@
+ 
+ 	go mgr.pollContinuously(ctx)
+ 
+-	return mgr, nil
++	return mgr
+ }
+ 
+ func (c *CNIManager) pollContinuously(ctx context.Context) {
+--- /dev/null
++++ internal/config/cnimgr/cnimgr_pinned_freebsd.go
+@@ -0,0 +1,21 @@
++//go:build freebsd
++
++package cnimgr
++
++import (
++	"path/filepath"
++
++	"github.com/cri-o/cri-o/internal/cnifexec"
++)
++
++// NewWithPinnedExec explicitly selects the experimental descriptor-pinned
++// executor. It is intentionally not used by New or normal CRI-O startup. The
++// caller must provide the packaged trusted launcher and a private 0700
++// temporary directory owned by the CRI-O service user.
++func NewWithPinnedExec(defaultNetwork, networkDir, cacheDir, launcher, tempDir string, pluginDirs ...string) (*CNIManager, error) {
++	exec, err := cnifexec.New(filepath.Clean(launcher), filepath.Clean(tempDir))
++	if err != nil {
++		return nil, err
++	}
++	return NewWithExec(defaultNetwork, networkDir, cacheDir, exec, pluginDirs...)
++}
+--- /dev/null
++++ internal/config/cnimgr/cnimgr_pinned_freebsd_test.go
+@@ -0,0 +1,60 @@
++//go:build freebsd
++
++package cnimgr
++
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
++	"testing"
++
++	"github.com/cri-o/ocicni/pkg/ocicni"
++)
++
++func TestNewWithPinnedExecWiresPackagedLauncher(t *testing.T) {
++	root := t.TempDir()
++	launcher := filepath.Join(root, "cni-fexec")
++	source := filepath.Join("..", "..", "cnifexec", "launcher", "launcher.c")
++	if output, err := exec.Command("cc", "-o", launcher, source).CombinedOutput(); err != nil {
++		t.Fatalf("compile test launcher: %v\n%s", err, output)
++	}
++	if err := os.Chmod(launcher, 0555); err != nil {
++		t.Fatal(err)
++	}
++
++	confDir := filepath.Join(root, "conf")
++	pluginDir := filepath.Join(root, "plugins")
++	tempDir := filepath.Join(root, "private-tmp")
++	for _, dir := range []string{confDir, pluginDir, tempDir} {
++		if err := os.Mkdir(dir, 0700); err != nil {
++			t.Fatal(err)
++		}
++	}
++	pluginPath := filepath.Join(pluginDir, "bridge")
++	pluginScript := "#!/bin/sh\nprintf '%s\\n' '{\"cniVersion\":\"1.0.0\",\"supportedVersions\":[\"1.0.0\"]}'\n"
++	if err := os.WriteFile(pluginPath, []byte(pluginScript), 0755); err != nil {
++		t.Fatal(err)
++	}
++	config := `{"cniVersion":"1.0.0","name":"net-a","plugins":[{"type":"bridge"}]}`
++	if err := os.WriteFile(filepath.Join(confDir, "net-a.conflist"), []byte(config), 0600); err != nil {
++		t.Fatal(err)
++	}
++
++	mgr, err := NewWithPinnedExec("net-a", confDir, filepath.Join(root, "cache"), launcher, tempDir, pluginDir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer mgr.Shutdown()
++	defer mgr.Plugin().Shutdown()
++	provider, ok := mgr.Plugin().(ocicni.ExperimentalIdentityProvider)
++	if !ok {
++		t.Fatal("pinned manager did not expose CNI identity provider")
++	}
++	identity, err := provider.CaptureExperimentalNetworkIdentity("net-a")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if identity.NetworkName != "net-a" || len(identity.Plugins) != 1 || identity.Plugins[0].Path != pluginPath {
++		t.Fatalf("unexpected network identity from pinned manager: %+v", identity)
++	}
++}
+--- internal/config/cnimgr/cnimgr_test.go
++++ internal/config/cnimgr/cnimgr_test.go
+@@ -3,11 +3,14 @@
+ import (
+ 	"context"
+ 	"errors"
++	"os"
++	"path/filepath"
+ 	"sync"
+ 	"sync/atomic"
+ 	"testing"
+ 	"time"
+ 
++	"github.com/containernetworking/cni/pkg/invoke"
+ 	"github.com/cri-o/ocicni/pkg/ocicni"
+ )
+ 
+@@ -84,6 +87,45 @@
+ 	go mgr.pollContinuously(ctx)
+ 
+ 	return mgr
++}
++
++func TestNewWithExecUsesExplicitCNIExecutor(t *testing.T) {
++	root := t.TempDir()
++	confDir := filepath.Join(root, "conf")
++	pluginDir := filepath.Join(root, "plugins")
++	if err := os.Mkdir(confDir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Mkdir(pluginDir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	pluginPath := filepath.Join(pluginDir, "bridge")
++	pluginScript := "#!/bin/sh\nprintf '%s\\n' '{\"cniVersion\":\"1.0.0\",\"supportedVersions\":[\"1.0.0\"]}'\n"
++	if err := os.WriteFile(pluginPath, []byte(pluginScript), 0755); err != nil {
++		t.Fatal(err)
++	}
++	config := `{"cniVersion":"1.0.0","name":"net-a","plugins":[{"type":"bridge"}]}`
++	if err := os.WriteFile(filepath.Join(confDir, "net-a.conflist"), []byte(config), 0600); err != nil {
++		t.Fatal(err)
++	}
++	exec := &invoke.DefaultExec{RawExec: &invoke.RawExec{Stderr: os.Stderr}}
++	mgr, err := NewWithExec("net-a", confDir, filepath.Join(root, "cache"), exec, pluginDir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer mgr.Shutdown()
++	defer mgr.Plugin().Shutdown()
++	provider, ok := mgr.Plugin().(ocicni.ExperimentalIdentityProvider)
++	if !ok {
++		t.Fatal("CNI manager did not retain identity-capable CNI plugin")
++	}
++	identity, err := provider.CaptureExperimentalNetworkIdentity("net-a")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if identity.NetworkName != "net-a" || len(identity.Plugins) != 1 || identity.Plugins[0].Path != pluginPath {
++		t.Fatalf("unexpected identity from explicitly initialized manager: %+v", identity)
++	}
+ }
+ 
+ func waitFor(t *testing.T, desc string, cond func() bool) {
+--- /dev/null
++++ internal/generationintent/intent.go
+@@ -0,0 +1,634 @@
++// Package intent is experimental persistence groundwork, not a recovery authority.
++package intent
++
++import (
++	"bytes"
++	"crypto/rand"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"regexp"
++	"strings"
++	"sync"
++
++	"github.com/cri-o/ocicni/pkg/ocicni"
++)
++
++type Record struct {
++	Version    int    `json:"version"`
++	Phase      Phase  `json:"phase"`
++	SandboxID  string `json:"sandbox_id"`
++	PodUID     string `json:"pod_uid"`
++	NetNS      string `json:"netns"`
++	Network    string `json:"network"`
++	IfName     string `json:"if_name"`
++	Generation string `json:"generation"`
++	// NetworkConfig is the exact PodNetwork passed to CNI ADD, including the
++	// experimental generation. It lets a later DEL retry reproduce the same
++	// invocation even when sandbox metadata can no longer be loaded.
++	NetworkConfig ocicni.PodNetwork `json:"network_config"`
++}
++
++// Phase is the durable lifecycle stage for one generation-bound CNI network.
++// It is groundwork only: callers must not enable this store until every
++// side-effecting plugin enforces the generation and startup reconciliation is
++// connected to restored sandbox state.
++type Phase string
++
++const (
++	PhasePrepared Phase = "prepared" // durable before CNI ADD; ADD outcome may be ambiguous
++	PhaseActive   Phase = "active"   // CNI ADD returned success
++	PhaseDeleting Phase = "deleting" // durable before CNI DEL; DEL outcome may be ambiguous
++	PhaseDeleted  Phase = "deleted"  // generation-bound CNI DEL returned success
++)
++
++type SandboxState string
++
++const (
++	SandboxRunning  SandboxState = "running"
++	SandboxStopping SandboxState = "stopping"
++	SandboxMissing  SandboxState = "missing"
++)
++
++type RecoveryAction string
++
++const (
++	RecoveryKeepActive RecoveryAction = "keep-active"
++	RecoveryRunDelete  RecoveryAction = "run-generation-del"
++	RecoveryRetire     RecoveryAction = "retire-confirmed-delete"
++)
++
++var sandboxID = regexp.MustCompile(`^[a-f0-9]{64}$`)
++var pendingFileName = regexp.MustCompile(`^\.pending-[a-f0-9]{32}$`)
++
++func (r Record) validate() error {
++	if r.Version != 2 || !validPhase(r.Phase) || !sandboxID.MatchString(r.SandboxID) || r.PodUID == "" || r.Network == "" || r.IfName == "" || !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(r.Generation) {
++		return errors.New("invalid intent")
++	}
++	if r.NetworkConfig.ID != r.SandboxID || r.NetworkConfig.UID != r.PodUID || r.NetworkConfig.NetNS != r.NetNS || r.NetworkConfig.ExperimentalGeneration != r.Generation {
++		return errors.New("network configuration identity does not match intent")
++	}
++	if _, ok := r.NetworkConfig.RuntimeConfig[r.Network]; !ok {
++		return errors.New("network configuration omits intended network")
++	}
++	identity := r.NetworkConfig.ExperimentalIdentity
++	if identity == nil || identity.NetworkName != r.Network || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(identity.ConfigSHA256) || len(identity.Plugins) == 0 {
++		return errors.New("network configuration lacks a valid plugin identity")
++	}
++	for _, plugin := range identity.Plugins {
++		if plugin.Type == "" || !filepath.IsAbs(plugin.Path) || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(plugin.SHA256) {
++			return errors.New("network configuration contains an invalid plugin identity")
++		}
++	}
++	return nil
++}
++
++func validPhase(p Phase) bool {
++	return p == PhasePrepared || p == PhaseActive || p == PhaseDeleting || p == PhaseDeleted
++}
++
++// Store assumes a trusted, root-owned private directory and exclusive process
++// ownership for its lifetime. It is NOT safe against an adversarial directory
++// replacement: production integration needs descriptor-relative operations.
++type Store struct {
++	dir   string
++	fault func(string) error
++}
++
++// Lease represents exclusive recovery ownership of a Store. It uses an atomic
++// private-directory creation rather than advisory flock; stale leases are
++// deliberately never broken automatically. The Store's documented trusted,
++// root-owned directory assumption applies.
++type Lease struct {
++	mu       sync.Mutex
++	store    *Store
++	identity os.FileInfo
++	released bool
++}
++
++// AcquireExclusiveLease prevents another process from reconciling this store
++// concurrently. If a process exits without Release, the lease remains and
++// recovery fails closed until an operator verifies the former owner is gone.
++func (s *Store) AcquireExclusiveLease() (*Lease, error) {
++	path := filepath.Join(s.dir, ".recovery-lease")
++	if err := os.Mkdir(path, 0o700); err != nil {
++		return nil, fmt.Errorf("acquire generation-intent lease: %w", err)
++	}
++	st, err := os.Lstat(path)
++	if err != nil {
++		return nil, fmt.Errorf("inspect generation-intent lease: %w", err)
++	}
++	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
++		return nil, errors.New("new generation-intent lease is not a real directory")
++	}
++	if err := os.Chmod(path, 0o700); err != nil {
++		return nil, fmt.Errorf("secure generation-intent lease: %w", err)
++	}
++	st, err = os.Lstat(path)
++	if err != nil {
++		return nil, fmt.Errorf("inspect secured generation-intent lease: %w", err)
++	}
++	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0o700 {
++		return nil, errors.New("generation-intent lease has unsafe metadata")
++	}
++	if err := s.syncDir(); err != nil {
++		return nil, fmt.Errorf("sync generation-intent lease: %w", err)
++	}
++	return &Lease{store: s, identity: st}, nil
++}
++
++// Release relinquishes the lease only if the lock path still names the
++// directory created by this handle. It never removes a replacement.
++func (l *Lease) Release() error {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if l.released {
++		return nil
++	}
++	if l.store == nil || l.identity == nil {
++		return errors.New("invalid generation-intent lease")
++	}
++	path := filepath.Join(l.store.dir, ".recovery-lease")
++	current, err := os.Lstat(path)
++	if err != nil {
++		return fmt.Errorf("inspect generation-intent lease before release: %w", err)
++	}
++	if !os.SameFile(l.identity, current) || !current.IsDir() || current.Mode()&os.ModeSymlink != 0 {
++		return errors.New("generation-intent lease identity changed; refusing release")
++	}
++	if err := os.Remove(path); err != nil {
++		return fmt.Errorf("remove generation-intent lease: %w", err)
++	}
++	l.released = true
++	if err := l.store.syncDir(); err != nil {
++		return fmt.Errorf("lease removed but directory durability uncertain: %w", err)
++	}
++	return nil
++}
++
++func Open(dir string) (*Store, error) {
++	st, err := os.Lstat(dir)
++	if err != nil {
++		return nil, err
++	}
++	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0700 {
++		return nil, errors.New("intent directory must be private, real directory")
++	}
++	return &Store{dir: dir}, nil
++}
++func (s *Store) step(name string) error {
++	if s.fault != nil {
++		return s.fault(name)
++	}
++	return nil
++}
++func (s *Store) syncDir() error {
++	d, e := os.Open(s.dir)
++	if e != nil {
++		return e
++	}
++	defer d.Close()
++	return d.Sync()
++}
++func (s *Store) Create(r Record) error {
++	if e := r.validate(); e != nil {
++		return e
++	}
++	if r.Phase != PhasePrepared {
++		return errors.New("new intent must start in prepared phase")
++	}
++	b, e := json.Marshal(r)
++	if e != nil {
++		return e
++	}
++	b = append(b, '\n')
++	var nonce [16]byte
++	if _, e = rand.Read(nonce[:]); e != nil {
++		return e
++	}
++	tmp := filepath.Join(s.dir, ".pending-"+hex.EncodeToString(nonce[:]))
++	dst := filepath.Join(s.dir, r.SandboxID+".json")
++	f, e := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
++	if e != nil {
++		return e
++	}
++	defer os.Remove(tmp)
++	if e = s.step("write"); e == nil {
++		_, e = f.Write(b)
++	}
++	if e == nil {
++		e = s.step("file-sync")
++	}
++	if e == nil {
++		e = f.Sync()
++	}
++	ce := f.Close()
++	if e == nil {
++		e = ce
++	}
++	if e != nil {
++		return e
++	}
++	if e = s.step("publish"); e != nil {
++		return e
++	}
++	if e = os.Link(tmp, dst); e != nil {
++		return e
++	}
++	// A failure here means publication is uncertain; retain the final record.
++	if e = s.step("dir-sync"); e != nil {
++		return fmt.Errorf("published but durability uncertain: %w", e)
++	}
++	if e = s.syncDir(); e != nil {
++		return fmt.Errorf("published but durability uncertain: %w", e)
++	}
++	return nil
++}
++
++// Transition atomically advances a record through the CNI lifecycle. A return
++// error after rename means the new phase is visible but directory durability
++// is uncertain; callers must reread and reconcile rather than guess.
++func (s *Store) Transition(id string, from, to Phase) error {
++	if !sandboxID.MatchString(id) || !validPhase(from) || !validPhase(to) || !allowedTransition(from, to) {
++		return errors.New("invalid intent transition")
++	}
++	r, err := s.Read(id)
++	if err != nil {
++		return err
++	}
++	if r.Phase != from {
++		return fmt.Errorf("intent phase is %q, expected %q", r.Phase, from)
++	}
++	r.Phase = to
++	b, err := json.Marshal(r)
++	if err != nil {
++		return err
++	}
++	b = append(b, '\n')
++	dst := filepath.Join(s.dir, id+".json")
++	var nonce [16]byte
++	if _, err := rand.Read(nonce[:]); err != nil {
++		return err
++	}
++	tmp := filepath.Join(s.dir, ".pending-"+hex.EncodeToString(nonce[:]))
++	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
++	if err != nil {
++		return err
++	}
++	defer os.Remove(tmp)
++	if err = s.step("transition-write"); err == nil {
++		_, err = f.Write(b)
++	}
++	if err == nil {
++		err = s.step("transition-file-sync")
++	}
++	if err == nil {
++		err = f.Sync()
++	}
++	closeErr := f.Close()
++	if err == nil {
++		err = closeErr
++	}
++	if err != nil {
++		return err
++	}
++	if err = s.step("transition-publish"); err != nil {
++		return err
++	}
++	if err = os.Rename(tmp, dst); err != nil {
++		return err
++	}
++	if err = s.step("transition-dir-sync"); err != nil {
++		return fmt.Errorf("phase published but durability uncertain: %w", err)
++	}
++	if err = s.syncDir(); err != nil {
++		return fmt.Errorf("phase published but durability uncertain: %w", err)
++	}
++	return nil
++}
++
++func allowedTransition(from, to Phase) bool {
++	switch from {
++	case PhasePrepared:
++		return to == PhaseActive || to == PhaseDeleting
++	case PhaseActive:
++		return to == PhaseDeleting
++	case PhaseDeleting:
++		return to == PhaseDeleted
++	default:
++		return false
++	}
++}
++
++// Retire removes only a record whose generation-bound DEL has been confirmed.
++// If directory sync fails after unlink, the record may reappear after a crash;
++// that is safe because the persisted phase was deleted.
++func (s *Store) Retire(id string) error {
++	if !sandboxID.MatchString(id) {
++		return errors.New("invalid id")
++	}
++	r, err := s.Read(id)
++	if errors.Is(err, os.ErrNotExist) {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	if r.Phase != PhaseDeleted {
++		return errors.New("cannot retire intent before confirmed DEL")
++	}
++	if err := os.Remove(filepath.Join(s.dir, id+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
++		return err
++	}
++	if err := s.step("retire-dir-sync"); err != nil {
++		return fmt.Errorf("intent retired but directory durability uncertain: %w", err)
++	}
++	return s.syncDir()
++}
++
++// PlanRecovery classifies a durable record after the runtime has reconstructed
++// sandbox state. It performs no I/O. Prepared and deleting records always need
++// a generation-bound DEL because the previous ADD/DEL result may be ambiguous.
++// Active records are retained only for a positively restored running sandbox.
++func PlanRecovery(r Record, sandbox SandboxState) (RecoveryAction, error) {
++	if err := r.validate(); err != nil {
++		return "", err
++	}
++	switch r.Phase {
++	case PhasePrepared, PhaseDeleting:
++		if sandbox == SandboxStopping || sandbox == SandboxMissing {
++			return RecoveryRunDelete, nil
++		}
++		if sandbox == SandboxRunning {
++			return "", errors.New("ambiguous network intent for running sandbox")
++		}
++		return "", errors.New("unknown restored sandbox state")
++	case PhaseActive:
++		switch sandbox {
++		case SandboxRunning:
++			return RecoveryKeepActive, nil
++		case SandboxStopping, SandboxMissing:
++			return RecoveryRunDelete, nil
++		default:
++			return "", errors.New("unknown restored sandbox state")
++		}
++	case PhaseDeleted:
++		if sandbox == SandboxStopping || sandbox == SandboxMissing {
++			return RecoveryRetire, nil
++		}
++		if sandbox == SandboxRunning {
++			return "", errors.New("network was deleted for running sandbox")
++		}
++		return "", errors.New("unknown restored sandbox state")
++	default:
++		return "", errors.New("unknown intent phase")
++	}
++}
++
++// Reconcile runs only with a live exclusive intent-store lease and after
++// completing authoritative sandbox restoration. sandboxStates must
++// explicitly classify every record ID; absence is never inferred from a
++// partial inventory. deleteGeneration must invoke a negotiated plugin stack
++// that enforces the supplied generation and whose DEL is idempotent for that
++// generation. This method intentionally is not wired into CRI-O startup yet.
++func (s *Store) Reconcile(lease *Lease, sandboxStates map[string]SandboxState, inventoryComplete bool, deleteGeneration func(Record) error) error {
++	if lease == nil {
++		return errors.New("exclusive generation-intent lease is required")
++	}
++	lease.mu.Lock()
++	defer lease.mu.Unlock()
++	if lease.store != s || lease.released || lease.identity == nil {
++		return errors.New("generation-intent lease is not active for this store")
++	}
++	path := filepath.Join(s.dir, ".recovery-lease")
++	currentLease, err := os.Lstat(path)
++	if err != nil || !os.SameFile(lease.identity, currentLease) || !currentLease.IsDir() || currentLease.Mode()&os.ModeSymlink != 0 {
++		return errors.New("generation-intent lease is no longer authoritative")
++	}
++	if !inventoryComplete {
++		return errors.New("sandbox inventory is incomplete")
++	}
++	if deleteGeneration == nil {
++		return errors.New("generation-bound DEL is unavailable")
++	}
++	if err := s.cleanupPending(lease); err != nil {
++		return err
++	}
++	records, err := s.list(lease)
++	if err != nil {
++		return err
++	}
++	// Classify every record before any network side effect. A partial restored
++	// inventory must not permit earlier records to be deleted before a later
++	// missing classification is discovered.
++	type planned struct {
++		record Record
++		action RecoveryAction
++	}
++	plans := make([]planned, 0, len(records))
++	for _, r := range records {
++		state, ok := sandboxStates[r.SandboxID]
++		if !ok {
++			return fmt.Errorf("sandbox %s is absent from complete inventory", r.SandboxID)
++		}
++		action, err := PlanRecovery(r, state)
++		if err != nil {
++			return fmt.Errorf("plan recovery for sandbox %s: %w", r.SandboxID, err)
++		}
++		plans = append(plans, planned{record: r, action: action})
++	}
++	for _, plan := range plans {
++		r, action := plan.record, plan.action
++		switch action {
++		case RecoveryKeepActive:
++			continue
++		case RecoveryRetire:
++			if err := s.Retire(r.SandboxID); err != nil {
++				return fmt.Errorf("retire confirmed intent for sandbox %s: %w", r.SandboxID, err)
++			}
++			continue
++		case RecoveryRunDelete:
++			if r.Phase != PhaseDeleting {
++				if err := s.Transition(r.SandboxID, r.Phase, PhaseDeleting); err != nil {
++					return fmt.Errorf("persist DEL intent for sandbox %s: %w", r.SandboxID, err)
++				}
++				r.Phase = PhaseDeleting
++			}
++			if err := deleteGeneration(r); err != nil {
++				return fmt.Errorf("generation-bound DEL for sandbox %s: %w", r.SandboxID, err)
++			}
++			if err := s.Transition(r.SandboxID, PhaseDeleting, PhaseDeleted); err != nil {
++				return fmt.Errorf("persist confirmed DEL for sandbox %s: %w", r.SandboxID, err)
++			}
++			if err := s.Retire(r.SandboxID); err != nil {
++				return fmt.Errorf("retire reconciled intent for sandbox %s: %w", r.SandboxID, err)
++			}
++		default:
++			return fmt.Errorf("unsupported recovery action %q", action)
++		}
++	}
++	return nil
++}
++
++// cleanupPending handles only private-store temp files left by a process crash
++// before atomic publication. The caller must hold the exclusive store lease;
++// this is not safe against an adversarial directory replacement.
++func (s *Store) cleanupPending(lease *Lease) error {
++	entries, err := os.ReadDir(s.dir)
++	if err != nil {
++		return fmt.Errorf("cannot inspect intent store: %w", err)
++	}
++	removed := false
++	for _, entry := range entries {
++		name := entry.Name()
++		if name == ".recovery-lease" && lease != nil && s.ownsLease(lease) {
++			continue
++		}
++		if !strings.HasPrefix(name, ".pending-") {
++			continue
++		}
++		if !pendingFileName.MatchString(name) {
++			return fmt.Errorf("unexpected pending intent entry %q", name)
++		}
++		path := filepath.Join(s.dir, name)
++		st, err := os.Lstat(path)
++		if err != nil {
++			return fmt.Errorf("inspect pending intent %q: %w", name, err)
++		}
++		if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 {
++			return fmt.Errorf("refuse unsafe pending intent %q", name)
++		}
++		if err := os.Remove(path); err != nil {
++			return fmt.Errorf("remove unpublished intent %q: %w", name, err)
++		}
++		removed = true
++	}
++	if removed {
++		if err := s.syncDir(); err != nil {
++			return fmt.Errorf("pending intents removed but directory durability uncertain: %w", err)
++		}
++	}
++	return nil
++}
++func (s *Store) Read(id string) (Record, error) {
++	var r Record
++	if !sandboxID.MatchString(id) {
++		return r, errors.New("invalid id")
++	}
++	path := filepath.Join(s.dir, id+".json")
++	st, e := os.Lstat(path)
++	if e != nil {
++		return r, e
++	}
++	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 {
++		return r, errors.New("invalid record file")
++	}
++	f, e := os.Open(path)
++	if e != nil {
++		return r, e
++	}
++	defer f.Close()
++	b, e := io.ReadAll(io.LimitReader(f, 65537))
++	if e != nil {
++		return r, e
++	}
++	if len(b) > 65536 {
++		return r, errors.New("record too large")
++	}
++	scan := json.NewDecoder(bytes.NewReader(b))
++	tok, e := scan.Token()
++	if e != nil || tok != json.Delim('{') {
++		return r, errors.New("invalid object")
++	}
++	seen := map[string]bool{}
++	for scan.More() {
++		tok, e = scan.Token()
++		if e != nil {
++			return r, e
++		}
++		key, ok := tok.(string)
++		if !ok || seen[key] {
++			return r, errors.New("duplicate or invalid field")
++		}
++		seen[key] = true
++		var value json.RawMessage
++		if e = scan.Decode(&value); e != nil {
++			return r, e
++		}
++	}
++	if _, e = scan.Token(); e != nil {
++		return r, e
++	}
++	d := json.NewDecoder(bytes.NewReader(b))
++	d.DisallowUnknownFields()
++	if e = d.Decode(&r); e != nil {
++		return r, e
++	}
++	var extra any
++	if e = d.Decode(&extra); e != io.EOF {
++		return r, errors.New("trailing data")
++	}
++	if e = r.validate(); e != nil {
++		return r, e
++	}
++	if r.SandboxID != id {
++		return r, errors.New("record identity mismatch")
++	}
++	return r, nil
++}
++
++// List returns every valid published record and rejects unexpected entries.
++// A recovery caller must separately acquire the exclusive store lease and
++// compare these records with fully restored sandbox state before acting.
++func (s *Store) List() ([]Record, error) {
++	return s.list(nil)
++}
++
++func (s *Store) list(lease *Lease) ([]Record, error) {
++	entries, err := os.ReadDir(s.dir)
++	if err != nil {
++		return nil, fmt.Errorf("cannot enumerate intents: %w", err)
++	}
++	records := make([]Record, 0, len(entries))
++	for _, entry := range entries {
++		name := entry.Name()
++		if name == ".recovery-lease" && lease != nil && s.ownsLease(lease) {
++			continue
++		}
++		if len(name) != 69 || name[64:] != ".json" || !sandboxID.MatchString(name[:64]) {
++			return nil, fmt.Errorf("unresolved or unexpected intent entry %q", name)
++		}
++		r, err := s.Read(name[:64])
++		if err != nil {
++			return nil, fmt.Errorf("invalid intent %q: %w", name[:64], err)
++		}
++		records = append(records, r)
++	}
++	return records, nil
++}
++
++func (s *Store) ownsLease(lease *Lease) bool {
++	if lease == nil || lease.store != s || lease.released || lease.identity == nil {
++		return false
++	}
++	current, err := os.Lstat(filepath.Join(s.dir, ".recovery-lease"))
++	return err == nil && os.SameFile(lease.identity, current) && current.IsDir() && current.Mode()&os.ModeSymlink == 0
++}
++
++// CheckStartup blocks startup on any unresolved entry. Callers must hold a
++// separately established exclusive lease and ensure that dir cannot be
++// replaced throughout this operation. No entry authorizes cleanup.
++func (s *Store) CheckStartup() error {
++	records, err := s.List()
++	if err != nil {
++		return err
++	}
++	if len(records) != 0 {
++		return fmt.Errorf("unresolved sandbox intent %s in phase %s", records[0].SandboxID, records[0].Phase)
++	}
++	return nil
++}
+--- /dev/null
++++ internal/generationintent/intent_test.go
+@@ -0,0 +1,637 @@
++package intent
++
++import (
++	"errors"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"reflect"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/cri-o/ocicni/pkg/ocicni"
++)
++
++func record() Record {
++	gen := strings.Repeat("b", 32)
++	annotations := map[string]string{"example.test/key": "value"}
++	return Record{Version: 2, Phase: PhasePrepared, SandboxID: strings.Repeat("a", 64), PodUID: "uid", NetNS: "jail", Network: "network", IfName: "eth0", Generation: gen, NetworkConfig: ocicni.PodNetwork{ExperimentalGeneration: gen, ExperimentalIdentity: &ocicni.ExperimentalNetworkIdentity{NetworkName: "network", ConfigSHA256: strings.Repeat("c", 64), Plugins: []ocicni.ExperimentalPluginIdentity{{Type: "bridge", Path: "/usr/local/libexec/cni/bridge", SHA256: strings.Repeat("d", 64)}}}, Name: "pod", Namespace: "default", ID: strings.Repeat("a", 64), UID: "uid", NetNS: "jail", Networks: []ocicni.NetAttachment{{Name: "network", Ifname: "eth0"}}, RuntimeConfig: map[string]ocicni.RuntimeConfig{"network": {IP: "192.0.2.10", MAC: "02:00:00:00:00:01", PortMappings: []ocicni.PortMapping{{HostPort: 8080, ContainerPort: 80, Protocol: "tcp", HostIP: "127.0.0.1"}}, Bandwidth: &ocicni.BandwidthConfig{IngressRate: 1000, EgressRate: 2000}, IpRanges: [][]ocicni.IpRange{{{Subnet: "192.0.2.0/24", RangeStart: "192.0.2.10", RangeEnd: "192.0.2.20", Gateway: "192.0.2.1"}}}, CgroupPath: "/kubepods/test", PodAnnotations: &annotations}}, Aliases: map[string][]string{"network": {"pod.default"}}}}
++}
++func openTest(t *testing.T) *Store {
++	t.Helper()
++	d := t.TempDir()
++	if e := os.Chmod(d, 0700); e != nil {
++		t.Fatal(e)
++	}
++	s, e := Open(d)
++	if e != nil {
++		t.Fatal(e)
++	}
++	return s
++}
++
++func reconcileUnderLease(t *testing.T, s *Store, states map[string]SandboxState, complete bool, deleteGeneration func(Record) error) error {
++	t.Helper()
++	lease, err := s.AcquireExclusiveLease()
++	if err != nil {
++		return err
++	}
++	reconcileErr := s.Reconcile(lease, states, complete, deleteGeneration)
++	releaseErr := lease.Release()
++	if reconcileErr != nil {
++		return reconcileErr
++	}
++	return releaseErr
++}
++func TestPublishAndCollision(t *testing.T) {
++	s := openTest(t)
++	r := record()
++	if e := s.Create(r); e != nil {
++		t.Fatal(e)
++	}
++	r2, e := s.Read(r.SandboxID)
++	if e != nil || !reflect.DeepEqual(r2, r) {
++		t.Fatalf("read %v %v", r2, e)
++	}
++	r.NetNS = "replacement"
++	r.NetworkConfig.NetNS = "replacement"
++	if e = s.Create(r); !errors.Is(e, os.ErrExist) {
++		t.Fatalf("collision %v", e)
++	}
++	r2, e = s.Read(r.SandboxID)
++	if e != nil || r2.NetNS != "jail" {
++		t.Fatalf("overwritten: %v %v", r2, e)
++	}
++}
++
++func TestRejectNetworkConfigurationIdentityMismatch(t *testing.T) {
++	for _, mutate := range []struct {
++		name string
++		fn   func(*Record)
++	}{
++		{"sandbox", func(r *Record) { r.NetworkConfig.ID = strings.Repeat("c", 64) }},
++		{"uid", func(r *Record) { r.NetworkConfig.UID = "other" }},
++		{"netns", func(r *Record) { r.NetworkConfig.NetNS = "other" }},
++		{"generation", func(r *Record) { r.NetworkConfig.ExperimentalGeneration = strings.Repeat("c", 32) }},
++		{"network omitted", func(r *Record) { delete(r.NetworkConfig.RuntimeConfig, r.Network) }},
++		{"plugin config digest", func(r *Record) { r.NetworkConfig.ExperimentalIdentity.ConfigSHA256 = "bad" }},
++		{"plugin path", func(r *Record) { r.NetworkConfig.ExperimentalIdentity.Plugins[0].Path = "relative/bridge" }},
++		{"plugin digest", func(r *Record) { r.NetworkConfig.ExperimentalIdentity.Plugins[0].SHA256 = "bad" }},
++	} {
++		t.Run(mutate.name, func(t *testing.T) {
++			r := record()
++			mutate.fn(&r)
++			if err := r.validate(); err == nil {
++				t.Fatal("accepted network config detached from durable identity")
++			}
++		})
++	}
++}
++
++func TestExclusiveLeaseBlocksConcurrentAndStaleRecovery(t *testing.T) {
++	s := openTest(t)
++	first, err := s.AcquireExclusiveLease()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := s.AcquireExclusiveLease(); !errors.Is(err, os.ErrExist) {
++		t.Fatalf("second lease error = %v, want already-exists", err)
++	}
++	if err := first.Release(); err != nil {
++		t.Fatal(err)
++	}
++	if err := first.Release(); err != nil {
++		t.Fatalf("idempotent release: %v", err)
++	}
++	second, err := s.AcquireExclusiveLease()
++	if err != nil {
++		t.Fatalf("acquire after release: %v", err)
++	}
++	if err := second.Release(); err != nil {
++		t.Fatal(err)
++	}
++
++	// A lease left behind by a crashed process is intentionally not guessed
++	// stale or removed by the next process.
++	stale := filepath.Join(s.dir, ".recovery-lease")
++	if err := os.Mkdir(stale, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := s.AcquireExclusiveLease(); !errors.Is(err, os.ErrExist) {
++		t.Fatalf("stale lease error = %v, want already-exists", err)
++	}
++	if st, err := os.Lstat(stale); err != nil || !st.IsDir() {
++		t.Fatalf("stale lease was removed or changed: stat=%v err=%v", st, err)
++	}
++}
++
++func TestLeaseReleaseAndReconcileRefuseReplacementIdentity(t *testing.T) {
++	s := openTest(t)
++	lease, err := s.AcquireExclusiveLease()
++	if err != nil {
++		t.Fatal(err)
++	}
++	original := filepath.Join(s.dir, ".recovery-lease")
++	replaced := filepath.Join(s.dir, ".recovery-lease-original")
++	if err := os.Rename(original, replaced); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Mkdir(original, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.Reconcile(lease, map[string]SandboxState{}, true, func(Record) error { return nil }); err == nil {
++		t.Fatal("reconciliation accepted a replaced lease identity")
++	}
++	if err := lease.Release(); err == nil {
++		t.Fatal("release removed or accepted a replacement lease")
++	}
++	if st, err := os.Lstat(original); err != nil || !st.IsDir() {
++		t.Fatalf("replacement lease was removed: stat=%v err=%v", st, err)
++	}
++}
++
++func TestLeaseCannotBeReleasedDuringReconciliation(t *testing.T) {
++	s := openTest(t)
++	r := record()
++	if err := s.Create(r); err != nil {
++		t.Fatal(err)
++	}
++	lease, err := s.AcquireExclusiveLease()
++	if err != nil {
++		t.Fatal(err)
++	}
++	started := make(chan struct{})
++	continueDelete := make(chan struct{})
++	reconcileDone := make(chan error, 1)
++	go func() {
++		reconcileDone <- s.Reconcile(lease, map[string]SandboxState{r.SandboxID: SandboxMissing}, true, func(Record) error {
++			close(started)
++			<-continueDelete
++			return nil
++		})
++	}()
++	<-started
++	releaseDone := make(chan error, 1)
++	go func() { releaseDone <- lease.Release() }()
++	select {
++	case err := <-releaseDone:
++		t.Fatalf("lease released during active reconciliation: %v", err)
++	case <-time.After(10 * time.Millisecond):
++	}
++	close(continueDelete)
++	if err := <-reconcileDone; err != nil {
++		t.Fatalf("reconcile: %v", err)
++	}
++	if err := <-releaseDone; err != nil {
++		t.Fatalf("release after reconcile: %v", err)
++	}
++}
++func TestFaultBeforeAndAfterPublication(t *testing.T) {
++	for _, phase := range []string{"write", "file-sync", "publish", "dir-sync"} {
++		t.Run(phase, func(t *testing.T) {
++			s := openTest(t)
++			s.fault = func(p string) error {
++				if p == phase {
++					return errors.New("injected")
++				}
++				return nil
++			}
++			r := record()
++			if e := s.Create(r); e == nil {
++				t.Fatal("fault ignored")
++			}
++			got, e := s.Read(r.SandboxID)
++			if phase == "dir-sync" {
++				if e != nil || !reflect.DeepEqual(got, r) {
++					t.Fatalf("published record lost %v", e)
++				}
++			} else if !errors.Is(e, os.ErrNotExist) {
++				t.Fatalf("unexpected publication %v", e)
++			}
++		})
++	}
++}
++func TestRejectCorruptRecords(t *testing.T) {
++	for _, data := range []string{`{"version":1,"version":2}`, `{"version":1,"extra":0}`, `{} garbage`} {
++		t.Run(data, func(t *testing.T) {
++			s := openTest(t)
++			r := record()
++			if e := os.WriteFile(filepath.Join(s.dir, r.SandboxID+".json"), []byte(data), 0600); e != nil {
++				t.Fatal(e)
++			}
++			if _, e := s.Read(r.SandboxID); e == nil {
++				t.Fatal("accepted invalid data")
++			}
++		})
++	}
++}
++func TestRejectSymlinkRecordAndDirectory(t *testing.T) {
++	s := openTest(t)
++	r := record()
++	if e := os.Symlink("/etc/passwd", filepath.Join(s.dir, r.SandboxID+".json")); e != nil {
++		t.Fatal(e)
++	}
++	if _, e := s.Read(r.SandboxID); e == nil {
++		t.Fatal("accepted symlink")
++	}
++	link := filepath.Join(t.TempDir(), "link")
++	if e := os.Symlink(s.dir, link); e != nil {
++		t.Fatal(e)
++	}
++	if _, e := Open(link); e == nil {
++		t.Fatal("accepted linked directory")
++	}
++}
++
++func TestCrashAfterPublication(t *testing.T) {
++	if os.Getenv("INTENT_CRASH_CHILD") == "1" {
++		s, e := Open(os.Getenv("INTENT_DIR"))
++		if e != nil {
++			os.Exit(4)
++		}
++		s.fault = func(p string) error {
++			if p == "dir-sync" {
++				os.Exit(23)
++			}
++			return nil
++		}
++		_ = s.Create(record())
++		os.Exit(5)
++	}
++	s := openTest(t)
++	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashAfterPublication$")
++	cmd.Env = append(os.Environ(), "INTENT_CRASH_CHILD=1", "INTENT_DIR="+s.dir)
++	e := cmd.Run()
++	var exit *exec.ExitError
++	if !errors.As(e, &exit) || exit.ExitCode() != 23 {
++		t.Fatalf("child %v", e)
++	}
++	got, e := s.Read(record().SandboxID)
++	if e != nil || !reflect.DeepEqual(got, record()) {
++		t.Fatalf("after crash %v %v", got, e)
++	}
++}
++
++func TestStartupFencePreservesEveryEntry(t *testing.T) {
++	for _, kind := range []string{"empty", "intent", "pending", "malformed"} {
++		t.Run(kind, func(t *testing.T) {
++			s := openTest(t)
++			r := record()
++			switch kind {
++			case "intent":
++				if e := s.Create(r); e != nil {
++					t.Fatal(e)
++				}
++			case "pending":
++				if e := os.WriteFile(filepath.Join(s.dir, ".pending-abc"), []byte("x"), 0600); e != nil {
++					t.Fatal(e)
++				}
++			case "malformed":
++				if e := os.WriteFile(filepath.Join(s.dir, r.SandboxID+".json"), []byte("{}"), 0600); e != nil {
++					t.Fatal(e)
++				}
++			}
++			before, e := os.ReadDir(s.dir)
++			if e != nil {
++				t.Fatal(e)
++			}
++			e = s.CheckStartup()
++			if kind == "empty" && e != nil {
++				t.Fatal(e)
++			}
++			if kind != "empty" && e == nil {
++				t.Fatal("startup allowed with unresolved entry")
++			}
++			after, e := os.ReadDir(s.dir)
++			if e != nil || len(before) != len(after) {
++				t.Fatalf("fence changed entries %v", e)
++			}
++		})
++	}
++}
++
++func TestIntentLifecycleRetiresOnlyConfirmedDelete(t *testing.T) {
++	s := openTest(t)
++	r := record()
++	if err := s.Create(r); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.Retire(r.SandboxID); err == nil {
++		t.Fatal("retired before DEL confirmation")
++	}
++	steps := [][2]Phase{{PhasePrepared, PhaseActive}, {PhaseActive, PhaseDeleting}, {PhaseDeleting, PhaseDeleted}}
++	for _, step := range steps {
++		if err := s.Transition(r.SandboxID, step[0], step[1]); err != nil {
++			t.Fatalf("transition %s -> %s: %v", step[0], step[1], err)
++		}
++	}
++	if err := s.CheckStartup(); err == nil {
++		t.Fatal("confirmed-but-not-retired record did not fence startup")
++	}
++	if err := s.Retire(r.SandboxID); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.CheckStartup(); err != nil {
++		t.Fatalf("retired record still blocks startup: %v", err)
++	}
++	if err := s.Retire(r.SandboxID); err != nil {
++		t.Fatalf("retirement should be idempotent: %v", err)
++	}
++}
++
++func TestTransitionFaultHasRecoverableVisiblePhase(t *testing.T) {
++	for _, phase := range []string{"transition-write", "transition-file-sync", "transition-publish", "transition-dir-sync"} {
++		t.Run(phase, func(t *testing.T) {
++			s := openTest(t)
++			r := record()
++			if err := s.Create(r); err != nil {
++				t.Fatal(err)
++			}
++			s.fault = func(at string) error {
++				if at == phase {
++					return errors.New("injected crash boundary")
++				}
++				return nil
++			}
++			if err := s.Transition(r.SandboxID, PhasePrepared, PhaseActive); err == nil {
++				t.Fatal("fault ignored")
++			}
++			s.fault = nil
++			// Reopening simulates process restart. Before rename, the old phase
++			// remains; after rename, the new phase is visible and must be used.
++			reopened, err := Open(s.dir)
++			if err != nil {
++				t.Fatal(err)
++			}
++			got, err := reopened.Read(r.SandboxID)
++			if err != nil {
++				t.Fatal(err)
++			}
++			want := PhasePrepared
++			if phase == "transition-dir-sync" {
++				want = PhaseActive
++			}
++			if got.Phase != want {
++				t.Fatalf("phase after %s = %s, want %s", phase, got.Phase, want)
++			}
++		})
++	}
++}
++
++func TestPlanRecoveryRequiresRestoredSandboxClassification(t *testing.T) {
++	for _, tc := range []struct {
++		phase   Phase
++		sandbox SandboxState
++		want    RecoveryAction
++	}{
++		{PhasePrepared, SandboxStopping, RecoveryRunDelete},
++		{PhasePrepared, SandboxMissing, RecoveryRunDelete},
++		{PhaseActive, SandboxRunning, RecoveryKeepActive},
++		{PhaseActive, SandboxStopping, RecoveryRunDelete},
++		{PhaseActive, SandboxMissing, RecoveryRunDelete},
++		{PhaseDeleting, SandboxStopping, RecoveryRunDelete},
++		{PhaseDeleting, SandboxMissing, RecoveryRunDelete},
++		{PhaseDeleted, SandboxMissing, RecoveryRetire},
++	} {
++		t.Run(string(tc.phase)+"/"+string(tc.sandbox), func(t *testing.T) {
++			r := record()
++			r.Phase = tc.phase
++			got, err := PlanRecovery(r, tc.sandbox)
++			if err != nil || got != tc.want {
++				t.Fatalf("PlanRecovery = %s, %v; want %s", got, err, tc.want)
++			}
++		})
++	}
++	r := record()
++	r.Phase = PhaseActive
++	if _, err := PlanRecovery(r, "unknown"); err == nil {
++		t.Fatal("unknown sandbox state accepted")
++	}
++	for _, phase := range []Phase{PhasePrepared, PhaseDeleting, PhaseDeleted} {
++		r.Phase = phase
++		if _, err := PlanRecovery(r, SandboxRunning); err == nil {
++			t.Fatalf("%s intent allowed destructive recovery for running sandbox", phase)
++		}
++	}
++}
++
++func TestReconcileKeepsOnlyRestoredRunningActiveNetworks(t *testing.T) {
++	s := openTest(t)
++	r := record()
++	if err := s.Create(r); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.Transition(r.SandboxID, PhasePrepared, PhaseActive); err != nil {
++		t.Fatal(err)
++	}
++	called := false
++	if err := reconcileUnderLease(t, s, map[string]SandboxState{r.SandboxID: SandboxRunning}, true, func(Record) error {
++		called = true
++		return nil
++	}); err != nil {
++		t.Fatal(err)
++	}
++	if called {
++		t.Fatal("DEL ran for a positively restored active sandbox")
++	}
++	if got, err := s.Read(r.SandboxID); err != nil || got.Phase != PhaseActive {
++		t.Fatalf("active intent changed: %+v, %v", got, err)
++	}
++}
++
++func TestReconcileRetriesAmbiguousDeleteWithSameGeneration(t *testing.T) {
++	s := openTest(t)
++	r := record()
++	if err := s.Create(r); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.Transition(r.SandboxID, PhasePrepared, PhaseActive); err != nil {
++		t.Fatal(err)
++	}
++	states := map[string]SandboxState{r.SandboxID: SandboxMissing}
++	var firstErr = errors.New("DEL response lost")
++	calls := 0
++	deleteFn := func(got Record) error {
++		calls++
++		if got.Generation != r.Generation || got.Phase != PhaseDeleting {
++			t.Fatalf("DEL got wrong record: %+v", got)
++		}
++		if calls == 1 {
++			return firstErr
++		}
++		return nil
++	}
++	if err := reconcileUnderLease(t, s, states, true, deleteFn); !errors.Is(err, firstErr) {
++		t.Fatalf("first reconcile = %v", err)
++	}
++	got, err := s.Read(r.SandboxID)
++	if err != nil || got.Phase != PhaseDeleting {
++		t.Fatalf("failed DEL not retained: %+v %v", got, err)
++	}
++	if err := reconcileUnderLease(t, s, states, true, deleteFn); err != nil {
++		t.Fatalf("retry reconcile: %v", err)
++	}
++	if calls != 2 {
++		t.Fatalf("DEL calls %d, want retry with same generation", calls)
++	}
++	if err := s.CheckStartup(); err != nil {
++		t.Fatalf("successful reconciliation left a record: %v", err)
++	}
++}
++
++func TestReconcileAfterConfirmedDeleteDoesNotRepeatDEL(t *testing.T) {
++	s := openTest(t)
++	r := record()
++	if err := s.Create(r); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.Transition(r.SandboxID, PhasePrepared, PhaseActive); err != nil {
++		t.Fatal(err)
++	}
++	calls := 0
++	s.fault = func(at string) error {
++		if at == "transition-publish" {
++			calls++
++			if calls == 2 { // fail directory sync after deleted phase rename
++				return nil
++			}
++		}
++		if at == "transition-dir-sync" && calls == 2 {
++			return errors.New("directory sync unavailable")
++		}
++		return nil
++	}
++	deleteCalls := 0
++	states := map[string]SandboxState{r.SandboxID: SandboxStopping}
++	deleteFn := func(got Record) error {
++		deleteCalls++
++		if got.Generation != r.Generation || got.Phase != PhaseDeleting {
++			t.Fatalf("DEL got wrong record: %+v", got)
++		}
++		return nil
++	}
++	if err := reconcileUnderLease(t, s, states, true, deleteFn); err == nil {
++		t.Fatal("directory sync failure ignored")
++	}
++	s.fault = nil
++	reopened, err := Open(s.dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	got, err := reopened.Read(r.SandboxID)
++	if err != nil || got.Phase != PhaseDeleted {
++		t.Fatalf("deleted phase not visible after uncertain sync: %+v %v", got, err)
++	}
++	if err := reconcileUnderLease(t, reopened, states, true, deleteFn); err != nil {
++		t.Fatal(err)
++	}
++	if deleteCalls != 1 {
++		t.Fatalf("DEL repeated after confirmed phase became visible: %d", deleteCalls)
++	}
++	if err := reopened.CheckStartup(); err != nil {
++		t.Fatalf("retired intent remains: %v", err)
++	}
++}
++
++func TestReconcileRequiresCompleteInventoryAndDeleteCapability(t *testing.T) {
++	s := openTest(t)
++	r := record()
++	if err := s.Create(r); err != nil {
++		t.Fatal(err)
++	}
++	called := false
++	deleteFn := func(Record) error { called = true; return nil }
++	if err := s.Reconcile(nil, nil, false, deleteFn); err == nil {
++		t.Fatal("reconciliation without an exclusive lease accepted")
++	}
++	if err := reconcileUnderLease(t, s, nil, false, deleteFn); err == nil {
++		t.Fatal("incomplete inventory accepted")
++	}
++	if err := reconcileUnderLease(t, s, map[string]SandboxState{}, true, deleteFn); err == nil {
++		t.Fatal("missing explicit sandbox classification accepted")
++	}
++	if err := reconcileUnderLease(t, s, map[string]SandboxState{r.SandboxID: SandboxMissing}, true, nil); err == nil {
++		t.Fatal("missing generation DEL capability accepted")
++	}
++	if called {
++		t.Fatal("reconciliation mutated network before preflight passed")
++	}
++	if got, err := s.Read(r.SandboxID); err != nil || got.Phase != PhasePrepared {
++		t.Fatalf("preflight failure changed record: %+v %v", got, err)
++	}
++}
++
++func TestReconcilePreflightsEverySandboxBeforeAnyDelete(t *testing.T) {
++	s := openTest(t)
++	first := record()
++	second := record()
++	second.SandboxID = strings.Repeat("c", 64)
++	second.Generation = strings.Repeat("d", 32)
++	second.NetworkConfig.ID = second.SandboxID
++	second.NetworkConfig.ExperimentalGeneration = second.Generation
++	for _, r := range []Record{first, second} {
++		if err := s.Create(r); err != nil {
++			t.Fatal(err)
++		}
++		if err := s.Transition(r.SandboxID, PhasePrepared, PhaseActive); err != nil {
++			t.Fatal(err)
++		}
++	}
++	deleteCalls := 0
++	states := map[string]SandboxState{first.SandboxID: SandboxMissing}
++	if err := reconcileUnderLease(t, s, states, true, func(Record) error {
++		deleteCalls++
++		return nil
++	}); err == nil {
++		t.Fatal("incomplete restored inventory accepted")
++	}
++	if deleteCalls != 0 {
++		t.Fatalf("performed %d DEL calls before inventory validation", deleteCalls)
++	}
++	for _, r := range []Record{first, second} {
++		got, err := s.Read(r.SandboxID)
++		if err != nil || got.Phase != PhaseActive {
++			t.Fatalf("preflight changed %s: %+v, %v", r.SandboxID, got, err)
++		}
++	}
++}
++
++func TestReconcileCleansOnlyRecognizedPendingFiles(t *testing.T) {
++	t.Run("stale regular temp", func(t *testing.T) {
++		s := openTest(t)
++		r := record()
++		if err := s.Create(r); err != nil {
++			t.Fatal(err)
++		}
++		pending := filepath.Join(s.dir, ".pending-0123456789abcdef0123456789abcdef")
++		if err := os.WriteFile(pending, []byte("incomplete"), 0600); err != nil {
++			t.Fatal(err)
++		}
++		if err := reconcileUnderLease(t, s, map[string]SandboxState{r.SandboxID: SandboxMissing}, true, func(Record) error { return nil }); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := os.Lstat(pending); !errors.Is(err, os.ErrNotExist) {
++			t.Fatalf("stale temp remains: %v", err)
++		}
++	})
++	t.Run("symlink refused", func(t *testing.T) {
++		s := openTest(t)
++		r := record()
++		if err := s.Create(r); err != nil {
++			t.Fatal(err)
++		}
++		pending := filepath.Join(s.dir, ".pending-0123456789abcdef0123456789abcdef")
++		if err := os.Symlink("/etc/passwd", pending); err != nil {
++			t.Fatal(err)
++		}
++		called := false
++		err := reconcileUnderLease(t, s, map[string]SandboxState{r.SandboxID: SandboxMissing}, true, func(Record) error { called = true; return nil })
++		if err == nil || called {
++			t.Fatalf("unsafe pending entry did not fail before DEL: err=%v called=%v", err, called)
++		}
++		if st, err := os.Lstat(pending); err != nil || st.Mode()&os.ModeSymlink == 0 {
++			t.Fatalf("pending symlink changed: %v, %v", st, err)
++		}
++	})
++}
+--- /dev/null
++++ server/sandbox_generation_intent_freebsd_test.go
+@@ -0,0 +1,256 @@
++//go:build freebsd && test
++
++package server
++
++import (
++	"context"
++	"errors"
++	"net"
++	"os"
++	"reflect"
++	"strings"
++	"testing"
++	"time"
++
++	current "github.com/containernetworking/cni/pkg/types/100"
++	intent "github.com/cri-o/cri-o/internal/generationintent"
++	"github.com/cri-o/cri-o/internal/hostport"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	ocimock "github.com/cri-o/cri-o/test/mocks/ocicni"
++	"github.com/cri-o/ocicni/pkg/ocicni"
++	"go.uber.org/mock/gomock"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++)
++
++type testIntentWriter struct {
++	called bool
++	err    error
++	store  *intent.Store
++	id     string
++}
++
++// generationIdentityCNI supplies the opt-in metadata needed by the disabled
++// generation experiment while preserving the ordinary mocked CNI behavior.
++type generationIdentityCNI struct{ ocicni.CNIPlugin }
++
++func (generationIdentityCNI) CaptureExperimentalNetworkIdentity(name string) (ocicni.ExperimentalNetworkIdentity, error) {
++	return ocicni.ExperimentalNetworkIdentity{
++		NetworkName:  name,
++		ConfigSHA256: strings.Repeat("c", 64),
++		Plugins:      []ocicni.ExperimentalPluginIdentity{{Type: "test", Path: "/test/cni", SHA256: strings.Repeat("d", 64)}},
++	}, nil
++}
++
++func (w *testIntentWriter) Create(input intent.Record) error {
++	if w.err != nil {
++		return w.err
++	}
++	if w.store != nil {
++		if err := w.store.Create(input); err != nil {
++			return err
++		}
++		w.id = input.SandboxID
++	}
++	w.called = true
++	return nil
++}
++func (w *testIntentWriter) actualID(id string) string {
++	if id == "" {
++		return w.id
++	}
++	return id
++}
++func (w *testIntentWriter) Read(id string) (intent.Record, error) {
++	return w.store.Read(w.actualID(id))
++}
++func (w *testIntentWriter) Transition(id string, from, to intent.Phase) error {
++	return w.store.Transition(w.actualID(id), from, to)
++}
++func (w *testIntentWriter) Retire(id string) error { return w.store.Retire(w.actualID(id)) }
++
++func TestNetworkStartIntentFailureBlocksCNI(t *testing.T) {
++	ctrl := gomock.NewController(t)
++	mock := ocimock.NewMockCNIPlugin(ctrl)
++	mock.EXPECT().StatusWithContext(gomock.Any()).Return(nil)
++	mock.EXPECT().GetDefaultNetworkName().Return("net").Times(2)
++	// No SetUpPod expectation: an unexpected ADD fails the test.
++	s := &Server{}
++	if err := s.config.SetCNIPlugin(generationIdentityCNI{mock}); err != nil {
++		t.Fatal(err)
++	}
++	want := errors.New("intent write failure")
++	w := &testIntentWriter{err: want}
++	old := experimentalGenerationIntent
++	experimentalGenerationIntent = w
++	defer func() { experimentalGenerationIntent = old }()
++	_, _, err := s.networkStart(context.Background(), &sandbox.Sandbox{})
++	if !errors.Is(err, want) {
++		t.Fatalf("called=%v err=%v", w.called, err)
++	}
++}
++
++func TestNetworkStartIntentPrecedesCNI(t *testing.T) {
++	ctrl := gomock.NewController(t)
++	mock := ocimock.NewMockCNIPlugin(ctrl)
++	mock.EXPECT().StatusWithContext(gomock.Any()).Return(nil)
++	mock.EXPECT().GetDefaultNetworkName().Return("net").Times(2)
++	dir := t.TempDir()
++	if err := os.Chmod(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	store, err := intent.Open(dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	w := &testIntentWriter{store: store}
++	sb := generationSandbox(t)
++	stop := errors.New("stop after checking ordering")
++	mock.EXPECT().SetUpPodWithContext(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, pod ocicni.PodNetwork) ([]ocicni.NetResult, error) {
++		if !w.called {
++			t.Fatal("CNI called before intent")
++		}
++		r, err := store.Read(sb.ID())
++		if err != nil {
++			t.Fatalf("intent not readable before CNI: %v", err)
++		}
++		if r.Generation == "" || r.Generation != pod.ExperimentalGeneration {
++			t.Fatal("generation not bound to persisted record")
++		}
++		panic(stop)
++	})
++	s := &Server{}
++	if err := s.config.SetCNIPlugin(generationIdentityCNI{mock}); err != nil {
++		t.Fatal(err)
++	}
++	old := experimentalGenerationIntent
++	experimentalGenerationIntent = w
++	defer func() { experimentalGenerationIntent = old }()
++	defer func() {
++		if r := recover(); r != stop {
++			t.Fatalf("panic=%v", r)
++		}
++	}()
++	_, _, _ = s.networkStart(context.Background(), sb)
++}
++
++func generationSandbox(t *testing.T) *sandbox.Sandbox {
++	t.Helper()
++	id := strings.Repeat("e", 64)
++	b := sandbox.NewBuilder()
++	b.SetID(id)
++	b.SetName("pod")
++	b.SetKubeName("pod")
++	b.SetNamespace("default")
++	b.SetLogDir(t.TempDir())
++	b.SetShmPath(t.TempDir())
++	b.SetProcessLabel("")
++	b.SetMountLabel("")
++	b.SetCgroupParent("")
++	b.SetPrivileged(false)
++	b.SetRuntimeHandler("")
++	b.SetResolvPath("")
++	b.SetHostname("")
++	b.SetPortMappings(nil)
++	b.SetHostNetwork(false)
++	b.SetUsernsMode("")
++	b.SetPodLinuxOverhead(nil)
++	b.SetPodLinuxResources(nil)
++	b.SetCreatedAt(time.Now())
++	if err := b.SetCRISandbox(id, map[string]string{}, map[string]string{}, &types.PodSandboxMetadata{Uid: "uid"}); err != nil {
++		t.Fatal(err)
++	}
++	sb, err := b.GetSandbox()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return sb
++}
++
++func TestExperimentalNetworkLifecycleRetriesSameGenerationAfterDELFailure(t *testing.T) {
++	ctrl := gomock.NewController(t)
++	mock := ocimock.NewMockCNIPlugin(ctrl)
++	mock.EXPECT().StatusWithContext(gomock.Any()).Return(nil)
++	mock.EXPECT().GetDefaultNetworkName().Return("net").Times(4)
++	id := strings.Repeat("e", 64)
++	sb := generationSandbox(t)
++	sb.SetPortMappings([]*hostport.PortMapping{{HostPort: 8080, ContainerPort: 80, Protocol: "tcp", HostIP: "127.0.0.1"}})
++	dir := t.TempDir()
++	if err := os.Chmod(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	store, err := intent.Open(dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	writer := &testIntentWriter{store: store}
++	s := &Server{hostportManager: hostport.NewNoopHostportManager()}
++	if err := s.config.SetCNIPlugin(generationIdentityCNI{mock}); err != nil {
++		t.Fatal(err)
++	}
++	old := experimentalGenerationIntent
++	experimentalGenerationIntent = writer
++	defer func() { experimentalGenerationIntent = old }()
++
++	var addConfig ocicni.PodNetwork
++	mock.EXPECT().SetUpPodWithContext(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, pod ocicni.PodNetwork) ([]ocicni.NetResult, error) {
++		r, err := store.Read(id)
++		if err != nil || r.Phase != intent.PhasePrepared || r.Generation != pod.ExperimentalGeneration {
++			t.Fatalf("ADD did not observe prepared generation intent: %+v, %v", r, err)
++		}
++		if !reflect.DeepEqual(r.NetworkConfig, pod) {
++			t.Fatalf("intent did not persist exact CNI ADD config: got=%+v want=%+v", r.NetworkConfig, pod)
++		}
++		addConfig = pod
++		return nil, nil
++	})
++	result := &current.Result{CNIVersion: "1.0.0", IPs: []*current.IPConfig{{Address: net.IPNet{IP: net.ParseIP("10.0.0.2").To4(), Mask: net.CIDRMask(24, 32)}}}}
++	mock.EXPECT().GetPodNetworkStatusWithContext(gomock.Any(), gomock.Any()).Return([]ocicni.NetResult{{Result: result}}, nil)
++	if _, _, err := s.networkStart(context.Background(), sb); err != nil {
++		t.Fatalf("networkStart: %v", err)
++	}
++	active, err := store.Read(id)
++	if err != nil || active.Phase != intent.PhaseActive {
++		t.Fatalf("ADD success was not committed active: %+v, %v", active, err)
++	}
++
++	delErr := errors.New("temporary generation DEL failure")
++	mock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, pod ocicni.PodNetwork) error {
++		r, err := store.Read(id)
++		if err != nil || r.Phase != intent.PhaseDeleting || r.Generation != pod.ExperimentalGeneration || pod.ExperimentalGeneration != active.Generation {
++			t.Fatalf("DEL did not use persisted deleting generation: %+v, %v, pod=%+v", r, err, pod)
++		}
++		return delErr
++	})
++	if err := s.networkStop(context.Background(), sb); !errors.Is(err, delErr) {
++		t.Fatalf("failed DEL = %v", err)
++	}
++	pending, err := store.Read(id)
++	if err != nil || pending.Phase != intent.PhaseDeleting {
++		t.Fatalf("failed DEL intent was not retained: %+v, %v", pending, err)
++	}
++	if sb.NetworkStopped() {
++		t.Fatal("sandbox marked network-stopped after failed DEL")
++	}
++	// Simulate incomplete/stale restored sandbox metadata. A retry must use
++	// the durable CNI ADD config rather than reconstructing these changed ports.
++	sb.SetPortMappings([]*hostport.PortMapping{{HostPort: 9999, ContainerPort: 9999, Protocol: "udp"}})
++
++	mock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, pod ocicni.PodNetwork) error {
++		if !reflect.DeepEqual(pod, addConfig) {
++			t.Fatalf("retry changed persisted CNI config: got=%+v want=%+v", pod, addConfig)
++		}
++		return nil
++	})
++	if err := s.networkStop(context.Background(), sb); err != nil {
++		t.Fatalf("retry networkStop: %v", err)
++	}
++	if !sb.NetworkStopped() {
++		t.Fatal("successful DEL did not mark network stopped")
++	}
++	if _, err := store.Read(id); !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("confirmed DEL intent not retired: %v", err)
++	}
++	if err := store.CheckStartup(); err != nil {
++		t.Fatalf("store not clean after successful lifecycle: %v", err)
++	}
++}
+--- server/sandbox_network.go
++++ server/sandbox_network.go
+@@ -2,6 +2,9 @@
+ 
+ import (
+ 	"context"
++	"crypto/rand"
++	"encoding/hex"
++	"errors"
+ 	"fmt"
+ 	"math"
+ 	"os"
+@@ -16,6 +19,7 @@
+ 	"k8s.io/apimachinery/pkg/api/resource"
+ 	utilnet "k8s.io/utils/net"
+ 
++	intent "github.com/cri-o/cri-o/internal/generationintent"
+ 	"github.com/cri-o/cri-o/internal/lib/sandbox"
+ 	"github.com/cri-o/cri-o/internal/log"
+ 	"github.com/cri-o/cri-o/server/metrics"
+@@ -25,6 +29,15 @@
+ 	cacheDir = "/var/lib/cni/results"
+ )
+ 
++// Disabled in all shipped configurations. This experimental hook does not yet
++// pass the generation to CNI DEL or provide crash recovery authority.
++var experimentalGenerationIntent interface {
++	Create(intent.Record) error
++	Read(string) (intent.Record, error)
++	Transition(string, intent.Phase, intent.Phase) error
++	Retire(string) error
++}
++
+ // networkStart sets up the sandbox's network and returns the pod IP on success
+ // or an error.
+ func (s *Server) networkStart(ctx context.Context, sb *sandbox.Sandbox) (podIPs []string, result cnitypes.Result, retErr error) {
+@@ -54,6 +67,29 @@
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}
++	var experimentalRecord *intent.Record
++	if experimentalGenerationIntent != nil {
++		var generation [16]byte
++		if _, err := rand.Read(generation[:]); err != nil {
++			return nil, nil, err
++		}
++		podNetwork.ExperimentalGeneration = hex.EncodeToString(generation[:])
++		networkName := s.config.CNIPlugin().GetDefaultNetworkName()
++		identityProvider, ok := s.config.CNIPlugin().(ocicni.ExperimentalIdentityProvider)
++		if !ok {
++			return nil, nil, errors.New("CNI plugin cannot capture experimental network identity")
++		}
++		networkIdentity, err := identityProvider.CaptureExperimentalNetworkIdentity(networkName)
++		if err != nil {
++			return nil, nil, fmt.Errorf("capture experimental CNI network identity: %w", err)
++		}
++		podNetwork.ExperimentalIdentity = &networkIdentity
++		r := intent.Record{Version: 2, Phase: intent.PhasePrepared, SandboxID: sb.ID(), PodUID: podNetwork.UID, NetNS: podNetwork.NetNS, Network: networkName, IfName: "eth0", Generation: podNetwork.ExperimentalGeneration, NetworkConfig: podNetwork}
++		if err := experimentalGenerationIntent.Create(r); err != nil {
++			return nil, nil, fmt.Errorf("persist experimental network intent: %w", err)
++		}
++		experimentalRecord = &r
++	}
+ 
+ 	// Ensure network resources are cleaned up if the plugin succeeded
+ 	// but an error happened between plugin success and the end of networkStart()
+@@ -73,6 +109,11 @@
+ 	if err != nil {
+ 		return nil, nil, fmt.Errorf("failed to create pod network sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
+ 	}
++	if experimentalRecord != nil {
++		if err := experimentalGenerationIntent.Transition(sb.ID(), intent.PhasePrepared, intent.PhaseActive); err != nil {
++			return nil, nil, fmt.Errorf("persist active experimental network intent: %w", err)
++		}
++	}
+ 	// metric about the CNI network setup operation
+ 	metrics.Instance().MetricOperationsLatencySet("network_setup_pod", podSetUpStart)
+ 
+@@ -173,9 +214,12 @@
+ 	ctx, span := log.StartSpan(ctx)
+ 	defer span.End()
+ 
+-	if sb.HostNetwork() || sb.NetworkStopped() {
++	if sb.HostNetwork() {
+ 		return nil
+ 	}
++	if experimentalGenerationIntent == nil && sb.NetworkStopped() {
++		return nil
++	}
+ 	// give a network stop call 1 minutes, half of a StopPod request timeout limit
+ 	stopCtx, stopCancel := context.WithTimeout(ctx, 1*time.Minute)
+ 	defer stopCancel()
+@@ -186,19 +230,41 @@
+ 			sb.Name(), sb.ID(), err)
+ 	}
+ 
+-	podNetwork, err := s.newPodNetwork(ctx, sb)
+-	if err != nil {
+-		return fmt.Errorf("failed to create pod network for sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
+-	}
+-
+-	// On FreeBSD NetNS is a jail name, not a namespace file. A CNI DEL
+-	// failure does not prove that cached results or IPAM state were removed.
+-	// Keep both the cache and the retryable sandbox state on any error.
+-	if runtime.GOOS == "freebsd" {
+-		if err := s.config.CNIPlugin().TearDownPodWithContext(stopCtx, podNetwork); err != nil {
+-			return fmt.Errorf("network teardown failed for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
++	var podNetwork ocicni.PodNetwork
++	var err error
++	var experimentalRecord *intent.Record
++	if experimentalGenerationIntent != nil {
++		r, err := experimentalGenerationIntent.Read(sb.ID())
++		if err != nil {
++			if errors.Is(err, os.ErrNotExist) && sb.NetworkStopped() {
++				return nil
++			}
++			return fmt.Errorf("read experimental network intent: %w", err)
+ 		}
+-		return sb.SetNetworkStopped(ctx, true)
++		if r.SandboxID != sb.ID() || r.PodUID != sb.Metadata().GetUid() || r.Network != s.config.CNIPlugin().GetDefaultNetworkName() || r.IfName != "eth0" {
++			return fmt.Errorf("experimental network intent identity mismatch")
++		}
++		experimentalRecord = &r
++		// DEL must use the exact ADD inputs from the durable record. Sandbox
++		// restoration may lack annotations, port mappings, or other CNI inputs.
++		podNetwork = r.NetworkConfig
++		if r.Phase == intent.PhaseDeleted {
++			if err := sb.SetNetworkStopped(ctx, true); err != nil {
++				return err
++			}
++			return experimentalGenerationIntent.Retire(sb.ID())
++		}
++		if r.Phase != intent.PhaseDeleting {
++			if err := experimentalGenerationIntent.Transition(sb.ID(), r.Phase, intent.PhaseDeleting); err != nil {
++				return fmt.Errorf("persist deleting experimental network intent: %w", err)
++			}
++			experimentalRecord.Phase = intent.PhaseDeleting
++		}
++	} else {
++		podNetwork, err = s.newPodNetwork(ctx, sb)
++		if err != nil {
++			return fmt.Errorf("failed to create pod network for sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
++		}
+ 	}
+ 
+ 	// Check if the network namespace file exists and is valid before attempting CNI teardown.
+@@ -234,6 +300,9 @@
+ 
+ 	// Always attempt CNI teardown to prevent IP leaks, even if netns is invalid.
+ 	if err := s.config.CNIPlugin().TearDownPodWithContext(stopCtx, podNetwork); err != nil {
++		if experimentalRecord != nil {
++			return fmt.Errorf("generation-bound CNI teardown failed for sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
++		}
+ 		if !netnsValid {
+ 			// This is expected when the network namespace is missing/invalid.
+ 			log.Debugf(ctx, "CNI teardown failed due to missing/invalid network namespace for pod sandbox %s(%s): %v", sb.Name(), sb.ID(), err)
+@@ -265,6 +334,15 @@
+ 		return fmt.Errorf("network teardown failed for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
+ 	}
+ 
++	if experimentalRecord != nil {
++		if err := experimentalGenerationIntent.Transition(sb.ID(), intent.PhaseDeleting, intent.PhaseDeleted); err != nil {
++			return fmt.Errorf("persist deleted experimental network intent: %w", err)
++		}
++		if err := sb.SetNetworkStopped(ctx, true); err != nil {
++			return err
++		}
++		return experimentalGenerationIntent.Retire(sb.ID())
++	}
+ 	return sb.SetNetworkStopped(ctx, true)
+ }
+ 
+--- server/server.go
++++ server/server.go
+@@ -104,6 +104,11 @@
+ 	hooksRetriever *runtimehandlerhooks.HooksRetriever
+ 
+ 	artifactStore *ociartifact.Store
++
++	// startupInventory is a complete, post-restore sandbox view for future
++	// recovery work. It remains unavailable until asynchronous startup cleanup
++	// finishes, and is not currently wired to reconciliation.
++	startupInventory *startupSandboxInventory
+ }
+ 
+ // pullArguments are used to identify a pullOperation via an input image name and
+@@ -167,6 +172,7 @@
+ 	containersAndTheirImages := map[string]storage.StorageImageID{}
+ 
+ 	containers, err := s.ContainerServer.Store().Containers()
++	inventoryComplete := err == nil || errors.Is(err, os.ErrNotExist)
+ 	if err != nil && !errors.Is(err, os.ErrNotExist) {
+ 		log.Warnf(ctx, "Could not read containers and sandboxes: %v", err)
+ 	}
+@@ -175,16 +181,22 @@
+ 	podContainers := map[string]*storage.RuntimeContainerMetadata{}
+ 	names := map[string][]string{}
+ 	deletedPods := map[string]*sandbox.Sandbox{}
++	startupMetadata := []startupMetadataRecord{}
+ 
+ 	for i := range containers {
+ 		metadata, err2 := s.ContainerServer.StorageRuntimeServer().GetContainerMetadata(containers[i].ID)
+ 		if err2 != nil {
++			startupMetadata = append(startupMetadata, startupMetadataRecord{id: containers[i].ID, err: err2})
+ 			log.Warnf(ctx, "Error parsing metadata for %s: %v, ignoring", containers[i].ID, err2)
+-
++			// A malformed record may be a sandbox with a durable network intent.
++			// Skipping it is acceptable for legacy restore, but makes recovery's
++			// inventory incomplete rather than evidence that the sandbox is absent.
+ 			continue
+ 		}
+ 
+-		if !storage.IsCrioContainer(&metadata) {
++		isCrio := storage.IsCrioContainer(&metadata)
++		startupMetadata = append(startupMetadata, startupMetadataRecord{id: containers[i].ID, criO: isCrio, isPod: metadata.Pod})
++		if !isCrio {
+ 			log.Debugf(ctx, "Container %s determined to not be a CRI-O container or sandbox", containers[i].ID)
+ 
+ 			continue
+@@ -207,6 +219,14 @@
+ 			containersAndTheirImages[containers[i].ID] = imageID
+ 		}
+ 	}
++	startupSandboxIDs, metadataInventoryComplete := collectStartupSandboxIDs(startupMetadata)
++	inventoryComplete = inventoryComplete && metadataInventoryComplete
++	startupInventory, inventoryErr := newStartupSandboxInventory(startupSandboxIDs, inventoryComplete)
++	if inventoryErr != nil {
++		log.Errorf(ctx, "Could not construct startup sandbox inventory: %v", inventoryErr)
++		startupInventory, _ = newStartupSandboxInventory(nil, false)
++	}
++	s.startupInventory = startupInventory
+ 
+ 	// Go through all the pods and check if it can be restored. If an error occurs, delete the pod and any containers
+ 	// associated with it. Release the pod and container names as well.
+@@ -217,12 +237,37 @@
+ 		// If we were able to restore a sandbox, add the pod id to the list of deletedPods, to be able to call CNI DEL
+ 		// on the sandbox network. Otherwise, exclude pods for which we weren't able to restore a sandbox from the
+ 		// knownPods list so that any potential stale resource associated to them is cleaned up in the network plugin GC
+-		if sb != nil {
++		if sb != nil && err == nil {
+ 			knownPods = append(knownPods, sb)
+-
+-			if err != nil {
+-				deletedPods[sbID] = sb
++			if inventoryErr := startupInventory.restored(sbID); inventoryErr != nil {
++				log.Errorf(ctx, "Could not track restored sandbox %s: %v", sbID, inventoryErr)
++				inventoryComplete = false
+ 			}
++		} else if sb != nil && experimentalGenerationIntent == nil {
++			knownPods = append(knownPods, sb)
++			deletedPods[sbID] = sb
++			if inventoryErr := startupInventory.cleanupPending(sbID); inventoryErr != nil {
++				log.Errorf(ctx, "Could not track pending startup cleanup for sandbox %s: %v", sbID, inventoryErr)
++				inventoryComplete = false
++			}
++		} else if err == nil {
++			// A successful restore must materialize a sandbox object. Treat an
++			// impossible nil result as unknown rather than an absent sandbox.
++			inventoryComplete = false
++		} else if experimentalGenerationIntent != nil {
++			// The durable intent does not yet contain enough configuration to
++			// reconstruct every CNI DEL, and plugin generation enforcement is not
++			// qualified. Preserve the sandbox and children intact and fence the
++			// snapshot; startup recovery must not guess from partial metadata.
++			log.Warnf(ctx, "Preserving unrestored sandbox %s and its containers while generation-intent recovery is configured", sbID)
++			inventoryComplete = false
++			for containerID, metadata := range podContainers {
++				if metadata.PodID == sbID {
++					delete(podContainers, containerID)
++					delete(containersAndTheirImages, containerID)
++				}
++			}
++			continue
+ 		}
+ 
+ 		if err == nil {
+@@ -234,6 +279,7 @@
+ 		for _, n := range names[sbID] {
+ 			if err := s.ContainerServer.Store().DeleteContainer(n); err != nil && !errors.Is(err, storageTypes.ErrNotAContainer) {
+ 				log.Warnf(ctx, "Unable to delete container %s: %v", n, err)
++				inventoryComplete = false
+ 			}
+ 			// Release the infra container name and the pod name for future use
+ 			if strings.Contains(n, oci.InfraContainerName) {
+@@ -253,6 +299,7 @@
+ 			for _, n := range names[k] {
+ 				if err := s.ContainerServer.Store().DeleteContainer(n); err != nil && !errors.Is(err, storageTypes.ErrNotAContainer) {
+ 					log.Warnf(ctx, "Unable to delete container %s: %v", n, err)
++					inventoryComplete = false
+ 				}
+ 				// Release the container name for future use
+ 				s.ReleaseContainerName(ctx, n)
+@@ -261,6 +308,15 @@
+ 			// causing a useless debug message.
+ 			delete(podContainers, k)
+ 		}
++		if sb == nil {
++			// A sandbox that could not be loaded has no direct networkStop
++			// object; it becomes authoritatively missing only after storage
++			// deletion succeeds and networkGC completes below.
++			if inventoryErr := startupInventory.cleanupPending(sbID); inventoryErr != nil {
++				log.Errorf(ctx, "Could not track failed sandbox restore %s: %v", sbID, inventoryErr)
++				inventoryComplete = false
++			}
++		}
+ 	}
+ 
+ 	// Go through all the containers and check if it can be restored. If an error occurs, delete the container and
+@@ -286,9 +342,17 @@
+ 
+ 	// Cleanup any potential stale network resources not associated to any
+ 	// pod known to us using CNI GC
+-	err = s.networkGC(context.Background(), knownPods)
+-	if err != nil {
+-		log.Errorf(ctx, "Garbage collect stale network resources during server startup failed: %v", err)
++	if experimentalGenerationIntent != nil {
++		// The broad legacy GC is not generation-scoped and can remove resources
++		// belonging to a durable intent before recovery has an authoritative
++		// sandbox inventory. Keep those records/resources for a later safe pass.
++		log.Infof(ctx, "Deferring startup network GC while generation-intent recovery is configured")
++	} else {
++		err = s.networkGC(context.Background(), knownPods)
++		if err != nil {
++			log.Errorf(ctx, "Garbage collect stale network resources during server startup failed: %v", err)
++			inventoryComplete = false
++		}
+ 	}
+ 
+ 	// Cleanup the deletedPods in the networking plugin
+@@ -309,9 +373,14 @@
+ 	// If any failed to be deleted, the networking plugin is likely not ready.
+ 	// The cleanup should be retried until it succeeds.
+ 	go func() {
+-		if err := wipeResourceCleaner.Cleanup(); err != nil {
+-			log.Errorf(ctx, "Cleanup during server startup failed: %v", err)
++		cleanupErr := wipeResourceCleaner.Cleanup()
++		if cleanupErr != nil {
++			log.Errorf(ctx, "Cleanup during server startup failed: %v", cleanupErr)
+ 		}
++		if !inventoryComplete {
++			cleanupErr = errors.Join(cleanupErr, errors.New("startup sandbox inventory is incomplete"))
++		}
++		startupInventory.finishCleanup(cleanupErr)
+ 	}()
+ 
+ 	// Restore sandbox IPs
+--- server/server_test.go
++++ server/server_test.go
+@@ -129,8 +129,82 @@
+ 			// Then
+ 			Expect(err).ToNot(HaveOccurred())
+ 			Expect(server).NotTo(BeNil())
++		})
++
++		It("preserves the sandbox and child storage records when experimental restore cannot load the sandbox", func() {
++			graphroot := t.MustTempDir("graphroot")
++			const sandboxID = "1111111111111111111111111111111111111111111111111111111111111111"
++			const childID = "2222222222222222222222222222222222222222222222222222222222222222"
++			sandboxMetadata := `{"pod-name":"kept-pod","pod-id":"` + sandboxID + `","name":"kept-pod-infra","metadata-name":"kept-pod","Pod":true}`
++			childMetadata := `{"pod-name":"kept-pod","pod-id":"` + sandboxID + `","name":"kept-child","metadata-name":"kept-child"}`
++
++			gomock.InOrder(
++				cniPluginMock.EXPECT().StatusWithContext(gomock.Any()).Return(nil),
++				libMock.EXPECT().GetData().Times(2).Return(serverConfig),
++				libMock.EXPECT().GetStore().Return(storeMock, nil),
++				libMock.EXPECT().GetData().Return(serverConfig),
++				storeMock.EXPECT().GraphRoot().Return(graphroot),
++				storeMock.EXPECT().Containers().Return([]cstorage.Container{
++					{ID: sandboxID, Names: []string{"kept-pod-infra"}},
++					{ID: childID, Names: []string{"kept-child"}, ImageID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
++				}, nil),
++				storeMock.EXPECT().Metadata(sandboxID).Return(sandboxMetadata, nil),
++				storeMock.EXPECT().Metadata(childID).Return(childMetadata, nil),
++				storeMock.EXPECT().FromContainerDirectory(sandboxID, "config.json").Return(nil, t.TestError),
++			)
++			restoreIntent := server.SetExperimentalGenerationIntentForTest(true)
++			defer restoreIntent()
++			storeMock.EXPECT().DeleteContainer(gomock.Any()).Times(0)
++			cniPluginMock.EXPECT().GC(gomock.Any(), gomock.Any()).Times(0)
++			cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Times(0)
++			Expect(serverConfig.SetCNIPlugin(cniPluginMock)).To(Succeed())
++
++			sut, err := server.New(context.Background(), libMock)
++			Expect(err).NotTo(HaveOccurred())
++			Expect(sut).NotTo(BeNil())
++
++			states, complete, err := sut.StartupSandboxSnapshotForTest(context.Background())
++			Expect(err).NotTo(HaveOccurred())
++			Expect(complete).To(BeFalse())
++			Expect(states).To(HaveKeyWithValue(sandboxID, "stopping"))
+ 		})
+ 
++		It("retains legacy deletion and startup GC when experimental restore is disabled", func() {
++			graphroot := t.MustTempDir("graphroot")
++			const sandboxID = "1111111111111111111111111111111111111111111111111111111111111111"
++			const childID = "2222222222222222222222222222222222222222222222222222222222222222"
++			sandboxMetadata := `{"pod-name":"legacy-pod","pod-id":"` + sandboxID + `","name":"legacy-pod-infra","metadata-name":"legacy-pod","Pod":true}`
++			childMetadata := `{"pod-name":"legacy-pod","pod-id":"` + sandboxID + `","name":"legacy-child","metadata-name":"legacy-child"}`
++
++			gomock.InOrder(
++				cniPluginMock.EXPECT().StatusWithContext(gomock.Any()).Return(nil),
++				libMock.EXPECT().GetData().Times(2).Return(serverConfig),
++				libMock.EXPECT().GetStore().Return(storeMock, nil),
++				libMock.EXPECT().GetData().Return(serverConfig),
++				storeMock.EXPECT().GraphRoot().Return(graphroot),
++				storeMock.EXPECT().Containers().Return([]cstorage.Container{
++					{ID: sandboxID, Names: []string{"legacy-pod-infra"}},
++					{ID: childID, Names: []string{"legacy-child"}, ImageID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
++				}, nil),
++				storeMock.EXPECT().Metadata(sandboxID).Return(sandboxMetadata, nil),
++				storeMock.EXPECT().Metadata(childID).Return(childMetadata, nil),
++				storeMock.EXPECT().FromContainerDirectory(sandboxID, "config.json").Return(nil, t.TestError),
++				storeMock.EXPECT().DeleteContainer("legacy-pod-infra").Return(nil),
++				storeMock.EXPECT().DeleteContainer("legacy-child").Return(nil),
++				cniPluginMock.EXPECT().GC(gomock.Any(), gomock.Len(0)).Return(nil),
++			)
++			Expect(serverConfig.SetCNIPlugin(cniPluginMock)).To(Succeed())
++
++			sut, err := server.New(context.Background(), libMock)
++			Expect(err).NotTo(HaveOccurred())
++			Expect(sut).NotTo(BeNil())
++
++			states, complete, err := sut.StartupSandboxSnapshotForTest(context.Background())
++			Expect(err).NotTo(HaveOccurred())
++			Expect(complete).To(BeTrue())
++			Expect(states).To(HaveKeyWithValue(sandboxID, "missing"))
++		})
++
+ 		It("should fail when provided config is nil", func() {
+ 			// Given
+ 			// When
+--- /dev/null
++++ server/startup_restore_test_export.go
+@@ -0,0 +1,45 @@
++//go:build test
++
++package server
++
++import (
++	"context"
++	"errors"
++
++	intent "github.com/cri-o/cri-o/internal/generationintent"
++)
++
++// SetExperimentalGenerationIntentForTest toggles the nil-by-default hook and
++// returns a restore function for tests that exercise Server.New/restore.
++func SetExperimentalGenerationIntentForTest(enabled bool) func() {
++	old := experimentalGenerationIntent
++	if enabled {
++		experimentalGenerationIntent = testGenerationIntent{}
++	} else {
++		experimentalGenerationIntent = nil
++	}
++	return func() { experimentalGenerationIntent = old }
++}
++
++type testGenerationIntent struct{}
++
++func (testGenerationIntent) Create(intent.Record) error { return nil }
++func (testGenerationIntent) Read(string) (intent.Record, error) {
++	return intent.Record{}, errors.New("test intent not found")
++}
++func (testGenerationIntent) Transition(string, intent.Phase, intent.Phase) error { return nil }
++func (testGenerationIntent) Retire(string) error                                 { return nil }
++
++// StartupSandboxSnapshotForTest exposes the post-restore inventory to the
++// external server test package without making it part of the production API.
++func (s *Server) StartupSandboxSnapshotForTest(ctx context.Context) (map[string]string, bool, error) {
++	states, complete, err := s.startupSandboxSnapshot(ctx, nil)
++	if err != nil {
++		return nil, false, err
++	}
++	result := make(map[string]string, len(states))
++	for id, state := range states {
++		result[id] = string(state)
++	}
++	return result, complete, nil
++}
+--- /dev/null
++++ server/startup_sandbox_inventory.go
+@@ -0,0 +1,152 @@
++package server
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"sync"
++
++	generationintent "github.com/cri-o/cri-o/internal/generationintent"
++)
++
++// startupSandboxInventory is a snapshot of the complete storage sandbox
++// inventory and the result of CRI-O's normal restore/cleanup pass. It is
++// deliberately not consumed by production reconciliation yet: callers must
++// wait for ready and require complete before treating absence as authoritative.
++type startupSandboxInventory struct {
++	mu        sync.RWMutex
++	states    map[string]generationintent.SandboxState
++	complete  bool
++	pending   map[string]struct{}
++	ready     chan struct{}
++	readyOnce sync.Once
++}
++
++type startupMetadataRecord struct {
++	id    string
++	criO  bool
++	isPod bool
++	err   error
++}
++
++// collectStartupSandboxIDs derives the inventory from the same metadata reads
++// used by restore. Any undecodable entry makes the inventory incomplete: its
++// kind cannot safely be inferred from a skipped record.
++func collectStartupSandboxIDs(records []startupMetadataRecord) ([]string, bool) {
++	ids := make([]string, 0, len(records))
++	seen := make(map[string]struct{}, len(records))
++	complete := true
++	for _, record := range records {
++		if record.err != nil || record.id == "" {
++			complete = false
++			continue
++		}
++		if !record.criO || !record.isPod {
++			continue
++		}
++		if _, exists := seen[record.id]; exists {
++			complete = false
++			continue
++		}
++		seen[record.id] = struct{}{}
++		ids = append(ids, record.id)
++	}
++	return ids, complete
++}
++
++func newStartupSandboxInventory(ids []string, complete bool) (*startupSandboxInventory, error) {
++	states := make(map[string]generationintent.SandboxState, len(ids))
++	for _, id := range ids {
++		if id == "" {
++			return nil, errors.New("empty sandbox ID in startup inventory")
++		}
++		if _, exists := states[id]; exists {
++			return nil, fmt.Errorf("duplicate sandbox ID %q in startup inventory", id)
++		}
++		states[id] = generationintent.SandboxStopping
++	}
++	return &startupSandboxInventory{
++		states:   states,
++		complete: complete,
++		pending:  make(map[string]struct{}),
++		ready:    make(chan struct{}),
++	}, nil
++}
++
++func (i *startupSandboxInventory) restored(id string) error {
++	i.mu.Lock()
++	defer i.mu.Unlock()
++	if _, ok := i.states[id]; !ok {
++		return fmt.Errorf("sandbox %q is absent from startup inventory", id)
++	}
++	i.states[id] = generationintent.SandboxRunning
++	return nil
++}
++
++// cleanupPending marks a sandbox whose ordinary startup cleanup is still in
++// flight. Until finishCleanup confirms success, the snapshot cannot be read as
++// authoritative and any future recovery must stay fenced off.
++func (i *startupSandboxInventory) cleanupPending(id string) error {
++	i.mu.Lock()
++	defer i.mu.Unlock()
++	if _, ok := i.states[id]; !ok {
++		return fmt.Errorf("sandbox %q is absent from startup inventory", id)
++	}
++	i.states[id] = generationintent.SandboxStopping
++	i.pending[id] = struct{}{}
++	return nil
++}
++
++func (i *startupSandboxInventory) finishCleanup(err error) {
++	i.mu.Lock()
++	defer i.mu.Unlock()
++	if err != nil {
++		i.complete = false
++	} else {
++		for id := range i.pending {
++			i.states[id] = generationintent.SandboxMissing
++		}
++	}
++	i.pending = nil
++	i.readyOnce.Do(func() { close(i.ready) })
++}
++
++func (i *startupSandboxInventory) snapshot(ctx context.Context, intentIDs []string) (map[string]generationintent.SandboxState, bool, error) {
++	select {
++	case <-i.ready:
++	case <-ctx.Done():
++		return nil, false, ctx.Err()
++	}
++	i.mu.RLock()
++	defer i.mu.RUnlock()
++	if len(i.pending) != 0 {
++		return nil, false, errors.New("startup cleanup is still pending")
++	}
++	copy := make(map[string]generationintent.SandboxState, len(i.states))
++	for id, state := range i.states {
++		copy[id] = state
++	}
++	if i.complete {
++		for _, id := range intentIDs {
++			if id == "" {
++				return nil, false, errors.New("empty sandbox ID in intent inventory")
++			}
++			if _, present := copy[id]; !present {
++				copy[id] = generationintent.SandboxMissing
++			}
++		}
++	}
++	return copy, i.complete, nil
++}
++
++// startupSandboxSnapshot returns the post-restore view only after CRI-O's
++// existing asynchronous cleanup pass has completed. The bool is false when
++// storage metadata, ordinary restore, CNI GC, or cleanup left any uncertainty.
++// This accessor is groundwork; startup does not currently invoke intent
++// reconciliation with its result.
++func (s *Server) startupSandboxSnapshot(ctx context.Context, intentIDs []string) (map[string]generationintent.SandboxState, bool, error) {
++	if s.startupInventory == nil {
++		return nil, false, errors.New("startup sandbox inventory is unavailable")
++	}
++	return s.startupInventory.snapshot(ctx, intentIDs)
++}
+--- /dev/null
++++ server/startup_sandbox_inventory_test.go
+@@ -0,0 +1,88 @@
++package server
++
++import (
++	"context"
++	"errors"
++	"testing"
++	"time"
++
++	generationintent "github.com/cri-o/cri-o/internal/generationintent"
++)
++
++func TestCollectStartupSandboxIDsRequiresDecodableMetadata(t *testing.T) {
++	ids, complete := collectStartupSandboxIDs([]startupMetadataRecord{
++		{id: "sandbox-a", criO: true, isPod: true},
++		{id: "container-a", criO: true},
++		{id: "other-runtime", criO: false, isPod: true},
++		{id: "unreadable", err: errors.New("bad JSON metadata")},
++	})
++	if complete {
++		t.Fatal("malformed metadata was treated as an authoritative absence")
++	}
++	if len(ids) != 1 || ids[0] != "sandbox-a" {
++		t.Fatalf("sandbox IDs = %v, want [sandbox-a]", ids)
++	}
++}
++
++func TestCollectStartupSandboxIDsRejectsDuplicateAndEmptyIDs(t *testing.T) {
++	ids, complete := collectStartupSandboxIDs([]startupMetadataRecord{
++		{id: "sandbox-a", criO: true, isPod: true},
++		{id: "sandbox-a", criO: true, isPod: true},
++		{id: "", criO: true, isPod: true},
++	})
++	if complete {
++		t.Fatal("duplicate/empty sandbox IDs were accepted as complete")
++	}
++	if len(ids) != 1 || ids[0] != "sandbox-a" {
++		t.Fatalf("sandbox IDs = %v, want one deduplicated ID", ids)
++	}
++}
++
++func TestStartupInventoryWaitsForAsynchronousCleanup(t *testing.T) {
++	inventory, err := newStartupSandboxInventory([]string{"sandbox-a"}, true)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := inventory.cleanupPending("sandbox-a"); err != nil {
++		t.Fatal(err)
++	}
++
++	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
++	defer cancel()
++	if _, _, err := inventory.snapshot(ctx, nil); !errors.Is(err, context.DeadlineExceeded) {
++		t.Fatalf("snapshot before cleanup completion error = %v, want deadline", err)
++	}
++
++	inventory.finishCleanup(nil)
++	states, complete, err := inventory.snapshot(context.Background(), []string{"sandbox-a", "sandbox-missing"})
++	if err != nil || !complete {
++		t.Fatalf("snapshot after successful cleanup = (%v, %v), err %v", states, complete, err)
++	}
++	if states["sandbox-a"] != generationintent.SandboxMissing {
++		t.Fatalf("state = %q, want missing", states["sandbox-a"])
++	}
++	if states["sandbox-missing"] != generationintent.SandboxMissing {
++		t.Fatalf("unlisted intent state = %q, want missing from complete inventory", states["sandbox-missing"])
++	}
++}
++
++func TestStartupInventoryCleanupFailureMakesSnapshotIncomplete(t *testing.T) {
++	inventory, err := newStartupSandboxInventory([]string{"sandbox-a"}, true)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := inventory.cleanupPending("sandbox-a"); err != nil {
++		t.Fatal(err)
++	}
++	inventory.finishCleanup(errors.New("network cleanup exhausted retries"))
++	states, complete, err := inventory.snapshot(context.Background(), []string{"sandbox-missing"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if complete {
++		t.Fatal("cleanup failure produced a complete inventory")
++	}
++	if _, inferred := states["sandbox-missing"]; inferred {
++		t.Fatal("incomplete inventory inferred an absent sandbox")
++	}
++}
+--- /dev/null
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/experimental_generation.go
+@@ -0,0 +1,47 @@
++package ocicni
++
++import (
++	"encoding/hex"
++	"fmt"
++	"strings"
++)
++
++func experimentalCacheError(generation string, err error) error {
++	if generation != "" && err != nil {
++		return fmt.Errorf("experimental generation requires matching cached network: %w", err)
++	}
++	return nil
++}
++
++func checkExperimentalGenerationValue(generation string) error {
++	if len(generation) != 32 || strings.ToLower(generation) != generation {
++		return fmt.Errorf("invalid experimental generation")
++	}
++	if _, err := hex.DecodeString(generation); err != nil {
++		return fmt.Errorf("invalid experimental generation")
++	}
++	return nil
++}
++
++// Cache arguments are untrusted until matched to the durable runtime intent.
++func checkExperimentalGeneration(generation string, args [][2]string) error {
++	if generation == "" {
++		return nil
++	}
++	if err := checkExperimentalGenerationValue(generation); err != nil {
++		return err
++	}
++	count := 0
++	for _, arg := range args {
++		if arg[0] == "5BSD_NETWORK_GENERATION" {
++			count++
++			if arg[1] != generation {
++				return fmt.Errorf("cached network generation mismatch")
++			}
++		}
++	}
++	if count != 1 {
++		return fmt.Errorf("missing or duplicated cached network generation")
++	}
++	return nil
++}
+--- /dev/null
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/experimental_generation_test.go
+@@ -0,0 +1,43 @@
++package ocicni
++
++import (
++	"errors"
++	"strings"
++	"testing"
++)
++
++func TestExperimentalCacheFailureDoesNotFallback(t *testing.T) {
++	want := errors.New("cache unavailable")
++	if !errors.Is(experimentalCacheError(strings.Repeat("a", 32), want), want) {
++		t.Fatal("cache error lost")
++	}
++	if err := experimentalCacheError("", want); err != nil {
++		t.Fatalf("standard fallback changed: %v", err)
++	}
++}
++
++func TestExperimentalGenerationRuntimeArguments(t *testing.T) {
++	const key = "5BSD_NETWORK_GENERATION"
++	gen := strings.Repeat("a", 32)
++	t.Setenv("CNI_ARGS", "OTHER=value")
++	rt, err := buildCNIRuntimeConf(&PodNetwork{ExperimentalGeneration: gen}, "eth0", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := checkExperimentalGeneration(gen, rt.Args); err != nil {
++		t.Fatal(err)
++	}
++	for _, args := range [][][2]string{nil, {{key, strings.Repeat("b", 32)}}, {{key, gen}, {key, gen}}} {
++		if err := checkExperimentalGeneration(gen, args); err == nil {
++			t.Fatalf("accepted %v", args)
++		}
++	}
++	t.Setenv("CNI_ARGS", key+"="+gen)
++	if _, err := buildCNIRuntimeConf(&PodNetwork{ExperimentalGeneration: gen}, "eth0", nil); err == nil {
++		t.Fatal("accepted external reserved argument")
++	}
++	// Existing non-opt-in users retain the original environment behavior.
++	if _, err := buildCNIRuntimeConf(&PodNetwork{}, "eth0", nil); err != nil {
++		t.Fatal(err)
++	}
++}
+--- /dev/null
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/experimental_identity.go
+@@ -0,0 +1,149 @@
++package ocicni
++
++import (
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"sort"
++
++	"github.com/containernetworking/cni/libcni"
++)
++
++func configBytes(config *libcni.NetworkConfigList) ([]byte, error) {
++	if config == nil {
++		return nil, errors.New("nil CNI network config")
++	}
++	if len(config.Bytes) > 0 {
++		return append([]byte(nil), config.Bytes...), nil
++	}
++	b, err := json.Marshal(config)
++	if err != nil {
++		return nil, fmt.Errorf("marshal CNI network config: %w", err)
++	}
++	return b, nil
++}
++
++func sha256Bytes(b []byte) string {
++	h := sha256.Sum256(b)
++	return hex.EncodeToString(h[:])
++}
++
++func executableIdentity(pluginType string, exec cniExec, paths []string) (ExperimentalPluginIdentity, error) {
++	if pluginType == "" {
++		return ExperimentalPluginIdentity{}, errors.New("empty CNI plugin type")
++	}
++	path, err := exec.FindInPath(pluginType, paths)
++	if err != nil {
++		return ExperimentalPluginIdentity{}, fmt.Errorf("resolve CNI plugin %q: %w", pluginType, err)
++	}
++	path, err = filepath.Abs(path)
++	if err != nil {
++		return ExperimentalPluginIdentity{}, fmt.Errorf("make CNI plugin path absolute: %w", err)
++	}
++	st, err := os.Lstat(path)
++	if err != nil {
++		return ExperimentalPluginIdentity{}, fmt.Errorf("inspect CNI plugin %q: %w", pluginType, err)
++	}
++	if !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 {
++		return ExperimentalPluginIdentity{}, fmt.Errorf("CNI plugin %q is not an executable regular file", pluginType)
++	}
++	f, err := os.Open(path)
++	if err != nil {
++		return ExperimentalPluginIdentity{}, fmt.Errorf("open CNI plugin %q: %w", pluginType, err)
++	}
++	opened, err := f.Stat()
++	if err != nil {
++		_ = f.Close()
++		return ExperimentalPluginIdentity{}, fmt.Errorf("stat opened CNI plugin %q: %w", pluginType, err)
++	}
++	if !os.SameFile(st, opened) {
++		_ = f.Close()
++		return ExperimentalPluginIdentity{}, fmt.Errorf("CNI plugin %q changed while being opened", pluginType)
++	}
++	h := sha256.New()
++	_, copyErr := io.Copy(h, f)
++	after, statErr := f.Stat()
++	closeErr := f.Close()
++	if statErr != nil {
++		return ExperimentalPluginIdentity{}, fmt.Errorf("restat CNI plugin %q: %w", pluginType, statErr)
++	}
++	if opened.Size() != after.Size() || !opened.ModTime().Equal(after.ModTime()) {
++		return ExperimentalPluginIdentity{}, fmt.Errorf("CNI plugin %q changed while being hashed", pluginType)
++	}
++	if copyErr != nil {
++		return ExperimentalPluginIdentity{}, fmt.Errorf("hash CNI plugin %q: %w", pluginType, copyErr)
++	}
++	if closeErr != nil {
++		return ExperimentalPluginIdentity{}, fmt.Errorf("close CNI plugin %q: %w", pluginType, closeErr)
++	}
++	return ExperimentalPluginIdentity{Type: pluginType, Path: path, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
++}
++
++// cniExec is the subset used by cni-invoke. Keeping it local avoids exposing
++// the concrete implementation in the experimental public API.
++type cniExec interface {
++	FindInPath(plugin string, paths []string) (string, error)
++}
++
++func networkIdentity(networkName string, config *libcni.NetworkConfigList, exec cniExec, paths []string) (ExperimentalNetworkIdentity, error) {
++	if networkName == "" || config == nil || config.Name != networkName {
++		return ExperimentalNetworkIdentity{}, errors.New("CNI network identity mismatch")
++	}
++	b, err := configBytes(config)
++	if err != nil {
++		return ExperimentalNetworkIdentity{}, err
++	}
++	identity := ExperimentalNetworkIdentity{NetworkName: networkName, ConfigSHA256: sha256Bytes(b)}
++	seen := make(map[string]struct{})
++	for _, pluginConfig := range config.Plugins {
++		if pluginConfig == nil || pluginConfig.Network == nil {
++			return ExperimentalNetworkIdentity{}, errors.New("incomplete CNI plugin config")
++		}
++		pluginTypes := []string{pluginConfig.Network.Type}
++		if pluginConfig.Network.IPAM.Type != "" {
++			pluginTypes = append(pluginTypes, pluginConfig.Network.IPAM.Type)
++		}
++		for _, pluginType := range pluginTypes {
++			// A chain can share one executable for its network and IPAM stages.
++			if _, ok := seen[pluginType]; ok {
++				continue
++			}
++			seen[pluginType] = struct{}{}
++			id, err := executableIdentity(pluginType, exec, paths)
++			if err != nil {
++				return ExperimentalNetworkIdentity{}, err
++			}
++			identity.Plugins = append(identity.Plugins, id)
++		}
++	}
++	if len(identity.Plugins) == 0 {
++		return ExperimentalNetworkIdentity{}, errors.New("CNI network has no executable plugins")
++	}
++	sort.Slice(identity.Plugins, func(i, j int) bool {
++		if identity.Plugins[i].Type == identity.Plugins[j].Type {
++			return identity.Plugins[i].Path < identity.Plugins[j].Path
++		}
++		return identity.Plugins[i].Type < identity.Plugins[j].Type
++	})
++	return identity, nil
++}
++
++func sameNetworkIdentity(expected, current ExperimentalNetworkIdentity) error {
++	if expected.NetworkName == "" || expected.ConfigSHA256 == "" || len(expected.Plugins) == 0 {
++		return errors.New("missing experimental CNI network identity")
++	}
++	if expected.NetworkName != current.NetworkName || expected.ConfigSHA256 != current.ConfigSHA256 || len(expected.Plugins) != len(current.Plugins) {
++		return errors.New("experimental CNI network identity changed")
++	}
++	for i := range expected.Plugins {
++		if expected.Plugins[i] != current.Plugins[i] {
++			return fmt.Errorf("experimental CNI plugin identity changed for %q", expected.Plugins[i].Type)
++		}
++	}
++	return nil
++}
+--- /dev/null
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/experimental_identity_test.go
+@@ -0,0 +1,191 @@
++package ocicni
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/containernetworking/cni/libcni"
++	cniinvoke "github.com/containernetworking/cni/pkg/invoke"
++	cniTypes "github.com/containernetworking/cni/pkg/types"
++)
++
++type identityExecAdapter struct {
++	cniinvoke.Exec
++	paths identityExec
++}
++
++func (e identityExecAdapter) FindInPath(plugin string, _ []string) (string, error) {
++	return e.paths.FindInPath(plugin, nil)
++}
++
++type identityBindingExec struct {
++	identityExecAdapter
++	bound    bool
++	released bool
++}
++
++func (e *identityBindingExec) BindExperimentalNetworkIdentity(generation string, identity ExperimentalNetworkIdentity) (func(), error) {
++	if generation != "0123456789abcdef0123456789abcdef" || identity.NetworkName != "net-a" {
++		return nil, errors.New("unexpected identity binding")
++	}
++	e.bound = true
++	return func() { e.released = true }, nil
++}
++
++func TestForEachNetworkRequiresAndScopesPinnedGenerationExecutor(t *testing.T) {
++	dir := t.TempDir()
++	bridge := writeIdentityPlugin(t, dir, "bridge", "bridge-v1")
++	hostLocal := writeIdentityPlugin(t, dir, "host-local", "host-local-v1")
++	exec := &identityBindingExec{identityExecAdapter: identityExecAdapter{paths: identityExec{"bridge": bridge, "host-local": hostLocal}}}
++	config := identityConfig(`{"name":"net-a","plugins":[{"type":"bridge"}]}`)
++	identity, err := networkIdentity("net-a", config, exec, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	generation := "0123456789abcdef0123456789abcdef"
++	plugin := &cniNetworkPlugin{
++		exec:           exec,
++		defaultNetName: netName{name: "net-a"},
++		networks: map[string]*cniNetwork{
++			"net-a": {name: "net-a", config: config},
++		},
++	}
++	request := PodNetwork{
++		ExperimentalGeneration: generation,
++		ExperimentalIdentity:   &identity,
++		Networks:               []NetAttachment{{Name: "net-a", Ifname: "eth0"}},
++	}
++	called := false
++	err = plugin.forEachNetwork(context.Background(), &request, false, func(_ *cniNetwork, _ *PodNetwork, _ *libcni.RuntimeConf) error {
++		called = true
++		if !exec.bound {
++			t.Fatal("CNI action ran before executable binding")
++		}
++		return nil
++	})
++	if err != nil || !called || !exec.released {
++		t.Fatalf("bound action result: err=%v called=%t released=%t", err, called, exec.released)
++	}
++
++	plainExec := identityExecAdapter{paths: identityExec{"bridge": bridge, "host-local": hostLocal}}
++	plugin.exec = plainExec
++	called = false
++	err = plugin.forEachNetwork(context.Background(), &request, false, func(_ *cniNetwork, _ *PodNetwork, _ *libcni.RuntimeConf) error {
++		called = true
++		return nil
++	})
++	if err == nil || called {
++		t.Fatalf("executor without pinning was not rejected before action: err=%v called=%t", err, called)
++	}
++
++	plugin.exec = exec
++	request.Networks = append(request.Networks, NetAttachment{Name: "net-a", Ifname: "eth1"})
++	called = false
++	err = plugin.forEachNetwork(context.Background(), &request, false, func(_ *cniNetwork, _ *PodNetwork, _ *libcni.RuntimeConf) error {
++		called = true
++		return nil
++	})
++	if err == nil || called {
++		t.Fatalf("multi-network request was not rejected before action: err=%v called=%t", err, called)
++	}
++}
++
++type identityExec map[string]string
++
++func (e identityExec) FindInPath(plugin string, _ []string) (string, error) {
++	path, ok := e[plugin]
++	if !ok {
++		return "", errors.New("plugin not found")
++	}
++	return path, nil
++}
++
++func writeIdentityPlugin(t *testing.T, dir, name, content string) string {
++	t.Helper()
++	path := filepath.Join(dir, name)
++	if err := os.WriteFile(path, []byte(content), 0755); err != nil {
++		t.Fatal(err)
++	}
++	return path
++}
++
++func identityConfig(raw string) *libcni.NetworkConfigList {
++	return &libcni.NetworkConfigList{
++		Name:  "net-a",
++		Bytes: []byte(raw),
++		Plugins: []*libcni.PluginConfig{{Network: &cniTypes.PluginConf{
++			Type: "bridge",
++			IPAM: cniTypes.IPAM{Type: "host-local"},
++		}}},
++	}
++}
++
++func TestExperimentalNetworkIdentityBindsConfigAndExecutables(t *testing.T) {
++	dir := t.TempDir()
++	bridge := writeIdentityPlugin(t, dir, "bridge", "bridge-v1")
++	hostLocal := writeIdentityPlugin(t, dir, "host-local", "ipam-v1")
++	exec := identityExec{"bridge": bridge, "host-local": hostLocal}
++
++	first, err := networkIdentity("net-a", identityConfig(`{"name":"net-a","plugins":[{"type":"bridge"}]}`), exec, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(first.Plugins) != 2 {
++		t.Fatalf("expected bridge and IPAM identities, got %+v", first.Plugins)
++	}
++
++	changedConfig, err := networkIdentity("net-a", identityConfig(`{"name":"net-a","plugins":[{"type":"bridge","ipam":{"type":"host-local"}}]}`), exec, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := sameNetworkIdentity(first, changedConfig); err == nil {
++		t.Fatal("changed conflist bytes were accepted")
++	}
++
++	if err := os.WriteFile(hostLocal, []byte("ipam-v2"), 0755); err != nil {
++		t.Fatal(err)
++	}
++	changedPlugin, err := networkIdentity("net-a", identityConfig(`{"name":"net-a","plugins":[{"type":"bridge"}]}`), exec, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := sameNetworkIdentity(first, changedPlugin); err == nil {
++		t.Fatal("changed IPAM executable bytes were accepted")
++	}
++}
++
++func TestExperimentalNetworkIdentityRejectsUnresolvedAndNonRegularPlugins(t *testing.T) {
++	dir := t.TempDir()
++	bridge := writeIdentityPlugin(t, dir, "bridge", "bridge")
++	config := identityConfig(`{"name":"net-a","plugins":[{"type":"bridge"}]}`)
++
++	if _, err := networkIdentity("net-a", config, identityExec{}, nil); err == nil {
++		t.Fatal("unresolved executable was accepted")
++	}
++	directory := filepath.Join(dir, "not-a-file")
++	if err := os.Mkdir(directory, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := networkIdentity("net-a", config, identityExec{"bridge": directory}, nil); err == nil {
++		t.Fatal("directory plugin was accepted")
++	}
++	link := filepath.Join(dir, "bridge-link")
++	if err := os.Symlink(bridge, link); err == nil {
++		if _, err := networkIdentity("net-a", config, identityExec{"bridge": link}, nil); err == nil {
++			t.Fatal("symlink plugin was accepted")
++		}
++	}
++	nonExecutable := filepath.Join(dir, "not-executable")
++	if err := os.WriteFile(nonExecutable, []byte("data"), 0644); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := networkIdentity("net-a", config, identityExec{"bridge": nonExecutable}, nil); err == nil {
++		t.Fatal("non-executable plugin was accepted")
++	}
++	if _, err := networkIdentity("wrong-name", config, identityExec{"bridge": bridge}, nil); err == nil {
++		t.Fatal("network name mismatch was accepted")
++	}
++}
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni.go
+@@ -228,6 +228,16 @@
+ 	return initCNI(nil, "", defaultNetName, confDir, true, binDirs...)
+ }
+ 
++// InitCNIWithExec is the explicit executor variant of InitCNI. It is used by
++// experimental callers that provide a descriptor-pinning invoke.Exec; ordinary
++// callers should continue to use InitCNI.
++func InitCNIWithExec(defaultNetName, confDir, cacheDir string, exec cniinvoke.Exec, binDirs ...string) (CNIPlugin, error) {
++	if exec == nil {
++		return nil, errors.New("CNI executor must not be nil")
++	}
++	return initCNI(exec, cacheDir, defaultNetName, confDir, true, binDirs...)
++}
++
+ // InitCNIWithCache works like InitCNI except that it takes the cni cache directory as third param.
+ func InitCNIWithCache(defaultNetName, confDir, cacheDir string, binDirs ...string) (CNIPlugin, error) {
+ 	return initCNI(nil, cacheDir, defaultNetName, confDir, true, binDirs...)
+@@ -436,6 +446,24 @@
+ 	defer plugin.RUnlock()
+ 
+ 	return plugin.defaultNetName.name
++}
++
++// CaptureExperimentalNetworkIdentity returns the currently selected CNI
++// conflist and resolved executable hashes for the disabled generation
++// recovery experiment. It is evidence for later comparison, not an execution
++// pin against a concurrent same-identity file replacement.
++func (plugin *cniNetworkPlugin) CaptureExperimentalNetworkIdentity(name string) (ExperimentalNetworkIdentity, error) {
++	plugin.RLock()
++	network := plugin.networks[name]
++	if network == nil {
++		plugin.RUnlock()
++		return ExperimentalNetworkIdentity{}, fmt.Errorf("CNI network %q is unavailable", name)
++	}
++	config := network.config
++	exec := plugin.exec
++	paths := append([]string(nil), plugin.binDirs...)
++	plugin.RUnlock()
++	return networkIdentity(name, config, exec, paths)
+ }
+ 
+ func (plugin *cniNetworkPlugin) getDefaultNetwork() *cniNetwork {
+@@ -562,6 +590,20 @@
+ 
+ 		return err
+ 	}
++	if podNetwork.ExperimentalGeneration != "" {
++		if podNetwork.ExperimentalIdentity == nil || len(podNetwork.Networks) != 1 || podNetwork.Networks[0].Name != podNetwork.ExperimentalIdentity.NetworkName {
++			return errors.New("experimental generation supports exactly one identity-bound CNI network")
++		}
++		binder, ok := plugin.exec.(ExperimentalIdentityBinder)
++		if !ok {
++			return errors.New("experimental generation requires descriptor-pinned CNI execution")
++		}
++		release, err := binder.BindExperimentalNetworkIdentity(podNetwork.ExperimentalGeneration, *podNetwork.ExperimentalIdentity)
++		if err != nil {
++			return fmt.Errorf("bind CNI plugin executables to generation: %w", err)
++		}
++		defer release()
++	}
+ 
+ 	if !fromCache {
+ 		// See if we need to re-sync the configuration, which can happen
+@@ -603,9 +645,15 @@
+ 
+ 			cniNet, newRt, err = plugin.loadNetworkFromCache(network.Name, rt)
+ 			if err != nil {
++				if guardErr := experimentalCacheError(podNetwork.ExperimentalGeneration, err); guardErr != nil {
++					return guardErr
++				}
+ 				logrus.Errorf("Error loading cached network config: %v", err)
+ 				logrus.Warningf("Falling back to loading from existing plugins on disk")
+ 			} else {
++				if err := checkExperimentalGeneration(podNetwork.ExperimentalGeneration, newRt.Args); err != nil {
++					return err
++				}
+ 				// Use the updated RuntimeConf
+ 				rt = newRt
+ 			}
+@@ -615,6 +663,18 @@
+ 			cniNet = plugin.networks[network.Name]
+ 			if cniNet == nil {
+ 				return fmt.Errorf("failed to find requested network name %s", network.Name)
++			}
++		}
++		if podNetwork.ExperimentalGeneration != "" {
++			if podNetwork.ExperimentalIdentity == nil {
++				return errors.New("experimental CNI generation has no bound network identity")
++			}
++			current, err := networkIdentity(network.Name, cniNet.config, plugin.exec, plugin.binDirs)
++			if err != nil {
++				return fmt.Errorf("verify experimental CNI network identity: %w", err)
++			}
++			if err := sameNetworkIdentity(*podNetwork.ExperimentalIdentity, current); err != nil {
++				return err
+ 			}
+ 		}
+ 
+@@ -1011,9 +1071,18 @@
+ 	// Propagate existing CNI_ARGS to non-k8s consumers
+ 	for _, kvpairs := range strings.Split(os.Getenv("CNI_ARGS"), ";") {
+ 		if keyval := strings.SplitN(kvpairs, "=", 2); len(keyval) == 2 {
++			if podNetwork.ExperimentalGeneration != "" && keyval[0] == "5BSD_NETWORK_GENERATION" {
++				return nil, fmt.Errorf("reserved generation argument supplied externally")
++			}
+ 			rt.Args = append(rt.Args, [2]string{keyval[0], keyval[1]})
+ 		}
+ 	}
++	if podNetwork.ExperimentalGeneration != "" {
++		if err := checkExperimentalGenerationValue(podNetwork.ExperimentalGeneration); err != nil {
++			return nil, err
++		}
++		rt.Args = append(rt.Args, [2]string{"5BSD_NETWORK_GENERATION", podNetwork.ExperimentalGeneration})
++	}
+ 
+ 	// Add requested static IP to CNI_ARGS
+ 	ip := runtimeConfig.IP
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/types.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/types.go
+@@ -6,6 +6,38 @@
+ 	"github.com/containernetworking/cni/pkg/types"
+ )
+ 
++// ExperimentalPluginIdentity records the resolved executable identity of one
++// CNI chain component. It is integrity metadata for the disabled 5BSD
++// generation-recovery experiment, not an execution pin.
++type ExperimentalPluginIdentity struct {
++	Type   string `json:"type"`
++	Path   string `json:"path"`
++	SHA256 string `json:"sha256"`
++}
++
++// ExperimentalNetworkIdentity binds a PodNetwork to the effective CNI
++// conflist and plugin executables observed at ADD time. Callers must still
++// require a trusted/quiescent plugin directory; this does not close a
++// same-identity replacement race between verification and exec.
++type ExperimentalNetworkIdentity struct {
++	NetworkName  string                       `json:"network_name"`
++	ConfigSHA256 string                       `json:"config_sha256"`
++	Plugins      []ExperimentalPluginIdentity `json:"plugins"`
++}
++
++// ExperimentalIdentityProvider exposes an opt-in identity capture method
++// without changing the standard CNIPlugin interface or its implementations.
++type ExperimentalIdentityProvider interface {
++	CaptureExperimentalNetworkIdentity(name string) (ExperimentalNetworkIdentity, error)
++}
++
++// ExperimentalIdentityBinder requires the matching CNI executor to run each
++// plugin from a private descriptor snapshot whose bytes match this identity.
++// Implementations that only compare path hashes must not satisfy this API.
++type ExperimentalIdentityBinder interface {
++	BindExperimentalNetworkIdentity(generation string, identity ExperimentalNetworkIdentity) (func(), error)
++}
++
+ const (
+ 	// DefaultInterfaceName is the string to be used for the interface name inside the net namespace.
+ 	DefaultInterfaceName = "eth0"
+@@ -76,6 +108,10 @@
+ 
+ // PodNetwork configures the network of a pod sandbox.
+ type PodNetwork struct {
++	// ExperimentalGeneration is set only by the disabled experimental runtime
++	// integration. It is not a standard CNI argument or a recovery authority.
++	ExperimentalGeneration string
++	ExperimentalIdentity   *ExperimentalNetworkIdentity `json:"experimental_identity,omitempty"`
+ 	// Name is the name of the pod.
+ 	Name string
+ 	// Namespace is the namespace of the pod.

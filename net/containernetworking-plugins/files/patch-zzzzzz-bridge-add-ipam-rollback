@@ -1,0 +1,238 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -40,6 +40,15 @@
+ 
+ // For testcases to force an error after IPAM has been performed
+ var debugPostIPAMError error
++
++// External operations are replaceable in tests of cmdAdd's lifecycle.
++var addSetupBridge = setupBridge
++var addFindJail = gojail.JailGetByName
++var addSetupEpair = setupEpair
++var addIPAM = ipam.ExecAdd
++var delIPAM = ipam.ExecDel
++var addConfigureIface = ipam.ConfigureIface
++var addPrintResult = types.PrintResult
+ 
+ const defaultBrName = "cni0"
+ 
+@@ -488,7 +497,7 @@
+ 	return ip.EnableIP6Forward()
+ }
+ 
+-func cmdAdd(args *skel.CmdArgs) error {
++func cmdAdd(args *skel.CmdArgs) (retErr error) {
+ 	var success bool = false
+ 
+ 	n, cniVersion, err := loadNetConf(args.StdinData, args.Args)
+@@ -509,17 +518,17 @@
+ 		n.IsGW = true
+ 	}
+ 
+-	br, brInterface, err := setupBridge(n)
++	br, brInterface, err := addSetupBridge(n)
+ 	if err != nil {
+ 		return fmt.Errorf("failed in setupBridge: %v", err)
+ 	}
+ 
+-	jail, err := gojail.JailGetByName(args.Netns)
++	jail, err := addFindJail(args.Netns)
+ 	if err != nil {
+ 		return fmt.Errorf("failed to find jail %s: %v", args.Netns, err)
+ 	}
+ 
+-	hostInterface, containerInterface, err := setupEpair(jail, br, args.IfName, n.MTU, n.Vlan, n.mac)
++	hostInterface, containerInterface, err := addSetupEpair(jail, br, args.IfName, n.MTU, n.Vlan, n.mac)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -555,16 +564,16 @@
+ 
+ 	if isLayer3 {
+ 		// run the IPAM plugin and get back the config to apply
+-		r, err := ipam.ExecAdd(n.IPAM.Type, args.StdinData)
++		r, err := addIPAM(n.IPAM.Type, args.StdinData)
+ 		if err != nil {
+ 			return err
+ 		}
+ 
+ 		// release IP in case of failure
+ 		defer func() {
+-			if !success {
+-				ipam.ExecDel(n.IPAM.Type, args.StdinData)
+-			}
++			rollbackIPAM(&retErr, &success, func() error {
++				return delIPAM(n.IPAM.Type, args.StdinData)
++			})
+ 		}()
+ 
+ 		// Convert whatever the IPAM result was into the current Result type
+@@ -627,7 +636,7 @@
+ 		_, _ = sysctl.Sysctl(fmt.Sprintf("net/ipv4/conf/%s/arp_notify", args.IfName), "1")*/
+ 
+ 		// Add the IP to the interface
+-		if err := ipam.ConfigureIface(jail, args.IfName, result); err != nil {
++		if err := addConfigureIface(jail, args.IfName, result); err != nil {
+ 			return err
+ 		}
+ 
+@@ -675,9 +684,9 @@
+ 		result.DNS = n.DNS
+ 	}
+ 
+-	success = true
+-
+-	return types.PrintResult(result, cniVersion)
++	return publishResult(&success, func() error {
++		return addPrintResult(result, cniVersion)
++	})
+ }
+ 
+ func dnsConfSet(dnsConf types.DNS) bool {
+--- /dev/null
++++ plugins/freebsd/main/bridge/add_result.go
+@@ -0,0 +1,24 @@
++package main
++
++import (
++	"fmt"
++)
++
++// Publish is part of ADD: a failed write must not commit the allocation.
++func publishResult(success *bool, printResult func() error) error {
++	if err := printResult(); err != nil {
++		return err
++	}
++	*success = true
++	return nil
++}
++
++// Preserve the primary ADD error when the allocator cannot be rolled back.
++func rollbackIPAM(result *error, success *bool, del func() error) {
++	if *success {
++		return
++	}
++	if err := del(); err != nil {
++		*result = fmt.Errorf("%w; IPAM rollback failed: %v", *result, err)
++	}
++}
+--- /dev/null
++++ plugins/freebsd/main/bridge/add_result_test.go
+@@ -0,0 +1,39 @@
++package main
++
++import (
++	"errors"
++	"strings"
++	"testing"
++)
++
++func TestPublishAndRollback(t *testing.T) {
++	writeErr := errors.New("output failed")
++	delErr := errors.New("allocator failed")
++	for _, tc := range []struct {
++		name       string
++		write, del error
++		wantDel    bool
++	}{
++		{"success", nil, nil, false}, {"write failure", writeErr, nil, true}, {"both errors", writeErr, delErr, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			success := false
++			calls := 0
++			result := publishResult(&success, func() error { return tc.write })
++			rollbackIPAM(&result, &success, func() error { calls++; return tc.del })
++			if (calls == 1) != tc.wantDel || !errors.Is(result, tc.write) || (tc.del != nil && !strings.Contains(result.Error(), tc.del.Error())) {
++				t.Fatalf("success=%v calls=%d err=%v", success, calls, result)
++			}
++		})
++	}
++}
++func TestEarlyErrorRollback(t *testing.T) {
++	original := errors.New("configuration failed")
++	primary := original
++	failure := errors.New("cleanup failed")
++	success := false
++	rollbackIPAM(&primary, &success, func() error { return failure })
++	if !strings.Contains(primary.Error(), failure.Error()) || !errors.Is(primary, original) {
++		t.Fatal(primary)
++	}
++}
+--- /dev/null
++++ plugins/freebsd/main/bridge/add_lifecycle_test.go
+@@ -0,0 +1,75 @@
++package main
++
++import (
++	"errors"
++	"net"
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++	"github.com/containernetworking/cni/pkg/types"
++	current "github.com/containernetworking/cni/pkg/types/100"
++	"github.com/gizahNL/gojail"
++)
++
++func TestCmdAddIPAMLifecycle(t *testing.T) {
++	oldBridge, oldJail, oldEpair := addSetupBridge, addFindJail, addSetupEpair
++	oldAdd, oldDel, oldConfigure, oldPrint := addIPAM, delIPAM, addConfigureIface, addPrintResult
++	defer func() {
++		addSetupBridge, addFindJail, addSetupEpair = oldBridge, oldJail, oldEpair
++		addIPAM, delIPAM, addConfigureIface, addPrintResult = oldAdd, oldDel, oldConfigure, oldPrint
++	}()
++	addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) {
++		return &net.Interface{Name: "testbridge"}, &current.Interface{Name: "testbridge"}, nil
++	}
++	addFindJail = func(string) (gojail.Jail, error) { return nil, nil }
++	addSetupEpair = func(gojail.Jail, *net.Interface, string, int, int, string) (*current.Interface, *current.Interface, error) {
++		return &current.Interface{Name: "host"}, &current.Interface{Name: "eth0"}, nil
++	}
++	_, network, _ := net.ParseCIDR("10.7.0.2/24")
++	network.IP = net.ParseIP("10.7.0.2")
++	writeErr := errors.New("write failed")
++	allocErr := errors.New("allocation failed")
++	confErr := errors.New("configure failed")
++	rollbackErr := errors.New("rollback failed")
++	cases := []struct {
++		name                              string
++		alloc, configure, write, rollback error
++		add, del, print                   int
++	}{
++		{"success", nil, nil, nil, nil, 1, 0, 1},
++		{"output failure", nil, nil, writeErr, nil, 1, 1, 1},
++		{"output and rollback failure", nil, nil, writeErr, rollbackErr, 1, 1, 1},
++		{"configure and rollback failure", nil, confErr, nil, rollbackErr, 1, 1, 0},
++		{"allocation failure", allocErr, nil, nil, nil, 1, 0, 0},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			ac, dc, pc := 0, 0, 0
++			addIPAM = func(string, []byte) (types.Result, error) {
++				ac++
++				if tc.alloc != nil {
++					return nil, tc.alloc
++				}
++				return &current.Result{CNIVersion: current.ImplementedSpecVersion, IPs: []*current.IPConfig{{Address: *network}}}, nil
++			}
++			delIPAM = func(string, []byte) error { dc++; return tc.rollback }
++			addConfigureIface = func(gojail.Jail, string, *current.Result) error { return tc.configure }
++			addPrintResult = func(types.Result, string) error { pc++; return tc.write }
++			err := cmdAdd(&skel.CmdArgs{Netns: "test", IfName: "eth0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","ipam":{"type":"host-local"}}`)})
++			primary := tc.alloc
++			if primary == nil {
++				primary = tc.configure
++			}
++			if primary == nil {
++				primary = tc.write
++			}
++			if !errors.Is(err, primary) || ac != tc.add || dc != tc.del || pc != tc.print {
++				t.Fatalf("err=%v add=%d del=%d print=%d", err, ac, dc, pc)
++			}
++			if tc.rollback != nil && (err == nil || !strings.Contains(err.Error(), tc.rollback.Error())) {
++				t.Fatalf("missing rollback error: %v", err)
++			}
++		})
++	}
++}

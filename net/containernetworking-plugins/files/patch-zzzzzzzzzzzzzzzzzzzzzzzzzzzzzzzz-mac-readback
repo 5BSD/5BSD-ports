@@ -1,0 +1,198 @@
+--- pkg/ip/link_freebsd.go.orig
++++ pkg/ip/link_freebsd.go
+@@ -28,6 +28,8 @@
+ 	"golang.org/x/sys/unix"
+ )
+ 
++var epairInterfaceByName = net.InterfaceByName
++
+ // Attempt to clean up epair interfaces after an error
+ func cleanEpair(epairA string) {
+ 	_ = exec.Command("ifconfig", epairA, "destroy").Run()
+@@ -77,6 +79,26 @@
+ 	return nil
+ }
+ 
++// refreshedEpair reads the address after configuration. A name can be reused;
++// the index comparison detects some replacements but is not an atomic identity proof.
++func refreshedEpair(original *net.Interface, lookup func(string) (*net.Interface, error)) (*net.Interface, error) {
++	current, err := lookup(original.Name)
++	if err != nil {
++		return nil, fmt.Errorf("lookup configured epair %s: %w", original.Name, err)
++	}
++	if current == nil || current.Index != original.Index || current.Name != original.Name {
++		return nil, fmt.Errorf("configured epair %s changed identity", original.Name)
++	}
++	return current, nil
++}
++
++func setEpairMAC(original *net.Interface, mac string, set func(string, string) error, lookup func(string) (*net.Interface, error)) (*net.Interface, error) {
++	if err := set(original.Name, mac); err != nil {
++		return nil, fmt.Errorf("set link %s interface %s: %w", mac, original.Name, err)
++	}
++	return refreshedEpair(original, lookup)
++}
++
+ func makeEpair(contName, hostName string, mtu int, mac string, contNS gojail.Jail) (*net.Interface, *net.Interface, error) {
+ 	if err := validateEpairInputs(contName, hostName, mtu, contNS); err != nil {
+ 		return nil, nil, err
+@@ -98,7 +120,7 @@
+ 		cleanEpair(epairA)
+ 		return nil, nil, fmt.Errorf("failed to rename interface %s: %v", epairA, err)
+ 	}
+-	ifA, err := net.InterfaceByName(hostName)
++	ifA, err := epairInterfaceByName(hostName)
+ 	if err != nil {
+ 		cleanEpair(hostName)
+ 		return nil, nil, fmt.Errorf("failed to lookup interface %s: %v", hostName, err)
+@@ -114,7 +136,7 @@
+ 		}
+ 	}
+ 
+-	ifB, err := net.InterfaceByName(epairB)
++	ifB, err := epairInterfaceByName(epairB)
+ 	if err != nil {
+ 		cleanEpair(ifA.Name)
+ 		return nil, nil, fmt.Errorf("failed to lookup interface %s: %v", epairB, err)
+@@ -126,9 +148,13 @@
+ 		}
+ 	}
+ 	if mac != "" {
+-		if err := exec.Command("ifconfig", ifB.Name, "link", mac).Run(); err != nil {
+-			cleanEpair(ifA.Name)
+-			return nil, nil, fmt.Errorf("failed to set link %s interface %s: %v", mac, ifB.Name, err)
++		// On failure the name may no longer identify our interface. Preserve
++		// the possible epair instead of destroying an unverified replacement.
++		ifB, err = setEpairMAC(ifB, mac, func(name, value string) error {
++			return exec.Command("ifconfig", name, "link", value).Run()
++		}, epairInterfaceByName)
++		if err != nil {
++			return nil, nil, fmt.Errorf("failed to configure epair MAC: %w", err)
+ 		}
+ 	}
+ 
+--- /dev/null
++++ pkg/ip/link_mac_result_test.go
+@@ -0,0 +1,122 @@
++package ip
++
++import (
++	"errors"
++	"net"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestRefreshedEpair(t *testing.T) {
++	original := &net.Interface{Name: "epair3b", Index: 42, HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, 1}}
++	expected := &net.Interface{Name: "epair3b", Index: 42, HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, 2}}
++	got, err := refreshedEpair(original, func(s string) (*net.Interface, error) {
++		if s != original.Name {
++			t.Fatal(s)
++		}
++		return expected, nil
++	})
++	if err != nil || got.HardwareAddr.String() != "02:00:00:00:00:02" {
++		t.Fatalf("got=%v err=%v", got, err)
++	}
++	for _, tc := range []struct {
++		name string
++		val  *net.Interface
++		err  error
++	}{{"lookup failure", nil, errors.New("gone")}, {"missing", nil, nil}, {"replacement", &net.Interface{Name: "epair3b", Index: 43}, nil}, {"renamed", &net.Interface{Name: "other", Index: 42}, nil}} {
++		t.Run(tc.name, func(t *testing.T) {
++			_, err := refreshedEpair(original, func(string) (*net.Interface, error) { return tc.val, tc.err })
++			if err == nil {
++				t.Fatal("expected failure")
++			}
++		})
++	}
++}
++
++func TestSetEpairMACUsesReadback(t *testing.T) {
++	old := &net.Interface{Name: "epair3b", Index: 42, HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, 1}}
++	actual := &net.Interface{Name: "epair3b", Index: 42, HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, 3}}
++	setCalled := false
++	got, err := setEpairMAC(old, "random", func(name, mac string) error {
++		setCalled = true
++		if name != old.Name || mac != "random" {
++			t.Fatal(name, mac)
++		}
++		return nil
++	}, func(name string) (*net.Interface, error) {
++		if !setCalled {
++			t.Fatal("read before setting")
++		}
++		return actual, nil
++	})
++	if err != nil || got.HardwareAddr.String() != "02:00:00:00:00:03" {
++		t.Fatalf("result %v %v", got, err)
++	}
++	sentinel := errors.New("set failed")
++	_, err = setEpairMAC(old, "random", func(string, string) error { return sentinel }, func(string) (*net.Interface, error) { t.Fatal("readback after set failed"); return nil, nil })
++	if !errors.Is(err, sentinel) {
++		t.Fatalf("set error lost: %v", err)
++	}
++}
++
++func TestMakeEpairMACReadback(t *testing.T) {
++	for _, tc := range []struct {
++		name     string
++		readErr  bool
++		replaced bool
++		setErr   bool
++	}{{name: "success"}, {name: "read failure", readErr: true}, {name: "replacement", replaced: true}, {name: "set failure", setErr: true}} {
++		t.Run(tc.name, func(t *testing.T) {
++			d := t.TempDir()
++			log := filepath.Join(d, "commands")
++			script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$COMMAND_LOG\"\nif [ \"$*\" = 'epair create' ]; then printf 'epair77a\\n'; fi\nif [ \"$FAIL_SET\" = yes ] && [ \"$2\" = link ]; then exit 1; fi\n"
++			if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte(script), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", d)
++			t.Setenv("COMMAND_LOG", log)
++			if tc.setErr {
++				t.Setenv("FAIL_SET", "yes")
++			}
++			prev := epairInterfaceByName
++			defer func() { epairInterfaceByName = prev }()
++			count := 0
++			epairInterfaceByName = func(name string) (*net.Interface, error) {
++				if name == "vnettest" {
++					return &net.Interface{Name: name, Index: 1}, nil
++				}
++				if name != "epair77b" {
++					t.Fatalf("unexpected lookup %q", name)
++				}
++				count++
++				if count == 1 {
++					return &net.Interface{Name: name, Index: 2, HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, 1}}, nil
++				}
++				if tc.readErr {
++					return nil, errors.New("read failed")
++				}
++				idx := 2
++				if tc.replaced {
++					idx = 3
++				}
++				return &net.Interface{Name: name, Index: idx, HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, 3}}, nil
++			}
++			_, b, err := makeEpair("eth0", "vnettest", 0, "random", preflightTestJail{})
++			commands, e := os.ReadFile(log)
++			if e != nil {
++				t.Fatal(e)
++			}
++			if tc.readErr || tc.replaced || tc.setErr {
++				if err == nil || strings.Contains(string(commands), "destroy") || strings.Contains(string(commands), " vnet ") {
++					t.Fatalf("error=%v commands=%s", err, commands)
++				}
++				return
++			}
++			if err != nil || b.HardwareAddr.String() != "02:00:00:00:00:03" || count != 2 || !strings.Contains(string(commands), "epair77b vnet jail") {
++				t.Fatalf("b=%v err=%v count=%d commands=%s", b, err, count, commands)
++			}
++		})
++	}
++}

@@ -35,22 +35,32 @@ int main() {
     }
     auto largest = update_cpu_mask(json{{"cpu", {{"cpus", std::to_string(CPU_SETSIZE - 1)}}}});
     check(largest && CPU_COUNT(&*largest) == 1 && CPU_ISSET(CPU_SETSIZE - 1, &*largest));
-    // Create-time placement must share update validation without confusing
-    // CPU placement with the remaining, unsupported create-time resources.
+    // Create-time must fail closed for resource fields without enforcement.
     for (auto config : std::vector<json>{json::object(), {{"linux", nullptr}},
             {{"linux", {{"resources", nullptr}}}},
-            {{"linux", {{"resources", {{"cpu", nullptr}}}}}}})
+            {{"linux", {{"resources", json::object()}}}}})
         check(!ocijail::create_cpu_mask(config));
-    auto create_config = [](json cpu) {
-        return json{{"linux", {{"resources", {{"cpu", cpu}, {"memory", {{"limit", 1024}}}}}}}};
+    auto create_config = [](json cpu, json memory = json::object()) {
+        return json{{"linux", {{"resources", {{"cpu", cpu}, {"memory", memory}}}}}};
     };
-    auto initial = ocijail::create_cpu_mask(create_config({{"cpus", "1"}, {"shares", 2}}));
+    auto initial = ocijail::create_cpu_mask(create_config({{"cpus", "1"}, {"shares", 2},
+                                                            {"quota", -1}, {"period", 100000}}));
     check(initial && CPU_COUNT(&*initial) == 1 && CPU_ISSET(1, &*initial));
-    check(!ocijail::create_cpu_mask(create_config({{"shares", 2}})));
+    check(!ocijail::create_cpu_mask(create_config({{"mems", ""}})));
+    check(!ocijail::create_cpu_mask(create_config({{"quota", -1}})));
+    check(!ocijail::create_cpu_mask(create_config({{"period", 100000}})));
     for (auto config : std::vector<json>{{{"linux", 1}},
-            {{"linux", {{"resources", true}}}}, create_config(1),
+            {{"linux", {{"resources", true}}}},
+            {{"linux", {{"resources", {{"cpu", nullptr}}}}}}, create_config(1),
             create_config({{"cpus", nullptr}}), create_config({{"cpus", "1-0"}}),
-            create_config({{"cpus", "0,"}})}) {
+            create_config({{"cpus", "0,"}}),
+            create_config({{"cpus", "0"}, {"shares", 1024}}),
+            create_config({{"cpus", "0"}, {"quota", 50000}}),
+            create_config({{"cpus", "0"}, {"period", 200000}}),
+            create_config({{"shares", 1024}}), create_config({{"quota", 50000}}),
+            create_config({{"period", 200000}}), create_config(json::object(), {{"limit", 1024}}),
+            create_config(json::object(), {{"swap", 2048}}),
+            json{{"linux", {{"resources", {{"pids", {{"limit", 20}}}}}}}}}) {
         bool rejected = false;
         try { ocijail::create_cpu_mask(config); } catch (const std::exception&) { rejected = true; }
         check(rejected);

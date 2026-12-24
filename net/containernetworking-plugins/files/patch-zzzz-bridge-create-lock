@@ -1,0 +1,368 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -329,13 +329,17 @@
+ }
+ 
+ func ensureBridge(brName string, mtu int, promiscMode, vlanFiltering bool) (*net.Interface, error) {
+-	br, err := bridgeByName(brName)
+-
+-	if err != nil {
+-		if err = createBridge(brName,
+-			func() error { return exec.Command("ifconfig", "bridge", "create", "name", brName).Run() },
+-			bridgeByName,
+-			verifyBridgeType); err != nil {
++	_, err := bridgeByName(brName)
++	if err != nil {
++		err = withBridgeCreateLock("/var/run", 0, brName, func() error {
++			if _, err := bridgeByName(brName); err == nil {
++				return nil
++			}
++			return createBridge(brName,
++				func() error { return exec.Command("ifconfig", "bridge", "create", "name", brName).Run() },
++				bridgeByName, verifyBridgeType)
++		})
++		if err != nil {
+ 			return nil, err
+ 		}
+ 	}
+@@ -348,7 +352,7 @@
+ 
+ 	// Re-fetch link to read all attributes and if it already existed,
+ 	// ensure it's really a bridge with similar configuration
+-	br, err = bridgeByName(brName)
++	br, err := bridgeByName(brName)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+--- /dev/null
++++ plugins/freebsd/main/bridge/bridge_create_lock.go
+@@ -0,0 +1,86 @@
++//go:build freebsd
++
++package main
++
++import (
++	"crypto/sha256"
++	"fmt"
++	"sync"
++	"syscall"
++
++	"golang.org/x/sys/unix"
++)
++
++// POSIX record locks are process-associated, so serialize goroutines too.
++// Never unlink the lock file: that would permit two lock inodes.
++type bridgeMutex struct {
++	mu   sync.Mutex
++	refs int
++}
++
++var bridgeMutexMap = struct {
++	sync.Mutex
++	byName map[string]*bridgeMutex
++}{byName: make(map[string]*bridgeMutex)}
++
++func lockBridgeProcess(name string) func() {
++	bridgeMutexMap.Lock()
++	entry := bridgeMutexMap.byName[name]
++	if entry == nil {
++		entry = &bridgeMutex{}
++		bridgeMutexMap.byName[name] = entry
++	}
++	entry.refs++
++	bridgeMutexMap.Unlock()
++	entry.mu.Lock()
++	return func() {
++		entry.mu.Unlock()
++		bridgeMutexMap.Lock()
++		entry.refs--
++		if entry.refs == 0 {
++			delete(bridgeMutexMap.byName, name)
++		}
++		bridgeMutexMap.Unlock()
++	}
++}
++
++func withBridgeCreateLock(dir string, owner uint32, name string, fn func() error) error {
++	unlock := lockBridgeProcess(name)
++	defer unlock()
++	d, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
++	if err != nil {
++		return fmt.Errorf("bridge lock directory: %w", err)
++	}
++	defer syscall.Close(d)
++	var st syscall.Stat_t
++	if err = syscall.Fstat(d, &st); err != nil {
++		return err
++	}
++	if st.Uid != owner || st.Mode&0022 != 0 {
++		return fmt.Errorf("unsafe bridge lock directory")
++	}
++	key := sha256.Sum256([]byte(name))
++	filename := fmt.Sprintf("cni-bridge-%x.lock", key)
++	fd, err := unix.Openat(d, filename, syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
++	if err != nil {
++		return fmt.Errorf("bridge lock file: %w", err)
++	}
++	defer syscall.Close(fd)
++	if err = syscall.Fstat(fd, &st); err != nil {
++		return err
++	}
++	if st.Mode&syscall.S_IFMT != syscall.S_IFREG || st.Uid != owner || st.Mode&0777 != 0600 || st.Nlink != 1 {
++		return fmt.Errorf("unsafe bridge lock file")
++	}
++	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: 0, Len: 0}
++	for {
++		err = syscall.FcntlFlock(uintptr(fd), syscall.F_SETLKW, &lock)
++		if err != syscall.EINTR {
++			break
++		}
++	}
++	if err != nil {
++		return fmt.Errorf("bridge lock acquisition: %w", err)
++	}
++	return fn()
++}
+--- /dev/null
++++ plugins/freebsd/main/bridge/bridge_create_lock_test.go
+@@ -0,0 +1,240 @@
++//go:build freebsd
++
++package main
++
++import (
++	"crypto/sha256"
++	"fmt"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++)
++
++func TestBridgeCreateLockProcess(t *testing.T) {
++	dir := os.Getenv("BRIDGE_LOCK_TEST_DIR")
++	if dir != "" {
++		err := withBridgeCreateLock(dir, uint32(os.Getuid()), "test-bridge", func() error {
++			f, e := os.OpenFile(filepath.Join(dir, "events"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
++			if e != nil {
++				return e
++			}
++			defer f.Close()
++			fmt.Fprintln(f, "start")
++			if _, err := os.Stat(filepath.Join(dir, "bridge-exists")); os.IsNotExist(err) {
++				if err := os.WriteFile(filepath.Join(dir, "bridge-exists"), []byte("created"), 0600); err != nil {
++					return err
++				}
++				fmt.Fprintln(f, "create")
++			}
++			time.Sleep(100 * time.Millisecond)
++			fmt.Fprintln(f, "end")
++			return nil
++		})
++		if err != nil {
++			t.Fatal(err)
++		}
++		return
++	}
++	dir = t.TempDir()
++	if err := os.Chmod(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	cmds := make([]*exec.Cmd, 4)
++	for i := range cmds {
++		cmds[i] = exec.Command(os.Args[0], "-test.run=^TestBridgeCreateLockProcess$")
++		cmds[i].Env = append(os.Environ(), "BRIDGE_LOCK_TEST_DIR="+dir)
++		if err := cmds[i].Start(); err != nil {
++			t.Fatal(err)
++		}
++	}
++	for _, cmd := range cmds {
++		if err := cmd.Wait(); err != nil {
++			t.Fatal(err)
++		}
++	}
++	b, err := os.ReadFile(filepath.Join(dir, "events"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if strings.Count(string(b), "create\n") != 1 || strings.Replace(string(b), "create\n", "", 1) != strings.Repeat("start\nend\n", 4) {
++		t.Fatalf("critical sections overlap: %s", b)
++	}
++}
++
++func TestBridgeCreateLockRejectsSymlink(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.Chmod(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	target := filepath.Join(dir, "target")
++	if err := os.WriteFile(target, nil, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink(target, filepath.Join(dir, fmt.Sprintf("cni-bridge-%x.lock", sha256.Sum256([]byte("test-bridge"))))); err != nil {
++		t.Fatal(err)
++	}
++	called := false
++	err := withBridgeCreateLock(dir, uint32(os.Getuid()), "test-bridge", func() error { called = true; return nil })
++	if err == nil || called {
++		t.Fatal("symlink lock accepted")
++	}
++}
++
++func TestBridgeCreateLockUnsafeFile(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.Chmod(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	path := filepath.Join(dir, fmt.Sprintf("cni-bridge-%x.lock", sha256.Sum256([]byte("test-bridge"))))
++	if err := os.WriteFile(path, nil, 0644); err != nil {
++		t.Fatal(err)
++	}
++	called := false
++	err := withBridgeCreateLock(dir, uint32(os.Getuid()), "test-bridge", func() error { called = true; return nil })
++	if err == nil || called {
++		t.Fatal("unsafe file accepted")
++	}
++}
++
++func TestBridgeCreateLockReleasesAfterCallbackError(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.Chmod(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	if err := withBridgeCreateLock(dir, uint32(os.Getuid()), "test-bridge", func() error { return fmt.Errorf("intentional") }); err == nil {
++		t.Fatal("callback failure lost")
++	}
++	called := false
++	if err := withBridgeCreateLock(dir, uint32(os.Getuid()), "test-bridge", func() error { called = true; return nil }); err != nil || !called {
++		t.Fatalf("lock not released: %v", err)
++	}
++}
++
++func TestBridgeCreateLockProcessDeath(t *testing.T) {
++	if dir := os.Getenv("BRIDGE_LOCK_DEATH_DIR"); dir != "" {
++		if err := withBridgeCreateLock(dir, uint32(os.Getuid()), "test-bridge", func() error {
++			if err := os.WriteFile(filepath.Join(dir, "held"), nil, 0600); err != nil {
++				return err
++			}
++			time.Sleep(30 * time.Second)
++			return nil
++		}); err != nil {
++			t.Fatal(err)
++		}
++		return
++	}
++	dir := t.TempDir()
++	if err := os.Chmod(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	cmd := exec.Command(os.Args[0], "-test.run=^TestBridgeCreateLockProcessDeath$")
++	cmd.Env = append(os.Environ(), "BRIDGE_LOCK_DEATH_DIR="+dir)
++	if err := cmd.Start(); err != nil {
++		t.Fatal(err)
++	}
++	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
++	deadline := time.Now().Add(5 * time.Second)
++	for {
++		if _, err := os.Stat(filepath.Join(dir, "held")); err == nil {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("holder did not acquire lock")
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	if err := cmd.Process.Kill(); err != nil {
++		t.Fatal(err)
++	}
++	_ = cmd.Wait()
++	done := make(chan error, 1)
++	go func() {
++		done <- withBridgeCreateLock(dir, uint32(os.Getuid()), "test-bridge", func() error { return nil })
++	}()
++	select {
++	case err := <-done:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-time.After(5 * time.Second):
++		t.Fatal("lock not released on process death")
++	}
++}
++
++func TestBridgeCreateLockDifferentBridges(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.Chmod(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	cmd := exec.Command(os.Args[0], "-test.run=^TestBridgeCreateLockProcessDeath$")
++	cmd.Env = append(os.Environ(), "BRIDGE_LOCK_DEATH_DIR="+dir)
++	if err := cmd.Start(); err != nil {
++		t.Fatal(err)
++	}
++	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
++	deadline := time.Now().Add(5 * time.Second)
++	for {
++		if _, err := os.Stat(filepath.Join(dir, "held")); err == nil {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("holder did not acquire lock")
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	done := make(chan error, 1)
++	go func() {
++		done <- withBridgeCreateLock(dir, uint32(os.Getuid()), "different-bridge", func() error { return nil })
++	}()
++	select {
++	case err := <-done:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-time.After(2 * time.Second):
++		t.Fatal("unrelated bridge blocked")
++	}
++}
++
++func TestBridgeCreateLockGoroutineScope(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.Chmod(dir, 0700); err != nil {
++		t.Fatal(err)
++	}
++	held := make(chan struct{})
++	release := make(chan struct{})
++	done := make(chan error, 1)
++	go func() {
++		done <- withBridgeCreateLock(dir, uint32(os.Getuid()), "same", func() error { close(held); <-release; return nil })
++	}()
++	<-held
++	other := make(chan error, 1)
++	go func() { other <- withBridgeCreateLock(dir, uint32(os.Getuid()), "other", func() error { return nil }) }()
++	select {
++	case err := <-other:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-time.After(2 * time.Second):
++		close(release)
++		t.Fatal("unrelated goroutine blocked")
++	}
++	same := make(chan error, 1)
++	go func() { same <- withBridgeCreateLock(dir, uint32(os.Getuid()), "same", func() error { return nil }) }()
++	select {
++	case <-same:
++		close(release)
++		t.Fatal("same-name lock was not held")
++	case <-time.After(100 * time.Millisecond):
++	}
++	close(release)
++	if err := <-done; err != nil {
++		t.Fatal(err)
++	}
++	if err := <-same; err != nil {
++		t.Fatal(err)
++	}
++}

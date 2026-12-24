@@ -33,6 +33,7 @@ try:
  shutil.copytree(service_tools/'root',root,symlinks=True,dirs_exist_ok=True)
  r['service_tool_manifest_sha256']=sha(service_tools/'result.json')
  (root/'etc/rc.conf').write_text('crio_enable="NO"\nkubelet_enable="NO"\n')
+ with (root/'boot/loader.conf').open('a') as f:f.write('virtio_random_load="YES"\n')
  script=Path(__file__).with_name('guest-native-control-plane.sh')
  shutil.copy2(script,root/'tests/guest-oci-smoke.sh');run(['sh','-n',str(script)])
  for key in (root/'etc/ssh').glob('ssh_host_*'):key.unlink()
@@ -50,7 +51,7 @@ try:
  (w/'inputs.json').write_text(json.dumps({'scope':r['scope'],'parent_manifest_sha256':r['parent_manifest_sha256'],'files':hashes},indent=2)+'\n')
  run(['makefs','-t','ffs','-o','version=2','-s','6g','-F',str(w/'ownership.mtree'),str(w/'root.ufs'),str(root)])
  run(['mkimg','-s','gpt','-b',str(root/'boot/pmbr'),'-p','freebsd-boot:='+str(root/'boot/gptboot'),'-p','freebsd-ufs:='+str(w/'root.ufs'),'-o',str(w/'guest.img')])
- cmd=['/usr/local/bin/qemu-system-x86_64','-accel','tcg','-machine','q35','-cpu','max','-m','3072','-smp','2','-drive','file='+str(w/'guest.img')+',format=raw,if=virtio','-netdev','user,id=nat,hostfwd=tcp:127.0.0.1:22242-:22','-device','virtio-net-pci,netdev=nat,mac=52:54:00:55:02:01','-netdev','socket,id=cluster,listen=127.0.0.1:22444','-device','virtio-net-pci,netdev=cluster,mac=52:54:00:55:02:02','-display','none','-monitor','unix:'+str(w/'monitor.sock')+',server=on,wait=off','-serial','file:'+str(w/'serial.log')]
+ cmd=['/usr/local/bin/qemu-system-x86_64','-accel','tcg','-machine','q35','-cpu','max','-m','3072','-smp','2','-object','rng-random,id=rng0,filename=/dev/urandom','-device','virtio-rng-pci,rng=rng0','-drive','file='+str(w/'guest.img')+',format=raw,if=virtio','-netdev','user,id=nat,hostfwd=tcp:127.0.0.1:22242-:22','-device','virtio-net-pci,netdev=nat,mac=52:54:00:55:02:01','-netdev','socket,id=cluster,listen=127.0.0.1:22444','-device','virtio-net-pci,netdev=cluster,mac=52:54:00:55:02:02','-display','none','-monitor','unix:'+str(w/'monitor.sock')+',server=on,wait=off','-serial','file:'+str(w/'serial.log')]
  (w/'run-command.json').write_text(json.dumps({'command':cmd,'cpus':2,'memory_mib':3072,'scope':r['scope']},indent=2)+'\n')
  r.update(result='BUILT',guest_image_sha256=sha(w/'guest.img'),boot_test='NOT_RUN',runtime_test='NOT_RUN')
 except Exception as e:r.update(result='FAIL',error=str(e))

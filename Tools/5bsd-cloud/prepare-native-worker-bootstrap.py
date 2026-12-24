@@ -8,11 +8,29 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import tempfile
 import ipaddress
 import yaml
 
 ENDPOINT = '172.30.56.1:6443'
-FILES = ('usr/local/etc/kubernetes/kubeadm.yaml', 'usr/local/etc/kubernetes/pki/ca.crt')
+FILES = ('usr/local/etc/kubernetes/kubeadm.yaml', 'usr/local/etc/kubernetes/pki/ca.crt',
+         'usr/local/etc/kubernetes/pki/apiserver.crt')
+
+
+def check_api_certificates(ca, leaf):
+    # Verify the exact receipt-checked bytes, not paths that could be replaced
+    # between hashing and OpenSSL reading them. This is an offline preflight;
+    # it does not establish the identity or health of a running API server.
+    with tempfile.TemporaryDirectory(prefix='native-api-pki-') as temp:
+        ca_path, leaf_path = Path(temp) / 'ca.crt', Path(temp) / 'apiserver.crt'
+        ca_path.write_bytes(ca)
+        leaf_path.write_bytes(leaf)
+        for path in (ca_path, leaf_path):
+            subprocess.run(['openssl', 'x509', '-in', str(path), '-noout',
+                            '-checkend', '300'], capture_output=True, check=True)
+        subprocess.run(['openssl', 'verify', '-purpose', 'sslserver',
+                        '-verify_ip', ENDPOINT.rsplit(':', 1)[0], '-CAfile',
+                        str(ca_path), str(leaf_path)], capture_output=True, check=True)
 
 
 def read_prepared(src):
@@ -46,6 +64,7 @@ def read_prepared(src):
         raise ValueError('unexpected cluster configuration')
     if cluster.get('controlPlaneEndpoint') != ENDPOINT:
         raise ValueError('unexpected native lab control plane endpoint')
+    check_api_certificates(contents[1], contents[2])
     return hashlib.sha256(report_bytes).hexdigest(), init, cluster, contents[1]
 
 
@@ -78,7 +97,8 @@ def prepare(src, work, worker_os='linux', node_ip='172.30.56.2', node_name=None)
             'patches': {'directory': ('/etc/kubernetes/5bsd-lab-linux-patches' if worker_os == 'linux'
                                       else '/usr/local/etc/kubernetes/5bsd-lab-patches')},
             'discovery': {'bootstrapToken': {'apiServerEndpoint': ENDPOINT, 'token': token, 'caCertHashes': [pin]}},
-            'nodeRegistration': {'name': node_name}}
+            'nodeRegistration': {'name': node_name,
+                                 'kubeletExtraArgs': [{'name': 'node-ip', 'value': str(address)}]}}
     if worker_os == 'linux':
         join['nodeRegistration']['criSocket'] = 'unix:///run/containerd/containerd.sock'
         patch = {'authentication': {'x509': {'clientCAFile': '/etc/kubernetes/pki/ca.crt'}},

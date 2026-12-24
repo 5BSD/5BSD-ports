@@ -23,6 +23,7 @@ POLICY_TESTS = {
     'TestFreeBSDResourcePolicies', 'TestSetFreeBSDCPUAffinity',
     'TestFreeBSDStaticCPUAdmissionToJailAffinity',
 }
+OS_ADMISSION_TESTS = {'TestRejectPodAdmissionBasedOnOSFieldForOS'}
 POLICY_TEST_PATTERN = '(TestFreeBSDResourcePolicies|TestSetFreeBSDCPUAffinity|TestFreeBSDStaticCPUAdmissionToJailAffinity)'
 
 
@@ -105,7 +106,7 @@ def main():
     parser.add_argument('--ports', type=Path, required=True)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--expected-portrevision', type=int, required=True,
-                        help='explicit reviewed revision; candidate 6 is not promoted 7')
+                        help='explicit reviewed candidate port revision')
     args = parser.parse_args()
     ports, work = args.ports.resolve(), args.work.resolve()
     if not all(p.is_relative_to('/usr/obj') for p in (ports, work)):
@@ -124,7 +125,7 @@ def main():
     os.umask(0o077)
     work.mkdir()
     shutil.copyfile(__file__, work/'builder.py')
-    report = {'result': 'RUNNING', 'scope': 'Kubelet package; complete cadvisor package and FreeBSD static CPU policy/CRI-affinity tests; no live exclusive allocation, fractional CPU quota or conformance proof',
+    report = {'result': 'RUNNING', 'scope': 'Kubelet package; complete cadvisor package, FreeBSD static CPU policy/CRI-affinity tests, and explicit Linux-pod OS admission test; no live exclusive allocation, fractional CPU quota or conformance proof',
               'port_inputs': before, 'builder_sha256': builder_hash,
               'portrevision': revision, 'expected_portrevision': args.expected_portrevision,
               'logical_cpus': cpus, 'commands': [], 'tests': {}}
@@ -143,6 +144,7 @@ def main():
     steps = [('checksum', 'checksum', None, None), ('patch', 'patch', None, None),
              ('test-cadvisor', 'test', './pkg/kubelet/cadvisor', CADVISOR_TESTS),
              ('test-cm-policy', 'test', './pkg/kubelet/cm', POLICY_TESTS),
+             ('test-os-admission', 'test', './pkg/kubelet/lifecycle', OS_ADMISSION_TESTS),
              ('test-cm-subtree', 'test', './pkg/kubelet/cm/...', None),
              ('stage', 'stage', None, None), ('check-plist', 'check-plist', None, None),
              ('package', 'package', None, None)]
@@ -159,6 +161,8 @@ def main():
                 flags += ' -p=1 -parallel=1' if label == 'test-cm-subtree' else ' -p='+str(cpus)
                 if label == 'test-cm-policy':
                     flags += ' '+policy_test_flag()
+                if label == 'test-os-admission':
+                    flags += ' -run=^TestRejectPodAdmissionBasedOnOSFieldForOS$'
                 if label == 'test-cm-subtree':
                     wrkdir = work/'workdirs'/str(port).lstrip('/')/'work'
                     roots = list(wrkdir.glob('kubernetes-*/go.mod'))

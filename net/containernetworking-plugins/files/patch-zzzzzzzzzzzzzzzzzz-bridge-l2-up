@@ -1,0 +1,52 @@
+--- plugins/freebsd/main/bridge/bridge.go
++++ plugins/freebsd/main/bridge/bridge.go
+@@ -33,6 +33,7 @@
+ 	"github.com/containernetworking/cni/pkg/version"
+ 	"github.com/containernetworking/plugins/pkg/ip"
+ 	"github.com/containernetworking/plugins/pkg/ipam"
++	"github.com/containernetworking/plugins/pkg/utils"
+ 	"github.com/sirupsen/logrus"
+ 
+ 	bv "github.com/containernetworking/plugins/pkg/utils/buildversion"
+@@ -48,6 +49,7 @@
+ var addIPAM = ipam.ExecAdd
+ var delIPAM = ipam.ExecDel
+ var addConfigureIface = ipam.ConfigureIface
++var addSetL2InterfaceUp = setL2InterfaceUp
+ var addPrintResult = types.PrintResult
+ 
+ const defaultBrName = "cni0"
+@@ -495,6 +497,10 @@
+ 		return ip.EnableIP4Forward()
+ 	}
+ 	return ip.EnableIP6Forward()
++}
++
++func setL2InterfaceUp(jail gojail.Jail, ifName string) error {
++	return utils.RunCommandInJail(jail, "ifconfig", ifName, "up")
+ }
+ 
+ func cmdAdd(args *skel.CmdArgs) (retErr error) {
+@@ -662,19 +668,9 @@
+ 			}
+ 		}*/
+ 	} else {
+-		/*if err := netns.Do(func(_ ns.NetNS) error {
+-			link, err := netlink.LinkByName(args.IfName)
+-			if err != nil {
+-				return fmt.Errorf("failed to retrieve link: %v", err)
+-			}
+-			// If layer 2 we still need to set the container veth to up
+-			if err = netlink.LinkSetUp(link); err != nil {
+-				return fmt.Errorf("failed to set %q up: %v", args.IfName, err)
+-			}
+-			return nil
+-		}); err != nil {
+-			return err
+-		}*/
++		if err := addSetL2InterfaceUp(jail, args.IfName); err != nil {
++			return fmt.Errorf("failed to bring L2 container interface %q up: %w", args.IfName, err)
++		}
+ 	}
+ 
+ 	// Return an error requested by testcases, if any

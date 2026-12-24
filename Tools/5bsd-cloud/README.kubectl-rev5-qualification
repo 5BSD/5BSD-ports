@@ -1,0 +1,55 @@
+kubectl 1.37.1 PORTREVISION 5 qualification
+===========================================
+
+PORTREVISION 5 keeps the rev4 WebSocket close fix and adds two test-only
+FreeBSD portability corrections found by running the upstream kubectl staging
+module. ApplySet YAML assertions now normalize the version annotation using the
+runtime ApplySetToolVersion, because the release source archive substitutes the
+git archive hash in version metadata while leaving the test golden text
+unexpanded. TestDiffProgram now compares two finite, identical temporary files
+instead of the infinite /dev/zero device. These changes do not alter kubectl
+runtime behavior.
+
+The maintained port's `make test` target now runs
+`./staging/src/k8s.io/kubectl/...` uncached with vendored dependencies and a
+10-minute package timeout. The full uncached Go test run on the patched 1.37.1
+source passed 69 packages and 2,673 tests. Twenty packages contain no tests;
+`TestGetUnknownSchemaObject` is the one upstream test skip. There were no
+failures or timeouts. The exact JSON event log is
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-rev5-upstream-suite-r1.log` and the
+heavy-build queue receipt is
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-rev5-upstream-suite-r1-queue/result.json`.
+The earlier unpatched run is retained as evidence of the two upstream test
+portability defects at
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-upstream-suite-r1.log`.
+
+A fresh maintained `checksum patch test stage check-plist package` run passed
+under the heavy-build queue using Go 1.26. It produced
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-rev5-final-packages/All/kubectl-1.37.1_5.pkg`.
+The package SHA256 is
+`5fb605d4bd28e28102faf60543a9c47503be254cb9111656020d4d9961d0414a`; its
+embedded `/usr/local/bin/kubectl` matches the staged binary byte-for-byte
+(SHA256 `d71f69b356928d155f972127417ea089a8d923d7e1420e45f55eebd4256fb055`).
+The staged CLI reports version `v1.37.1`, platform `freebsd/amd64`, and Go
+`go1.26.10`.
+
+This is upstream unit-suite and package qualification. It does not prove
+installation, cluster API compatibility, live streaming, or any worker,
+network, storage, security, or resource-control behavior.
+
+The whitespace-clean rev5 patch and Makefile were verified from a clean worktree
+based on maintained `main` and committed/pushed as
+`935d5043ba` on `5bsd/kubectl-portability-rev5`. That exact commit passed the
+full `make checksum patch test stage check-plist package` sequence. Its package
+SHA256 is `7d66e2792d24bdf9450e3e1b21d3c3336db408c1322e7fc3ac8a2f343f82cb38`;
+the packaged binary matches the staged binary SHA256
+`ec3d0655319340a447d2dc8f8d0a8d396fa5a64bef22bd99f80e7f200763e62c`. The
+post-patch `apply_test.go` and `diff_test.go` bytes match the source-bound
+integration qualification outputs exactly.
+
+After syncing the whitespace-clean committed patch back into the integration
+checkout, the updated rev5 source-bound runner also passed at
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-rev5-r3/result.json`;
+its queue receipt is
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-rev5-r3-queue/result.json`.
+This is the same patch hash as commit `935d5043ba`.

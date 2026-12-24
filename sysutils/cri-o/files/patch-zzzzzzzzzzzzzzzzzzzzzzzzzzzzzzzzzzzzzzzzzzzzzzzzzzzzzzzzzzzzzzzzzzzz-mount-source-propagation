@@ -1,0 +1,150 @@
+--- server/container_create.go
++++ server/container_create.go
+@@ -421,6 +421,9 @@
+ 			if mount.GetImage() != nil || mount.GetImageSubPath() != "" {
+ 				return nil, errors.New("image mounts are unsupported on FreeBSD")
+ 			}
++			if mount.GetPropagation() != types.MountPropagation_PROPAGATION_PRIVATE {
++				return nil, errors.New("non-private mount propagation is unsupported on FreeBSD")
++			}
+ 			if mount.GetRecursiveReadOnly() {
+ 				return nil, errors.New("recursive read-only mounts are unsupported on FreeBSD")
+ 			}
+--- server/container_create_freebsd.go
++++ server/container_create_freebsd.go
+@@ -121,32 +121,15 @@
+ 		src := filepath.Join(s.config.BindMountPrefix, m.HostPath)
+ 
+ 		resolvedSrc, err := resolveSymbolicLink(s.config.BindMountPrefix, src)
+-		if err == nil {
+-			src = resolvedSrc
+-		} else {
+-			if !os.IsNotExist(err) {
+-				return nil, nil, nil, fmt.Errorf("failed to resolve symlink %q: %w", src, err)
+-			}
+-			for _, toReject := range s.config.AbsentMountSourcesToReject {
+-				if filepath.Clean(src) == toReject {
+-					// special-case /etc/hostname, as we don't want it to be created as a directory
+-					// This can cause issues with node reboot.
+-					return nil, nil, nil, fmt.Errorf("cannot mount %s: path does not exist and will cause issues as a directory", toReject)
+-				}
+-			}
+-			if !ctr.Restore() {
+-				// Although this would also be really helpful for restoring containers
+-				// it is problematic as during restore external bind mounts need to be
+-				// a file if the destination is a file. Unfortunately it is not easy
+-				// to tell if the destination is a file or a directory. Especially if
+-				// the destination is a nested bind mount. For now we will just not
+-				// create the missing bind mount source for restore and return an
+-				// error to the user.
+-				if err = os.MkdirAll(src, 0o755); err != nil {
+-					return nil, nil, nil, fmt.Errorf("failed to mkdir %s: %s", src, err)
+-				}
+-			}
+-		}
++		if err != nil {
++			return nil, nil, nil, fmt.Errorf("failed to resolve mount source %q: %w", src, err)
++		}
++		// SecureJoin may return a path for a dangling symlink. CRI requires an
++		// existing host source; never create one on behalf of the caller.
++		if _, err := os.Stat(resolvedSrc); err != nil {
++			return nil, nil, nil, fmt.Errorf("mount source %q is unavailable: %w", resolvedSrc, err)
++		}
++		src = resolvedSrc
+ 
+ 		options := []string{"rw"}
+ 		if m.Readonly {
+--- /dev/null
++++ server/mount_source_freebsd_test.go
+@@ -0,0 +1,69 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	"errors"
++	ctrfactory "github.com/cri-o/cri-o/internal/factory/container"
++	"github.com/cri-o/cri-o/internal/storage"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestFreeBSDMountHostSource(t *testing.T) {
++	dir := t.TempDir()
++	existing := filepath.Join(dir, "existing")
++	if err := os.Mkdir(existing, 0700); err != nil {
++		t.Fatal(err)
++	}
++	file := filepath.Join(dir, "file")
++	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	link := filepath.Join(dir, "link")
++	if err := os.Symlink(existing, link); err != nil {
++		t.Fatal(err)
++	}
++	missing := filepath.Join(dir, "missing", "child")
++	dangling := filepath.Join(dir, "dangling")
++	if err := os.Symlink(missing, dangling); err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct {
++		name, path string
++		absent     bool
++	}{{"directory", existing, false}, {"file", file, false}, {"symlink", link, false}, {"missing", missing, true}, {"dangling", dangling, true}} {
++		t.Run(tc.name, func(t *testing.T) {
++			ctr, err := ctrfactory.New()
++			if err != nil {
++				t.Fatal(err)
++			}
++			cfg := &types.ContainerConfig{Metadata: &types.ContainerMetadata{Name: "mount-source"}, Mounts: []*types.Mount{{ContainerPath: "/data", HostPath: tc.path, Readonly: true}}}
++			if err = ctr.SetConfig(cfg, &types.PodSandboxConfig{}); err != nil {
++				t.Fatal(err)
++			}
++			_, mounts, _, err := (&Server{}).addOCIBindMounts(context.Background(), ctr, &storage.ContainerInfo{}, false, false, false, false, false)
++			if tc.absent {
++				if !errors.Is(err, os.ErrNotExist) {
++					t.Fatalf("wanted ENOENT, got %v", err)
++				}
++				if _, e := os.Stat(filepath.Join(dir, "missing")); !errors.Is(e, os.ErrNotExist) {
++					t.Fatalf("missing path was created: %v", e)
++				}
++				return
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if len(mounts) != 1 {
++				t.Fatalf("mounts %v", mounts)
++			}
++			if tc.name == "symlink" && mounts[0].Source != existing {
++				t.Fatalf("symlink resolved to %q", mounts[0].Source)
++			}
++		})
++	}
++}
+--- /dev/null
++++ server/mount_propagation_freebsd_test.go
+@@ -0,0 +1,19 @@
++//go:build freebsd
++
++package server
++
++import (
++	"context"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"strings"
++	"testing"
++)
++
++func TestFreeBSDRejectsMountPropagation(t *testing.T) {
++	for _, mode := range []types.MountPropagation{types.MountPropagation_PROPAGATION_BIDIRECTIONAL, types.MountPropagation_PROPAGATION_HOST_TO_CONTAINER, types.MountPropagation(999)} {
++		req := &types.CreateContainerRequest{Config: &types.ContainerConfig{Image: &types.ImageSpec{Image: "test"}, Mounts: []*types.Mount{{Propagation: mode}}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "pod"}}}
++		if _, err := (&Server{}).CreateContainer(context.Background(), req); err == nil || !strings.Contains(err.Error(), "non-private mount propagation") {
++			t.Fatalf("mode %v: %v", mode, err)
++		}
++	}
++}

@@ -25,6 +25,7 @@ def run(name,args,success):
 try:
  old=run('legacy_default',[],True)['command']
  if 'socket,id=cluster,connect=127.0.0.1:22443' not in old or old[old.index('-smp')+1]!='2':raise AssertionError('legacy topology or vCPU count changed')
+ if old[old.index('-object')+1] != 'rng-random,id=rng0,filename=/dev/urandom' or old[old.index('-device')+1] != 'virtio-rng-pci,rng=rng0':raise AssertionError('worker lacks a host-backed VirtIO entropy device')
  one=run('shared_node_3',['--switch-socket',str(switch),'--node-id','3'],True)['command']
  two=run('shared_node_4',['--switch-socket',str(switch),'--node-id','4'],True)['command']
  for command,node in [(one,'03'),(two,'04')]:

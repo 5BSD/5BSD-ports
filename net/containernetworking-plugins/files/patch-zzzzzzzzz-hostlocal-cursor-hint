@@ -1,0 +1,193 @@
+--- plugins/ipam/host-local/backend/disk/backend.go
++++ plugins/ipam/host-local/backend/disk/backend.go
+@@ -17,6 +17,7 @@
+ import (
+ 	"fmt"
+ 	"io/ioutil"
++	"log"
+ 	"net"
+ 	"os"
+ 	"path/filepath"
+@@ -76,13 +77,56 @@
+ 	}
+ 	// store the reserved ip in lastIPFile
+ 	ipfile := GetEscapedPath(s.dataDir, lastIPFilePrefix+rangeID)
+-	err = ioutil.WriteFile(ipfile, []byte(ip.String()), 0644)
+-	if err != nil {
+-		return false, err
++	if err := writeLastReservedIP(ipfile, ip.String()); err != nil {
++		// The reservation file is authoritative. last_reserved_ip is only a
++		// round-robin hint, so failure to update it must not turn a successful
++		// reservation into an error (which would leave an allocation behind
++		// while the caller believes Reserve failed). The allocator scans the
++		// full range when this hint is absent or stale. The hint writer uses a
++		// same-directory temporary file and rename so a failed update does not
++		// truncate a previously valid hint.
++		log.Printf("failed to update last reserved IP hint %s: %v", ipfile, err)
+ 	}
+ 	return true, nil
+ }
+ 
++// writeLastReservedIP atomically replaces the round-robin hint. It is not
++// allocation state: callers must treat a failure as a degraded hint, not as
++// failure to reserve the address.
++func writeLastReservedIP(path, value string) error {
++	return writeLastReservedIPWithRename(path, value, os.Rename)
++}
++
++func writeLastReservedIPWithRename(path, value string, rename func(string, string) error) error {
++	tmp, err := ioutil.TempFile(filepath.Dir(path), ".last_reserved_ip.")
++	if err != nil {
++		return err
++	}
++	tmpPath := tmp.Name()
++	defer func() {
++		if err := os.Remove(tmpPath); err != nil && !os.IsNotExist(err) {
++			log.Printf("failed to remove temporary last reserved IP hint %s: %v", tmpPath, err)
++		}
++	}()
++
++	_, writeErr := tmp.WriteString(value)
++	chmodErr := tmp.Chmod(0644)
++	closeErr := tmp.Close()
++	if writeErr != nil {
++		return fmt.Errorf("write temporary cursor: %w (chmod: %v; close: %v)", writeErr, chmodErr, closeErr)
++	}
++	if chmodErr != nil {
++		return fmt.Errorf("set temporary cursor mode: %w (close: %v)", chmodErr, closeErr)
++	}
++	if closeErr != nil {
++		return fmt.Errorf("close temporary cursor: %w", closeErr)
++	}
++	if err := rename(tmpPath, path); err != nil {
++		return err
++	}
++	return nil
++}
++
+ // LastReservedIP returns the last reserved IP if exists
+ func (s *Store) LastReservedIP(rangeID string) (net.IP, error) {
+ 	ipfile := GetEscapedPath(s.dataDir, lastIPFilePrefix+rangeID)
+--- /dev/null
++++ plugins/ipam/host-local/backend/disk/reserve_hint_failure_test.go
+@@ -0,0 +1,120 @@
++package disk
++
++import (
++	"bytes"
++	"errors"
++	"log"
++	"net"
++	"os"
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/types"
++	"github.com/containernetworking/plugins/plugins/ipam/host-local/backend/allocator"
++)
++
++func TestReserveKeepsAllocationWhenCursorHintCannotBeWritten(t *testing.T) {
++	dataDir := t.TempDir()
++	s, err := New("test-network", dataDir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.Close()
++
++	var logOutput bytes.Buffer
++	oldLogOutput := log.Writer()
++	log.SetOutput(&logOutput)
++	defer log.SetOutput(oldLogOutput)
++
++	// A directory at the hint path makes the atomic rename fail reliably.
++	hintPath := GetEscapedPath(s.dataDir, lastIPFilePrefix+"0")
++	if err := os.Mkdir(hintPath, 0755); err != nil {
++		t.Fatal(err)
++	}
++
++	ip := net.ParseIP("192.0.2.9")
++	if err := s.Lock(); err != nil {
++		t.Fatal(err)
++	}
++	reserved, err := s.Reserve("container", "eth0", ip, "0")
++	unlockErr := s.Unlock()
++	if unlockErr != nil {
++		t.Fatal(unlockErr)
++	}
++	if err != nil || !reserved {
++		t.Fatalf("reserve=%v err=%v; cursor write must not invalidate allocation", reserved, err)
++	}
++	if !strings.Contains(logOutput.String(), "failed to update last reserved IP hint") {
++		t.Fatalf("cursor persistence failure was not reported: %q", logOutput.String())
++	}
++	if info, err := os.Stat(hintPath); err != nil || !info.IsDir() {
++		t.Fatalf("malformed cursor path was changed: info=%v err=%v", info, err)
++	}
++	entries, err := os.ReadDir(s.dataDir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, entry := range entries {
++		if strings.HasPrefix(entry.Name(), ".last_reserved_ip.") {
++			t.Fatalf("temporary cursor file leaked after failure: %s", entry.Name())
++		}
++	}
++
++	record := GetEscapedPath(s.dataDir, ip.String())
++	data, err := os.ReadFile(record)
++	if err != nil {
++		t.Fatalf("reservation record missing after cursor failure: %v", err)
++	}
++	if got, want := string(data), "container"+LineBreak+"eth0"; got != want {
++		t.Fatalf("reservation record=%q, want %q", got, want)
++	}
++
++	// An unreadable/stale round-robin hint must still fall back to scanning
++	// the full range. The existing directory makes LastReservedIP fail.
++	_, subnet, err := net.ParseCIDR("192.0.2.0/29")
++	if err != nil {
++		t.Fatal(err)
++	}
++	ranges := allocator.RangeSet{{Subnet: types.IPNet(*subnet)}}
++	if err := ranges.Canonicalize(); err != nil {
++		t.Fatal(err)
++	}
++	a := allocator.NewIPAllocator(&ranges, s, 0)
++	allocated, err := a.Get("next-container", "eth0", nil)
++	if err != nil {
++		t.Fatalf("allocation with unreadable hint failed: %v", err)
++	}
++	if got, want := allocated.Address.IP.String(), "192.0.2.2"; got != want {
++		t.Fatalf("allocated %s with unreadable hint, want full-range first address %s", got, want)
++	}
++}
++
++func TestWriteLastReservedIPRenameFailurePreservesExistingHint(t *testing.T) {
++	dir := t.TempDir()
++	hintPath := GetEscapedPath(dir, lastIPFilePrefix+"0")
++	const oldHint = "192.0.2.4"
++	if err := os.WriteFile(hintPath, []byte(oldHint), 0644); err != nil {
++		t.Fatal(err)
++	}
++
++	err := writeLastReservedIPWithRename(hintPath, "192.0.2.5", func(string, string) error {
++		return errors.New("injected rename failure")
++	})
++	if err == nil {
++		t.Fatal("expected injected rename failure")
++	}
++	data, err := os.ReadFile(hintPath)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := string(data); got != oldHint {
++		t.Fatalf("existing hint changed to %q after failed rename, want %q", got, oldHint)
++	}
++	entries, err := os.ReadDir(dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(entries) != 1 || entries[0].Name() != lastIPFilePrefix+"0" {
++		t.Fatalf("temporary files leaked after failed rename: %#v", entries)
++	}
++}

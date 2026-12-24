@@ -1,0 +1,92 @@
+{
+  "result": "PINNED_INPUT_CANDIDATE_NOT_BOOTED",
+  "scope": "Offline pinned-input candidate using current canonical integration checkout role/startup files; package solver and guest behavior not yet executed",
+  "apt": {
+    "snapshot": "20261203T000000Z",
+    "snapshot_url_template": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/dists/{suite}/InRelease",
+    "suites": {
+      "noble": {
+        "inrelease_sha256": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+        "main_amd64_packages_xz_sha256": "2a6a199e1031a5c279cb346646d594993f35b1c03dd4a82aaa0323980dd92451"
+      },
+      "noble-updates": {
+        "inrelease_sha256": "4aa2de1b3e7d0a78aa11c325374bc6b8c9451ec195c13be2dfa2704f7cddc680",
+        "main_amd64_packages_xz_sha256": "461f6f837e98aeea35967a62bc5128f0cb02e642d197bf2e3e79cd7e55f88c9b"
+      },
+      "noble-security": {
+        "inrelease_sha256": "616e20f7c309fb789c42d0fbd3c54bb981092415912b0b9cf03a58eb94af0deb",
+        "main_amd64_packages_xz_sha256": "db3c4da2964f92fb627f231e1b7b208c790a7488e3f6563a36d179e0d7383f48"
+      }
+    },
+    "packages": {
+      "containerd": "2.2.1-0ubuntu1~24.04.4",
+      "curl": "8.5.0-2ubuntu10.16",
+      "ca-certificates": "20261130ubuntu0.24.04.1"
+    },
+    "package_versions_source": "amd64 Packages.xz stanzas from exact snapshot; each compressed index SHA256 matched the SHA256 section of its downloaded InRelease; InRelease signatures not locally verified on 5BSD",
+    "bootstrap_enforcement": "isolated sourceparts/lists/cache; apt update error mode any; pin and check InRelease hashes; simulate install; exact package versions; save complete post-install package/version inventory and digest",
+    "dependency_closure": "not resolved here; simulated install plan and post-install inventory are recorded by guest bootstrap when later run"
+  },
+  "kubernetes": {
+    "version": "v1.36.1",
+    "architecture": "linux/amd64",
+    "files": {
+      "kubeadm": {
+        "url": "https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubeadm",
+        "sha256": "f35980333a4dae753807345ae359eca03f48f9945855e6a6a6708fe8b3b24038",
+        "size": 72978594,
+        "published_sha256_file_sha256": "d19fdcd7e2e79c059f9dd53ba71da3f194b359ae8e4898641309836710ac2fd3",
+        "signature_sha256": "872cab53f7ceafad09db8ba7186e8bf567be34225fdae27bf45ab87bc516f4ad",
+        "certificate_sha256": "825c49c45c9e5605dad2fd18fac61d94f18139deacbef873196ac002c79190ec",
+        "signature_status": "not_verified_locally_cosign_unavailable"
+      },
+      "kubelet": {
+        "url": "https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubelet",
+        "sha256": "7efa1780c73d9fb3a464002864e582eb2d15aa691e475eaae323093d08feae14",
+        "size": 60080393,
+        "published_sha256_file_sha256": "40cee6a5071317f5ea2a2a542561c7c7bb735c1b6fd7a0ebd1080a425a30970f",
+        "signature_sha256": "bb28f387680278e38206db8350ad2da7fef701e8dcad57215e3b47813936df8d",
+        "certificate_sha256": "08a0880cbc205fd84be2cc994133378d4bdefb625ac2c59642845fb013f209a0",
+        "signature_status": "not_verified_locally_cosign_unavailable"
+      },
+      "kubectl": {
+        "url": "https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl",
+        "sha256": "629d3f410e09bf49b64ae7079f7f0bda1191efed311f7d37fdbab0ad5b0ec2b7",
+        "size": 59502754,
+        "published_sha256_file_sha256": "2ddf6bc66629509624a4737a47fa8dca492bcb1341b5a92d101b00728d4323f3",
+        "signature_sha256": "85771c8433d59bb2b7c624d48c5517d516cd5fc41f1f3bf795c7be8e0a590913",
+        "certificate_sha256": "7822fc8d7092046a3b1b12caeaba12f75d11ceb8cad29eb62fc3d9178cd459e9",
+        "signature_status": "not_verified_locally_cosign_unavailable"
+      }
+    }
+  },
+  "upstream_source_hashes": {
+    "linux-control-plane-bootstrap.sh": "aba21051164c9e1d6166b90befe284a4da800b7d9bd7f88f9cb9ecf3cfea8ed8",
+    "prepare-linux-control-plane.py": "1fd142eddf01124ed6647fe80f3e79733b861b0a6abfa985ee6e541cd9922784",
+    "run-linux-control-plane.py": "76de90e764e32922e615f9e4d38f8ac5f67dcd8c683e77ce8bdff1f35e6e9514",
+    "guest-linux-containerd-startup.sh": "a1af42a7f6e9ca7c536be5da0bf3f9805dc6eb8724b250c551df080e724ed71f",
+    "test-linux-guest-roles.py": "54ba78e7a206ead22ed6ac9c061e7fee315cc96338d11df2a2a9ca3db4bbc3a7"
+  },
+  "candidate_file_hashes": {
+    "guest-linux-containerd-startup.sh": "a1af42a7f6e9ca7c536be5da0bf3f9805dc6eb8724b250c551df080e724ed71f",
+    "linux-control-plane-bootstrap.sh": "d5777b899c5f3738351d046b7c4afbe8f47448fbd76f643c25707a0a477b76f0",
+    "linux_control_plane_pins.py": "beb6d1815921ff99449cc4a3415d75e37ead2fcb77b85235063187f6e9f8037a",
+    "prepare-linux-control-plane.py": "7db9feba1ff2f831aebf90cabab734d6be62ebb1685c9bb064246a7c92f1a11a",
+    "run-linux-control-plane.py": "76de90e764e32922e615f9e4d38f8ac5f67dcd8c683e77ce8bdff1f35e6e9514",
+    "test-linux-control-plane-pins.py": "71e2396a1259d6be7a0361ce07c76addd07f8c86f2bbc533e65432d174b0a689",
+    "test-linux-guest-roles.py": "29fbfcf2bffc95c38279752b127ff269c25b3a17aa4f71d9a91384ea24b406fb"
+  },
+  "validation": {
+    "bootstrap_bash_n": "PASS",
+    "python_compile": "PASS",
+    "focused_test": "PASS",
+    "cosign_binary_present": false,
+    "vm_launched": false,
+    "installed_package_inventory": "filters dpkg status to installed only",
+    "cloud_init_apt_timer_guard": "bootcmd masks then stops timers, waits for services to be explicitly inactive/failed using checked systemd ActiveState, masks services and checks again; executable mocked active-to-inactive, unknown-state and query-error tests pass; not boot-tested; no pre-bootcmd claim",
+    "apt_dependency_closure": "not independently pinned; guest simulation/inventory will be retained when run",
+    "apt_semantics": "not executed in Ubuntu guest",
+    "dpkg_audit": "executable clean/dirty/nonzero mock tests pass; checked before and after package install",
+    "linux_role_launch_test": "PASS (mocked; isolated temporary workdir)"
+  }
+}

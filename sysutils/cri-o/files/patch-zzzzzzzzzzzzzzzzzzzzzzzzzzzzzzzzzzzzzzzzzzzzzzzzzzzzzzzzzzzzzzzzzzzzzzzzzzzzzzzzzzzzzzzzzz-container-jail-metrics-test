@@ -1,0 +1,83 @@
+--- internal/lib/statsserver/metrics_snapshot_freebsd_test.go
++++ internal/lib/statsserver/metrics_snapshot_freebsd_test.go
+@@ -193,3 +193,80 @@
+ 		t.Fatal("previous nested metrics changed")
+ 	}
+ }
++
++type jailCapture struct {
++	oci.RuntimeImpl
++	got string
++}
++
++func (f *jailCapture) CgroupStats(_ context.Context, _ *oci.Container, jail string) (*stats.CgroupStats, error) {
++	f.got = jail
++	return &stats.CgroupStats{}, nil
++}
++
++func TestContainerMetricsUsesContainerJail(t *testing.T) {
++	for _, realInfra := range []bool{false, true} {
++		b := sandbox.NewBuilder()
++		b.SetID("pod")
++		b.SetName("pod")
++		b.SetLogDir("test")
++		b.SetShmPath("test")
++		b.SetCreatedAt(time.Now())
++		b.SetNamespace("")
++		b.SetKubeName("")
++		b.SetMountLabel("")
++		b.SetProcessLabel("")
++		b.SetCgroupParent("")
++		b.SetRuntimeHandler("")
++		b.SetResolvPath("")
++		b.SetHostname("")
++		b.SetPortMappings([]*hostport.PortMapping{})
++		b.SetHostNetwork(false)
++		b.SetUsernsMode("")
++		b.SetPodLinuxOverhead(nil)
++		b.SetPodLinuxResources(nil)
++		b.SetPrivileged(false)
++		b.SetContainers(memorystore.New[*oci.Container]())
++		if err := b.SetCRISandbox(b.ID(), nil, nil, &types.PodSandboxMetadata{}); err != nil {
++			t.Fatal(err)
++		}
++		sb, err := b.GetSandbox()
++		if err != nil {
++			t.Fatal(err)
++		}
++		var infra *oci.Container
++		if realInfra {
++			infra, err = oci.NewContainer("pod", "infra", "", "", nil, nil, nil, "", nil, nil, "", nil, "pod", false, false, false, "", "", time.Now(), "")
++			if err != nil {
++				t.Fatal(err)
++			}
++		} else {
++			infra = oci.NewSpoofedContainer("pod", "infra", nil, "pod", time.Now(), "")
++		}
++		if err := sb.SetInfraContainer(infra); err != nil {
++			t.Fatal(err)
++		}
++		c := oci.NewSpoofedContainer("child", "child", nil, sb.ID(), time.Now(), "")
++		p := &cacheParent{sb: sb}
++		p.cfg.ContainerAttachSocketDir = t.TempDir()
++		p.cfg.DefaultRuntime = "test"
++		p.cfg.Runtimes = config.Runtimes{"test": &config.RuntimeHandler{}}
++		p.runtime, err = oci.New(&p.cfg)
++		if err != nil {
++			t.Fatal(err)
++		}
++		f := &jailCapture{}
++		p.runtime.InstallStatsFixture(c.ID(), f)
++		ss := &StatsServer{ctx: context.Background(), parentServerIface: p}
++		if ss.GenerateSandboxContainerMetrics(sb, c, nil) == nil {
++			t.Fatal("missing metrics")
++		}
++		want := "child"
++		if realInfra {
++			want = "pod.child"
++		}
++		if f.got != want {
++			t.Fatalf("realInfra=%v jail=%q want %q", realInfra, f.got, want)
++		}
++	}
++}

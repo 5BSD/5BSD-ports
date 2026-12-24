@@ -4,9 +4,11 @@ import shlex
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from worker_boot_config import prejoin_rc_conf, prejoin_sysctl_conf
+from worker_mtree import write_generated_file
 
 
 TOOLS = Path(__file__).parent
@@ -28,7 +30,16 @@ assert "add_argument('--source-root-receipt-path'" in builder
 assert "receipt_stage_root=a.source_root_receipt_path" in builder
 assert "add_argument('--local-ports-root'" in builder
 assert "local_ports_root=a.local_ports_root" in builder
-assert 'write_text(prejoin_rc_conf(a.hostname, a.cluster_ip))' in builder
+assert "write_generated_file(r / 'etc/rc.conf', prejoin_rc_conf(a.hostname, a.cluster_ip))" in builder
+with tempfile.TemporaryDirectory(prefix='worker-boot-config-') as temp:
+    rc = Path(temp) / 'rc.conf'
+    old_umask = os.umask(0o077)
+    try:
+        write_generated_file(rc, prejoin_rc_conf('5bsd-worker-r1', '172.30.55.2'))
+        assert rc.read_text() == prejoin_rc_conf('5bsd-worker-r1', '172.30.55.2')
+        assert rc.stat().st_mode & 0o7777 == 0o644
+    finally:
+        os.umask(old_umask)
 assert 'enable_ipv4_forwarding=a.cluster_ip is not None' in builder
 assert prejoin_sysctl_conf('foo=bar\n', enable_ipv4_forwarding=True) == (
     'foo=bar\nkern.elf64.fallback_brand=3\nnet.link.bridge.pfil_member=1\nnet.inet.ip.forwarding=1\n')

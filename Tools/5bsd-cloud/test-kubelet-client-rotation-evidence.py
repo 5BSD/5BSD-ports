@@ -81,8 +81,8 @@ class RotationEvidence(unittest.TestCase):
         cls.run_openssl("x509", "-req", "-in", str(cls.root / "client.csr"), "-CA", str(cls.root / "ca.pem"),
                         "-CAkey", str(pki / "ca.key"), "-set_serial", "0x02", "-days", "30", "-sha256",
                         "-copy_extensions", "copy", "-out", str(cls.root / "leaf.pem"))
-        (pki / "ca.key").unlink()
-        (pki / "client.key").unlink()
+        cls.ca_key = pki / "ca.key"
+        cls.client_key = pki / "client.key"
         cls.good = fixture()
         now = datetime.now(timezone.utc).replace(microsecond=0)
         cls.good["before"].update(not_before=(now - timedelta(days=30)).isoformat(),
@@ -137,6 +137,56 @@ class RotationEvidence(unittest.TestCase):
     def test_v2_verifies_cryptographic_artifacts(self):
         self.assertEqual(evaluate_rotation(self.good, evidence_root=self.root,
                                            openssl=self.openssl)["result"], "PASS")
+
+    def test_v2_rejects_signed_csr_identity_suffixes(self):
+        for index, subject in enumerate((
+                "/O=system:nodes/CN=system:node:worker-a-evil",
+                "/O=system:nodes-extra/CN=system:node:worker-a")):
+            with self.subTest(subject=subject):
+                root = self.clone_root()
+                evidence = copy.deepcopy(self.good)
+                self.run_openssl("req", "-new", "-key", str(self.client_key),
+                                 "-subj", subject, "-out", str(root / "bad.csr"))
+                evidence["crypto"]["csr"] = self.artifact_from(root, "bad.csr")
+                with self.assertRaisesRegex(RotationEvidenceError, "CSR subject"):
+                    evaluate_rotation(evidence, evidence_root=root, openssl=self.openssl)
+
+    def test_v2_rejects_signed_leaf_with_wrong_subject(self):
+        root = self.clone_root()
+        evidence = copy.deepcopy(self.good)
+        self.run_openssl("req", "-new", "-key", str(self.client_key),
+                         "-subj", "/O=system:nodes/CN=system:node:worker-a-evil",
+                         "-out", str(root / "bad.csr"))
+        self.run_openssl("x509", "-req", "-in", str(root / "bad.csr"),
+                         "-CA", str(root / "ca.pem"), "-CAkey", str(self.ca_key),
+                         "-set_serial", "0x02", "-days", "30", "-sha256",
+                         "-out", str(root / "bad.pem"))
+        evidence["crypto"]["csr"] = self.artifact_from(root, "bad.csr")
+        evidence["crypto"]["leaf_certificate"] = self.artifact_from(root, "bad.pem")
+        info = self.run_openssl("x509", "-in", str(root / "bad.pem"), "-noout",
+                                "-fingerprint", "-sha256", "-startdate", "-enddate")
+        fields = dict(line.split("=", 1) for line in info.splitlines())
+        fingerprint = fields["sha256 Fingerprint"].replace(":", "").lower()
+        evidence["after"]["fingerprint_sha256"] = fingerprint
+        evidence["authenticated_node_update"]["certificate_fingerprint_sha256"] = fingerprint
+        evidence["restart"]["certificate_fingerprint_sha256"] = fingerprint
+        for source, target in (("notBefore", "not_before"), ("notAfter", "not_after")):
+            evidence["after"][target] = datetime.strptime(fields[source], "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc).isoformat()
+        installed = datetime.fromisoformat(evidence["after"]["not_before"]) + timedelta(seconds=2)
+        evidence["installed_at"] = installed.isoformat()
+        evidence["authenticated_node_update"]["at"] = (installed + timedelta(seconds=1)).isoformat()
+        evidence["restart"]["at"] = (installed + timedelta(seconds=2)).isoformat()
+        with self.assertRaisesRegex(RotationEvidenceError, "issued leaf subject"):
+            evaluate_rotation(evidence, evidence_root=root, openssl=self.openssl)
+
+    def test_exact_crypto_identity_fields(self):
+        from kubelet_client_rotation_evidence import _node_subject
+        for subject in ("CN=system:node:worker-a-evil,O=system:nodes",
+                        "CN=system:node:worker-a,O=system:nodes-extra",
+                        "CN=system:node:worker-a,O=system:nodes,CN=other"):
+            with self.subTest(subject=subject), self.assertRaises(RotationEvidenceError):
+                _node_subject(subject, "worker-a", "leaf")
+        _node_subject("O=system:nodes,CN=system:node:worker-a", "worker-a", "leaf")
 
     def test_v2_rejects_bad_artifact_evidence(self):
         cases = ["hash", "symlink", "path-escape", "private-key", "tampered-csr", "wrong-key", "untrusted-ca"]

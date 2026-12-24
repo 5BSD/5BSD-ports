@@ -1,0 +1,157 @@
+--- plugins/ipam/host-local/backend/allocator/allocator.go
++++ plugins/ipam/host-local/backend/allocator/allocator.go
+@@ -43,7 +43,9 @@
+ 
+ // Get allocates an IP
+ func (a *IPAllocator) Get(id string, ifname string, requestedIP net.IP) (*current.IPConfig, error) {
+-	a.store.Lock()
++	if err := a.store.Lock(); err != nil {
++		return nil, fmt.Errorf("failed to lock IPAM store: %w", err)
++	}
+ 	defer a.store.Unlock()
+ 
+ 	var reservedIP *net.IPNet
+@@ -118,7 +120,9 @@
+ 
+ // Release clears all IPs allocated for the container with given ID
+ func (a *IPAllocator) Release(id string, ifname string) error {
+-	a.store.Lock()
++	if err := a.store.Lock(); err != nil {
++		return fmt.Errorf("failed to lock IPAM store: %w", err)
++	}
+ 	defer a.store.Unlock()
+ 
+ 	return a.store.ReleaseByID(id, ifname)
+--- /dev/null
++++ plugins/ipam/host-local/backend/allocator/lock_failure_test.go
+@@ -0,0 +1,38 @@
++package allocator
++
++import (
++	"errors"
++	"github.com/containernetworking/plugins/plugins/ipam/host-local/backend"
++	"testing"
++)
++
++type lockFailureStore struct {
++	backend.Store
++	err     error
++	unlocks int
++}
++
++func (s *lockFailureStore) Lock() error   { return s.err }
++func (s *lockFailureStore) Unlock() error { s.unlocks++; return nil }
++
++func TestAllocatorLockFailureDoesNotTouchStore(t *testing.T) {
++	lockErr := errors.New("lock unavailable")
++	for _, op := range []string{"get", "release"} {
++		t.Run(op, func(t *testing.T) {
++			s := &lockFailureStore{err: lockErr}
++			a := NewIPAllocator(nil, s, 0)
++			var err error
++			if op == "get" {
++				_, err = a.Get("container", "eth0", nil)
++			} else {
++				err = a.Release("container", "eth0")
++			}
++			if !errors.Is(err, lockErr) {
++				t.Fatalf("lock failure not preserved: %v", err)
++			}
++			if s.unlocks != 0 {
++				t.Fatalf("unlock called after failed lock: %d", s.unlocks)
++			}
++		})
++	}
++}
+--- plugins/ipam/host-local/backend/disk/backend.go
++++ plugins/ipam/host-local/backend/disk/backend.go
+@@ -15,6 +15,7 @@
+ package disk
+ 
+ import (
++	"fmt"
+ 	"io/ioutil"
+ 	"net"
+ 	"os"
+@@ -112,8 +113,10 @@
+ 
+ }
+ 
+-func (s *Store) FindByID(id string, ifname string) bool {
+-	s.Lock()
++func (s *Store) FindByID(id string, ifname string) (bool, error) {
++	if err := s.Lock(); err != nil {
++		return false, fmt.Errorf("failed to lock IPAM store: %w", err)
++	}
+ 	defer s.Unlock()
+ 
+ 	found := false
+@@ -126,7 +129,7 @@
+ 		found, err = s.FindByKey(id, ifname, match)
+ 	}
+ 
+-	return found
++	return found, err
+ }
+ 
+ func (s *Store) ReleaseByKey(id string, ifname string, match string) (bool, error) {
+--- /dev/null
++++ plugins/ipam/host-local/backend/disk/find_lock_failure_test.go
+@@ -0,0 +1,43 @@
++package disk
++
++import (
++	"errors"
++	"net"
++	"syscall"
++	"testing"
++)
++
++func TestFindByIDLockFailure(t *testing.T) {
++	s, err := New("test", t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = s.FileLock.Close(); err != nil {
++		t.Fatal(err)
++	}
++	found, err := s.FindByID("container", "eth0")
++	if found || !errors.Is(err, syscall.EBADF) {
++		t.Fatalf("found=%v error=%v", found, err)
++	}
++}
++
++func TestFindByIDExistingAndMissing(t *testing.T) {
++	s, err := New("test", t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.Close()
++	ok, err := s.Reserve("container", "eth0", net.ParseIP("192.0.2.9"), "0")
++	if err != nil || !ok {
++		t.Fatalf("reserve=%v err=%v", ok, err)
++	}
++	for _, tc := range []struct {
++		id   string
++		want bool
++	}{{"container", true}, {"other", false}} {
++		found, err := s.FindByID(tc.id, "eth0")
++		if err != nil || found != tc.want {
++			t.Fatalf("id=%s found=%v err=%v", tc.id, found, err)
++		}
++	}
++}
+--- plugins/ipam/host-local/main.go
++++ plugins/ipam/host-local/main.go
+@@ -48,7 +48,10 @@
+ 	}
+ 	defer store.Close()
+ 
+-	containerIpFound := store.FindByID(args.ContainerID, args.IfName)
++	containerIpFound, err := store.FindByID(args.ContainerID, args.IfName)
++	if err != nil {
++		return err
++	}
+ 	if containerIpFound == false {
+ 		return fmt.Errorf("host-local: Failed to find address added by container %v", args.ContainerID)
+ 	}

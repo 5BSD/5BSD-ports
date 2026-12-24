@@ -1,0 +1,15 @@
+--- plugins/freebsd/meta/portmap/target_guard_test.go.orig
++++ plugins/freebsd/meta/portmap/target_guard_test.go
+@@ -22,10 +22,10 @@
+ 	}
+ 	for _, tc := range cases {
+ 		t.Run(tc.name, func(t *testing.T) {
+-			c := &PortMapConf{}
++			c := &PortMapConf{BrName: "bridge0"}
+ 			c.ContIPv4.IP = net.ParseIP(tc.v4)
+ 			c.ContIPv6.IP = net.ParseIP(tc.v6)
+-			c.RuntimeConfig.PortMaps = []PortMapEntry{{HostIP: tc.host, HostPort: 80, ContainerPort: 8080}}
++			c.RuntimeConfig.PortMaps = []PortMapEntry{{HostIP: tc.host, HostPort: 80, ContainerPort: 8080, Protocol: "tcp"}}
+ 			if got := validateForwardTargets(c) == nil; got != tc.want {
+ 				t.Fatalf("success=%v want %v", got, tc.want)
+ 			}

@@ -1,0 +1,32 @@
+--- /dev/null
++++ plugins/freebsd/meta/tuning/main_test.go
+@@ -0,0 +1,29 @@
++package main
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++)
++
++func TestUnsupportedOperationsFailClosed(t *testing.T) {
++	args := &skel.CmdArgs{StdinData: []byte(`{"type":"tuning","mtu":1400,"promisc":true,"sysctl":{"net.ipv4.ip_forward":"1"},"prevResult":{"cniVersion":"1.0.0","ips":[{"version":"4","address":"10.0.0.2/24"}]}}`)}
++	for name, call := range map[string]func(*skel.CmdArgs) error{
++		"ADD":   cmdAdd,
++		"CHECK": cmdCheck,
++	} {
++		t.Run(name, func(t *testing.T) {
++			err := call(args)
++			if err == nil || !strings.Contains(err.Error(), "not implemented on FreeBSD") {
++				t.Fatalf("got error %v; want explicit unsupported error", err)
++			}
++		})
++	}
++}
++
++func TestDelIsHarmlessWithoutState(t *testing.T) {
++	if err := cmdDel(&skel.CmdArgs{StdinData: []byte(`{"cniVersion":"1.0.0","name":"candidate","type":"tuning"}`)}); err != nil {
++		t.Fatalf("DEL should be harmless because this placeholder creates no state: %v", err)
++	}
++}

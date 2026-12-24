@@ -641,8 +641,9 @@ ownership-safe cleanup. No NodePort live networking or API calls were performed.
 build-bsd.c reviewed: this lab runner extension changes no base build, staging,
 signing or publication requirements; frontend/backend changes are unnecessary.
 
-Worker package archive provenance receipt schema 1
----------------------------------------------------
+Worker package archive provenance receipt schema 1 (historical; superseded
+2026-12-01)
+--------------------------------------------------------------------------
 Preparation compares required custom worker package identities with the
 `PKGNAME` from the corresponding port in the explicit maintained `--ports`
 checkout, regardless of whether the archive came from `/usr/obj` or
@@ -679,3 +680,16 @@ selection guards. `test-worker-package-freshness.py` covers stale version
 rejection, current identity recording, and port-input digest drift. These are
 five passing fixture tests; no package set was rebuilt,
 installed or runtime-qualified in this change.
+
+Current worker package provenance gate, 2026-12-01
+--------------------------------------------------
+Schema 2 now requires current-port build reports for all eight required worker
+runtime packages. Each report must match the selected archive digest and the
+current static port inputs; retained builder code and frozen external inputs
+are checked again by worker image assembly. CRI-O additionally passes its
+full-source candidate-record gate. The verifier rejects schema-1 receipts.
+Focused tests now pass for 20 worker package cases, 5 freshness cases, 6 CRI-O
+provenance cases and 9 package-set cases, including positive offline assembly
+and re-verification of all eight required build reports. No current complete worker
+package set has been produced; the stale r3 selection is rejected against the
+integration ports before output creation.

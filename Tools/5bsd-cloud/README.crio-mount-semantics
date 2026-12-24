@@ -1,0 +1,7 @@
+CRI-O FreeBSD mount-source and propagation candidate
+
+This isolated candidate rejects host mount sources that are missing or dangling rather than creating directories, matching the pinned CRI API expectation. Existing directory, file and symlink sources remain supported. The check is point-in-time: concurrent pathname replacement remains an existing unresolved race.
+
+Only PRIVATE mount propagation is accepted. HOST_TO_CONTAINER and BIDIRECTIONAL propagation are not supported by this candidate; some CSI drivers and workloads require them. This is an interim fail-closed restriction, not implementation of propagation. Actual kernel/runtime and guest qualification are still needed. Existing OCIJail source maps private/rprivate to a no-op and passes unrecognized rshared/rslave options to nmount. MNT_IGNORE controls mount visibility in df; it does not specify how unknown options are handled. Source inspection alone does not qualify runtime propagation behavior.
+
+Revision 43 is source-only until a fresh package build and qualification pass. Tests use actual CRI-O handler and mount construction in process, not a guest or runtime mount.

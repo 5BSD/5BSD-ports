@@ -8,7 +8,7 @@ def render(hostname,address):
     if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',hostname):
         raise ValueError('DNS label hostname required')
     ip=ipaddress.IPv4Address(address);network=ipaddress.IPv4Network('172.30.56.0/24')
-    if ip not in network or ip in (network.network_address,network.broadcast_address,network.network_address+1):
+    if ip not in network or ip in (network.network_address,network.broadcast_address,network.network_address+1,network.network_address+2):
         raise ValueError('available private native-lab worker address required')
     q=shlex.quote
     preflight=('set -eu; test -f /tests/5bsd-cloud-disposable; '

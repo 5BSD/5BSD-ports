@@ -42,9 +42,47 @@ CRI-O/conmon/ocijail packages, network reachability, and a verified private
 transfer. A separate native-control-plane runner now exists, but only its
 mocked orchestration has been tested; no native-control-plane/5BSD-worker join
 is qualified yet. Fresh images built by `build-worker.py` leave kubelet
-disabled until a successful join creates its configuration; the join runners
-then enable and start the rc service. Do not start kubelet against a pre-join
-image with no `/var/db/kubelet/config.yaml`.
+disabled. The native join runner enables the rc service immediately before
+`kubeadm join`; kubeadm writes the configuration and then restarts kubelet.
+Do not start kubelet against a pre-join image with no
+`/var/db/kubelet/config.yaml`.
+
+Disposable 5BSD worker networking before join
+--------------------------------------------
+The native join runner requires `net.pf.filter_local=1` before it performs any
+bootstrap phases. The kernel default is zero; building an image or attaching
+an Ethernet switch does not configure this setting, PF or CNI. For the marked,
+empty lab guest only, `configure-matching-network.py` can install the
+maintained `net/containernetworking-plugins/files/pf.conf.sample` and a
+bridge/host-local/portmap CNI configuration, enable PF and forwarding, and
+persist local PF filtering. Its inputs are a fresh evidence directory, the
+worker image directory containing its pinned `known_hosts`, its SSH private
+key, SSH port, PF sample and an explicitly selected private /24 pod CIDR.
+The helper requires capability isolation enforcement, no CRI sandboxes, PF
+disabled with no rules, no existing `/etc/pf.conf`, no existing CNI config,
+and a fresh backup path; stop and inspect any refusal. It is a disposable lab
+setup, not a migration tool for an existing cluster or a user's PF/CNI rules.
+For example, with the input variables resolved to reviewed lab paths and a
+coordinated, unused node subnet, the host-side command is:
+
+    python3.12 Tools/5bsd-cloud/configure-matching-network.py \
+        --work "$NETWORK_EVIDENCE" --worker "$WORKER_IMAGE_DIR" \
+        --key "$WORKER_SSH_KEY" --ssh-port "$WORKER_SSH_PORT" \
+        --pf-sample "$PORTSDIR/net/containernetworking-plugins/files/pf.conf.sample" \
+        --pod-cidr "$WORKER_POD_CIDR"
+
+All path inputs must resolve under `/usr/obj`, and the evidence directory
+must not already exist. This command mutates the selected disposable guest;
+the script retains a private evidence directory and an rc.conf backup.
+
+Choose a unique pod subnet compatible with the cluster's configured pod CIDR
+and node assignment, avoiding all host and underlay subnets. The sample native
+control-plane configuration uses `10.245.0.0/16` for pods; individual worker
+subnets and cross-node routes still need to be coordinated and verified. The
+configuration helper's success does not establish route correctness, pod
+traffic, Service forwarding or NetworkPolicy. Confirm the worker's PF and CNI
+state, its unique underlay address, API reachability and node identity before
+running the join, then test traffic separately.
 
 On the intended native control plane, set BOOTSTRAP to the privately deployed
 bootstrap.yaml from this invocation. Verify its hash against the helper's

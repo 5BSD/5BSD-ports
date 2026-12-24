@@ -1,0 +1,93 @@
+--- /dev/null
++++ plugins/freebsd/main/bridge/isolation_guard_test.go
+@@ -0,0 +1,90 @@
++package main
++
++import (
++	"errors"
++	"net"
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++	current "github.com/containernetworking/cni/pkg/types/100"
++)
++
++func TestUnsupportedIsolationRejectedBeforeBridgeSetup(t *testing.T) {
++	sentinel := errors.New("setup reached")
++	old := addSetupBridge
++	defer func() { addSetupBridge = old }()
++	calls := 0
++	addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) { calls++; return nil, nil, sentinel }
++	tests := []struct{ name, config, want string }{
++		{"vlan", `{"cniVersion":"1.0.0","name":"test","type":"bridge","vlan":123}`, "VLAN filtering"},
++		{"mac spoof", `{"cniVersion":"1.0.0","name":"test","type":"bridge","macspoofchk":true}`, "MAC spoof"},
++		{"both", `{"cniVersion":"1.0.0","name":"test","type":"bridge","vlan":2,"macspoofchk":true}`, "VLAN filtering"},
++		{"ordinary", `{"cniVersion":"1.0.0","name":"test","type":"bridge"}`, "setup reached"},
++		{"zero and false", `{"cniVersion":"1.0.0","name":"test","type":"bridge","vlan":0,"macspoofchk":false}`, "setup reached"},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			before := calls
++			err := cmdAdd(&skel.CmdArgs{StdinData: []byte(tc.config)})
++			if err == nil || !strings.Contains(err.Error(), tc.want) {
++				t.Fatalf("ADD error = %v", err)
++			}
++			if tc.want == "setup reached" {
++				if calls != before+1 {
++					t.Fatal("expected ordinary ADD to reach setup")
++				}
++			} else if calls != before {
++				t.Fatal("setup ran for unsupported isolation")
++			}
++		})
++	}
++}
++
++func TestUnsupportedIsolationDoesNotBlockDel(t *testing.T) {
++	for _, field := range []string{`"vlan":123`, `"macspoofchk":true`} {
++		cfg := `{"cniVersion":"1.0.0","name":"test","type":"bridge",` + field + `}`
++		if err := cmdDel(&skel.CmdArgs{StdinData: []byte(cfg)}); err != nil {
++			t.Fatalf("DEL %s: %v", field, err)
++		}
++	}
++}
++
++func TestAdditionalUnsupportedIsolationOptions(t *testing.T) {
++	old := addSetupBridge
++	defer func() { addSetupBridge = old }()
++	calls := 0
++	addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) {
++		calls++
++		return nil, nil, errors.New("setup reached")
++	}
++	for _, tc := range []struct {
++		field  string
++		reject bool
++	}{
++		{`"vlanTrunk":[{"id":12}]`, true}, {`"vlanTrunk":[]`, false}, {`"vlanTrunk":{}`, true},
++		{`"portIsolation":true`, true}, {`"PORTISOLATION":true`, true}, {`"PortIsolation":true`, true}, {`"portIsolation":false,"PortIsolation":true`, true}, {`"VLANTRUNK":[{"id":99}]`, true}, {`"customExtension":true`, false}, {`"portIsolation":false`, false},
++		{`"disableContainerInterface":true`, true}, {`"preserveDefaultVlan":true`, true},
++		{`"hairpinMode":true`, true}, {`"promiscMode":true`, true}, {`"enabledad":true`, true},
++		{`"groupFwdMask":0`, true}, {`"ipMasqBackend":"nftables"`, false},
++		{`"ipMasq":true,"ipMasqBackend":"nftables"`, true},
++	} {
++		t.Run(tc.field, func(t *testing.T) {
++			cfg := `{"cniVersion":"1.0.0","name":"test","type":"bridge",` + tc.field + `}`
++			before := calls
++			err := cmdAdd(&skel.CmdArgs{StdinData: []byte(cfg)})
++			if err == nil {
++				t.Fatal("expected error or setup sentinel")
++			}
++			if tc.reject && calls != before {
++				t.Fatal("unsupported option reached setup")
++			}
++			if !tc.reject && (calls != before+1 || !strings.Contains(err.Error(), "setup reached")) {
++				t.Fatalf("default option did not reach setup: %v", err)
++			}
++			if err := cmdDel(&skel.CmdArgs{StdinData: []byte(cfg)}); err != nil {
++				t.Fatalf("DEL blocked: %v", err)
++			}
++		})
++	}
++}

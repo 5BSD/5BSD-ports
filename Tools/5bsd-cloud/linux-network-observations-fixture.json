@@ -1,0 +1,78 @@
+{
+  "pods": {
+    "A": {
+      "ip": "192.0.2.10"
+    },
+    "B": {
+      "ip": "192.0.2.11"
+    }
+  },
+  "checks": [
+    {
+      "source": "A",
+      "destination": "B",
+      "udp": [
+        {
+          "destination": [
+            "192.0.2.11",
+            18888
+          ],
+          "expect": "reply",
+          "expected_tag": "B",
+          "observed": "reply",
+          "peer": [
+            "192.0.2.11",
+            18888
+          ],
+          "phase": "direct-AB",
+          "result": "PASS",
+          "source": [
+            "192.0.2.10",
+            41013
+          ],
+          "tag": "B",
+          "timeout_seconds": 30
+        },
+        {
+          "event": "summary",
+          "failures": 0,
+          "probes": 1,
+          "result": "PASS"
+        }
+      ]
+    },
+    {
+      "source": "B",
+      "destination": "A",
+      "udp": [
+        {
+          "destination": [
+            "192.0.2.10",
+            18888
+          ],
+          "expect": "reply",
+          "expected_tag": "A",
+          "observed": "reply",
+          "peer": [
+            "192.0.2.10",
+            18888
+          ],
+          "phase": "direct-BA",
+          "result": "PASS",
+          "source": [
+            "192.0.2.11",
+            41013
+          ],
+          "tag": "A",
+          "timeout_seconds": 30
+        },
+        {
+          "event": "summary",
+          "failures": 0,
+          "probes": 1,
+          "result": "PASS"
+        }
+      ]
+    }
+  ]
+}

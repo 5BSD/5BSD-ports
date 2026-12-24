@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	40
+PORTREVISION=	52
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -24,6 +24,16 @@ GO_TARGET=	./cmd/crio
 GO_ENV+=	GOTOOLCHAIN=local
 GO_LDFLAGS=	-X github.com/cri-o/cri-o/internal/version.buildCommit=${GH_TAGNAME}
 GO_BUILDFLAGS+=	-tags=containers_image_openpgp,containers_image_ostree_stub
-PLIST_FILES=	bin/crio
+PLIST_FILES=	bin/crio \
+		libexec/crio/cni-fexec
+
+# The helper is intentionally packaged but is not selected by normal startup.
+post-build:
+	${CC} ${CPPFLAGS} ${CFLAGS} -o ${WRKDIR}/crio-cni-fexec ${WRKSRC}/internal/cnifexec/launcher/launcher.c
+
+post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/libexec/crio
+	${INSTALL_PROGRAM} ${WRKDIR}/crio-cni-fexec ${STAGEDIR}${PREFIX}/libexec/crio/cni-fexec
+	${CHMOD} 0555 ${STAGEDIR}${PREFIX}/libexec/crio/cni-fexec
 
 .include <bsd.port.mk>

@@ -1,3 +1,433 @@
+Mixed native/Linux CRI networking and worker boot fixes (2026-12-02)
+--------------------------------------------------------------------
+
+SSH to the live two-vCPU/2-GiB worker at host port 25426 is public-key only.
+The installed key is `/usr/obj/5BSD-kubernetes-upstream/worker-qualification-r1/worker_ssh`;
+the prior failed probe omitted that identity, while retry with the matching
+key succeeded. This was a client invocation mistake, not an sshd failure.
+
+Direct CRI-O 1.37.0/ocijail tests on worker-boot-r7 used a host-network
+sandbox (`network=NODE`) and ran both directions in one sandbox. The native
+server with a Linux client returned `os=freebsd`, `message=native-server-r3`,
+exit 0; the Linux server with a native client returned `os=linux`,
+`message=linux-server-r3`, exit 0. Readiness was also checked through CRI exec.
+The corrected Linux image was pulled from the disposable local registry and
+has OCI manifest digest
+`sha256:0acfacc1a5f92e17496c3a820496889f3016a27e60100e4458a4f34f26178406`;
+the native fixture was `probe-images-r3` manifest
+`sha256:3bbee78c92641a77efd31831592c9f707da99559109ff225cf0726c4add84074`.
+The run exercised CRI-O, conmon, ocijail, linux64, and same-sandbox localhost
+communication. It did not exercise Kubernetes scheduling, CNI, PF, cross-node
+traffic, or NetworkPolicy. Evidence and exact container IDs are in
+`/usr/obj/5BSD-kubernetes-upstream/worker-boot-r7/cri-mixed-abi-r1.json`.
+
+The first Linux image failed before exec because the fixture builder produced
+an ELFOSABI_SYSV binary without setting the guest fallback brand. The probe
+builder now runs `brandelf -t Linux` on every Linux binary it creates (base,
+UDP and optional NNP); the actual r4 image build passed all 16 offline UDP
+tests and its Linux outputs report brand Linux. An offline builder regression
+checks the three `brandelf` invocations. The first Linux-server request also
+returned HTTP 500 while the worker's `kern.hostname` was empty; setting a
+worker hostname made the same server respond successfully. `build-worker.py`
+now requires a unique DNS-label `--hostname` and writes it to rc.conf, and
+persists `kern.elf64.fallback_brand=3` in sysctl.conf for ordinary SYSV Linux
+ELFs. These source changes passed `test-worker-boot-config.py`; a fresh worker
+image with the hostname and fallback-brand changes has not yet been built.
+
+One short-lived runp client timeout left a runtime jail not listed by CRI-O;
+it was removed by its exact ocijail ID. The final mixed sandbox workload
+passed. Cleanup removed both containers and the sandbox; CRI's sandbox-remove
+request hit its 60-second client deadline, but subsequent CRI pod/container,
+jail, conmon and ocijail inventories were empty. This slow sandbox creation
+and removal under QEMU TCG remain performance/timeout qualification items.
+No base-kernel or build-bsd integration change was needed.
+
+Worker QEMU SSH boot diagnosis and corrected image build (2026-12-02)
+--------------------------------------------------------------------
+
+The earlier worker r4 image accepted the host-forwarded TCP connection but
+never sent an SSH banner. Its recorded `/etc/rc.conf` hash predates the DHCP
+setting; inspection of the exact builder root confirmed that it enabled sshd
+without configuring `vtnet0`. `worker_boot_config.py` now enables DHCP for the
+QEMU NAT NIC, sshd and CRI-O before join, while leaving kubelet disabled until
+kubeadm configures it. The worker launcher now supplies a host-backed VirtIO
+RNG device, and fresh images load the staged `virtio_random.ko` before entropy
+initialization.
+
+The disposable image-builder guest booted with the RNG device and completed
+public-key SSH login. It received `10.0.2.15` by DHCP, reported sshd running,
+and loaded `virtio_random.ko`. This qualifies the builder VM only, not the
+worker image or a Kubernetes node.
+
+The worker r5 image is built from the preserved r4 root. The first build
+attempt's `makefs` completed but `mkimg` exhausted the builder guest's 4 GiB
+memory, and the kernel killed `dhclient`, `sshd`, and other services. The
+disposable builder was restarted with 8 GiB. Its normal startup remained
+slow; a separate builder root with `zfs_enable="NO"` completed boot and
+restored public-key SSH access. This builder-only setting does not change the
+worker image. `fsck -p` completed on the unmounted work disk, which was then
+mounted at `/usr/obj`. The worker root's DHCP, VirtIO RNG module, and
+`worker_boot_config.py` hashes match `inputs.json`; the saved r4 image SHA256
+matches the manifest's parent digest. `mkimg` completed from the verified
+6 GiB UFS root. The candidate is 6,442,547,200 bytes with SHA256
+`1de79570ba8fb935c14ac579a879f48b3cf75fcf7934c9dbb49f6ba5a2c3fa02` and
+input-manifest SHA256
+`4573eb384ea02d3e4860f93c6b22032022f57b98501e63b757411caf39969855`.
+Host `zstd -t` passed and a fresh decompression matched the guest image hash.
+
+A clean copy of that image booted with two vCPUs and 2 GiB RAM through
+`run-worker.py`, without console input. It received `10.0.2.15` on `vtnet0`;
+public-key SSH works; `sshd` and CRI-O are running; `crictl version` reports
+CRI-O 1.37.0; and `crictl info` selects `/usr/local/bin/ocijail` as its
+default runtime. The captured evidence is under
+`/usr/obj/5BSD-kubernetes-upstream/worker-boot-r7`. The image store is empty,
+and this run is not joined to a Kubernetes control plane; container workload,
+PF/CNI, DNS, storage, and lifecycle tests are not claimed from this boot.
+
+`test-worker-boot-config.py`, `test-worker-launch.py`,
+`test-linux-guest-roles.py`, Python compilation, and `git diff --check` pass
+for the updated boot and QEMU command settings. No base kernel or build-bsd
+target changed. The worker SSH and CRI endpoint boot check now passes; cluster
+join and end-to-end workload qualification remain outstanding.
+
+Kubelet device-plugin callback ordering regression (2026-12-02)
+----------------------------------------------------------------
+
+Added a deterministic regression test for the r29 replacement path. It holds an
+old client callback open, verifies replacement ownership becomes current without
+waiting for it, confirms the replacement callback runs only after the old one
+finishes, and checks later callbacks from the superseded client are rejected.
+The test has bounded waits and cleanup for failure paths.
+
+Fresh checksum and patch application passed. The focused upstream test
+`TestReplacementOwnershipAndCallbackOrdering` passed 10 uncached runs in the
+patched `pkg/kubelet/cm/devicemanager/plugin/v1beta1` package. This is a
+source-test-only patch update; no package build or broad kubelet suite ran.
+Full worker boot/join, runtime networking, storage, certificate renewal,
+hard CPU/memory enforcement and mixed-VM endurance remain unqualified.
+
+Kubelet device-plugin replacement liveness and r29 qualification (2026-12-01 20:43 UTC)
+--------------------------------------------------------------------------------------
+
+Kubelet r29 publishes a replacement client identity without waiting for the
+per-resource callback mutex. Callback execution remains serialized, so the new
+client's manager updates follow any already-running old callback, while later
+callbacks from the superseded client are fenced. A deterministic channel-driven
+regression verifies replacement ownership changes while the old callback lock is
+held and rejects subsequent old-client callbacks. The focused test passed 10
+uncached repetitions.
+
+Fresh maintained qualification passed checksum, patch, cAdvisor, FreeBSD CPU
+policy/CRI affinity, Linux-pod OS admission, the full kubelet `cm` subtree,
+stage, plist, package and payload checks. The new regression passed inside the
+full `cm` run. Package `kubelet-1.36.1.g20260724_29.pkg` SHA256:
+`959bd42c357db8435e636d4db2363ad75caefa35020a74d043ca96508e991b0c`;
+staged binary SHA256:
+`6e81c84f33ab1cbbd79b8e46644a0fb9b980c9a5506a6889474c07b0db2c6e82`.
+The package payload matches. No package was installed.
+
+This narrows, but does not eliminate, callback head-of-line blocking: an
+already-running synchronous manager callback must return before the replacement
+callback can update manager state. A callback that never returns can still delay
+functional replacement. Full cancellation or generation-aware manager callbacks
+would require a wider change. No current-source 5BSD worker image has been booted
+or joined; live PF/UDP/DNS/NetworkPolicy, CSI/PVC, native control plane,
+certificate rotation, hard CPU/memory enforcement and mixed-VM endurance remain
+unqualified.
+
+Kubelet device-plugin replacement and r28 final qualification (2026-12-01 20:31 UTC)
+--------------------------------------------------------------------------------
+
+The r27 intermittent device-plugin re-registration failure was traced to
+resource-only client callbacks: a replaced plugin's ListAndWatch stream could
+publish stale devices, and an old stream exit could disconnect whichever client
+currently occupied the resource slot. Kubelet r28 adds per-resource serialized
+callbacks gated by client identity, disconnects the replaced client, prevents
+stale stream cleanup from removing the current client, and avoids starting a
+stream for a superseded registration. The upstream test now uses distinct device
+IDs and waits for each expected device set; it retires prior sockets before
+starting the next plugin because probe mode rediscovers every live socket and
+multiple concurrent plugins advertising one extended resource are a competing
+registration setup, not a reliable re-registration sequence.
+
+Evidence: `TestDevicePluginReRegistrationProbeMode` passed 10 consecutive runs;
+the complete `pkg/kubelet/cm/devicemanager` package passed; `make patch` applied
+the complete r28 patch set. The broad `go test -json -count=1 -p=4 -parallel=1
+./pkg/kubelet/...` run on the patched source completed with 87/87 test-bearing
+packages passing, 33 packages with no test files, 5,213 passing test actions,
+14 platform/unsupported-feature skips, and no failures. The test output is
+`/tmp/kubelet-upstream-r28.jsonl.gz` (961 MB; compress after preserving the summary).
+
+The final maintained r28 qualification was rerun after the failed-replacement
+connect path was added. Checksum, patch, cAdvisor, FreeBSD CPU policy/CRI
+affinity, Linux-pod OS admission, all tested kubelet `cm` packages, stage,
+plist, package and payload checks passed. Final package:
+`kubelet-1.36.1.g20260724_28.pkg`, SHA256
+`75e106960631f5fcfa88ab97e71b1cef53cc9e4852e96af483d21f259eccbee8`.
+Staged kubelet binary SHA256:
+`aad6a9828e29c52a9b2001685270b29d16ff1d1cc57015672dbe8ddbea1079ab`.
+The package payload matches the staged binary. Artifact is not installed.
+The earlier full upstream run (87 test-bearing packages, 5,213 pass actions,
+14 skips) preceded only the failed-connect manager-health correction; the
+fresh final package run's full `cm` subtree passed after that correction.
+
+Review noted that per-resource callback serialization remains held across
+synchronous plugin callbacks (including GetDevicePluginOptions and device
+checkpoint work). This preserves callback ordering but can delay replacement
+registration for that resource while a callback is slow; no blocked-plugin
+stress test has been run. Treat that as an open liveness follow-up. This
+qualification does not include a live 5BSD
+worker boot/join, cluster networking, PF/UDP/NetworkPolicy, DNS, CSI/PVC,
+certificate renewal, hard CPU/memory enforcement, or the multi-VM workload run.
+
+Current qualification update — 2026-12-01 (commit and next runtime gates)
+============================================================================
+
+Kubeadm revision 7 is committed and pushed to `5bsd/kubernetes-integration` as
+`2d23b7d68c` (`sysutils/kubeadm: keep upstream add-ons Linux-pinned on 5BSD`).
+The commit contains only the kubeadm Makefile and mixed-worker selector patch;
+the broader integration checkout remains dirty. Its package and 54-package Go
+test results plus direct manifest rendering are recorded below. Live add-on
+application, scheduling, DNS and Service behavior remain unverified.
+
+The current staged base, combined repository candidate and worker package payload
+are present, but no current-source 5BSD worker image has been booted or joined.
+The maintained worker-image command requires uid 0 for pkg-static. This shell has
+no usable sudo, and the attempted escalated command ran as uid 1001 and stopped
+at the ownership guard; do not bypass pkg's ownership checks or reuse the stale
+Nov. 28 bespoke image as current proof. The Dec. 1 complete base+hardware
+candidate has not advanced `latest`, which still references an older complete
+generation. No host install or reboot occurred.
+
+PF follow-up: kube-proxy revision 14 source/package checks pass, but the staged
+K1 kernel has not booted and its `udp_state_cond` ATF tests have not run. The
+older persistent UDP A-to-empty-to-B failure predates K1 and remains a
+regression baseline. Run the staged-kernel ATF gate before qualifying the new
+proxy behavior. NetworkPolicy still has no qualified production provider; a PF
+rule test is not Kubernetes NetworkPolicy proof.
+
+Current qualification update — 2026-12-01 (follow-up)
+=================================================
+
+Kubeadm revision 7 supersedes the revision-6 draft described later in this
+file. Review rejected removing the OS selector: the upstream CoreDNS and
+kube-proxy images remain Linux-specific. FreeBSD-built kubeadm now emits the
+Linux selector for those add-ons; other builds retain their native
+`runtime.GOOS` selector. The separate 5BSD kube-proxy is a native PF host
+service. Revision 7 package checks passed, including all 54 kubeadm test
+packages; package SHA256 is
+`7d6fec9e7edd99cf2574b2dd7c634d50c98a2f0213e5148e69df1209747f9984`. Direct
+manifest rendering on 5BSD showed Linux selectors for both add-ons. Live
+post-fix add-on application, scheduling, DNS and Service checks remain
+unverified; the earlier TCG attempt timed out creating an admin binding. The
+diagnostic guests were stopped in snapshot mode, and their old images do not
+qualify current base.
+
+k9s revision 8 package qualification passed 405 tests across client/model/port
+with no failures or skips. Package SHA256:
+`6c0ea151d3ce57a91ea3da68d2a3aecf8bbaed771df6034e4ae024717a6d7798`. This is
+not live terminal qualification.
+
+Added an offline kubelet client-certificate rotation evidence validator,
+focused tests and usage/limitations documentation. Its tests passed (2 methods,
+including 9 negative cases). It validates evidence shape and sequence only;
+it does not verify signatures/chains or establish live CSR issuance,
+certificate installation, or kubelet rotation.
+
+Current qualification update — 2026-12-01 13:35 UTC
+===================================================
+
+The retained 2-vCPU native-control-plane + Linux-worker snapshot diagnostic
+ended `FAIL_STALE_CLUSTER_PKI`: the old guest's etcd/APIServer certificates
+expired 2026-11-15, so etcd health and API readiness failed; the Linux
+worker's kubelet was restart-looping. The native image also failed its saved
+build-receipt hash check. Both QEMU guests were shut down in snapshot mode,
+and their source disk hashes were unchanged. This is a stale-artifact
+diagnostic, not a regression or current cluster qualification. Receipt:
+`/usr/obj/5BSD-kubernetes-upstream/native-linux-pair-snapshot-r1/result.json`.
+
+Fresh PKI was generated offline with the current staged kubeadm (SHA256
+`94642d360e5827a08682ff2f10e752c82c5558d1b7195bd489bec59242f22c02`). Native
+control-service configuration was then prepared from those exact credentials
+and dry-run manifests: `PREPARED`, four services (etcd, API server, controller
+manager, scheduler), 33 files; archive SHA256
+`f10bcdcb42dd4b55b2fd059b754dfd1b57a240e69a815841afa36c8f2d47189d`. The
+new leaf certificates expire 2026-12-02 13:32 UTC. The configuration and PKI
+contract suites passed (4 + 1 tests). Evidence is under
+`/usr/obj/5BSD-kubernetes-upstream/native-control-config-current-r1` and
+`native-cluster-pki-current-r1`. This is offline preparation only: credentials
+have not been deployed, services not started, and no worker joined; no cert
+rotation has been demonstrated.
+
+Next live gate: create a clean, source-bound native control-plane guest and
+Linux worker against current packages/base, deploy the fresh bundle, and prove
+etcd health, API readiness, node Ready, and real Linux-container workloads.
+The retained native image is not acceptable as the source for a current
+qualification because its provenance is mismatched. A current 5BSD worker image
+still needs the root-only pkg-static build path.
+
+Current qualification update — 2026-12-01 13:03 UTC
+===================================================
+
+Fresh local rechecks completed at 13:03 UTC: worker package-set assembly and
+provenance validation PASS (9 cases), worker package verifier PASS (23 tests),
+base repository/install-order tests PASS (7), recovery Job verdict PASS (7,
+including the retained succeeded-Pod/DeadlineExceeded Job), and recovery API
+helper PASS (4). These remain offline checks; no Kubernetes guest or cluster
+was running. The prepared worker image build still requires a root shell and
+stopped at its uid-0 guard; no image was created. Two unrelated 4-vCPU DQ QEMU
+test guests were active and left untouched.
+
+The current eight-package worker payload is
+`worker-package-set-integration-r2-r3` (payload SHA256
+`b547a6dc30b35b1036fdef25e3d5574434f80b5d76cf7e158fa353dfa18791d8`). It is
+ready for image assembly, not guest installation or join qualification.
+
+Tool-port state is now: maintained Minikube PORTREVISION 24 is committed and
+pushed to `main`; its package and selected QEMU-driver tests pass, and its
+2-CPU/2-GiB start dry-run passes. This is not a VM boot or cluster proof.
+Kubectl PORTREVISION 5 passed its 2,673-test upstream staging-module suite
+and package checks, and was fast-forward pushed to maintained `main` as
+`935d5043ba` (`sysutils/kubectl: qualify upstream tests on FreeBSD`). The remote
+`main` tip was verified at that commit. Maintained
+k9s PORTREVISION 8 passed its selected 405 upstream tests and package checks;
+full upstream k9s and live terminal use remain unqualified.
+
+Native service recovery remains open: historical API readiness recovered, but
+the fresh Job ended Failed/DeadlineExceeded despite its Pod exiting 0. The
+acceptance helper now rejects that result and requires Job Complete=True; no
+fresh live recovery run occurred today. Kubelet certificate rotation, live
+5BSD worker image/join, native-control-plane/5BSD-worker join, storage/CSI,
+PF/UDP/DNS/NetworkPolicy, resource enforcement, and the 4–6 VM endurance run
+remain open. No base build, kernel change, host install, or reboot occurred.
+
+Current qualification update — 2026-12-01 00:01 UTC
+===================================================
+
+The operator package receipt auditor now accepts legacy queue receipts by
+checking only source files declared as build inputs and reports that narrower
+scope explicitly. Seven offline tests pass. The full lightweight tool-gate
+batch passes: kubectl 10/10, Minikube 15/15, k9s package 10/10, k9s target
+4/4, receipt auditor 7/7. On maintained `main`, the
+successful kubectl receipt's two declared port inputs and the k9s receipt's
+one declared port input match their current bytes. This does not establish a
+whole-checkout identity; the ports tree HEAD has advanced. The Minikube _24
+receipt targets the integration checkout and is not evidence for maintained
+_17.
+
+Latest authoritative native-control-plane receipts are from Nov. 14, later
+than the join-only r3 observation. CNI was configured on the Linux worker
+(`native-linux-cni-r1`), API check r4 recorded the worker Ready with pressure
+conditions false, and addon observation reached two available CoreDNS
+replicas plus a ready kube-proxy. `native-linux-workloads-r2` PASS proves two
+Linux replicas, Service DNS/HTTP, ConfigMap, emptyDir and projected-token
+presence. An earlier report that this worker remained NotReady for missing CNI
+is superseded by these later receipts. This is a historical single-worker
+slice, not cross-node routing, 5BSD worker, PV/CSI, UDP, NetworkPolicy,
+certificate rotation or conformance proof.
+
+The reverse mixed topology also has historical live evidence: Linux upstream
+control plane + 5BSD worker joined (`pf-worker-join-r2`), and
+`pf-worker-nodeports-r9` records Linux workload traffic through a NodePort on
+the 5BSD worker. This is not current-candidate qualification or broad service
+coverage. There is still no live native-CP/5BSD-worker join. Dec. 1 offline
+checks passed: boot config, 9 Linux join mock cases, 19 native 5BSD join mock
+cases, and 7 package-set negative guards. They do not contact a guest or
+cluster. Four unrelated 4-vCPU QEMU kernel-test guests remain active under TCG;
+no new Kubernetes VM was started.
+
+This update records the latest CRI-O resource validation and test batch.
+
+CRI-O resource update fail-closed guards now distinguish pod CPU recomposition
+from per-container resource updates: unchanged, acknowledged pod memory/RSS
+state can accompany a CPU update, but changed/unbacked pod RSS requests are
+rejected before runtime mutation. Per-container hard memory and NUMA memory
+updates remain explicitly unsupported. The upstream container resource test
+now expects FreeBSD's fail-closed NUMA result while preserving Linux behavior.
+
+A broad server-suite run exposed a test-only delayed-close race in
+container_events_test.go. Its goroutine referenced the mutable global `sut`
+and could close a later server's event channel. The test captures the channel
+at setup. Clean patch application passes. The combined un-cached tagged test
+run passes for server (204 pass, 15 skip), internal/config/cgmgr,
+internal/factory/container, and pkg/config. There was one earlier server-suite
+failure before the event test fix; the recorded stack showed `close of closed
+channel`, and the corrected combined run passes. CRI-O package revision 37 was
+rebuilt afterwards with `NO_DEPENDS=yes`; package identity and SHA256 are
+recorded below. It remains uninstalled and has no guest request-path proof.
+No VM, cluster, base build, kernel change, or build-bsd change occurred.
+
+CLI tooling gates also pass in the integration worktree: kubectl qualification
+runner 10/10, Minikube package builder 15/15, k9s package builder 10/10, k9s
+test-target guard 4/4, and receipt-freshness auditor tests 4/4. Maintained
+ports `main` has kubectl 1.37.1_4, k9s 0.51.0_8, and Minikube 1.37.0_17.
+Candidate package receipts exist for kubectl and k9s; Minikube's passing
+package receipt is for candidate _24 and does not qualify maintained _17.
+The legacy kubectl/k9s receipts lack the full source inventory required by
+the new freshness auditor. Direct SHA256 comparisons confirm their declared
+build inputs match current maintained `main` (kubectl Makefile and websocket
+patch; k9s Makefile); the whole ports-tree commit has moved since those
+builds, so this is not a same-checkout claim. Maintained Minikube _17 still
+needs a package receipt. No additional Go build or package build was started
+under current host load.
+
+Four unrelated 4-vCPU QEMU kernel-test guests remain active under TCG
+(PIDs 25191, 72378, 60536, 60580); three were using over one host CPU at the
+last sample. They were left untouched. Kubernetes live qualification remains
+deferred until adequate VM capacity is available.
+
+Worker package provenance audit (2026-12-01 00:13 UTC): integration-r2 names
+CRI-O 1.37.0.g20260806_37, kubelet 1.36.1.g20260724_23, kubeadm
+1.36.1.g20260719_1, kube-proxy 1.36.1.g20260620_14, ocijail
+0.6.1.20261016_13, conmon 2.2.1_11, cri-tools 1.36.0_6, and CNI plugins
+0.6_21. Current package files are present for CRI-O _37 and kubelet _23;
+there is no coherent source-bound package set for the full list. The saved
+`matching-worker-package-set-r2` payload is stale for CRI-O _8, kubelet _1,
+kube-proxy _1, ocijail _2, and cri-tools _3. Separate newer proxy/ocijail
+archives come from other checkouts; exact PKGNAMEs for conmon, kubeadm and CNI
+do not prove those archives were built from current port inputs. The Nov. 28
+worker-lab r19/r12 receipt also fails its ABI-15 fixture and carries older
+runtime packages. Build or repackage every selected archive from the current
+candidate ports, record per-port input/build provenance, then prepare and
+verify a new worker payload before any guest installation.
+
+Worker package-set provenance gate update (2026-12-01): package-set
+schema 2 now requires build receipts for all eight required runtime packages,
+ties each receipt to the selected archive hash and the current port inputs,
+checks retained builder and frozen external-input hashes, and revalidates these
+receipts before worker image assembly. The CRI-O full-source qualification gate
+is still additionally required. Legacy schema-1 receipts are rejected. Offline
+tests pass: worker package verifier 20, package freshness 5, CRI-O provenance 6,
+package-set offline assembly and selection guards 9, plus worker boot-config check. The
+positive package-set fixture assembles and re-verifies all eight port receipts. These tests do
+not create a current package set; kube-proxy, ocijail, conmon, cri-tools,
+kubeadm and CNI still need current build receipts. No package build or VM was
+started.
+The old `matching-worker-package-selection-r3` was tested against integration-r2
+and rejected before work-directory creation: CRI-O `_8` does not match `_37`.
+
+CPU-enforcement source audit (2026-12-01): current CRI-O rejects positive CPU
+quota and non-default quota period; kubelet supports static integer CPU
+placement only. RCTL `pcpu` is a decaying process-average updated by a periodic
+system scan, and RCTL explicitly rejects `throttle` for that resource. It is
+not Kubernetes/CFS-style period bandwidth or an aggregate jail quota. A correct
+implementation needs scheduler-level runtime accounting and period
+replenishment, charging constrained parent and child jails with safe lifetime,
+lock ordering and bounded overshoot. Existing ULE jail-weight experiments have
+recorded boot/runtime panics and an affinity fairness counterexample; they are
+not a substitute. Required kernel design and guest qualification remain open;
+see `/home/koryheard/5bsd-issues/2026-11-27-kubernetes-cpu-cri-test-input-drift.md`
+for the preceding test-provenance history.
+
+Still open: hard aggregate CPU/memory enforcement and live resource updates;
+UDP stale PF state cleanup plus live UDP/IPv6/NetworkPolicy coverage; clean
+CSI worker boot/join and PVC persistence/recovery/deletion acceptance; real
+credential renewal; native control plane with mixed Linux/5BSD workers; broader
+upstream test coverage; and the requested 4–6 two-vCPU mixed-workload endurance
+run. The latest CSI lab guests remain paused and unqualified. The lone active
+QEMU observed in the prior process check was an unrelated kernel test VM, so no
+Kubernetes VM was started in this batch.
+
 Current qualification update — 2026-11-16
 ==========================================
 
@@ -716,10 +1146,14 @@ Still required for the requested end state
 Compatibility limits that must remain explicit
 ---------------------------------------------
 
-The API currently accepts only linux/windows in Pod spec.os.name. The ported
-kubelet still rejects explicit spec.os.name=linux on a FreeBSD worker; current
-mixed-ABI workload proofs omit this field and use explicit scheduling/runtime
-configuration. Do not relabel the worker as Linux or claim this gap is solved.
+The API accepts only linux/windows in Pod spec.os.name. Kubelet candidate
+revision 23 changes the worker OS-field predicate to admit linux on FreeBSD
+(for Linuxulator-backed workloads) while rejecting Windows and unknown OS
+values; the targeted predicate tests and package build pass. This has not yet
+been exercised on a joined worker, so explicit-Linux-OS mixed-ABI workload
+support remains runtime-unqualified. Current live workload proofs still omit
+the field and use explicit scheduling/runtime configuration. Do not relabel the
+worker as Linux or claim the OS-field integration qualified.
 
 An unmodified Linux control plane is compatible with the demonstrated worker
 paths; this does not make the FreeBSD kubelet/runtime unmodified upstream or
@@ -1587,3 +2021,1226 @@ until reviewed. Wrapper not committed or live-qualified.
 PF build/stage/guest qualification tool remains under review, including
 explicit consistent test-build configs and optional heavier upstream tier.
 No host installation/reboot, publication, full conformance or live K1 claim.
+Post-update artifact check: CRI-O `make package NO_DEPENDS=yes` passes after
+these changes. `pkg info -F` confirms package identity; SHA256
+58fdc34cc82a884c1b168866d98b558fcfa25920aeea53c9bee76638195b08ac. No install
+or guest validation occurred.
+
+2026-12-01: current worker package qualification resumed
+-------------------------------------------------------
+The maintained source-bound package receipt path is now stricter: it checks
+the retained builder, exact archive digest, current port inputs, frozen build
+inputs, and rejects symlinked or untracked nested port inputs. These receipts
+are local consistency evidence, not signed or authenticated attestations.
+Offline validation passes: worker-package provenance 23/23, kubelet builder
+tests 8/8, and the positive/negative eight-package assembly matrix 9/9.
+
+Fresh package qualification completed for kube-proxy PORTREVISION 14 and
+cri-tools PORTREVISION 6. Kube-proxy's complete builder, PF Go tests and
+application tests passed; package SHA256
+dc10302fca3870fa604161e76fb841c26c4c9fc3473faf540b3e47fbe975f4e6.
+cri-tools native parser tests, stage, plist and package checks passed; package
+SHA256 d29bc68c30d784262c8df93c441a270ee51ed6129f351bfaef8ae2ec034886fc.
+Linux critest and validate.test were cross-compiled only, not executed. No
+guest/runtime qualification is implied by either package result.
+
+Containernetworking-plugins PORTREVISION 21 now has a maintained, source-bound
+builder. Its 16-CPU checksum/patch/build/stage/plist/package run passed at
+/usr/obj/k8s-cni-build-current-r1; exact package SHA256
+045db61e90eab167858d0ab4df9662939c8a0b36bc97de711bff38b5a5db1b2c, with all
+seven expected plugin payloads in the archive. Offline builder safety tests
+pass 3/3, the existing CNI verifier rejection matrix passes 7/7, and the
+generic current-port receipt verifier independently accepts the result.
+The prior marked-worker networking qualification used a different package
+digest (4691a773...); it does not qualify this rebuilt archive. Rerun the CNI
+networking qualification with the current archive before counting its runtime
+behavior as current.
+
+Kubelet PORTREVISION 23 completed under the serialized heavy-build queue at
+/usr/obj/k8s-kubelet-build-current-r1. The full kubelet cm subtree, cadvisor
+suite, targeted CPU/CRI policy and Linux Pod OS-admission tests passed, as did
+stage, plist and package checks. Package SHA256
+8a74eaca1d77c42a9897b97abe6de93e5726a04f627aad34ed814793b1a5b14d. The generic
+receipt verifier independently matched the retained builder, exact archive
+and current kubelet port inputs. Skipped cm packages had no test files; the
+build report records them separately. This still is package qualification,
+not a live kubelet or cluster result.
+
+Still required for a fresh coherent worker package set: current receipts for
+CRI-O, kubeadm, ocijail and conmon; then assemble and verify a new schema-2
+set. The first focused kubeadm r1 run compiled the binary but failed its Go
+test target: 86 failed test events across 11 packages (including package-level
+summary events). Failures include upstream assertions for Linux paths
+(`/var/lib/etcd`, `/etc/kubernetes`) where the 5BSD port deliberately uses
+`/var/db/etcd` and `/usr/local/etc/kubernetes`, plus network-version tests
+that received an invalid fallback response. This is a diagnostic FAIL, not a
+package pass; test portability and hermetic version fixtures need correction
+before rebuilding. The builder itself passed its three offline safety tests.
+The canceled heavy-build queue never acquired the shared lock and did not
+start its command; the focused build ran at low priority after cancellation.
+Existing artifacts or the old
+matching-worker-package-set-r2 are stale and cannot satisfy this gate.
+Subsequent gates are fresh Linux and 5BSD worker joins in the same current
+cluster, live control-plane/API and DNS/Service/network-policy/storage/resource
+qualification, broader upstream CRI and Kubernetes tests, and the planned
+multi-VM mixed-workload endurance run. Historical join and NodePort evidence
+does not qualify the current package candidate. CPU quota enforcement remains
+an implementation blocker: current pcpu averaging and static integer CPU
+assignment do not provide Kubernetes CFS quota semantics. Linux capability
+requests remain fail-closed where Linuxulator support is absent; strict memory
+limits also need stronger enforcement than periodic RSS sampling. No package
+was installed on the host, and no host upgrade or reboot was performed.
+
+Kubeadm follow-up: the current maintained patch restores the upstream CoreDNS
+security contract (`drop: ALL` plus `NET_BIND_SERVICE`) and makes the related
+templating tests platform-aware. The current PORTREVISION 5 package receipt
+passes checksum, patch, build, the full `./cmd/kubeadm/...` test target (54
+packages pass; 23 cases/packages skip), stage, plist, and package creation. This
+supersedes the earlier note that CoreDNS capabilities were commented out and
+that the complete test target failed. Runtime capability enforcement on 5BSD
+is still unqualified; package tests do not prove equivalent Linux capability
+semantics. `TestInitIPCheck` and `TestJoinIPCheck` remain skipped on non-Linux
+and are a separate test-coverage gap.
+
+2026-12-01 kubeadm revision-5 current-input verification
+------------------------------------------------------
+The earlier kubeadm r1-r4 diagnostic failures and statement that no current
+package exists are superseded. Revision 5 passes checksum, patch, build, the
+full ./cmd/kubeadm/... Go test target, stage, plist, and package. The current
+source-bound receipt is /usr/obj/k8s-kubeadm-build-current-r8/result.json;
+54 Go packages passed, 23 cases/packages skipped, and no test failure events
+were reported. `TestMemCheck`, previously skipped by an inherited Linux-only
+guard, now runs and passes its zero and impossible-memory cases against the
+5BSD hw.physmem implementation. The exact package SHA256 is
+7d5713811de3f521dedc3b36a9f12b3a66662493f0fea3539c745b5eca131133, and the
+current port-input manifest was independently recomputed and matches.
+
+An exploratory attempt to unskip the Linux-specific init/join IP preflight
+tests failed five cases because expected 5BSD sysctl names differed from the
+observed check names. That test-only change was reverted; TestInitIPCheck and
+TestJoinIPCheck remain skipped and are not qualified. The revision-6 run is a
+diagnostic failure, not a package receipt. Kubeadm package PASS still does not
+establish a live control-plane bootstrap or worker join. Fresh CRI-O, ocijail,
+and conmon package receipts and the mixed control-plane/worker cluster gates
+remain outstanding.
+
+2026-12-01 CRI-O revision-37 qualification preparation
+------------------------------------------------------
+The prior revision-19 dependency DB, PASS graph receipt, distfile, and helper
+pins still match their recorded hashes, and the dependency graph versions
+satisfy current CRI-O RUN_DEPENDS. The revision-19 candidate itself is stale
+and rejected because the maintained port is now PORTREVISION 37. Current
+checksum/patch source was prepared in a separate /usr/obj tree. A new source-only
+candidate record at /usr/obj/5BSD-kubernetes-upstream/crio-current-r37-candidate.json
+pins all 166 current port files, the complete patched source tree, build inputs,
+and 34 focused source test tiers (28 prior accepted tiers plus 39 exact tests
+added/changed in revisions 31-37). Candidate SHA256:
+b5e9c6ea923eb23b5768ef97e74d4d78e6daf684747ddeb6f1156a8ab34bb592. Static
+identity verification passed. No revision-37 source tests or package build have
+run yet, so this is not a CRI-O package receipt. Four unrelated QEMU guest suites
+were active; they were left untouched. Run the source/package gate when those
+timed guest runs finish, then proceed to current ocijail/conmon receipts and a
+fresh worker package set. The CPU-quota, live worker-join, network-policy,
+storage/CSI, auth-rotation, broader upstream, and mixed-load VM gates remain
+open.
+
+The prior worker-package-set r9 conmon and ocijail archives still match their
+recorded archive hashes, but their receipts are not current-source evidence:
+they recorded only Makefile/pkgname, whereas the current recursive strict port
+input maps contain 7 conmon and 28 ocijail files. The ocijail port has a current
+resource-update patch change as well. Rebuild and source-bind both before using
+them in a new worker package set.
+
+2026-12-01 CRI-O revision-37 package qualification
+--------------------------------------------------
+The initial r1 attempt failed in the NRI lifecycle race test because a long
+`/usr/obj`-based t.TempDir path exceeded 5BSD sockaddr_un.sun_path. A test-only
+port patch now uses a short /tmp directory for that socket; production behavior
+is unchanged. Fresh r2 passed all 34 source tiers (including the two FreeBSD
+NRI validation tests), five focused resource checks, checksum, patch, stage,
+plist, and package. Independent `verify_crio_build` verification passed against
+the 167 current CRI-O port inputs and candidate record SHA256
+25c0f10127ff4c8447c09632a50446eeeab0951a93606933b89c7737ade26b5b. Package:
+/usr/obj/5BSD-kubernetes-upstream/crio-current-r37-build-r2/cri-o-1.37.0.g20260806_37.pkg
+SHA256 cae84ff19e3065565b0fc053e213b99d8d4945afd95b960c47b340e80c7ec5fc.
+Receipt: /usr/obj/5BSD-kubernetes-upstream/crio-current-r37-build-r2/result.json.
+This is selected-source/package qualification, not a live runtime, full
+upstream test-suite, dependency-closure, or Kubernetes join result. No host
+package install or reboot occurred. Current conmon and ocijail receipts and a
+fresh worker package set remain required.
+
+2026-12-01 current runtime package receipts and worker payload
+-------------------------------------------------------------
+Added maintained source-bound builders for the integration branch's conmon
+and ocijail ports. Ocijail PORTREVISION 13 passed checksum, patch, build/stage,
+check-plist and package; its 63 resource-validation cases and all 12 upstream
+create tests passed. The package payload matches the staged binary. Conmon
+PORTREVISION 11 passed checksum, patch, stage, plist and package, with its
+payload matching the staged binary. Both reports bind every current port input
+and pass `verify_port_package_build`; both used the 16 logical CPU build setting
+and changed no host installation.
+
+All eight required worker packages now have current-port receipts accepted by
+the independent verifier: CRI-O 37, kubelet 23, kubeadm 5, kube-proxy 14,
+ocijail 13, conmon 11, CNI plugins 21 and cri-tools 6. The CRI-O report was
+independently matched to this integration branch's current port files and its
+external full-source candidate record. The new schema-2 package payload
+contains 20 dependency-closed archives; all eight required packages are marked
+`CURRENT_PORT_BUILD_VERIFIED`. The retained result is
+`/usr/obj/5BSD-kubernetes-upstream/worker-package-set-integration-r2-r2/result.json`
+with payload SHA256 `e4b29ab9342fbe0df79f6a2b3c6d93b50e263cf8715e44dd1b48d912a0735712`.
+
+This is an offline package payload, not an installed worker image or a runtime
+qualification. No packages were installed; no VM was started or stopped. The
+next gate is to stage this exact payload into a matching disposable 5BSD worker,
+join it to the unmodified Linux control plane, and verify CSR approval,
+bootstrap credential removal, Node Ready and Lease before testing workloads.
+CPU quota and hard memory enforcement, live storage/CSI, NetworkPolicy, auth
+rotation, broader upstream coverage and mixed-load endurance remain open.
+
+2026-12-01 combined 5BSD package candidate qualification
+-------------------------------------------------------
+A production-malloc world and GENERIC kernel were built with 16 jobs through
+build-bsd. The base-only package generation is
+/usr/obj/usr/src/repo/FreeBSD:16:amd64/16.snap20261201062741 (latest-built).
+All 238 native hardware packages were staged and verified under
+/usr/obj/usr/src/repo/FreeBSD:16:amd64/16.snap20261201062741.hardware-r3.
+The first system-packages attempt stopped because check-mandatory-kernel.sh
+used find without following its repository-root symlink; the base packages and
+hardware build themselves had completed. The checker now uses find -H, and
+mandatory_option_test:trees_and_archives passes with a latest-built symlink
+fixture. The production-malloc metadata sidecar exception for the exact
+SBOM .pc record was also added with a negative unrelated-.pc test; the full
+hardware_packages_test.py suite passed 57 tests (one skipped).
+
+The maintained publish-packages target then created the candidate
+/usr/obj/usr/src/repo/FreeBSD:16:amd64/16.snap20261201062741.complete-r3 with
+PUBLISH_ADVANCE_LATEST=no. It contains 823 package archives. Publication
+checked 3,577 kernel/boot files for test options, both base and hardware
+kernels for mandatory options, and the base libc production-malloc marker.
+Independent checks on the candidate also passed: 2,854 kernel/boot files,
+one mandatory-option kernel, and production malloc. The existing `latest`
+repository pointer was not changed; no package was installed on the host and
+no reboot occurred.
+
+The first build-bsd system-packages invocation remains recorded as failed
+because of the verifier bug. Its build-run source receipt was captured before
+the verifier/test fix and the target stopped before final repository
+provenance. Therefore the complete-r3 candidate is package-validated but does
+not yet have a completed build-bsd system-packages provenance receipt for a
+worker image. Do not pass the pre-fix source receipt as if it were a completed
+build receipt. Next: run the maintained frontend/backend to produce a stable
+source receipt and system-packages provenance for a complete candidate, then
+assemble a matching-base worker image using the current 20-package payload.
+Only after image metadata/boot checks pass should it be used for a live join.
+No Kubernetes worker image was built or booted in this run; Linux/native
+control-plane joins and workload qualification remain open.
+
+
+2026-12-01 worker installer bootstrap regression
+------------------------------------------------
+A real pkg-static run against the candidate base repository exposed a missing
+bootstrap operation: a fresh worker root has no repository catalog, while the
+installer used --no-repo-update. The installer now explicitly runs `pkg update
+--force` against its private, pinned local-only REPOS_DIR before installing
+the base set, then keeps package installation offline. The focused base-repository
+and worker-package verifier suites pass (7/7 and 23/23), and the ports checkout
+passes `git diff --check`.
+
+The real retry fetched and processed all 578 catalog entries successfully, then
+was rejected by pkg-static because its target root and pkg database are owned by
+uid 1001, while pkg requires uid 0. This environment has no usable sudo/doas;
+an escalated chown attempt also remained uid 1001 and could not change ownership.
+Therefore package installation, image construction and boot are still unverified.
+Run the installer in a root shell against a newly-created disposable root under
+/usr/obj; do not weaken pkg's ownership check. Also, build-worker currently
+requires a source staging tree carrying stage_tree provenance, but the completed
+build-bsd package run receipt does not provide that field. Resolve this maintained
+source-stage/provenance interface before claiming an installable worker image.
+
+
+2026-12-01 maintained worker-stage package pipeline
+---------------------------------------------------
+The build-bsd packages action now creates a fresh combined worker stage under
+package-stage/worker: installworld, distribution, installkernel and
+capimage-stage run before stage-digest and system-packages. The C frontend,
+maintained shell backend, package plan test and manual were updated together.
+The source-provenance `check` operation is now read-only. Previously it
+rewrote source_end after system-packages had bound its repository receipt to
+the earlier receipt hash; the worker correctly rejected that candidate.
+Regression coverage verifies stable receipt bytes and rejects source drift
+without rewriting the file. Source provenance tests pass 8/8 and package
+repository provenance tests pass 4/4.
+
+A fresh incremental production/candidate-only build completed through
+build-bsd. Generation 16.snap20261201101048 and its combined candidate
+16.snap20261201101048.complete were produced. All 238 hardware package inputs
+were processed. Candidate checks pass: 2,854 kernel/boot files have no test
+kernel option, the GENERIC package has AUDIT CAPABILITY_MODE CAPABILITIES
+RACCT RCTL, and base libc has the production malloc marker. The complete
+candidate has 819 package archives. `latest-built` points at this generation;
+`latest` remains 16.snap20261104010221.complete.
+
+The worker verifier now accepts the exact stage (50,942 entries, digest
+770c4e6558213b6b235297080b2c6a228bfcf9953b1878a3c6cfc55ff2ee5a26), confirms
+GENERIC is present, and confirms the system-packages provenance receipt binds
+the same source receipt byte hash and base package. This establishes matching
+worker base inputs, not an installed image or boot.
+
+A real pkg-static test against this repository successfully updates its pinned
+local catalog (578 entries) but cannot install because the scratch target root
+is uid 1001; pkg requires uid 0. The execution environment has no working
+sudo/doas or root-capable escalation. No ownership check was bypassed. A root
+shell is still required to run the complete worker image builder and boot the
+result. No cluster join has been performed.
+
+
+2026-12-01 full-stage worker image seed
+---------------------------------------
+After the package-stage work completed, build-worker still accepted a second
+OCI root and copied it underneath the verified stage. That could retain stale
+base files. The builder now seeds the entire disposable image root from the
+exact full source-matched stage and no longer accepts --oci-root or overlays
+selected runtime directories. It still verifies the staged kernel and keeps
+worker-local authentication and config changes explicit. README and its
+focused boot-config contract test were updated. The worker boot-config test,
+base-repository suite (7/7), package suite (23/23), and py_compile pass; ports
+checkout diff-check is clean.
+
+Created a test-only Ed25519 SSH key pair under
+/usr/obj/5BSD-kubernetes-upstream/worker-qualification-r1 (private key mode
+0600) for the disposable guest. The current build-worker command is now ready
+with the package set, staged base, stable source receipt and matching base
+repository receipt. It cannot be run to completion in this environment: pkg
+requires a uid-0-owned target root, and root privileges are unavailable here.
+Run build-worker.py as root for this disposable /usr/obj artifact; then perform
+image boot and live join qualification. No host install or reboot was done.
+
+Root-only worker image command prepared
+---------------------------------------
+`/usr/obj/5BSD-kubernetes-upstream/worker-qualification-r1/build-worker-root.sh`
+now contains the exact current package set, full stage, source receipt, matching
+repository receipt, pkg-static and test-only SSH public key. It refuses to run
+unless uid 0 and refuses an existing output. After successful image creation it
+sets the artifact directory and guest.img group-readable to wheel so the normal
+user can boot the disposable image. This script is prepared but unexecuted due
+to missing root privileges in the current environment.
+
+2026-12-01 maintained Minikube QEMU port qualification
+------------------------------------------------------
+The maintained `/usr/obj/5BSD-ports/sysutils/minikube` port now carries the
+reviewed integration port patch set at PORTREVISION 24. This includes FreeBSD
+driver registration for `qemu`, `qemu2`, and `ssh`; QEMU driver behavior and
+unit coverage; QEMU firmware defaults; containerd preload handling; and package
+message documentation of experimental scope and networking limits. The
+maintained port's buildable go-bindata override is retained.
+
+The maintained package builder's focused suite passes 16/16. A fresh offline
+build under `/usr/obj/5BSD-kubernetes-upstream/minikube-maintained-r24-build-r1`
+passed checksum, patch, build, all selected Go tests, stage, plist, and package
+creation. Test scope covered the complete QEMU driver, minikube driver, and
+QEMU2 registry Go packages; all required named tests passed and no tests were
+skipped. Package SHA256 is
+`46023b2fad2796ac9fff94e278aa5d53c9bd8bb631e120fce5802ea3ace056c1`; the
+package's `/usr/local/bin/minikube` payload matches the staged binary, SHA256
+`df861b4ef23a56c02403b6e033075057f159ba06818fa903c2b7229f9332ed74`. The
+built CLI reports v1.37.0 and its `start --help` lists `virtualbox`, `qemu2`,
+`qemu`, and `ssh`.
+
+This is package and unit-test evidence only. No QEMU VM was started, and there
+is no fresh minikube Kubernetes boot, workload, or join qualification from this
+build. The package message states QEMU support is experimental; current builtin
+and user networking forward SSH and Docker API ports on loopback only and do
+not expose Kubernetes Services or supply tunnel support. Keep that limitation
+explicit until runtime network and cluster behavior are proven.
+
+Minikube port publication
+-------------------------
+The tested PORTREVISION 24 update was committed to the maintained 5BSD-ports
+main branch as `1d28891a25` (`sysutils/minikube: add FreeBSD QEMU drivers`) and
+pushed to `origin/main`. The maintained Minikube paths are clean after the
+commit. This publishes the port source; it does not publish/install the built
+package or qualify runtime VM/cluster behavior.
+
+2026-12-01 Minikube QEMU start-plan check
+-----------------------------------------
+Ran the freshly built v1.37.0 binary from the staged PORTREVISION 24 package
+with isolated HOME/MINIKUBE_HOME under /usr/obj:
+`minikube start --driver=qemu --dry-run --no-kubernetes --cpus=2 --memory=2048 --network=builtin`.
+The command exited 0 with “dry-run validation complete”; its log shows the
+`qemu` alias resolves to the registered `qemu2` driver, validates the driver,
+and records the requested 2 CPUs / 2048 MiB. Minikube warned that without a
+dedicated network, `minikube service` and `minikube tunnel` are unsupported.
+No VM or cluster was created, and no QEMU process from this check remains.
+Two unrelated QEMU test guests were already active and were left untouched.
+This proves CLI/driver start-plan validation only, not boot, network traffic,
+or Kubernetes readiness.
+
+2026-12-01 worker payload and resource-control revalidation
+----------------------------------------------------------
+A read-only revalidation against the current integration ports checkout passed
+for all eight package build reports and exact archives in
+`worker-package-set-integration-r2-r2`: CNI plugins 21, cri-tools 6,
+kube-proxy 14, kubeadm 5, kubelet 23, ocijail 13, conmon 11, and CRI-O 37.
+All reports still bind the current per-port input maps and package hashes; the
+schema-2 payload remains SHA256
+`e4b29ab9342fbe0df79f6a2b3c6d93b50e263cf8715e44dd1b48d912a0735712`. This is
+still offline payload evidence, not a guest installation or runtime join.
+
+A source audit of RCTL/RACCT confirms resource limitations that must remain
+explicit. `RACCT_RSS` is reclaimable, not deniable; `memoryuse` enforcement is
+updated from the VM swapout RSS scan and can signal after sampled overage, so it
+is not a synchronous hard resident-memory cap. `vmemoryuse` is address-space
+accounting and does not substitute for resident-memory charging. RCTL `pcpu`
+is smoothed and evaluated by racctd on an approximately one-second loop; it is
+not a deterministic CPU quota/period budget, and cpuset only constrains CPU
+placement. CRI-O correctly rejects positive hard-memory limits, finite CPU
+quotas and non-default CPU weights on this platform. Do not report these
+resource semantics as implemented until the matching kernel enforcement and
+runtime integration are present and pressure-tested.
+
+The exact-input ocijail package already has a passing current-port receipt and
+archive in the verified payload. A proposed duplicate rebuild was stopped after
+automatic approval review rejected the package-build action under an earlier
+no-build instruction; no build was started and no files were written by that
+attempt. The existing receipt revalidation passed, so this did not invalidate
+the payload.
+
+2026-12-01 kubeadm PORTREVISION 5 init/join IP preflight follow-up
+-------------------------------------------------------------------
+Corrected the FreeBSD test expectations to select the sysctl check names
+(`Sysctl-net.inet.ip.forwarding` and
+`Sysctl-net.inet6.ip6.forwarding`) while retaining the Linux file-check names
+on Linux. The `TestInitIPCheck` and `TestJoinIPCheck` platform guards are
+removed, so both tests now execute on FreeBSD. The maintained 16-CPU builder
+completed checksum, patch, build, all `./cmd/kubeadm/...` Go tests, stage,
+plist, and package creation successfully. 54 test packages passed, 22 packages
+or individual tests were reported skipped, and there were no test failures;
+`TestMemCheck` remains the sole specifically named skipped test. Evidence:
+`/usr/obj/5BSD-kubernetes-upstream/kubeadm-current-r5-ipcheck-r3/result.json`
+and its `test.log`. Package SHA256:
+`6b39ee64c04eecb337e437f8acdc8951ede267b0807e78f941231859db6cff90`.
+This is package and Go-test qualification only; it does not prove live cluster
+bootstrap, Linux capability equivalence, or worker join.
+
+2026-12-01 worker package set refreshed against latest kubeadm receipt
+---------------------------------------------------------------------
+The kubeadm init/join preflight follow-up changed a port patch after the earlier
+worker payload was assembled. Regenerated the explicit selection using the
+current kubeadm PORTREVISION 5 package and reran the maintained package-set
+preparer under the heavy-build queue. All eight required packages now have
+current-input build provenance in the fresh 20-archive dependency-closed
+payload. Its result is
+`/usr/obj/5BSD-kubernetes-upstream/worker-package-set-integration-r2-r3/result.json`;
+payload SHA256 is
+`b547a6dc30b35b1036fdef25e3d5574434f80b5d76cf7e158fa353dfa18791d8`.
+Independent worker-package, staged-source, and matching base-repository checks
+pass. Updated `worker-qualification-r1/build-worker-root.sh` to consume this
+receipt and write to the new `image-r2` path. Attempting the prepared script
+with the approved escalation path still ran as uid 1001 and correctly stopped
+at its uid-0 guard. A root shell remains required because pkg-static refuses a
+non-root-owned target root; no ownership check was bypassed and no image or VM
+was created.
+
+2026-12-01 k9s PORTREVISION 8 current-input qualification
+-------------------------------------------------------
+The maintained heavy-build queue completed the source-bound k9s gate at
+`/usr/obj/5BSD-kubernetes-upstream/k9s-integration-r8-current-r1/result.json`.
+Checksum, patch, build, selected upstream tests, stage, plist, and package all
+passed. The uncached test run passed 146 client, 199 model1, and 60 port tests
+(405 total), including the named port-forward, context, authorization, and
+rendering cases; no tests were skipped or failed. Package SHA256:
+`6c0ea151d3ce57a91ea3da68d2a3aecf8bbaed771df6034e4ae024717a6d7798`.
+An exact comparison confirms the full k9s port input map and complete `Mk`
+framework inventory match maintained `/usr/obj/5BSD-ports` `main`, so the
+receipt applies to the same PORTREVISION 8 inputs. This does not qualify the
+entire upstream k9s suite, a live terminal session, package installation, or
+Kubernetes behavior.
+
+2026-12-01 kubectl 1.37.1_4 WebSocket-close qualification
+---------------------------------------------------------
+The first run exposed a qualification-fixture mistake: the private PACKAGES
+root did not exist at make's initial parse, so bsd.port.mk kept the valid
+archive only in WRKDIR/pkg instead of publishing it under PACKAGES/All. The
+maintained qualifier now creates its isolated package root before invoking the
+package target. A fresh queued rerun passed the negative regression check, all
+34 remotecommand tests in the normal run and the same 34 under the race
+instrumenter, then checksum, patch, stage, plist, package creation, and archive
+payload comparison. Result:
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-current-r2/result.json`;
+queue receipt:
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-current-r2-queue/result.json`.
+The package at `packages/All/kubectl-1.37.1_4.pkg` has SHA256
+`7eb7243a74b8f6ca9a017f61e6ddfbaf579c44fb55645896e236079346fe5a7a`; its
+embedded kubectl matches the staged binary SHA256
+`825d247f8e7272dc91eedfd2780e82b53a60401622817f57824d2962f69ca620`. This is
+client regression and package evidence only, not a cluster or live WebSocket
+qualification.
+
+2026-12-01 kubectl upstream module suite and PORTREVISION 5
+-----------------------------------------------------------
+An expanded uncached run of `./staging/src/k8s.io/kubectl/...` against the
+pinned v1.37.1 source first exposed two source-archive test portability defects:
+ApplySet expected strings kept the unexpanded git archive substitution while
+source version metadata held its expanded commit, and `TestDiffProgram` invoked
+external diff on `/dev/zero` (an infinite device), blocking until its 10-minute
+test timeout. The maintained port now carries test-only fixes: compare the
+ApplySet annotation against the runtime ApplySetToolVersion and use finite
+identical temporary files for external diff. The port's `make test` target now
+runs the full kubectl staging module, uncached with vendored dependencies.
+
+The patched full suite passed 69 packages and 2,673 tests. Twenty packages had
+no test files; the sole skipped test was upstream
+`TestGetUnknownSchemaObject`. There were no failures or timeouts. JSON events:
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-rev5-upstream-suite-r1.log`;
+queue receipt:
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-rev5-upstream-suite-r1-queue/result.json`.
+
+The fresh maintained `checksum patch test stage check-plist package` sequence
+passed for kubectl 1.37.1_5:
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-rev5-final-r1-queue/result.json`.
+The independently checked package is
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-rev5-final-packages/All/kubectl-1.37.1_5.pkg`
+(SHA256 `5fb605d4bd28e28102faf60543a9c47503be254cb9111656020d4d9961d0414a`);
+its embedded client matches the staged binary SHA256
+`d71f69b356928d155f972127417ea089a8d923d7e1420e45f55eebd4256fb055`. The
+staged CLI reports v1.37.1, freebsd/amd64, Go 1.26.10. This remains unit and
+package evidence, not a live cluster/streaming proof. Details:
+`Tools/5bsd-cloud/README.kubectl-rev5-qualification`.
+
+2026-12-01 kubectl PORTREVISION 5 committed to maintained ports
+--------------------------------------------------------------
+Created an isolated clean worktree from `main`, applied only the kubectl
+PORTREVISION 5 Makefile/test changes, and ran the full maintained
+`checksum patch test stage check-plist package` sequence under the serialized
+16-CPU build queue. It passed. The archive at
+`/usr/obj/kubectl-port-rev5-final-packages/All/kubectl-1.37.1_5.pkg` has SHA256
+`7d66e2792d24bdf9450e3e1b21d3c3336db408c1322e7fc3ac8a2f343f82cb38`; the
+embedded kubectl matches its staged binary (SHA256
+`ec3d0655319340a447d2dc8f8d0a8d396fa5a64bef22bd99f80e7f200763e62c`). The
+staged CLI reports v1.37.1, freebsd/amd64, Go 1.26.10. The whitespace-clean
+port changes are committed as `935d5043ba` (`sysutils/kubectl: qualify
+upstream tests on FreeBSD`) on `5bsd/kubectl-portability-rev5` and pushed to
+`origin`. The integration-branch test patch was synced to the exact same
+whitespace-clean version; SHA256
+`e8a7393c32457987492d0e90d3d8595c21bb9d565c94f90164f3ed76ad147697`. The
+post-patch `apply_test.go` and `diff_test.go` sources match the independent
+source-bound qualification byte-for-byte. This delivers the kubectl port/test
+change, not live cluster behavior.
+
+The updated rev5 source-bound runner, pinned to the whitespace-clean committed
+patch hash, passed again after synchronization. Result:
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-rev5-r3/result.json`;
+queue receipt:
+`/usr/obj/5BSD-kubernetes-upstream/kubectl-websocket-close-rev5-r3-queue/result.json`.
+The initial source-bound package lookup error is retained in r1; the verifier
+now checks the `_5` package filename and its 11 unit tests pass.
+
+K9s full upstream suite and queue umask follow-up (2026-12-01)
+-------------------------------------------------------------
+The k9s v0.51.0_8 port inputs still match the source-bound package receipt.
+The earlier maintained package qualification passed checksum, patch, build,
+its three focused upstream test targets, stage, check-plist, package and
+staged/package payload hash comparison; artifact SHA256 is
+`6c0ea151d3ce57a91ea3da68d2a3aecf8bbaed771df6034e4ae024717a6d7798`.
+A new full upstream `go test -json -count=1 -p=16 ./...` run passed on the
+current 5BSD checkout: 1,709 test cases passed across 21 packages, no test
+failures, and five packages reported no test files. It used vendored modules
+and no network. The maintained queue wrapper's source snapshot and entry/child
+receipts both passed.
+
+This test exposed a harness issue: run-heavy-build.py used umask 077 for its
+private receipts and unintentionally passed it to build/test children. The
+queue now restores the submitting process's original umask only around the
+child command and re-applies 077 for its own terminal receipt. Its 9 offline
+queue tests pass, including a regression that starts with a 077 wrapper umask
+and verifies that the child receives 022 and the queue process restores 077.
+The full k9s suite passed through this corrected wrapper after clearing only
+its known `/tmp/k9s-test` fixture left by earlier attempts. The k9s suite and
+package pass qualify the port source/build/tests, not terminal UI behavior in a
+live cluster. No host package installation or reboot occurred.
+
+The heavy-build queue umask correction, test and documentation were committed
+as `1d44ddca8e` and pushed to `origin/5bsd/kubernetes-integration`. The wider
+Kubernetes worktree remains dirty; this commit contains only the queue helper,
+its offline regression test, and queue documentation.
+Kubelet revision 27 package qualification (2026-12-01 19:54 UTC)
+-----------------------------------------------------------------
+
+Kubelet r27 completed the maintained package qualification successfully:
+checksum, patch application, complete cAdvisor tests, FreeBSD CPU policy and
+CRI-affinity tests, Linux-pod OS admission tests, the kubelet cm subtree,
+staging, plist validation and package payload checks all passed. Package:
+`kubelet-1.36.1.g20260724_27.pkg`, SHA256
+`cf37c0df630f655f7950f334a1795527228575c8c0045ede4def77ea58cf7e9a`.
+This is a candidate artifact; it has not been installed.
+
+The broad kubelet upstream run on the r27 patched source passed 87/87 packages
+(5,213 passing actions; 14 platform/unsupported-feature skips). It was run
+with `-p=4`; the device-plugin re-registration test is intermittent in
+repeated isolated runs (4 failures in 10). That failure is still under audit,
+so the single broad pass does not establish stable success for this test.
+The r27 package target checks include its scoped suite, not the entire broad
+upstream run.
+
+An immediate live-cluster gate remains: no current-source 5BSD worker has
+booted and joined during this qualification, and r27 has not been installed
+in a VM. PF/UDP/DNS/NetworkPolicy, CSI/PVC persistence, native 5BSD control
+plane, certificate renewal, hard CPU/memory enforcement and the 4–6 two-vCPU
+mixed-workload endurance run remain incomplete. Do not infer overall
+Kubernetes readiness from these kubelet source and package tests.
+
+CRI-O r38 and worker package set r7 (2026-12-01)
+------------------------------------------------
+
+The maintained CRI-O r38 source/package qualification passed its 34 source
+tiers, focused resource tests, stage, plist and package checks. Its package
+SHA256 is `9575d88d62bf0e8a2dc7150fc53f91d71133587dacde4fb9dff5cb49e70d01af`;
+independent build provenance verification passed. The current worker package
+set r7 selects this CRI-O package and kubelet r29, and its eight required
+worker packages passed current build-receipt verification. The selected
+package archives have not been installed.
+
+In the disposable 2-vCPU QEMU builder, the first worker-image attempt stalled
+while hashing the staged root over 9p. A second attempt correctly rejected a
+stage/base provenance mismatch. The current worker stage was then matched to
+the current `latest-built` receipt (build run
+`20261201T162532Z-35744`); its archived copy is mounted on guest UFS at the
+original receipt path. The unchanged package, source and base provenance gates
+have now passed. Full root-image assembly is in progress; there is not yet a
+verified worker image or boot/join result. The builder is temporary and no
+host package installation or reboot occurred.
+
+CRI-O r38 deliberately fails closed on CPU quota/weight and hard-memory
+resource updates that 5BSD cannot currently enforce. This does not meet the
+required hard resource-enforcement gate. A current worker boot/join, service
+networking and policy, CSI/PVC, native 5BSD control plane, certificate
+rotation, broader integrated qualification, and mixed-workload endurance
+remain outstanding. The branch still has unrelated uncommitted changes;
+these new results have not been committed or pushed.
+
+Worker image first boot and SSH startup correction (2026-12-02)
+---------------------------------------------------------------
+
+The source-bound r7 worker image was assembled in the disposable 2-vCPU QEMU
+builder and its SHA256 verified as
+`3c5d610b8264cb13ecbc9a611c599af6475d076950c89a3beacb173e6eedf1b9`.
+It booted in a separate 2-vCPU/2-GiB QEMU VM and reached the 5BSD login
+prompt. The authorized-key and host-key files were present, but the prejoin
+rc configuration did not enable sshd; QEMU user-network forwarding therefore
+accepted TCP connections without an SSH banner. This is a worker-image
+configuration defect, not a kernel panic or a failed filesystem boot.
+
+`worker_boot_config.py` now enables `sshd` alongside CRI-O and continues to
+defer kubelet until kubeadm join. `test-worker-boot-config.py` passes with an
+exact service-policy assertion, as do Python syntax and scoped diff checks.
+The image is being rebuilt from the verified existing root with the updated
+configuration; SSH boot verification and cluster join have not yet passed.
+Host load was about 19 with another LLVM build active, so elapsed QEMU image
+build time is not a clean performance measure. No host package installation
+or reboot occurred. This change affects disposable worker image configuration
+only; build-bsd inputs and publication policy are unchanged.
+
+2026-12-02 worker image rebuilt and SSH-qualified; Linux CP retry pending
+------------------------------------------------------------------------
+The source-bound worker image rebuilt successfully after the previous image
+artifact was accidentally truncated by copying onto the builder's same
+nullfs-mounted local work directory. The staged source, provenance, and
+package archives were not damaged. The maintained build was rerun from the
+verified root; package checks passed, inputs.json was regenerated, and
+makefs/mkimg completed. The image was transferred through the builder's
+user-mode network into a separate host-visible /usr/obj directory. zstd
+integrity validation passed, and SHA256 of the image and inputs manifest
+matched between builder source and host artifact.
+
+The image booted using run-worker.py as a 2-vCPU/2-GiB QEMU guest. Public-key
+SSH succeeded as root; hostname is 5bsd-worker-r2; vtnet0 received 10.0.2.15;
+sshd and CRI-O are active. crictl reports CRI-O 1.37.0. crio.conf selects
+DefaultRuntime=ocijail and /usr/local/bin/ocijail. The machine-readable result,
+manifest, ownership mtree, build log, QEMU command and logs are under
+/usr/obj/5BSD-kubernetes-upstream/worker-qualification-r2-hostcopy. The root
+filesystem has only 731 MiB free, so disk expansion/image-store capacity is a
+required follow-up before broad image-load testing. The worker passed boot and
+service startup only; it has not joined a cluster or run a pod.
+
+A separate Linux control-plane retry was started from a copy-on-write overlay
+of the previously authenticated Ubuntu 24.04.5 fixture; the original guest
+image was not changed. kubeadm certificates remain valid through November
+2027. SSH, containerd and kubelet started, and etcd and API-server listeners
+appeared, but API readiness did not pass: kubectl observed connection refused
+then TLS-handshake timeouts/unknown responses, while kubelet logged that its
+node was not registered. No worker join was attempted. Host load averaged
+roughly 21-29 during the attempt with other QEMU tests active, so the result
+is unresolved under host contention and is not attributed to a Kubernetes
+regression. The worker VM is paused while this control-plane issue is
+investigated. No host package install or reboot occurred.
+
+Worker image hash lifecycle note
+--------------------------------
+run-worker.py boots the raw guest.img writable, so the on-disk image hash
+changes after the first boot. The original pre-boot image is preserved as
+`worker-qualification-r2-hostcopy/guest.img.built.zst`; zstd integrity passes,
+and its decompressed image hash is the verified pre-boot SHA256 recorded above.
+The current guest.img is runtime state (post-boot SHA256
+`5ddc8458b9e423526cb83f39bda609c560ce435b78d30cf60db5a0c8e56748c1`). The
+machine-readable boot result and artifacts.sha256 distinguish these states.
+
+Linux control-plane readiness follow-up (2026-12-02)
+----------------------------------------------------
+A focused probe now distinguishes this from the earlier SSH/banner delay:
+SSH, containerd and kubelet are active; etcd and apiserver bind their ports;
+leaf certificates remain valid through 2027-11-13. The apiserver `/readyz`
+returns HTTP 500 with the `etcd` check failed. etcd logs show a linearizable
+read taking 4.92 s and a range transaction taking 9.36 s against a 100 ms
+expected apply duration. The controller manager loses its API lease and
+CrashLoops; the scheduler also times out renewing its lease and restarts.
+Host load was 9.49/16.66/19.86 (1/5/15-minute averages) while several unrelated
+QEMU test lanes were active. This is consistent with resource contention but
+does not prove the cause. No join was attempted, and the stock Linux control
+plane is not qualified in this run. Machine-readable evidence is
+`/usr/obj/5BSD-kubernetes-upstream/linux-control-plane-current-r1/readiness-result.json`.
+
+2026-12-02 live SSH and worker-to-API path follow-up
+----------------------------------------------------
+The 5BSD r2 worker was initially paused, then resumed; key-authenticated root
+SSH was confirmed. It contains kubelet/kubeadm v1.36.1-5bsd.1, crictl and
+ocijail; CRI-O 1.37.0 selects ocijail. Kubelet remains disabled and has no
+join configuration. The VM was cleanly shut down and relaunched after the
+Linux control-plane TCP Ethernet listener was already present. This fixed the
+ordering problem in the earlier run, where the worker's QEMU socket backend
+had started before the listener and its connection was closed.
+
+After reboot, vtnet1 was still down and unaddressed. Configuring it in the
+running guest as 172.30.55.2/24 and enabling IPv4 forwarding allowed a TCP
+connection to 172.30.55.1:6443; an HTTPS GET to /readyz from the worker
+returned HTTP 200. These settings were applied live and are not yet shown to
+persist across reboot. CRI-O reports RuntimeReady but NetworkReady=false due
+to the missing /usr/local/etc/cni/net.d configuration. PF's
+net.pf.filter_local sysctl exists (value 0); PF itself was disabled in this
+worker observation. No kubeadm join or Kubernetes workload was attempted.
+
+At the same time, the Linux API /readyz passed when queried with the admin
+kubeconfig and the linux-control-plane node was Ready, but its
+kube-controller-manager and kube-scheduler were CrashLoopBackOff after API
+lease-renewal timeouts. Thus the control plane was not stable enough to use as
+a join qualification. Host load averaged 9.63/9.88/12.36 at the latest sample;
+several unrelated QEMU test lanes were consuming CPU. This is observed
+contention, not proof of the timeout cause. The machine-readable scoped
+result is worker-qualification-r2-hostcopy/network-ssh-result.json.
+
+The separate worker-boot-r6 launch chain is still waiting in foreground
+run-lab-switch.py; its following run-worker.py command has not executed, so
+port 25425 has no worker SSH service. This is a launch orchestration issue,
+not evidence of an SSH failure in the booted r2 image.
+
+2026-12-02 private-NIC reboot persistence probe (inconclusive)
+--------------------------------------------------------------
+The lab guest was configured with the documented split rc.conf form for its
+unique vtnet1 MAC and 172.30.55.2/24 alias, plus persistent IPv4 forwarding;
+the guarded disposable marker was created. A guest `shutdown -r now` was
+issued to test that configuration across reboot. SSH had not returned after
+about 14 minutes, but QEMU still reported the VM running and the host load
+rose to 29-31 with unrelated QEMU lanes active. The worker QEMU was paused to
+avoid adding load. This is inconclusive, not a failed reboot or a passed
+persistence check. Resume the same VM and inspect SSH/network only after host
+load drops. No join was attempted. Evidence:
+worker-qualification-r2-hostcopy/network-reboot-result.json.
+
+2026-12-02 persistent private-link worker image configuration
+--------------------------------------------------------------
+The worker image builder now accepts optional `--cluster-ip` for the isolated
+172.30.55.0/24 Linux-control-plane lab. It validates a usable IPv4 worker
+address, persists vtnet1 up with an address alias (preserving QEMU's unique
+MAC), enables IPv4 forwarding only for that lab configuration, and records
+the address in inputs.json. `test-worker-boot-config.py`, Python syntax
+checks, and scoped `git diff --check` pass. This is a ports-side disposable
+image-builder change; it changes no base build, security, staging, signing,
+or publication input, so build-bsd integration is not affected.
+
+The existing r2 image was built before this change. Its live guest received
+the equivalent rc.conf/sysctl settings manually, but the post-reboot SSH
+observation remains inconclusive under host load and the VM is paused. No
+rebuilt image or reboot-persistence pass is claimed yet.
+
+2026-12-02 11:46 UTC paused-worker follow-up
+-------------------------------------------
+Rechecked the existing r2 worker rather than launching another VM. The same
+worker QEMU (PID 86565) remains stopped (SIGSTOP state) and its foreground
+run-worker.py parent (PID 86560) remains waiting; serial.log is still zero
+bytes. Host load is 27.28/25.60/21.87 on a 16-logical-CPU system. At least four
+other QEMU test guests (PIDs 46108, 49096, 58913, 60668) and an active kernel
+compile are consuming CPU. No resume or SSH probe was attempted, and no claim
+about post-reboot guest SSH or network persistence is made. Recheck when the
+host has spare CPU; resume the same guest and inspect SSH, vtnet1, forwarding,
+and CRI-O before attempting any Kubernetes join.
+
+
+2026-12-02 worker reboot SSH and private-link persistence pass
+-------------------------------------------------------------
+The previously paused r2 worker was resumed after the 1-minute host load fell
+below 16. The first four-second SSH attempt timed out during the banner; after
+a short boot interval, key-authenticated root SSH succeeded. The same guest
+reported hostname 5bsd-worker-r2, active vtnet1 at 172.30.55.2/24, IPv4
+forwarding=1, and running sshd and CRI-O. This proves those manually applied
+rc.conf/sysctl settings survived the guest reboot; it does not yet prove a
+rebuilt --cluster-ip image boots with them. CRI-O remains NetworkReady=false
+because /usr/local/etc/cni/net.d has no configuration.
+
+A worker-originated HTTPS request to https://172.30.55.1:6443/readyz returned
+body `ok` with TLS peer verification disabled for this isolated probe. The
+Linux control plane is still not qualified: during this observation its API
+was intermittent, authenticated verbose /readyz reported
+poststarthook/rbac/bootstrap-roles failed, and a later multi-command
+stability probe did not complete within its observation window. No kubeadm
+join was attempted. The original initial post-reboot inconclusive record is
+preserved at network-reboot-result.json; the successful follow-up is
+network-reboot-resume-result.json.
+
+
+2026-12-02 Linux API short stability probe
+------------------------------------------
+At 11:56 UTC, authenticated verbose /readyz passed all checks and kubectl
+listed linux-control-plane Ready plus the old 5bsd-worker NotReady. A
+worker-originated HTTPS /readyz request returned `ok`. However, the
+kube-system pod query timed out after 20 seconds, and a subsequent bounded
+simple /readyz query timed out after 12 seconds. These results demonstrate
+intermittent API responsiveness, not a stable stock control plane. No current
+worker node object appeared and no join was attempted. The 5BSD worker remains
+SSH reachable with persisted private networking; CRI-O still has no CNI config.
+
+
+2026-12-02 Linux control-plane resource diagnostic
+--------------------------------------------------
+At 11:59 UTC the Linux VM was SSH reachable, but authenticated /readyz failed
+its etcd and etcd-readiness checks, and the node query timed out. Inside the
+2-vCPU guest, load averages were 10.01/11.85/14.03, with about 2.1 GiB RAM
+available and no OOM-killer events in dmesg. kube-apiserver, kubelet and etcd
+were using CPU; this snapshot does not support guest memory exhaustion and is
+consistent with guest CPU contention, but does not prove the root cause. The
+worker's prior /readyz probe succeeded; the control-plane gate remains
+intermittent, so no join was attempted. Evidence is in
+worker-qualification-r2-hostcopy/network-reboot-resume-result.json.
+
+
+2026-12-02 CNI package and PF-network configuration on r2 worker
+---------------------------------------------------------------
+The maintained CNI updater now accepts an explicit forwarded SSH port and
+identity, and its transaction preserves kubelet's initial running/stopped
+state. Its free-space gate reserves 256 MiB after staging rather than a
+fraction of the whole root filesystem. The expanded rollback test passes all
+nine cases, including a successful deployment while kubelet is stopped; the
+existing matching-network fail-closed guard test also passes.
+
+On the marked disposable 5bsd-worker-r2, revision-21 package
+4691a77373e5ff997b9e178eaf2c464c5959af0a1027aa60d56083c2f8184618 was
+installed. All seven plugin hashes matched; CRI-O restarted successfully and
+kubelet remained stopped. The existing guarded configurator then wrote the
+10.246.4.0/24 bridge/host-local/portmap config and loaded the maintained PF
+sample. Read-only CRI status reports RuntimeReady=true and NetworkReady=true;
+PF is enabled, net.pf.filter_local=1, forwarding=1, and
+kern.mac_capability_isolation.enforce=1. The exact state is recorded in
+network-post-config-r2/result.json, with package deployment at
+cni-package-deploy-r4-current/result.json and config at
+matching-network-config-r2-worker-r2/result.json.
+
+This is a CNI/PF configuration and CRI readiness result only. No sandbox or
+pod, packet flow, Service, DNS, UDP, NetworkPolicy, IPv6, cross-node traffic,
+or Kubernetes join has been proven. Only the exact native pause image is
+cached; kubelet remains intentionally stopped. The Linux control plane is still
+intermittent and has not passed its join gate.
+
+2026-12-02 r2 worker upstream CRI sandbox lifecycle
+---------------------------------------------------
+After the exact configured pause image was pulled, the unchanged upstream
+cri-tools v1.36.0 PodSandbox suite passed all four selected specs in 324.763
+seconds. The sandbox harness verified running, stopping, removing, and
+preserving attributes. Before/after sandbox, container, mount, and jail
+inventories matched; the staged test binary was removed and kubelet remained
+absent. This exercises CNI ADD/DEL through the configured bridge but does not
+exercise application traffic, Service forwarding, DNS, NetworkPolicy or
+cross-node paths. Evidence is cri-sandbox-cni-r3/result.json; the initial
+test-binary stage was correctly refused by the old 20%-of-root reserve and is
+preserved in cri-sandbox-cni-r2/result.json. A 256 MiB plus payload-sized
+reserve now covers test-binary staging and its boundary checks pass.
+
+2026-12-02 r2 worker native CRI networking
+------------------------------------------
+The isolated registry received the native nginx manifest
+sha256:f27b25454b8273e75aee6525dfcf095132338d9db336ce5c712d00f19450a35b.
+The first attempt failed before specs: CRI-O tried HTTPS against an HTTP private
+registry (cri-native-cni-current-r1/result.json and guest image-pull.log). The
+second used the existing scoped loopback-only HTTP configuration over SSH and
+passed three selected upstream CRI v1.36.0 cases: container-port mapping,
+host-port mapping, and streaming port-forward. Inventories of sandboxes,
+containers, mounts, jails, storage workers and PF redirects were restored;
+kubelet remained absent and the staged binary was removed. Evidence:
+cri-native-cni-current-r2/result.json. This is not Kubernetes Service, DNS,
+UDP or cross-node qualification. The test image is an experimental native nginx
+image, not a coherent release-base image.
+
+The image test's reserve defaults to 20% but may be explicitly set no lower
+than 256 MiB with a separately declared image storage budget. Boundary checks
+for image-management and workload-image paths passed in
+cri-image-budget-explicit-r4/result.json. The runner accepts a separate worker
+SSH key. No base build or publication input changed; build-bsd is unaffected.
+
+2026-12-02 join preflight identity checks
+-----------------------------------------
+The lab join helper checks the API node inventory and refuses a duplicate node
+name or InternalIP/ExternalIP before creating a token. Mocked protocol and
+failure cases pass in worker-join-identity-tests-r1/result.json. The inventory
+is a snapshot, not a concurrent-join reservation. Current cluster's stale
+5bsd-worker has UID d26a0399-88f0-4248-99c8-46bfe7cd34c2, IP 172.30.55.2,
+PodCIDR 10.244.1.0/24, no scheduled pods or volume attachments when observed.
+The old alignment helper is for a different 10.246/16 and 172.30.57.x lab.
+At 12:56 UTC, the current Linux control-plane guest reported load average
+23.52 and authenticated readiness failed etcd. No node was deleted or current
+worker join attempted. No base or build-bsd input changed.
+
+2026-12-02 parameterized lab PodCIDR alignment
+----------------------------------------------
+A separate guest-align-podcidr.py accepts independently observed assigned and
+peer pod CIDRs and peer link, guards an empty marked worker and absent kubelet,
+and records rollback or rollback failures. Seven simulated-guest tests passed,
+including 10.244/16 inputs and failure paths. No live guest was modified; the
+Linux-side route, API-assigned subnet and traffic still require verification.
+The partial stale-node snapshot failed on API connection refusal; no node was
+deleted or join attempted. The helper and tests are uncommitted.
+
+2026-12-02 join guard list formats and worker preflight
+-------------------------------------------------------
+The join guard accepts both v1 NodeList and kubectl generic v1 List; 13 mocked
+cases pass in worker-join-identity-tests-r3/result.json. The prior r2 test
+failed due to a test expectation mistake and is retained. A read-only worker
+check found its empty cni-match bridge, 10.246.4.0/24 gateway, direct peer
+route, absent alignment-state directory and no address lease files, matching
+the helper's expected initial shape. The remaining last_reserved_ip cursor is
+ignored by host-local when outside the new range (allocator GetIter checks
+rangeset.Contains). No live alignment or join was attempted.
+
+2026-12-02 Linux control-plane pressure diagnostic
+--------------------------------------------------
+At 13:04 UTC guest CPU PSI some was 93–98% over 10 seconds, while I/O and
+memory PSI were low. kubelet and containerd were active; kubelet logged API
+TLS and configmap-cache timeouts. The guest load average was 26.86–30.35.
+Evidence: stale-worker-retire-r1/cp-pressure-diagnostic.txt. This establishes
+CPU scheduling pressure but not why it began. No recovery action was taken.
+
+2026-12-02 alternate Linux control plane and alignment review
+-------------------------------------------------------------
+The maintained launcher now takes bounded --cpus and --memory-mib overrides;
+default role sizes remain unchanged and mocked launch/invalid-value tests pass
+in linux-guest-resource-tests-r1/result.json. A separate fresh control-plane
+fixture, linux-control-plane-recovery-r1, was prepared from the recorded SHA256
+of the Ubuntu image and launched with 4 vCPUs and 4096 MiB on ports 25431 and
+22445. Bootstrap and readiness remain pending; it does not recover the old
+cluster, alter the existing VM or yet have a connected worker.
+
+A review found the initial PodCIDR helper did not validate its postconditions.
+It now checks bridge address/netmask, route destination/mask/gateway/interface
+and overlap with other interface networks, and rolls back on a mismatch. Eight
+simulated tests pass. This helper has not yet been run in the live guest.
+No base build or publication input changed; build-bsd is unaffected.
+
+2026-12-02 four-vCPU seed guard correction
+-------------------------------------------
+The recovery-r1 seed retained a two-CPU-only containerd startup guard, so its
+four-vCPU bootstrap cannot pass that check. The maintained guard now accepts
+1..16 CPUs to match launcher bounds; seed and guard tests pass in
+linux-guest-resource-tests-r2/result.json. Corrected recovery-r2 was prepared
+from the same verified image but has not been launched. Recovery-r1 is still
+running its original bootstrap. The updated alignment parser was tested
+read-only on the live worker; worker-align-readonly-r1.json records actual
+interfaces and bridge parsing. The worker remains attached to the old socket;
+recovery CP connectivity requires a controlled link and address transition.
+
+2026-12-02 corrected four-vCPU fixture launched
+----------------------------------------------
+The incompatible recovery-r1 was asked to power down while its original
+bootstrap was in progress. It reached poweroff and QEMU exited zero; its disk
+and logs remain. Corrected recovery-r2 has been launched at 4 vCPUs and 4096
+MiB on ports 25431 and 22445. Bootstrap and readiness are pending. The current
+worker still uses the old control-plane link and has not been moved.
+
+2026-12-02 private-link staging helper
+--------------------------------------
+A separate guest-stage-private-link.py prepares rc.conf only for a later
+worker reboot; it does not change live networking. Eleven simulated tests
+pass, including joined-worker credential rejection and the current worker's
+persistent MAC configuration. No live transition was made: uniqueness, all
+routes, reboot and peer connectivity remain unverified. Recovery-r1 powered
+down cleanly, and recovery-r2 reached cloud-init final with bootstrap pending.
+No base/build-bsd input changed.
+
+2026-12-02 recovery bootstrap and Linux worker route
+----------------------------------------------------
+Recovery-r2 SSH host key was matched to its serial-console fingerprint and
+saved in known_hosts. At 13:21 UTC cloud-final was activating and apt-get
+update was running; no bootstrap result or readiness is claimed. A guarded
+guest-linux-worker-route.py verifies node PodCIDR/IP from the API, creates a
+netplan overlay, checks the active route and lookup before/after networkd
+reload, and reports rollback failures. Eight simulated tests pass; no live
+route or traffic was tested. Scope is cluster0, netplan/networkd and IPv4 /24.
+No base or build-bsd input changed.
+
+2026-12-02 independent integration audit
+-----------------------------------------
+The old device-plugin callback can delay replacement connection itself:
+connectClient synchronously calls old Disconnect, whose stale-client check
+waits on the callback mutex. A safe solution requires generation checks at
+manager endpoint/device-map commits and checkpoint write ordering; no new fix
+or test is claimed. Hard CPU bandwidth and hard memory enforcement are still
+unimplemented; RCTL ancestor propagation does not provide them. CRI-O remains
+fail-closed for unsupported limits. Existing CPU weight prototype issues and
+VM memory ownership decisions remain open. No base or build-bsd input changed.
+
+2026-12-02 containerd startup allowance ordering
+------------------------------------------------
+The maintained Linux bootstrap now installs its containerd timeout drop-in
+before apt installs a package that may start the service. The helper tolerates
+the unit being absent before installation. Seed ordering and CPU-bound checks
+pass in linux-guest-resource-tests-r3/result.json; no fresh live bootstrap has
+validated the new order. Recovery-r2 retains its original seed and installation
+is still being observed. No base/build-bsd input changed.
+
+2026-12-02 recovery-r2 package observation
+------------------------------------------
+At 13:31 UTC the original recovery-r2 bootstrap had passed package unpack and
+was still running apt/needrestart. Its log contained `Error: Timeout was
+reached` during package processing; containerd was active at observation.
+Cloud-final was activating, so no final failure, success, API readiness or join
+is claimed. The maintained pre-install timeout-ordering fix is not in this seed.
+
+2026-12-02 recovery-r2 kubeadm initialization
+---------------------------------------------
+At 13:31:57 UTC the fresh Linux guest had progressed past apt installation and
+was running kubeadm init v1.36.1 against 172.30.58.1 with 10.244.0.0/16.
+containerd was active and cloud-final activating. Init and API readiness were
+not yet established. No worker was connected or joined.
+
+2026-12-02 device-plugin stall regression
+----------------------------------------
+A targeted overlay test reproduced the stale Disconnect callback-mutex stall
+on the r29 patched source (test passes by asserting the defect). Source
+hashes, command and overlay are preserved in
+/home/koryheard/5bsd-issues/k8s-device-plugin-audit/. A complete fix and
+checkpoint durability/error contract remain open; no production change.
+
+2026-12-02 recovery image pull and CPU-controller audit
+-------------------------------------------------------
+At 13:38 UTC recovery-r2's existing kubeadm init was pulling control-plane
+images; no completion, API readiness or join is claimed. A source-grounded CPU
+controller addendum under /home/koryheard/5bsd-designs records unresolved ULE
+accounting, quota timing, object lifetime, authorization and lock constraints.
+It is design only; no quota enforcement or kernel change was implemented.
+
+2026-12-02 recovery bootstrap complete; tool timestamps
+-------------------------------------------------------
+Recovery-r2 serial records CONTROL_PLANE_BOOTSTRAP_EXIT=0 and cloud-init finished
+at 13:40 UTC. An authenticated SSH readiness/node check timed out after 100 s
+without output; API readiness is not established. QEMU remains live and the
+worker stays on its old link. Do not restart bootstrap due to the timeout.
+A separate verbose SSH probe is underway.
+
+The kubectl and k9s port Makefiles now use date -u for timestamps labeled Z,
+with PORTREVISION 6 and 9. The previous code labeled local time UTC. Integration
+checkout git diff --check and make-variable checks under New York and Tokyo
+passed. Package builds and installed CLI checks remain outstanding. No base or
+build-bsd input changed.
+The 40 s verbose SSH follow-up authenticated its public key successfully but
+stalled opening the session until timeout terminated the client. This localizes
+the delay after authentication; its cause and API health remain unknown. The
+Linux QEMU process is still live. Host sampling showed runnable-process pressure,
+which is not proof of cause.
+
+2026-12-02 recovery API readiness failure
+------------------------------------------
+The exact cloud-init seed's successful bootstrap requires authenticated kubectl
+node listing. The later extended SSH probe executed; guest load 39.58 on four
+vCPUs, 3174 MiB available, cloud-final/containerd/kubelet active. Authenticated
+/readyz failed its etcd and shutdown checks; a subsequent node list returned
+the control-plane node NotReady (no CNI installed). It is not qualified for
+joining a worker; the health-check cause remains unproven. A process/container
+and kubelet-log probe is running. An independent lab CNI prototype with tests
+exists under /home/koryheard/k8s-linux-cni-work; not integrated or live-tested.
+Follow-up: etcd, kube-apiserver, scheduler, controller-manager, kubelet and
+containerd processes were present; kubelet logs show lease/API timeouts,
+housekeeping intervals over two minutes, and CNI not initialized. Guest load
+was 29.34 at 13:46. crictl was not found in sudo PATH, so no CRI inventory or
+restart counts were obtained. Cause of the etcd health failure remains open.
+
+2026-12-02 recovery short readiness observation
+------------------------------------------------
+A later /readyz returned ok, followed by three authenticated ok samples at
+13:48:02, 13:48:17 and 13:48:34. System pod status shows one recent restart
+each for etcd and kube-apiserver, and one each for scheduler and controller;
+CoreDNS remains pending without CNI. Five samples over two minutes are in
+progress; short recovery is not sustained stability. Isolated CNI prototype
+now accepts explicit crictl and runtime socket and checks containerd config-dump
+paths (five offline tests pass), but refuses the real static host-network
+sandboxes; crictl is absent. Existing sandboxes, live daemon configuration,
+concurrent CNI writers, routes and traffic remain unresolved. No guest changed.
+
+2026-12-02 worker time preflight
+--------------------------------
+Worker reports kubelet stopped, empty CRI pods/containers and no jails, old
+vtnet1 address 172.30.55.2/24; route table has no 172.30.58.0/24 route.
+Host before/after 13:50:53 and 13:51:00, guest 13:37:18: ~815–822 s behind.
+ntpd and ntpdate are not running, timecounter HPET. Correct and remeasure time
+before certificate-based join; a one-time setting does not prove clock stability.
+Five API readiness samples passed 13:49:14–13:51:23; final listing showed
+controller-manager 0/1 with 3 restarts and scheduler CrashLoopBackOff with 2.
+Etcd/API each had one restart. This is not a stable control plane and the
+worker link remains unchanged. Kubelet restart/probe diagnosis is underway.
+Previous scheduler logs show its API lease GET exceeded the 5 s deadline,
+leader renewal failed and it exited after losing leadership; prior controller
+logs end leader election lost/stopped. At 13:51:48 both had recovered to 1/1
+with 3 restarts each. Immediate mechanism identified; API latency root cause
+unproven. Diagnostic heading printf failed; both logs returned. No guest change.
+
+2026-12-02 worker NTP authority
+--------------------------------
+Public pool queries returned ~+817 s offsets. ntpdate -b logged clock-step
+EPERM despite exit success; manually started ntpd logged ntp_adjtime and step
+EPERM. Guest securelevel -1, mac capability isolation enforced, mac_ntpd loaded.
+Enabled ntpd in this disposable guest and stopped the manually started daemon;
+SwitchBoard started ntpd with a logged lasting service grant. The first immediate
+status check raced startup; a later check showed the unit running, but guest
+clock was still ~816 s behind and sync not established. Delayed observation is
+running. This change does not prove sustained clock synchronization.
+Supervised ntpd subsequently stepped the clock: host-before 13:56:04, guest
+13:56:05, host-after 13:56:05; selected ntpq peer offset +5.441 ms and unit
+running. Initial synchronization only: recheck after reboot and during workload
+before claiming persistence or sustained clock stability. ntpd_enable=YES in
+the disposable guest. No host clock change.
+
+2026-12-02 worker private-link transition
+-----------------------------------------
+At 13:56:50 Linux API ready; scheduler/controller-manager restart counts had
+not increased for >5 min. Control-plane node remains NotReady absent CNI.
+Guarded helper staged worker 172.30.58.2/24 to peer 172.30.58.1 with rc.conf
+backup; worker powered off cleanly, old QEMU exited and prior logs archived.
+New two-vCPU QEMU launched attached to socket 22445. Boot, address, NTP after
+boot, peer connectivity and join not yet verified; boot probe running.
+
+2026-12-02 connected worker, join in progress
+--------------------------------------------
+Worker booted: vtnet1 172.30.58.2/24, 3/3 pings to 172.30.58.1, supervised
+ntpd running after reboot and time near host, net.pf.filter_local=1 and pf
+loaded. rc displayed a pf module claim warning; it does not establish PF packet
+behavior. Kubelet was stopped. Guarded join to the stock Linux API is running
+with NoSchedule taint; evidence worker-join-recovery-r2. Identity, CIDR, Ready,
+network paths and workloads are not yet proven; do not retry an observation
+timeout without checking the running command and guest state.
+
+2026-12-02 join preflight and PF service failure
+------------------------------------------------
+Guarded join failed: net.link.bridge.pfil_member=0, kubeadm requires 1.
+Kubelet stopped, no kubeadm process, temporary join credential file removed;
+patch fixture remains. Hostname DNS lookup warned. PF module loaded and
+net.pf.filter_local=1, but pfctl reports disabled. pf_enable=YES and pf.conf
+parses (pass/CNI NAT/anchor). PF rc prestart could not claim loaded module;
+SystemExtension/bsdextension exited status 1 repeatedly and was disabled after
+10 failures. Root cause unproven; separate read-only investigation underway.
+No preflight bypass or join retry. VMs remain running.
+
+2026-12-02 worker preflight boot settings
+-----------------------------------------
+On the idle disposable worker, set and persisted net.link.bridge.pfil_member=1;
+previous sysctl.conf saved as /root/sysctl.conf.before-bridge-pfil. PF remains
+disabled pending SystemExtension investigation; no packet filtering claim.
+Maintained worker image configuration now enables supervised ntpd and normalizes
+pfil_member=1; focused test and git diff --check pass. New image not built or
+booted. No base/build-bsd publication input changed.
+
+2026-12-02 image ownership defect and SystemExtension
+-----------------------------------------------------
+Capability log records BSDExtension administrator-policy initialization EACCES.
+Guest /etc/bsdextension was root:wheel 0700, empty; base Makefile/BUILD.bazel
+specify capability:capability 0700. Worker builder ownership.mtree incorrectly
+sets uid=0 gid=0 for every entry, broadly losing base/package owners. This image
+is diagnostic only. Full ownership-preserving builder correction and tests are
+being developed; do not special-case one directory and claim image correctness.
+Guest directory restored to base-specified owner. Manual core-service start
+was denied; clean guest reboot initiated to test normal startup. Post-boot
+service/PF/network/time checks pending. No host reboot or base change.
+After guest ownership correction and reboot, console shows rc connecting to
+SystemExtension, `pf: loaded`, and `Enabling pf.`; SSH was not yet ready, so
+service health, PF status and packet tests remain unverified. At 14:10 Linux
+/readyz was ok, but controller-manager restart count increased to 4 and
+scheduler was 0/1. Control-plane stability remains open.
+
+2026-12-02 diagnostic guest PF recovered
+----------------------------------------
+After ownership correction and normal reboot, SystemExtension running and
+sysextctl status responds; PF reports Enabled; bridge pfil_member=1 and
+net.pf.filter_local=1 persisted; supervised ntpd running, Linux peer 2/2 ping.
+No PF packet-behavior proof and full image ownership defect remains. Previous
+failed join log and verified patch archived outside active patch directory.
+Guarded retry worker-join-recovery-r3 is in progress, outcome unknown.
+
+2026-12-02 5BSD worker registration and remaining gates
+------------------------------------------------------
+R3 kubeadm join passed preflight but waited for kubelet health while runner
+would start kubelet only after join. An onestart during the existing join let
+TLS bootstrap and kubeadm join complete. Runner reported failure on its later
+onestart of an already running service; kubelet is now running/enabled and join
+credential file removed. Do not retry. Linux API at 14:15: node 5bsd-worker-r2,
+UID f747341e-2508-409f-9ea1-f57f6e6b6fc1, InternalIP 172.30.58.2, freebsd,
+Ready=True, requested NoSchedule taint, assigned PodCIDR 10.244.1.0/24. Also
+DiskPressure=True and disk-pressure taint. Guest root 5.8 GiB, 635 MiB available,
+88% capacity, inodes 8%; cni-match bridge absent after reboot. Workloads and
+pod network not qualified; diagnostic image has broader ownership defect.
+Runner sequencing and absent-bridge alignment fixes are being developed.
+The join runner now enables kubelet before kubeadm (which starts it after
+writing config), then checks status instead of starting it a second time.
+Fourteen mocked cases pass in join-order-integration-r1/result.json; a fresh
+live join with the corrected runner remains pending. Partial failure state is
+retained for inspection. No base/build-bsd input changed.
+The alignment helper now handles absent bridge/lease directory and checks for
+bridge appearance, keeping idle/rollback guards. Eleven simulated tests and git
+diff --check pass; no live alignment yet. Verify Linux peer API-assigned
+PodCIDR/routes, and prove bridge creation and pod traffic separately.
+
+2026-12-02 live worker CIDR alignment
+-------------------------------------
+API confirmed worker 10.244.1.0/24 and Linux 10.244.0.0/24. With no assigned
+worker pods and empty CRI/jail inventories, kubelet was stopped and guarded
+helper returned ALIGNED_NOT_TRAFFIC_TESTED: CNI config aligned, route via
+172.30.58.1/vtnet1 installed; absent bridge left for CNI creation. Kubelet
+restarted and running. Reciprocal Linux route helper running. No Linux CNI,
+bridge creation, packet flow or Service proof. Disk pressure remains: 6 GiB
+UFS root; old online growth helper associated with undiagnosed UFS panic, not
+used. Offline expansion of a preserved copy is a proposal, not tested.
+Linux reciprocal-route helper failed after networkctl reload: route lookup
+mismatch and rollback route delete error. Independent later inspection found
+no 10.244.1.0/24 route and no helper overlay; lookup goes via default NAT.
+Original netplan file remains. Error is preserved; cause and precise rollback
+race unproven. Do not retry blindly. Separate investigation underway.
+Worker kubelet logs at 14:22 repeatedly show ephemeral-storage thresholds met
+with no pods to evict, and separately no observation for
+allocatableMemory.available. Cause and impact of the missing memory signal are
+undiagnosed; retain for stats/resource qualification. PF enabled, both filtering
+sysctls 1, kubelet running and worker-to-Linux subnet route present. Linux
+return route and pod traffic remain unqualified.
+Authenticated worker stats/summary via API shows node memory fields present but
+pods system-container memory has only time, lacking availableBytes and
+workingSetBytes. Kubelet eviction source requires both for the missing
+allocatableMemory.available observation. Underlying provider behavior and actual
+memory enforcement remain unproven.
+
+2026-12-02 route helper retry and memory source
+-----------------------------------------------
+Revised reciprocal route helper uses networkd-owned route, event observation,
+configured-interface wait, repeated route/lookup checks and owned-overlay
+rollback. Seven helper and two netlink simulated tests pass; hash-verified live
+guest test is running, outcome unknown. No traffic proof. Source review: CRI-O
+RACCT reports pod usage but omits availability absent enforced pod headroom;
+summing per-pod available values is not equivalent to shared allocatable group
+capacity. A correctness change is being developed; aggregate eviction signal
+and hard memory enforcement remain unimplemented/unproven.
+Revised Linux route helper completed; independent 14:28 check shows
+10.244.1.0/24 via 172.30.58.2 dev cluster0 proto static, matching lookup and
+netplan overlay; networkd reports configured. Routes in both directions now
+configured, but Linux CNI and pod traffic not tested. 5BSD node Ready, Linux
+control-plane node NotReady at that check.

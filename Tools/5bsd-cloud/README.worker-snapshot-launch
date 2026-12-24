@@ -1,0 +1,33 @@
+Disposable worker snapshot launch
+
+`run-worker.py --snapshot` requires both `--export-receipt` and an independent
+`--export-receipt-sha256` pin. The launcher checks the receipt result and its
+image/input hashes, verifies the prepared `guest.img` and `inputs.json`, opens
+the image read-only without following symlinks, and gives that descriptor to
+QEMU through `-add-fd` and `/dev/fdset/0`. Snapshot mode sets `snapshot=on` and
+disables the QEMU monitor. The work directory must be a user-owned mode-0700
+directory under `/usr/obj`; output paths must not already exist.
+
+Example after copying the image, inputs, and pinned export receipt into a new
+private `/usr/obj` work directory:
+
+    python3.12 run-worker.py \
+      --work /usr/obj/worker-r2-snapshot-r1 \
+      --snapshot \
+      --export-receipt /usr/obj/worker-r2-snapshot-r1/export.json \
+      --export-receipt-sha256 EXPECTED_EXPORT_JSON_SHA256 \
+      --ssh-port 25452 --control-plane-link-port 22452 --node-id 12
+
+Obtain `EXPECTED_EXPORT_JSON_SHA256` independently from the pinned export
+record, not by trusting a mutable receipt beside the image. Keep the source
+work directory quiescent from verification through QEMU shutdown. The open
+descriptor prevents path replacement from redirecting QEMU to a different
+inode, but a same-UID process can still modify that inode after hashing.
+Snapshot mode is not a defense against a hostile same-UID process, and this
+launcher does not verify the worker SSH host key or prove Kubernetes join,
+runtime, networking, or workload behavior. Verify the guest's host key against
+the separately pinned worker public key before using SSH.
+
+The automated tests cover receipt/hash binding, refusal cases, command
+construction, and QEMU's fdset block-open with `machine=none`; they do not boot
+a guest or prove snapshot write isolation.

@@ -1,0 +1,1038 @@
+--- internal/lib/sandbox/sandbox.go
++++ internal/lib/sandbox/sandbox.go
+@@ -4,8 +4,10 @@
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"golang.org/x/sys/unix"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
+ 	"sync"
+ 	"time"
+ 
+@@ -25,8 +27,10 @@
+ const DevShmPath = "/dev/shm"
+ 
+ var (
+-	sbStoppedFilename        = "stopped"
+-	sbNetworkStoppedFilename = "network-stopped"
++	sbTeardownCompleteFilename = "teardown-complete"
++	sbStoppingFilename         = "stopping"
++	sbStoppedFilename          = "stopped"
++	sbNetworkStoppedFilename   = "network-stopped"
+ )
+ 
+ // Sandbox contains data surrounding kubernetes sandboxes on the server.
+@@ -69,6 +73,8 @@
+ 	created           bool
+ 	stopped           bool
+ 	networkStopped    bool
++	stopping          bool
++	teardownComplete  bool
+ 	privileged        bool
+ 	hostNetwork       bool
+ 	usernsMode        string
+@@ -350,6 +356,84 @@
+ // RemoveInfraContainer removes the infrastructure container of a sandbox.
+ func (s *Sandbox) RemoveInfraContainer() {
+ 	s.infraContainer = nil
++}
++
++// Stopping reports an admission fence; it does not mean teardown completed.
++func (s *Sandbox) Stopping() bool {
++	s.stateMutex.RLock()
++	defer s.stateMutex.RUnlock()
++	return s.stopping
++}
++
++// BeginStopping closes admission before persisting its marker. On any error the
++// in-memory fence remains set. The caller must hold StopMutex exclusively.
++// Prototype assumes the infra directory and its ancestors are trusted.
++func (s *Sandbox) BeginStopping() error {
++	s.stateMutex.Lock()
++	defer s.stateMutex.Unlock()
++	s.stopping = true
++	return s.persistMarker(sbStoppingFilename)
++}
++
++// persistMarker requires a trusted infra directory and its ancestors.
++// It refuses to treat a missing infra directory as durable success.
++func (s *Sandbox) persistMarker(name string) error {
++	infra := s.InfraContainer()
++	if infra == nil {
++		return errors.New("missing infra container")
++	}
++	dir := infra.Dir()
++	if dir == "" {
++		return errors.New("missing infra directory")
++	}
++	path := filepath.Join(dir, name)
++	fd, err := unix.Open(path, unix.O_CREAT|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
++	if err != nil {
++		return err
++	}
++	f := os.NewFile(uintptr(fd), path)
++	st, err := f.Stat()
++	if err == nil && (!st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() != 0) {
++		err = errors.New("invalid stopping marker")
++	}
++	if err == nil {
++		err = f.Sync()
++	}
++	closeErr := f.Close()
++	if err == nil {
++		err = closeErr
++	}
++	if err != nil {
++		return err
++	}
++
++	d, err := os.Open(dir)
++	if err != nil {
++		return err
++	}
++	defer d.Close()
++	return d.Sync()
++}
++
++// TeardownComplete is separate from Stopped, which can mean infra exit.
++func (s *Sandbox) TeardownComplete() bool {
++	s.stateMutex.RLock()
++	defer s.stateMutex.RUnlock()
++	return s.teardownComplete
++}
++
++// CompleteTeardown is called only after all stop operations have succeeded.
++func (s *Sandbox) CompleteTeardown() error {
++	s.stateMutex.Lock()
++	defer s.stateMutex.Unlock()
++	if s.teardownComplete {
++		return nil
++	}
++	if err := s.persistMarker(sbTeardownCompleteFilename); err != nil {
++		return err
++	}
++	s.teardownComplete = true
++	return nil
+ }
+ 
+ // SetStopped sets the sandbox state to stopped.
+@@ -419,13 +503,12 @@
+ 		return nil
+ 	}
+ 
+-	s.networkStopped = true
+-	if createFile {
+-		if err := s.createFileInInfraDir(ctx, sbNetworkStoppedFilename); err != nil {
++	if createFile && s.created {
++		if err := s.persistMarker(sbNetworkStoppedFilename); err != nil {
+ 			return fmt.Errorf("failed to create state file in container directory. Restores may fail: %w", err)
+ 		}
+ 	}
+-
++	s.networkStopped = true
+ 	return nil
+ }
+ 
+@@ -484,13 +567,68 @@
+ 	s.stateMutex.Lock()
+ 	defer s.stateMutex.Unlock()
+ 
+-	if s.fileExistsInInfraDir(sbStoppedFilename) {
+-		s.stopped = true
++	// A corrupt or inaccessible stopping marker fences admission as well.
++	infra := s.InfraContainer()
++	if infra != nil {
++		st, err := os.Lstat(filepath.Join(infra.Dir(), sbStoppingFilename))
++		if err == nil {
++			s.stopping = true
++			if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() != 0 {
++				logrus.Warn("invalid stopping marker; sandbox admission fenced")
++			}
++		} else if !os.IsNotExist(err) {
++			s.stopping = true
++			logrus.Warnf("cannot inspect stopping marker; sandbox admission fenced: %v", err)
++		}
+ 	}
++	if runtime.GOOS == "freebsd" {
++		complete, completeErr := s.validLegacyMarker(sbTeardownCompleteFilename)
++		if completeErr != nil {
++			s.stopping = true
++			logrus.Warnf("invalid teardown-complete marker: %v", completeErr)
++		}
++		s.teardownComplete = complete
++		stopped, err := s.validLegacyMarker(sbStoppedFilename)
++		if err != nil {
++			s.stopping = true
++			logrus.Warnf("invalid stopped marker: %v", err)
++		}
++		s.stopped = stopped
++		networkStopped, err := s.validLegacyMarker(sbNetworkStoppedFilename)
++		if err != nil {
++			s.stopping = true
++			logrus.Warnf("invalid network-stopped marker: %v", err)
++		}
++		s.networkStopped = networkStopped
++	} else {
++		if s.fileExistsInInfraDir(sbStoppedFilename) {
++			s.stopped = true
++		}
++		if s.fileExistsInInfraDir(sbNetworkStoppedFilename) {
++			s.networkStopped = true
++		}
++	}
++}
+ 
+-	if s.fileExistsInInfraDir(sbNetworkStoppedFilename) {
+-		s.networkStopped = true
++// validLegacyMarker accepts historic root-owned, empty regular markers without
++// group/other write permission; a corrupt marker must not suppress CNI DEL.
++func (s *Sandbox) validLegacyMarker(name string) (bool, error) {
++	infra := s.InfraContainer()
++	if infra == nil || infra.Dir() == "" {
++		return false, errors.New("missing infra directory")
+ 	}
++	var st unix.Stat_t
++	err := unix.Lstat(filepath.Join(infra.Dir(), name), &st)
++	if errors.Is(err, unix.ENOENT) {
++		return false, nil
++	}
++	if err != nil {
++		return false, err
++	}
++	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0022 != 0 || st.Size != 0 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 {
++		return false, errors.New("invalid marker")
++	}
++	return true, nil
+ }
+ 
+ func (s *Sandbox) fileExistsInInfraDir(filename string) bool {
+@@ -533,7 +671,7 @@
+ 	s.stateMutex.RLock()
+ 	defer s.stateMutex.RUnlock()
+ 
+-	return s.created && !s.stopped
++	return s.created && !s.stopped && !s.stopping
+ }
+ 
+ // ImagePolicyReceiptAnnotation is daemon-owned OCI persistence metadata, never
+--- internal/lib/sandbox/stopping_freebsd_test.go
++++ internal/lib/sandbox/stopping_freebsd_test.go
+@@ -0,0 +1,199 @@
++//go:build freebsd && test
++
++package sandbox
++
++import (
++	"context"
++	"github.com/cri-o/cri-o/internal/oci"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func stoppingSandbox(t *testing.T, dir string) *Sandbox {
++	t.Helper()
++	c, e := oci.NewContainer("infra", "infra", "", "", map[string]string{}, map[string]string{}, map[string]string{}, "image", nil, nil, "", &types.ContainerMetadata{}, "pod", false, false, false, "", dir, time.Now(), "")
++	if e != nil {
++		t.Fatal(e)
++	}
++	s := &Sandbox{created: true}
++	if e = s.SetInfraContainer(c); e != nil {
++		t.Fatal(e)
++	}
++	return s
++}
++func TestStoppingMarkerRetryAndRestore(t *testing.T) {
++	d := t.TempDir()
++	s := stoppingSandbox(t, d)
++	if !s.Ready() {
++		t.Fatal("initially not ready")
++	}
++	if e := s.BeginStopping(); e != nil {
++		t.Fatal(e)
++	}
++	if s.Ready() || !s.Stopping() {
++		t.Fatal("missing admission fence")
++	}
++	if e := s.BeginStopping(); e != nil {
++		t.Fatalf("idempotent retry: %v", e)
++	}
++	restored := stoppingSandbox(t, d)
++	restored.RestoreStopped()
++	if restored.Ready() || !restored.Stopping() {
++		t.Fatal("restore lost stopping")
++	}
++}
++func TestStoppingFailureFencesAndRetries(t *testing.T) {
++	parent := t.TempDir()
++	d := filepath.Join(parent, "missing")
++	s := stoppingSandbox(t, d)
++	if e := s.BeginStopping(); e == nil {
++		t.Fatal("missing directory accepted")
++	}
++	if s.Ready() || !s.Stopping() {
++		t.Fatal("failure opened admission")
++	}
++	if e := os.Mkdir(d, 0700); e != nil {
++		t.Fatal(e)
++	}
++	if e := s.BeginStopping(); e != nil {
++		t.Fatal(e)
++	}
++}
++func TestStoppingRejectsSymlink(t *testing.T) {
++	d := t.TempDir()
++	target := filepath.Join(d, "target")
++	if e := os.WriteFile(target, nil, 0600); e != nil {
++		t.Fatal(e)
++	}
++	if e := os.Symlink(target, filepath.Join(d, sbStoppingFilename)); e != nil {
++		t.Fatal(e)
++	}
++	s := stoppingSandbox(t, d)
++	if e := s.BeginStopping(); e == nil {
++		t.Fatal("symlink accepted")
++	}
++	restored := stoppingSandbox(t, d)
++	restored.RestoreStopped()
++	if !restored.Stopping() {
++		t.Fatal("corrupt marker did not fence")
++	}
++}
++
++func TestNetworkStoppedWriteFailureRetainsRetry(t *testing.T) {
++	parent := t.TempDir()
++	path := filepath.Join(parent, "infra")
++	if e := os.WriteFile(path, nil, 0600); e != nil {
++		t.Fatal(e)
++	}
++	s := stoppingSandbox(t, path)
++	if e := s.SetNetworkStopped(context.Background(), true); e == nil {
++		t.Fatal("expected marker failure")
++	}
++	if s.NetworkStopped() {
++		t.Fatal("failed marker committed state")
++	}
++	if e := os.Remove(path); e != nil {
++		t.Fatal(e)
++	}
++	if e := os.Mkdir(path, 0700); e != nil {
++		t.Fatal(e)
++	}
++	if e := s.SetNetworkStopped(context.Background(), true); e != nil {
++		t.Fatal(e)
++	}
++	if !s.NetworkStopped() {
++		t.Fatal("retry did not commit")
++	}
++}
++
++func TestRestoreRejectsMalformedNetworkMarker(t *testing.T) {
++	for _, kind := range []string{"symlink", "directory", "nonempty"} {
++		t.Run(kind, func(t *testing.T) {
++			d := t.TempDir()
++			p := filepath.Join(d, sbNetworkStoppedFilename)
++			switch kind {
++			case "symlink":
++				if e := os.Symlink("/dev/null", p); e != nil {
++					t.Fatal(e)
++				}
++			case "directory":
++				if e := os.Mkdir(p, 0700); e != nil {
++					t.Fatal(e)
++				}
++			case "nonempty":
++				if e := os.WriteFile(p, []byte("bad"), 0600); e != nil {
++					t.Fatal(e)
++				}
++			}
++			s := stoppingSandbox(t, d)
++			s.RestoreStopped()
++			if s.NetworkStopped() {
++				t.Fatal("invalid marker suppressed DEL")
++			}
++			if !s.Stopping() {
++				t.Fatal("invalid marker failed to fence admission")
++			}
++		})
++	}
++}
++
++func TestTeardownCompletionRequiresDurableMarker(t *testing.T) {
++	parent := t.TempDir()
++	d := filepath.Join(parent, "missing")
++	s := stoppingSandbox(t, d)
++	s.SetStopped(context.Background(), false)
++	if s.TeardownComplete() {
++		t.Fatal("infra stop falsely implies teardown complete")
++	}
++	if e := s.CompleteTeardown(); e == nil {
++		t.Fatal("missing dir accepted")
++	}
++	if s.TeardownComplete() {
++		t.Fatal("failed marker committed")
++	}
++	if e := os.Mkdir(d, 0700); e != nil {
++		t.Fatal(e)
++	}
++	if e := s.CompleteTeardown(); e != nil {
++		t.Fatal(e)
++	}
++	r := stoppingSandbox(t, d)
++	r.RestoreStopped()
++	if !r.TeardownComplete() {
++		t.Fatal("completion not restored")
++	}
++}
++
++func TestRestoreRejectsMalformedCompletionMarker(t *testing.T) {
++	for _, kind := range []string{"symlink", "directory", "nonempty"} {
++		t.Run(kind, func(t *testing.T) {
++			d := t.TempDir()
++			p := filepath.Join(d, sbTeardownCompleteFilename)
++			switch kind {
++			case "symlink":
++				if e := os.Symlink("/dev/null", p); e != nil {
++					t.Fatal(e)
++				}
++			case "directory":
++				if e := os.Mkdir(p, 0700); e != nil {
++					t.Fatal(e)
++				}
++			case "nonempty":
++				if e := os.WriteFile(p, []byte("bad"), 0600); e != nil {
++					t.Fatal(e)
++				}
++			}
++			restored := stoppingSandbox(t, d)
++			restored.RestoreStopped()
++			if restored.TeardownComplete() {
++				t.Fatal("corrupt marker suppressed teardown")
++			}
++			if !restored.Stopping() {
++				t.Fatal("corrupt marker did not fence admission")
++			}
++		})
++	}
++}
+--- server/container_create.go
++++ server/container_create.go
+@@ -507,6 +507,17 @@
+ 			if mount.GetImage() != nil {
+ 				return nil, fmt.Errorf("image volumes unsupported for required image platform")
+ 			}
++		}
++	}
++
++	// FreeBSD admission must precede checkpoint import side effects.
++	admissionHeld := runtime.GOOS == "freebsd"
++	if admissionHeld {
++		stopMutex := sb.StopMutex()
++		stopMutex.RLock()
++		defer stopMutex.RUnlock()
++		if sb.Stopped() || sb.Stopping() {
++			return nil, fmt.Errorf("CreateContainer failed as the sandbox was stopped: %s", sb.ID())
+ 		}
+ 	}
+ 
+@@ -545,11 +556,12 @@
+ 	if checkpointImage {
+ 		// This might be a checkpoint image. Let's pass
+ 		// it to the checkpoint code.
+-		ctrID, err := s.CRImportCheckpoint(
++		ctrID, err := s.crImportCheckpoint(
+ 			ctx,
+ 			req.GetConfig(),
+ 			sb,
+ 			req.GetSandboxConfig().GetMetadata().GetUid(),
++			admissionHeld,
+ 		)
+ 		if err != nil {
+ 			return nil, err
+@@ -562,12 +574,13 @@
+ 		}, nil
+ 	}
+ 
+-	stopMutex := sb.StopMutex()
+-
+-	stopMutex.RLock()
+-	defer stopMutex.RUnlock()
++	if !admissionHeld {
++		stopMutex := sb.StopMutex()
++		stopMutex.RLock()
++		defer stopMutex.RUnlock()
++	}
+ 
+-	if sb.Stopped() {
++	if sb.Stopped() || sb.Stopping() {
+ 		return nil, fmt.Errorf("CreateContainer failed as the sandbox was stopped: %s", sb.ID())
+ 	}
+ 
+--- server/container_restore.go
++++ server/container_restore.go
+@@ -57,6 +57,10 @@
+ 	createConfig *types.ContainerConfig,
+ 	sb *sandbox.Sandbox, sandboxUID string,
+ ) (ctrID string, retErr error) {
++	return s.crImportCheckpoint(ctx, createConfig, sb, sandboxUID, false)
++}
++
++func (s *Server) crImportCheckpoint(ctx context.Context, createConfig *types.ContainerConfig, sb *sandbox.Sandbox, sandboxUID string, admissionHeld bool) (ctrID string, retErr error) {
+ 	var mountPoint string
+ 
+ 	// Ensure that the image to restore the checkpoint from has been provided.
+@@ -186,12 +190,13 @@
+ 		}
+ 	}
+ 
+-	stopMutex := sb.StopMutex()
+-
+-	stopMutex.RLock()
+-	defer stopMutex.RUnlock()
++	if !admissionHeld {
++		stopMutex := sb.StopMutex()
++		stopMutex.RLock()
++		defer stopMutex.RUnlock()
++	}
+ 
+-	if sb.Stopped() {
++	if sb.Stopped() || sb.Stopping() {
+ 		return "", fmt.Errorf("CreateContainer failed as the sandbox was stopped: %s", sb.ID())
+ 	}
+ 
+--- server/container_start.go
++++ server/container_start.go
+@@ -3,6 +3,7 @@
+ import (
+ 	"context"
+ 	"fmt"
++	"runtime"
+ 
+ 	metadata "github.com/checkpoint-restore/checkpointctl/lib"
+ 	"google.golang.org/grpc/codes"
+@@ -30,6 +31,19 @@
+ 		return nil, err
+ 	}
+ 
++	if runtime.GOOS == "freebsd" {
++		sb := s.getSandbox(ctx, c.Sandbox())
++		if sb == nil {
++			return nil, fmt.Errorf("sandbox missing")
++		}
++		lock := sb.StopMutex()
++		lock.RLock()
++		defer lock.RUnlock()
++		if sb.Stopped() || sb.Stopping() {
++			return nil, fmt.Errorf("sandbox is stopping or stopped")
++		}
++	}
++
+ 	if c.Restore() {
+ 		// If the create command found a checkpoint image, the container
+ 		// has the restore flag set to true. At this point we need to jump
+--- server/sandbox_network.go
++++ server/sandbox_network.go
+@@ -189,6 +189,16 @@
+ 	podNetwork, err := s.newPodNetwork(ctx, sb)
+ 	if err != nil {
+ 		return fmt.Errorf("failed to create pod network for sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
++	}
++
++	// On FreeBSD NetNS is a jail name, not a namespace file. A CNI DEL
++	// failure does not prove that cached results or IPAM state were removed.
++	// Keep both the cache and the retryable sandbox state on any error.
++	if runtime.GOOS == "freebsd" {
++		if err := s.config.CNIPlugin().TearDownPodWithContext(stopCtx, podNetwork); err != nil {
++			return fmt.Errorf("network teardown failed for pod sandbox %s(%s): %w", sb.Name(), sb.ID(), err)
++		}
++		return sb.SetNetworkStopped(ctx, true)
+ 	}
+ 
+ 	// Check if the network namespace file exists and is valid before attempting CNI teardown.
+@@ -258,6 +268,14 @@
+ 	return sb.SetNetworkStopped(ctx, true)
+ }
+ 
++// stopNetworkThenNamespace preserves the namespace for retry when CNI DEL fails.
++func (s *Server) stopNetworkThenNamespace(ctx context.Context, sb *sandbox.Sandbox, cleanup func() error) error {
++	if err := s.networkStop(ctx, sb); err != nil {
++		return fmt.Errorf("stop network before namespace cleanup: %w", err)
++	}
++	return cleanup()
++}
++
+ // cleanupCNIResultFiles removes CNI result files for a given container ID.
+ // This is called when CNI teardown fails to prevent stale result files from accumulating.
+ func (s *Server) cleanupCNIResultFiles(ctx context.Context, containerID string) {
+--- server/sandbox_network_stop_freebsd_test.go
++++ server/sandbox_network_stop_freebsd_test.go
+@@ -0,0 +1,63 @@
++//go:build freebsd && test
++
++package server
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/cri-o/cri-o/internal/hostport"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	ocimock "github.com/cri-o/cri-o/test/mocks/ocicni"
++	"github.com/cri-o/ocicni/pkg/ocicni"
++	"go.uber.org/mock/gomock"
++)
++
++func TestFreeBSDNetworkStopPreservesFailureAndRetries(t *testing.T) {
++	ctx := context.Background()
++	mock := ocimock.NewMockCNIPlugin(gomock.NewController(t))
++	mock.EXPECT().StatusWithContext(gomock.Any()).Return(nil)
++	mock.EXPECT().GetDefaultNetworkName().Return("test-network").Times(2)
++	failure := errors.New("CNI cleanup failed")
++	gomock.InOrder(
++		mock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, p ocicni.PodNetwork) error {
++			if p.NetNS != "test-jail" {
++				t.Fatalf("jail identity %q", p.NetNS)
++			}
++			return failure
++		}),
++		mock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(nil),
++	)
++	s := &Server{hostportManager: hostport.NewNoopHostportManager()}
++	if err := s.config.SetCNIPlugin(mock); err != nil {
++		t.Fatal(err)
++	}
++	sb := &sandbox.Sandbox{}
++	if err := sb.NetNsJoin("test-jail"); err != nil {
++		t.Fatal(err)
++	}
++	cleaned := 0
++	cleanup := func() error { cleaned++; return nil }
++	if err := s.stopNetworkThenNamespace(ctx, sb, cleanup); !errors.Is(err, failure) {
++		t.Fatalf("missing CNI failure: %v", err)
++	}
++	if cleaned != 0 {
++		t.Fatal("namespace removed despite failed CNI DEL")
++	}
++	if sb.NetworkStopped() {
++		t.Fatal("failed teardown marked stopped")
++	}
++	if err := s.stopNetworkThenNamespace(ctx, sb, cleanup); err != nil {
++		t.Fatalf("retry failed: %v", err)
++	}
++	if cleaned != 1 {
++		t.Fatalf("namespace cleanup count %d", cleaned)
++	}
++	if !sb.NetworkStopped() {
++		t.Fatal("success not marked stopped")
++	}
++	if err := s.networkStop(ctx, sb); err != nil {
++		t.Fatalf("idempotent stop: %v", err)
++	}
++}
+--- server/sandbox_remove.go
++++ server/sandbox_remove.go
+@@ -48,6 +48,12 @@
+ 	ctx, span := log.StartSpan(ctx)
+ 	defer span.End()
+ 
++	release, err := s.prepareSandboxRemoval(ctx, sb)
++	if err != nil {
++		return err
++	}
++	defer release()
++
+ 	containers := sb.Containers().List()
+ 
+ 	// Delete all the containers in the sandbox
+--- server/sandbox_remove_prepare_freebsd.go
++++ server/sandbox_remove_prepare_freebsd.go
+@@ -0,0 +1,17 @@
++package server
++
++import (
++	"context"
++	"fmt"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++)
++
++func (s *Server) prepareSandboxRemoval(ctx context.Context, sb *sandbox.Sandbox) (func(), error) {
++	m := sb.StopMutex()
++	m.Lock()
++	if err := s.stopPodSandboxLocked(ctx, sb); err != nil {
++		m.Unlock()
++		return nil, fmt.Errorf("stop pod before removal: %w", err)
++	}
++	return m.Unlock, nil
++}
+--- server/sandbox_remove_prepare_other.go
++++ server/sandbox_remove_prepare_other.go
+@@ -0,0 +1,12 @@
++//go:build !freebsd
++
++package server
++
++import (
++	"context"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++)
++
++func (s *Server) prepareSandboxRemoval(_ context.Context, _ *sandbox.Sandbox) (func(), error) {
++	return func() {}, nil
++}
+--- server/sandbox_stop_freebsd.go
++++ server/sandbox_stop_freebsd.go
+@@ -20,16 +20,17 @@
+ 	stopMutex := sb.StopMutex()
+ 	stopMutex.Lock()
+ 	defer stopMutex.Unlock()
++	return s.stopPodSandboxLocked(ctx, sb)
++}
+ 
+-	// Clean up sandbox networking and close its network namespace.
+-	if err := s.networkStop(ctx, sb); err != nil {
+-		return err
+-	}
+-
+-	if sb.Stopped() {
+-		log.Infof(ctx, "Stopped pod sandbox (already stopped): %s", sb.ID())
++// stopPodSandboxLocked requires the sandbox StopMutex held exclusively.
++func (s *Server) stopPodSandboxLocked(ctx context.Context, sb *sandbox.Sandbox) error {
++	if sb.TeardownComplete() {
+ 		return nil
+ 	}
++	if err := sb.BeginStopping(); err != nil {
++		return fmt.Errorf("persist stopping state: %w", err)
++	}
+ 
+ 	// Calculate the timeout once. Regular containers get most of the timeout,
+ 	// reserving a small amount for infra container shutdown. The infra container
+@@ -69,6 +70,11 @@
+ 		return fmt.Errorf("stop containers in parallel: %w", err)
+ 	}
+ 
++	// Stop workloads first, but retain the infra jail for a retry if CNI DEL fails.
++	if err := s.networkStop(ctx, sb); err != nil {
++		return err
++	}
++
+ 	podInfraContainer := sb.InfraContainer()
+ 	if err := s.stopContainer(ctx, podInfraContainer, totalTimeout); err != nil && !errors.Is(err, storage.ErrContainerUnknown) && !errors.Is(err, oci.ErrContainerStopped) {
+ 		return fmt.Errorf("failed to stop infra container for pod sandbox %s: %w", sb.ID(), err)
+@@ -88,6 +94,9 @@
+ 
+ 	log.Infof(ctx, "Stopped pod sandbox: %s", sb.ID())
+ 	sb.SetStopped(ctx, true)
++	if err := sb.CompleteTeardown(); err != nil {
++		return fmt.Errorf("persist teardown completion: %w", err)
++	}
+ 	s.generateCRIEvent(ctx, sb.InfraContainer(), types.ContainerEventType_CONTAINER_STOPPED_EVENT)
+ 
+ 	return nil
+--- server/sandbox_stop_retry_freebsd_test.go
++++ server/sandbox_stop_retry_freebsd_test.go
+@@ -0,0 +1,300 @@
++//go:build freebsd && test
++
++package server_test
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"github.com/cri-o/cri-o/internal/hostport"
++	"github.com/cri-o/cri-o/internal/lib/sandbox"
++	"github.com/cri-o/cri-o/internal/memorystore"
++	"github.com/cri-o/cri-o/internal/oci"
++	"github.com/cri-o/ocicni/pkg/ocicni"
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++	specs "github.com/opencontainers/runtime-spec/specs-go"
++	"go.uber.org/mock/gomock"
++	types "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"os"
++	"path/filepath"
++	"time"
++)
++
++func setupStoppingInfra() {
++	addContainerAndSandbox()
++	testSandbox.RemoveContainer(context.Background(), testContainer)
++	testSandbox.RemoveInfraContainer()
++	infra, err := oci.NewContainer("infra-new", "infra", "", "", map[string]string{}, map[string]string{}, map[string]string{}, "image", nil, nil, "", &types.ContainerMetadata{}, testSandbox.ID(), false, false, false, "", GinkgoT().TempDir(), time.Now(), "")
++	Expect(err).NotTo(HaveOccurred())
++	Expect(testSandbox.SetInfraContainer(infra)).To(Succeed())
++}
++
++var _ = Describe("FreeBSD registered sandbox network retry", func() {
++	BeforeEach(func() { beforeEach(); setupSUT() })
++	AfterEach(afterEach)
++	It("retries a failed CNI DEL through StopPodSandbox", func() {
++		setupStoppingInfra()
++		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++		testSandbox.SetStopped(context.Background(), false)
++		infra := testSandbox.InfraContainer()
++		sut.Runtime().SetImagePolicyTestRuntime(infra, ociRuntimeMock)
++		ociRuntimeMock.EXPECT().StopContainer(gomock.Any(), infra, gomock.Any()).Return(errors.New("fixture stops after network"))
++		failure := errors.New("injected CNI DEL failure")
++		cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network").Times(2)
++		gomock.InOrder(cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(failure), cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(nil))
++		req := &types.StopPodSandboxRequest{PodSandboxId: testSandbox.ID()}
++		_, err := sut.StopPodSandbox(context.Background(), req)
++		Expect(errors.Is(err, failure)).To(BeTrue())
++		Expect(testSandbox.NetworkStopped()).To(BeFalse())
++		_, err = sut.StopPodSandbox(context.Background(), req)
++		Expect(err).To(MatchError(ContainSubstring("fixture stops after network")))
++		Expect(testSandbox.NetworkStopped()).To(BeTrue())
++	})
++	It("preserves the sandbox when RemovePodSandbox DEL fails", func() {
++		setupStoppingInfra()
++		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++		failure := errors.New("injected CNI DEL failure")
++		cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network")
++		cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(failure)
++		_, err := sut.RemovePodSandbox(context.Background(), &types.RemovePodSandboxRequest{PodSandboxId: testSandbox.ID()})
++		Expect(errors.Is(err, failure)).To(BeTrue())
++		Expect(testSandbox.NetworkStopped()).To(BeFalse())
++		Expect(sut.GetSandbox(testSandbox.ID())).NotTo(BeNil())
++	})
++
++	It("stops a running workload before a failed DEL", func() {
++		setupStoppingInfra()
++		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++		testSandbox.RemoveContainer(context.Background(), testContainer)
++		workload, err := oci.NewContainer("workload-id", "workload", "", "", map[string]string{}, map[string]string{}, map[string]string{}, "image", nil, nil, "", &types.ContainerMetadata{}, testSandbox.ID(), false, false, false, "", "", time.Now(), "")
++		Expect(err).NotTo(HaveOccurred())
++		sut.Runtime().SetImagePolicyTestRuntime(workload, ociRuntimeMock)
++		testSandbox.AddContainer(context.Background(), workload)
++		workload.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
++		Expect(testSandbox.Stopped()).To(BeFalse())
++		Expect(testSandbox.Containers().List()).To(HaveLen(1))
++		Expect(string(workload.State().Status)).To(Equal(oci.ContainerStateRunning))
++		failure := errors.New("injected CNI DEL failure")
++		stopped := false
++		ociRuntimeMock.EXPECT().StopContainer(gomock.Any(), workload, gomock.Any()).DoAndReturn(func(_ context.Context, _ *oci.Container, _ int64) error { stopped = true; return nil })
++		ociRuntimeMock.EXPECT().UpdateContainerStatus(gomock.Any(), workload).Return(errors.New("fixture status unavailable")).AnyTimes()
++		runtimeServerMock.EXPECT().StopContainer(gomock.Any(), workload.ID()).Return(nil)
++		cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network")
++		cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _ ocicni.PodNetwork) error { return failure })
++		_, err = sut.StopPodSandbox(context.Background(), &types.StopPodSandboxRequest{PodSandboxId: testSandbox.ID()})
++		Expect(errors.Is(err, failure)).To(BeTrue(), "handler error: %v", err)
++		Expect(stopped).To(BeTrue(), "sandbox stopped: %v, containers: %d", testSandbox.Stopped(), len(testSandbox.Containers().List()))
++	})
++
++	It("rejects StartContainer after stop admission closes", func() {
++		setupStoppingInfra()
++		Expect(testSandbox.BeginStopping()).To(Succeed())
++		_, err := sut.StartContainer(context.Background(), &types.StartContainerRequest{ContainerId: testContainer.ID()})
++		Expect(err).To(MatchError(ContainSubstring("sandbox is stopping or stopped")))
++	})
++
++	It("serializes StartContainer against a stop in progress", func() {
++		setupStoppingInfra()
++		mu := testSandbox.StopMutex()
++		mu.Lock()
++		defer func() {
++			if mu != nil {
++				mu.Unlock()
++			}
++		}()
++		done := make(chan error, 1)
++		go func() {
++			_, err := sut.StartContainer(context.Background(), &types.StartContainerRequest{ContainerId: testContainer.ID()})
++			done <- err
++		}()
++		select {
++		case err := <-done:
++			Fail(fmt.Sprintf("start escaped stop lock: %v", err))
++		case <-time.After(30 * time.Millisecond):
++		}
++		Expect(testSandbox.BeginStopping()).To(Succeed())
++		mu.Unlock()
++		mu = nil
++		select {
++		case err := <-done:
++			Expect(err).To(MatchError(ContainSubstring("sandbox is stopping or stopped")))
++		case <-time.After(5 * time.Second):
++			Fail("start did not complete")
++		}
++	})
++
++	It("serializes checkpoint CreateContainer admission against stop", func() {
++		setupStoppingInfra()
++		serverConfig.SetCheckpointRestore(true)
++		image := GinkgoT().TempDir() + "/checkpoint"
++		Expect(os.WriteFile(image, []byte("fixture"), 0600)).To(Succeed())
++		mu := testSandbox.StopMutex()
++		mu.Lock()
++		defer func() {
++			if mu != nil {
++				mu.Unlock()
++			}
++		}()
++		req := &types.CreateContainerRequest{PodSandboxId: testSandbox.ID(), Config: &types.ContainerConfig{Metadata: &types.ContainerMetadata{Name: "checkpoint"}, Image: &types.ImageSpec{Image: image}, Linux: &types.LinuxContainerConfig{}}, SandboxConfig: &types.PodSandboxConfig{Metadata: &types.PodSandboxMetadata{Uid: "uid"}, Linux: &types.LinuxPodSandboxConfig{}}}
++		done := make(chan error, 1)
++		go func() { _, err := sut.CreateContainer(context.Background(), req); done <- err }()
++		select {
++		case err := <-done:
++			Fail(fmt.Sprintf("checkpoint create escaped lock: %v", err))
++		case <-time.After(30 * time.Millisecond):
++		}
++		Expect(testSandbox.BeginStopping()).To(Succeed())
++		mu.Unlock()
++		mu = nil
++		select {
++		case err := <-done:
++			Expect(err).To(MatchError(ContainSubstring("sandbox was stopped")))
++		case <-time.After(5 * time.Second):
++			Fail("checkpoint create blocked")
++		}
++	})
++
++	It("successfully removes a registered sandbox after network teardown", func() {
++		setupStoppingInfra()
++		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++		infra := testSandbox.InfraContainer()
++		sut.Runtime().SetImagePolicyTestRuntime(infra, ociRuntimeMock)
++		ociRuntimeMock.EXPECT().StopContainer(gomock.Any(), infra, gomock.Any()).Return(oci.ErrContainerStopped)
++		ociRuntimeMock.EXPECT().UpdateContainerStatus(gomock.Any(), infra).Return(errors.New("fixture status unavailable")).AnyTimes()
++		ociRuntimeMock.EXPECT().DeleteContainer(gomock.Any(), infra).Return(nil)
++		runtimeServerMock.EXPECT().DeleteContainer(gomock.Any(), infra.ID()).Return(nil)
++		cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network")
++		cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(nil)
++		_, err := sut.RemovePodSandbox(context.Background(), &types.RemovePodSandboxRequest{PodSandboxId: testSandbox.ID()})
++		Expect(err).NotTo(HaveOccurred())
++		Expect(sut.GetSandbox(testSandbox.ID())).To(BeNil())
++	})
++
++	It("retries DEL after its completion marker cannot be written", func() {
++		setupStoppingInfra()
++		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++		infra := testSandbox.InfraContainer()
++		marker := filepath.Join(infra.Dir(), "network-stopped")
++		Expect(os.Symlink("/dev/null", marker)).To(Succeed())
++		sut.Runtime().SetImagePolicyTestRuntime(infra, ociRuntimeMock)
++		ociRuntimeMock.EXPECT().StopContainer(gomock.Any(), infra, gomock.Any()).Return(errors.New("fixture ends after network"))
++		cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network").Times(2)
++		cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(nil).Times(2)
++		req := &types.StopPodSandboxRequest{PodSandboxId: testSandbox.ID()}
++		_, err := sut.StopPodSandbox(context.Background(), req)
++		Expect(err).To(HaveOccurred())
++		Expect(testSandbox.NetworkStopped()).To(BeFalse())
++		Expect(testSandbox.Stopping()).To(BeTrue())
++		Expect(os.Remove(marker)).To(Succeed())
++		_, err = sut.StopPodSandbox(context.Background(), req)
++		Expect(err).To(MatchError(ContainSubstring("fixture ends after network")))
++		Expect(testSandbox.NetworkStopped()).To(BeTrue())
++	})
++
++	It("attempts DEL after restart sees a malformed network marker", func() {
++		setupStoppingInfra()
++		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++		marker := filepath.Join(testSandbox.InfraContainer().Dir(), "network-stopped")
++		Expect(os.WriteFile(marker, []byte("corrupt"), 0600)).To(Succeed())
++		testSandbox.RestoreStopped()
++		Expect(testSandbox.Stopping()).To(BeTrue())
++		Expect(testSandbox.NetworkStopped()).To(BeFalse())
++		infra := testSandbox.InfraContainer()
++		sut.Runtime().SetImagePolicyTestRuntime(infra, ociRuntimeMock)
++		ociRuntimeMock.EXPECT().StopContainer(gomock.Any(), infra, gomock.Any()).Return(errors.New("fixture ends after network"))
++		cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network").Times(2)
++		cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(nil).Times(2)
++		req := &types.StopPodSandboxRequest{PodSandboxId: testSandbox.ID()}
++		_, err := sut.StopPodSandbox(context.Background(), req)
++		Expect(err).To(HaveOccurred())
++		Expect(testSandbox.NetworkStopped()).To(BeFalse())
++		Expect(testSandbox.Stopping()).To(BeTrue())
++		Expect(os.Remove(marker)).To(Succeed())
++		_, err = sut.StopPodSandbox(context.Background(), req)
++		Expect(err).To(MatchError(ContainSubstring("fixture ends after network")))
++		Expect(testSandbox.NetworkStopped()).To(BeTrue())
++	})
++
++	It("does not repeat completed teardown", func() {
++		setupStoppingInfra()
++		sut.SetLifecyclePodEventsForTest(true)
++		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++		infra := testSandbox.InfraContainer()
++		sut.Runtime().SetImagePolicyTestRuntime(infra, ociRuntimeMock)
++		ociRuntimeMock.EXPECT().StopContainer(gomock.Any(), infra, gomock.Any()).Return(oci.ErrContainerStopped).Times(1)
++		eventAttempts := 0
++		ociRuntimeMock.EXPECT().UpdateContainerStatus(gomock.Any(), infra).DoAndReturn(func(_ context.Context, _ *oci.Container) error {
++			eventAttempts++
++			return errors.New("fixture event unavailable")
++		}).AnyTimes()
++		cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network").Times(1)
++		cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(nil).Times(1)
++		req := &types.StopPodSandboxRequest{PodSandboxId: testSandbox.ID()}
++		_, err := sut.StopPodSandbox(context.Background(), req)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(testSandbox.TeardownComplete()).To(BeTrue())
++		Expect(eventAttempts).To(BeNumerically(">", 0))
++		before := eventAttempts
++		_, err = sut.StopPodSandbox(context.Background(), req)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(eventAttempts).To(Equal(before))
++	})
++
++	It("does not let malformed completion suppress Stop DEL", func() {
++		setupStoppingInfra()
++		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++		marker := filepath.Join(testSandbox.InfraContainer().Dir(), "teardown-complete")
++		Expect(os.WriteFile(marker, []byte("bad"), 0600)).To(Succeed())
++		testSandbox.RestoreStopped()
++		Expect(testSandbox.TeardownComplete()).To(BeFalse())
++		Expect(testSandbox.Stopping()).To(BeTrue())
++		failure := errors.New("DEL reached")
++		cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network")
++		cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(failure)
++		_, err := sut.StopPodSandbox(context.Background(), &types.StopPodSandboxRequest{PodSandboxId: testSandbox.ID()})
++		Expect(errors.Is(err, failure)).To(BeTrue())
++	})
++
++	It("restored completion short-circuits a new sandbox object", func() {
++		setupStoppingInfra()
++		original := testSandbox
++		infra := original.InfraContainer()
++		Expect(original.BeginStopping()).To(Succeed())
++		Expect(original.CompleteTeardown()).To(Succeed())
++		b := sandbox.NewBuilder()
++		b.SetID(original.ID())
++		b.SetName(original.Name())
++		b.SetLogDir("test")
++		b.SetShmPath("test")
++		b.SetNamespace("")
++		b.SetKubeName("")
++		b.SetMountLabel("")
++		b.SetProcessLabel("")
++		b.SetCgroupParent("")
++		b.SetRuntimeHandler("")
++		b.SetResolvPath("")
++		b.SetHostname("")
++		b.SetPortMappings([]*hostport.PortMapping{})
++		b.SetHostNetwork(false)
++		b.SetUsernsMode("")
++		b.SetPodLinuxOverhead(nil)
++		b.SetPodLinuxResources(nil)
++		b.SetCreatedAt(time.Now())
++		Expect(b.SetCRISandbox(original.ID(), map[string]string{}, map[string]string{}, &types.PodSandboxMetadata{})).To(Succeed())
++		b.SetPrivileged(false)
++		b.SetContainers(memorystore.New[*oci.Container]())
++		restored, err := b.GetSandbox()
++		Expect(err).NotTo(HaveOccurred())
++		Expect(restored).NotTo(BeIdenticalTo(original))
++		Expect(restored.SetInfraContainer(infra)).To(Succeed())
++		restored.SetCreated()
++		restored.RestoreStopped()
++		Expect(restored.TeardownComplete()).To(BeTrue())
++		Expect(sut.AddSandbox(context.Background(), restored)).To(Succeed())
++		testSandbox = restored
++		_, err = sut.StopPodSandbox(context.Background(), &types.StopPodSandboxRequest{PodSandboxId: restored.ID()})
++		Expect(err).NotTo(HaveOccurred())
++	})
++
++})

@@ -1,5 +1,26 @@
-CPU manager audit — source findings and proposal, not implemented/live proof
-==========================================================================
+CPU manager audit — static placement candidate, enforcement and live proof pending
+================================================================================
+
+Current candidate status (2026-11-30)
+-------------------------------------
+Maintained `5bsd/kubernetes-integration` has an uncommitted kubelet revision-22
+candidate. It now constructs the real CPU/topology managers, starts static CPU
+checkpointing and reconciliation, runs topology-manager admission allocation,
+reports assigned CPU sets, and sends the resulting affinity through the CRI
+PreCreate lifecycle. The two-CPU unit integration test passes these steps,
+including overcommit rejection. This is not an installed package or runtime
+qualification: ocijail jail affinity, reconciliation, restart recovery and mixed
+workloads remain unproven. Fractional CPU quota/shares and hard memory
+enforcement remain unsupported. See `README.cpu-topology` for exact test and
+package status.
+
+The current two-CPU unit test ends at CRI cpuset construction; it does not call
+CRI-O or ocijail. Normal Kubernetes Guaranteed containers carry positive
+memory limits and CPU shares/quota, which the current CRI-O/ocijail resource
+guards reject because their semantics are not implemented. Therefore the
+revision-22 static placement candidate is not yet runnable end to end, despite
+the manager-to-CRI test passing. Do not commit it as usable static CPU support
+until that cross-layer contract and an integrated test are resolved.
 
 Audit 2026-11-15. Kubernetes source root K is
 /usr/obj/5BSD-kubernetes-upstream/kubernetes, HEAD
@@ -85,18 +106,53 @@ integral CPU requests. Container-level Guaranteed requires equal positive CPU an
 memory requests/limits (including relevant init containers). A Burstable pod with
 CPU request only does not exercise exclusive allocation.
 
-P/sysutils/kubelet/files/patch-pkg_kubelet_kuberuntime_kuberuntime_container_freebsd.go
-currently forwards MemoryLimitInBytes but does not synthesize CPU quota/shares.
-P/sysutils/ocijail/files/patch-ocijail_update_resources.h rejects memory/quota
-updates. patch-ocijail_resource.h:17 explicitly calls the opt-in RSS annotation
-periodic enforcement, NOT a hard-memory-limit equivalent. Update rejection is not
-proof of create-time rejection: create_cpu_mask explicitly leaves other create
-fields to existing handling. Creation enforcement/rejection must be audited and
-qualified separately; a successful process start is not evidence of enforcement.
+The maintained CRI-O resource patches emit CPU shares/quota/period into the OCI
+spec and reject positive CRI memory limits rather than translating them to
+weaker RSS signaling. ocijail's update path rejects unsupported CPU quota/shares
+and memory updates. The current uncommitted candidate changes
+its create path to fail closed for unsupported OCI resources; affinity and the
+neutral CRI-O tuple shares=2/quota=-1/period=100000 remain accepted, while
+non-default weights, finite quota, direct memory limits and other controllers
+are rejected before jail creation. The low-level private RSS annotation, when
+explicitly used in an OCI bundle, installs jail-scoped `memoryuse:sigkill`, which is periodic RSS
+accounting and can kill an individual process that crosses the remaining jail
+allowance. It is not an atomic aggregate allocation cap or a `memory.max`
+equivalent. The 63-case no-syscall parser test passes, but package and guest
+proof remain pending. Correct kernel/runtime CPU and memory enforcement remains
+required.
 
-Therefore static CPU manager cannot presently be called fully supported end to
-end by adding these hooks. Do not strip memory limits, weaken Guaranteed checks,
-use RSS as memory.max, or silently drop CPU limits to obtain a passing test.
+Static integer CPU placement is now wired in the candidate, but cannot presently
+be called fully supported end to end. Do not strip memory limits or weaken
+Guaranteed checks. Until the kernel/runtime implements the requested semantics,
+CRI-O returns an explicit unsupported error for positive memory limits, and
+ocijail rejects non-default CPU weights or finite quotas. The low-level RSS
+annotation is not a substitute for those features.
+
+The local kernel already has RACCT/RCTL enabled in amd64 GENERIC. CPU time is
+charged to each process and its prison ancestors, so a jail-subject `pcpu` rule
+measures aggregate jail and descendant use as a percentage of one CPU core
+(two busy CPUs can report about 200%). `racctd` first refreshes each process
+CPU time and checks the jail limit, then throttles qualifying individual
+processes, and only afterward refreshes the aggregate prison PCTCPU sample.
+The gate also requires the individual process sampled PCTCPU to exceed
+`pcpu_threshold`; multiple lower-use processes can therefore exceed the jail
+aggregate without any one process qualifying. Samples use exponential smoothing
+and are refreshed on an approximately one-second loop, so enforcement can use
+a stale sample. RCTL accepts whole-percent `pcpu` limits and subtracts a safety
+margin (10 percentage points above a 20% limit, otherwise half the limit) when
+computing availability. Generic `pcpu:throttle` is rejected; special
+`pcpu:deny` drives these sampled process sleeps. This can reduce sustained
+average use, but it is not a hard jail-wide cap, CRI CpuQuota/CpuPeriod
+enforcement, or CPU weight/fair scheduling. Do not map Kubernetes quota/period
+to it as equivalent enforcement.
+
+The existing jail-scoped `memoryuse:sigkill` rule measures resident-set bytes,
+not total cgroup memory. Periodic process RSS updates trigger a signal against
+the individual process that exceeds the remaining jail allowance; this is not
+an atomic jail-wide allocation denial or equivalent to `memory.max`. The local
+`rctl(4)` manual warns that memoryuse limits can cause thrashing. Continue to
+describe the current annotation path as experimental RSS enforcement, not
+Kubernetes hard-memory support.
 Cpuset confinement bounds integer CPU concurrency but is not general CPU quota,
 shares/fairness or host-process exclusion. Host services/interrupts and unrelated
 jails need separate reservation/operational policy; CPU manager alone does not
@@ -104,18 +160,17 @@ remove them from allocated CPUs.
 
 Proposed dependency order and complete bounded batches
 -----------------------------------------------------
-1. Real topology discovery plus validation, reporting, tests and explicit refusal
-   of currently unimplemented static/non-none options. Keep default none usable;
-   topology failure must not unnecessarily break existing none workloads. This is
-   an independently useful complete batch, with no claim of exclusive scheduling.
-2. Resolve hard memory and CPU request/limit create/update enforcement and error
+1. Topology discovery and validation are package-qualified in the revision-21
+   baseline; live guest topology verification remains pending.
+2. Static integer CPU placement is wired and has focused offline tests in the
+   revision-22 candidate. Finish fresh package qualification and test jail
+   affinity, cpuset reconciliation and checkpoint/restart in a two-vCPU worker.
+3. Resolve hard memory and CPU request/limit create/update enforcement and error
    semantics in runtime/kernel as needed; maintain truthful status and failure
    rollback. Prove legitimate Guaranteed Pods retain all requested semantics.
-3. Wire the existing CPU manager throughout construction/admission/lifecycle/
-   reconciliation/checkpoint/pod-resources. Scope initially none/static plus
-   topology policy none; use explicit reservations and reject unsupported options.
-   Enable static only once runtime/topology prerequisites are satisfied.
-No implementation is proposed before scope review.
+4. After these prerequisites, run mixed Linux/native 5BSD workloads, broader
+   upstream tests and the planned 4–6 two-vCPU endurance batch. Do not claim
+   full static CPU support, CPU bandwidth, or hard memory limits before evidence.
 
 Tests proposed after each implementation batch
 ----------------------------------------------
@@ -125,14 +180,23 @@ overlap/holes/asymmetric siblings, restricted allowed CPUs, changing snapshot,
 and absent linsysfs. Assert discovered CPUDetails/socket/core/domain counts and
 no invented IDs. Inject sysctl/filesystem/cpuset providers; no host dependencies.
 
-Manager: real policy none admission allocation; unsupported config refusal;
+Manager: real policy none/static admission allocation; unsupported config refusal;
 reservation rounding/explicit masks/out-of-range/exhaustion; Guaranteed integral
 eligibility versus fractional/Burstable; init/sidecar/restart allocation; shared
 pool shrinking/expanding; same manager through lifecycle and pod-resources;
 PreCreate initial affinity; failed CRI update then success; removal/reuse;
 checkpoint restart/corruption/topology-change rejection; kubelet restart identity.
-Run applicable upstream cm/cpumanager/topology/topologymanager tests as well as
-FreeBSD wiring tests, not only mocked successful calls.
+The revision-22 candidate currently covers policy acceptance, cpuset helper
+behavior, one Guaranteed allocation through admission to CRI affinity and
+overcommit refusal. Remaining cases require implementation/qualification. Run
+applicable upstream cm/cpumanager/topology/topologymanager tests and FreeBSD
+wiring tests, not only mocked successful calls.
+
+On 2026-11-30 the patched upstream `pkg/kubelet/cm/...` subtree passed a direct
+serial run with a short `/tmp` `GOTMPDIR`: 14 packages completed, 958 Go PASS
+events, six package-level skips, and zero failures. This corrects the earlier r7
+DRA socket-path failure but is not the maintained clean package-builder run;
+fresh revision-22 package qualification remains pending.
 
 Later live: two-core disposable workers, one reserved CPU, native then Linux
 Guaranteed workloads only after enforcement qualification. Read jail AND process
@@ -169,3 +233,15 @@ ab7fad4bab866879b5fd9f7c1cb6e18573ac0883b6dceed39bfd7fc33fd8d50d  /usr/src/sys/v
 4396165c45aa326dcc78f3501f243183fae021aae1631ca10b40ecb982fa0f2d  /usr/obj/5BSD-ports-kubernetes/sysutils/ocijail/files/patch-ocijail_resources-create
 78a2bcd9f9457b0912faf3c64ffd093f5d235a944fbcc5732bf0111474e400ca  /usr/obj/5BSD-ports-kubernetes/sysutils/kubelet/files/patch-pkg_kubelet_kuberuntime_kuberuntime_container_freebsd.go
 79195fc7affbcbb911ff041209f7a0cb95b3437f3ce8ca4336ec17d25b66ffdb  /usr/obj/5BSD-ports-kubernetes/sysutils/kubelet/files/patch-pkg_kubelet_cadvisor_cadvisor_freebsd.go
+
+Fresh package/test check (2026-11-30 22:44 UTC)
+-----------------------------------------------
+The revision-22 kubelet candidate passes `make package` from the maintained
+port with `PORTSDIR=/usr/obj/5BSD-ports`; package target includes build, stage,
+and plist generation. Direct serial/limited-parallel `go test -count=1
+./pkg/kubelet/cm/...` passes all 14 package directories when `TMPDIR` points to
+a private scratch directory, avoiding fsnotify's race with unrelated files in
+shared `/tmp`. This includes the new manager-to-CRI affinity unit case. It
+still does not exercise an actual jail mask, failed CRI update rollback,
+checkpoint/restart, or CPU isolation under mixed pod load. Do not treat these
+source tests as completion of static CPU or CRI resource qualification.

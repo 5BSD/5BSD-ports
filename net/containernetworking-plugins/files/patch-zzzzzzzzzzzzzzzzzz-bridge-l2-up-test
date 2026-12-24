@@ -1,0 +1,104 @@
+--- /dev/null
++++ plugins/freebsd/main/bridge/l2_up_test.go
+@@ -0,0 +1,101 @@
++package main
++
++import (
++	"errors"
++	"net"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++	"github.com/containernetworking/cni/pkg/types"
++	current "github.com/containernetworking/cni/pkg/types/100"
++	"github.com/gizahNL/gojail"
++)
++
++func TestL2ADDActivatesContainerInterface(t *testing.T) {
++	ob, oj, oe, ou, op, oi := addSetupBridge, addFindJail, addSetupEpair, addSetL2InterfaceUp, addPrintResult, addIPAM
++	defer func() {
++		addSetupBridge, addFindJail, addSetupEpair, addSetL2InterfaceUp, addPrintResult, addIPAM = ob, oj, oe, ou, op, oi
++	}()
++	addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) {
++		return &net.Interface{Name: "br0"}, &current.Interface{Name: "br0"}, nil
++	}
++	addFindJail = func(string) (gojail.Jail, error) { return nil, nil }
++	addSetupEpair = func(gojail.Jail, *net.Interface, string, int, int, string) (*current.Interface, *current.Interface, error) {
++		return &current.Interface{Name: "host"}, &current.Interface{Name: "eth0"}, nil
++	}
++	sentinel := errors.New("ifconfig failed")
++	for _, tc := range []struct {
++		name  string
++		upErr error
++	}{{"success", nil}, {"ifconfig failure", sentinel}} {
++		t.Run(tc.name, func(t *testing.T) {
++			ups, prints, ipam := 0, 0, 0
++			addSetL2InterfaceUp = func(_ gojail.Jail, name string) error {
++				ups++
++				if name != "eth0" {
++					t.Fatalf("name %q", name)
++				}
++				return tc.upErr
++			}
++			addPrintResult = func(types.Result, string) error { prints++; return nil }
++			addIPAM = func(string, []byte) (types.Result, error) { ipam++; return nil, errors.New("unexpected IPAM") }
++			err := cmdAdd(&skel.CmdArgs{Netns: "pod", IfName: "eth0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","ipam":{}}`)})
++			wantPrint := 1
++			if tc.upErr != nil {
++				wantPrint = 0
++			}
++			if !errors.Is(err, tc.upErr) || ups != 1 || prints != wantPrint || ipam != 0 {
++				t.Fatalf("err=%v ups=%d prints=%d ipam=%d", err, ups, prints, ipam)
++			}
++		})
++	}
++}
++
++type l2TestJail struct{}
++
++func (l2TestJail) Name() string                                                { return "pod" }
++func (l2TestJail) ID() gojail.JailID                                           { return 1 }
++func (l2TestJail) Attach() error                                               { return nil }
++func (l2TestJail) RunIn() error                                                { return nil }
++func (l2TestJail) Destroy() error                                              { return nil }
++func (l2TestJail) CreateChildJail(map[string]interface{}) (gojail.Jail, error) { return nil, nil }
++
++func TestL2UpUsesHostJailIfconfig(t *testing.T) {
++	d := t.TempDir()
++	out := filepath.Join(d, "calls")
++	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$L2_LOG\"\n"
++	if err := os.WriteFile(filepath.Join(d, "ifconfig"), []byte(script), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", d)
++	t.Setenv("L2_LOG", out)
++	if err := setL2InterfaceUp(l2TestJail{}, "eth0"); err != nil {
++		t.Fatal(err)
++	}
++	data, err := os.ReadFile(out)
++	if err != nil || string(data) != "-j pod eth0 up\n" {
++		t.Fatalf("ifconfig args %q, %v", data, err)
++	}
++}
++
++func TestL3ADDDoesNotUseL2Activation(t *testing.T) {
++	ob, oj, oe, ou, oi := addSetupBridge, addFindJail, addSetupEpair, addSetL2InterfaceUp, addIPAM
++	defer func() { addSetupBridge, addFindJail, addSetupEpair, addSetL2InterfaceUp, addIPAM = ob, oj, oe, ou, oi }()
++	addSetupBridge = func(*NetConf) (*net.Interface, *current.Interface, error) {
++		return &net.Interface{Name: "br0"}, &current.Interface{Name: "br0"}, nil
++	}
++	addFindJail = func(string) (gojail.Jail, error) { return nil, nil }
++	addSetupEpair = func(gojail.Jail, *net.Interface, string, int, int, string) (*current.Interface, *current.Interface, error) {
++		return &current.Interface{Name: "host"}, &current.Interface{Name: "eth0"}, nil
++	}
++	calls := 0
++	addSetL2InterfaceUp = func(gojail.Jail, string) error { calls++; return nil }
++	sentinel := errors.New("IPAM called")
++	addIPAM = func(string, []byte) (types.Result, error) { return nil, sentinel }
++	err := cmdAdd(&skel.CmdArgs{Netns: "pod", IfName: "eth0", StdinData: []byte(`{"cniVersion":"1.0.0","name":"test","type":"bridge","ipam":{"type":"host-local"}}`)})
++	if !errors.Is(err, sentinel) || calls != 0 {
++		t.Fatalf("err=%v L2 calls=%d", err, calls)
++	}
++}

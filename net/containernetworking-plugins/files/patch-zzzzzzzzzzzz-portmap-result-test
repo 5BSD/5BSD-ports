@@ -1,0 +1,111 @@
+--- /dev/null
++++ plugins/freebsd/meta/portmap/result_reference_test.go
+@@ -0,0 +1,108 @@
++package main
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/containernetworking/cni/pkg/skel"
++)
++
++func TestAddRejectsInvalidResultReferencesBeforePF(t *testing.T) {
++	cases := []struct{ name, interfaces, ips string }{
++		{"negative", `[{"name":"eth0","sandbox":"jail"}]`, `[{"address":"10.0.0.2/24","interface":-1}]`},
++		{"out of range", `[{"name":"eth0","sandbox":"jail"}]`, `[{"address":"10.0.0.2/24","interface":1}]`},
++		{"after valid", `[{"name":"eth0","sandbox":"jail"}]`, `[{"address":"10.0.0.2/24","interface":0},{"address":"10.0.0.3/24","interface":1}]`},
++		{"null interface", `[null]`, `[{"address":"10.0.0.2/24","interface":0}]`},
++		{"null ip", `[{"name":"eth0","sandbox":"jail"}]`, `[null]`},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			dir := t.TempDir()
++			marker := filepath.Join(dir, "called")
++			if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte("#!/bin/sh\n: > "+marker+"\n"), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", dir)
++			config := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]},"prevResult":{"cniVersion":"1.0.0","interfaces":%s,"ips":%s}}`, tc.interfaces, tc.ips)
++			defer func() {
++				if r := recover(); r != nil {
++					t.Errorf("panic: %v", r)
++				}
++			}()
++			if err := cmdAdd(&skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)}); err == nil {
++				t.Error("invalid result accepted")
++			}
++			if _, err := os.Stat(marker); !os.IsNotExist(err) {
++				t.Fatalf("pfctl called: %v", err)
++			}
++		})
++	}
++}
++
++func TestDeleteStillFlushesAnchorWithMalformedCurrentResult(t *testing.T) {
++	dir := t.TempDir()
++	marker := filepath.Join(dir, "called")
++	if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte("#!/bin/sh\n: > "+marker+"\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", dir)
++	config := `{"cniVersion":"1.0.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]},"prevResult":{"cniVersion":"1.0.0","interfaces":[null],"ips":[null,{"address":"10.0.0.2/24","interface":5}]}}`
++	if err := cmdDel(&skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Stat(marker); err != nil {
++		t.Fatalf("anchor flush not invoked: %v", err)
++	}
++}
++
++func TestLegacyNullEntriesAddRejectsDeleteFlushes(t *testing.T) {
++	for _, version := range []string{"0.3.0", "0.3.1", "0.4.0"} {
++		for _, field := range []string{"interfaces", "ips"} {
++			t.Run(version+"/"+field, func(t *testing.T) {
++				dir := t.TempDir()
++				marker := filepath.Join(dir, "called")
++				if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte("#!/bin/sh\n: > "+marker+"\n"), 0700); err != nil {
++					t.Fatal(err)
++				}
++				t.Setenv("PATH", dir)
++				config := fmt.Sprintf(`{"cniVersion":%q,"name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]},"prevResult":{"cniVersion":%q,%q:[null]}}`, version, version, field)
++				args := &skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)}
++				if err := cmdAdd(args); err == nil {
++					t.Fatal("ADD accepted null entry")
++				}
++				if _, err := os.Stat(marker); !os.IsNotExist(err) {
++					t.Fatal("ADD invoked PF")
++				}
++				if err := cmdDel(args); err != nil {
++					t.Fatalf("DEL: %v", err)
++				}
++				if _, err := os.Stat(marker); err != nil {
++					t.Fatalf("DEL did not flush: %v", err)
++				}
++			})
++		}
++	}
++}
++
++func TestLegacyValidResultStillLoads(t *testing.T) {
++	dir := t.TempDir()
++	rules := filepath.Join(dir, "rules")
++	if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte("#!/bin/sh\n/bin/cat > "+rules+"\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", dir)
++	config := `{"cniVersion":"0.4.0","name":"test","type":"portmap","runtimeConfig":{"portMappings":[{"hostPort":8080,"containerPort":80,"protocol":"tcp","hostIP":"192.0.2.1"}]},"prevResult":{"cniVersion":"0.4.0","interfaces":[{"name":"eth0","sandbox":"jail"}],"ips":[{"version":"4","address":"10.0.0.2/24","interface":0}]}}`
++	if err := cmdAdd(&skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(config)}); err != nil {
++		t.Fatal(err)
++	}
++	data, err := os.ReadFile(rules)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !strings.Contains(string(data), "rdr-to 10.0.0.2 port 80") {
++		t.Fatalf("bad rules %s", data)
++	}
++}

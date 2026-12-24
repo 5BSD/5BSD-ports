@@ -275,6 +275,12 @@ def main():
         # Canonical port patch path: build a fresh, unmodified work tree through
         # maintained checksum/patch/stage/check-plist/package targets.
         pkg_wrk = work / 'package-workdirs'
+        # bsd.port.mk enables PACKAGES publication only when PACKAGES exists
+        # during make's initial parse.  Create the private repository root
+        # before invoking the package target; otherwise the valid package is
+        # left only under WRKDIR/pkg and the verifier cannot inspect PKGREPOSITORY.
+        packages_root = work / 'packages'
+        packages_root.mkdir()
         pkgbase = make_base(pkg_wrk)
         for target_name in ('checksum', 'patch', 'stage', 'check-plist', 'package'):
             if run('package-' + target_name, pkgbase + [target_name]):
@@ -285,7 +291,6 @@ def main():
         pkgroot = pkg_wrk / str(port).lstrip('/') / 'work'
         # PACKAGES points into this run's private work root; package(8) publishes
         # under PACKAGES/All while the stage remains under WRKDIRPREFIX.
-        packages_root = work / 'packages'
         pkg_candidates = list(packages_root.glob('**/kubectl-1.37.1_4.pkg'))
         binary = pkgroot / 'stage/usr/local/bin/kubectl'
         if len(pkg_candidates) != 1:

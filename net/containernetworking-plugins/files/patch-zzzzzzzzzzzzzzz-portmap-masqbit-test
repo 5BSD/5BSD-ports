@@ -1,0 +1,57 @@
+--- /dev/null
++++ plugins/freebsd/meta/portmap/masqbit_guard_test.go
+@@ -0,0 +1,54 @@
++package main
++
++import (
++	"fmt"
++	"github.com/containernetworking/cni/pkg/skel"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestExplicitMarkMasqBitGuard(t *testing.T) {
++	cases := []struct {
++		name, options, maps string
++		ok, call            bool
++	}{
++		{"absent", ``, `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, true, true},
++		{"null", `"markMasqBit":null,`, `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, true, true},
++		{"zero", `"markMasqBit":0,`, `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, false, false},
++		{"default explicit", `"markMasqBit":13,`, `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, false, false},
++		{"maximum", `"markMasqBit":31,`, `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, false, false},
++		{"snat off", `"snat":false,"markMasqBit":7,`, `[{"hostPort":8080,"containerPort":80,"protocol":"tcp"}]`, true, true},
++		{"no mappings", `"markMasqBit":7,`, `[]`, true, false},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			dir := t.TempDir()
++			marker := filepath.Join(dir, "called")
++			script := "#!/bin/sh\n: > \"$PF_MARKER\"\n/bin/cat >/dev/null\n"
++			if err := os.WriteFile(filepath.Join(dir, "pfctl"), []byte(script), 0700); err != nil {
++				t.Fatal(err)
++			}
++			t.Setenv("PATH", dir)
++			t.Setenv("PF_MARKER", marker)
++			cfg := fmt.Sprintf(`{"cniVersion":"1.0.0","name":"test","type":"portmap",%s"runtimeConfig":{"portMappings":%s},"prevResult":{"cniVersion":"1.0.0","interfaces":[{"name":"bridge0"},{"name":"eth0","sandbox":"jail"}],"ips":[{"address":"10.0.0.2/24","interface":1}]}}`, tc.options, tc.maps)
++			args := &skel.CmdArgs{ContainerID: strings.Repeat("a", 64), IfName: "eth0", StdinData: []byte(cfg)}
++			err := cmdAdd(args)
++			if (err == nil) != tc.ok {
++				t.Fatalf("ADD ok=%v err=%v", tc.ok, err)
++			}
++			_, err = os.Stat(marker)
++			if (err == nil) != tc.call {
++				t.Fatalf("ADD PF call: %v", err)
++			}
++			if err := cmdDel(args); err != nil {
++				t.Fatalf("DEL: %v", err)
++			}
++			_, err = os.Stat(marker)
++			if (err == nil) != (tc.maps != "[]") {
++				t.Fatalf("DEL PF call: %v", err)
++			}
++		})
++	}
++}

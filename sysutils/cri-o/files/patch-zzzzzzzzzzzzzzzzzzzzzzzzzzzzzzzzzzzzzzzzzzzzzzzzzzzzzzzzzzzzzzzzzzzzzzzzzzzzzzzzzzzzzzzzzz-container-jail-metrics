@@ -1,0 +1,11 @@
+--- internal/lib/statsserver/stats_server_freebsd.go
++++ internal/lib/statsserver/stats_server_freebsd.go
+@@ -236,7 +236,7 @@
+ // containers by collecting metrics from the cgroup based on the included pod metrics,
+ // except for network metrics, which are collected at the pod level.
+ func (ss *StatsServer) GenerateSandboxContainerMetrics(sb *sandbox.Sandbox, c *oci.Container, sm *SandboxMetrics) *types.ContainerMetrics {
+-	cgstats, err := ss.Runtime().ContainerStats(ss.ctx, c, sb.ID())
++	cgstats, err := ss.Runtime().ContainerStats(ss.ctx, c, ss.jailName(c, sb))
+ 	if err != nil || cgstats == nil {
+ 		log.Errorf(ss.ctx, "Error getting sandbox stats %s: %v", sb.ID(), err)
+ 

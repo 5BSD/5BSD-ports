@@ -232,6 +232,7 @@ def build_current(args):
     cpus = int(subprocess.check_output(['sysctl','-n','hw.ncpu'],text=True))
     if cpus < 1: raise ValueError('invalid logical CPU count')
     os.umask(0o077); work.mkdir()
+    shutil.copyfile(__file__, work/'builder.py')
     report = {'result':'RUNNING','portrevision':CURRENT_PORTREVISION,'expected_portrevision':CURRENT_PORTREVISION,
               'port_inputs':before,'builder_sha256':sha(Path(__file__)),
               'inputs_sha256':pinned,'logical_cpus':cpus,'commands':[],

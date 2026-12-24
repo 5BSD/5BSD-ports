@@ -68,6 +68,17 @@ try:
     assert '--ginkgo.timeout=540s' in script and 'timeout -k 10 600 ' in script
     assert 'service kubelet' not in script
     r['checks'].append('image-preflight-connection-budget-preserves-pull-and-spec-deadlines')
+    runner_source = runner.read_text()
+    assert 'stage_reserve = max(256 * 1024 * 1024, size)' in runner_source
+    assert "str(stage_reserve) + '; '" in runner_source
+    payload = a.critest_binary.stat().st_size
+    reserve = max(256 * 1024 * 1024, payload)
+    for label, available, accepted in [('below-reserve', payload + reserve - 1, False),
+                                       ('at-reserve', payload + reserve, True)]:
+        guard = 'test "$(( ' + str(available) + ' - ' + str(payload) + ' ))" -ge ' + str(reserve)
+        z = subprocess.run(['sh', '-c', guard], capture_output=True, timeout=10)
+        assert (z.returncode == 0) == accepted, (label, z.returncode, z.stderr)
+        r['checks'].append('stage-space-' + label)
     for value in (4, 121):
         target = w / ('invalid-probe-' + str(value))
         z = subprocess.run(base + ['--work', str(target), '--probe-timeout-seconds', str(value)], capture_output=True, text=True, timeout=60)

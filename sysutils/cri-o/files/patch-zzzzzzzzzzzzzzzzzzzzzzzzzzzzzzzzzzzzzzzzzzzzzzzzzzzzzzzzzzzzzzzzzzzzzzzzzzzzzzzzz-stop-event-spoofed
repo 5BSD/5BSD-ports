@@ -1,0 +1,81 @@
+--- server/sandbox_stop_freebsd.go
++++ server/sandbox_stop_freebsd.go
+@@ -97,7 +97,11 @@
+ 	if err := sb.CompleteTeardown(); err != nil {
+ 		return fmt.Errorf("persist teardown completion: %w", err)
+ 	}
+-	s.generateCRIEvent(ctx, sb.InfraContainer(), types.ContainerEventType_CONTAINER_STOPPED_EVENT)
++	// A real infra container's exit is reported by handleExit. Only spoofed
++	// infra containers need a STOPPED event synthesized by the Stop RPC.
++	if podInfraContainer.Spoofed() {
++		s.generateCRIEvent(ctx, podInfraContainer, types.ContainerEventType_CONTAINER_STOPPED_EVENT)
++	}
+ 
+ 	return nil
+ }
+--- server/sandbox_stop_retry_freebsd_test.go
++++ server/sandbox_stop_retry_freebsd_test.go
+@@ -30,6 +30,14 @@
+ 	Expect(testSandbox.SetInfraContainer(infra)).To(Succeed())
+ }
+ 
++func makeStoppingInfraSpoofed() *oci.Container {
++	infra := testSandbox.InfraContainer()
++	spoofed := oci.NewSpoofedContainer(infra.ID(), infra.Name(), infra.Labels(), testSandbox.ID(), infra.CreatedAt(), infra.Dir())
++	testSandbox.RemoveInfraContainer()
++	Expect(testSandbox.SetInfraContainer(spoofed)).To(Succeed())
++	return spoofed
++}
++
+ var _ = Describe("FreeBSD registered sandbox network retry", func() {
+ 	BeforeEach(func() { beforeEach(); setupSUT() })
+ 	AfterEach(afterEach)
+@@ -216,7 +224,7 @@
+ 		Expect(testSandbox.NetworkStopped()).To(BeTrue())
+ 	})
+ 
+-	It("does not repeat completed teardown", func() {
++	It("does not synthesize an event for real infra after completed teardown", func() {
+ 		setupStoppingInfra()
+ 		sut.SetLifecyclePodEventsForTest(true)
+ 		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
+@@ -234,13 +242,36 @@
+ 		_, err := sut.StopPodSandbox(context.Background(), req)
+ 		Expect(err).NotTo(HaveOccurred())
+ 		Expect(testSandbox.TeardownComplete()).To(BeTrue())
+-		Expect(eventAttempts).To(BeNumerically(">", 0))
+-		before := eventAttempts
++		Expect(eventAttempts).To(Equal(0))
+ 		_, err = sut.StopPodSandbox(context.Background(), req)
+ 		Expect(err).NotTo(HaveOccurred())
+-		Expect(eventAttempts).To(Equal(before))
++		Expect(eventAttempts).To(Equal(0))
+ 	})
+ 
++	It("synthesizes one stopped event for spoofed infra", func() {
++		setupStoppingInfra()
++		sut.SetLifecyclePodEventsForTest(true)
++		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
++		infra := makeStoppingInfraSpoofed()
++		sut.Runtime().SetImagePolicyTestRuntime(infra, ociRuntimeMock)
++		ociRuntimeMock.EXPECT().StopContainer(gomock.Any(), infra, gomock.Any()).Return(oci.ErrContainerStopped).Times(1)
++		eventAttempts := 0
++		ociRuntimeMock.EXPECT().UpdateContainerStatus(gomock.Any(), infra).DoAndReturn(func(_ context.Context, _ *oci.Container) error {
++			eventAttempts++
++			return errors.New("fixture event unavailable")
++		}).AnyTimes()
++		cniPluginMock.EXPECT().GetDefaultNetworkName().Return("test-network").Times(1)
++		cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(nil).Times(1)
++		req := &types.StopPodSandboxRequest{PodSandboxId: testSandbox.ID()}
++		_, err := sut.StopPodSandbox(context.Background(), req)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(testSandbox.TeardownComplete()).To(BeTrue())
++		Expect(eventAttempts).To(Equal(1))
++		_, err = sut.StopPodSandbox(context.Background(), req)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(eventAttempts).To(Equal(1))
++	})
++
+ 	It("does not let malformed completion suppress Stop DEL", func() {
+ 		setupStoppingInfra()
+ 		Expect(testSandbox.NetNsJoin("test-jail")).To(Succeed())
