@@ -1,7 +1,7 @@
 PORTNAME=	containernetworking-plugins
 DISTVERSIONPREFIX=	freebsd-v
 DISTVERSION=	0.6
-PORTREVISION=	63
+PORTREVISION=	64
 CATEGORIES=	net
 
 MAINTAINER=	dfr@FreeBSD.org
@@ -25,6 +25,9 @@ pre-patch:
 
 do-build:
 	cd ${WRKSRC} && ${SETENV} XDG_CACHE_HOME=${WRKDIR}/.cache GO=${GO_CMD} ./build_freebsd.sh
+
+do-test:
+	cd ${WRKSRC} && ${SETENV} XDG_CACHE_HOME=${WRKDIR}/.cache ${GO_CMD} test -p 1 -vet=off ./plugins/freebsd/main/loopback -run 'Test(Add(ReadsConfiguredAddresses|ReadbackFailureDoesNotPublish|PreservesPreviousResult|RejectsMissingConfiguredAddress|ConfigureFailureReportsPossibleMutation|PrintFailureReportsPossibleMutation|ReadbackMaskAndMultipleAddresses)|AddStopsWhenJailAttachFails|AddReturnsMissingLoopbackError|AttachJailReportsLookupAndAttach|DeleteDoesNotAttachOrChangeNetwork)' -count=1
 
 do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/libexec/cni
