@@ -5,7 +5,7 @@ Prerequisites I01/I02 of the Kubernetes limits-pod end-to-end
 (~/5bsd-designs/k8s-limits-pod-e2e-runbook.md).
 
 Files (all in Tools/5bsd-cloud)
-  native-burner/burner.c      static C program: --threads N, --duration S, --mode busy|idle
+  native-burner/burner.c      static C program: CPU load plus optional resident memory
   build-burner-image.py       builds the OCI layout (native FreeBSD, amd64, user 65535:65535,
                               entrypoint /burner, no shell) under a new /usr/obj directory
   probe-registry.py           run 28/29 fixture registry plus 5bsd/native-burner
@@ -14,19 +14,25 @@ Files (all in Tools/5bsd-cloud)
 
 burner: N pthreads run an integer loop until stopped. SIGTERM/SIGINT exit 0 (it
 installs handlers, so it also stops as PID 1). --duration stops after S seconds.
-It prints "burner: ready threads=N mode=..." once the threads run. Bad arguments
-exit 2. Maximum 1024 threads. No file, network or shell use.
+It prints a ready line after touching optional resident memory. Use
+`--memory-mib N --memory-kind anon` for anonymous pages or
+`--memory-mib N --memory-kind tmpfs --memory-dir DIR` for a memory-backed
+emptyDir mounted at DIR. The tmpfs mapping uses an unlinked backing file and
+stays mapped until exit. Maximum 1024 threads and 512 MiB. The memory-backed
+emptyDir behavior must still be qualified in the guest; host tests only verify
+that both mapping paths run and the temporary file is unlinked.
 
 Build and record the digest
-  python3.12 build-burner-image.py --work /usr/obj/5BSD-burner-image-r1
-  python3.12 set-burner-digest.py --image-json /usr/obj/5BSD-burner-image-r1/image.json \
+  python3.12 build-burner-image.py --work /usr/obj/5BSD-burner-image-r2
+  python3.12 set-burner-digest.py --image-json /usr/obj/5BSD-burner-image-r2/image.json \
       --manifests /usr/obj/5BSD-e2e-wrk/manifests
   export BURNER_IMAGE=<value printed as BURNER_IMAGE=...>
   cp probe-registry.py probe-registry-hold.py /usr/obj/5BSD-e2e-wrk/registry/
 
 The build is deterministic (same source and compiler: same manifest digest). If
 the digest changes, update the pin in probe-registry.py (IMAGES) and rerun
-set-burner-digest.py; the test fails when the two disagree. Note
+set-burner-digest.py; the test fails when the two disagree. The r1 image remains
+available for runs pinned to it. Note
 `run-limits-e2e.sh prepare` regenerates manifests from BURNER_IMAGE; set it first.
 
 Not proven: the image has not run under CRI-O/ocijail on a worker, nor been

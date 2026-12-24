@@ -30,12 +30,19 @@ class T(unittest.TestCase):
  def test_idle_mode_uses_no_cpu(self):
   r=subprocess.run(['/usr/bin/time','-p',str(self.bin),'--mode','idle','--duration','1'],capture_output=True,text=True,timeout=30)
   user=float([l for l in r.stderr.splitlines() if l.startswith('user')][0].split()[1]);self.assertLess(user,0.3)
+ def test_memory_anonymous_is_held_until_exit(self):
+  r=subprocess.run([str(self.bin),'--mode','idle','--memory-mib','4','--memory-kind','anon','--duration','1'],capture_output=True,text=True,timeout=30)
+  self.assertEqual(r.returncode,0,r.stderr);self.assertIn('memory_mib=4 memory_kind=anon',r.stdout)
+ def test_memory_tmpfs_mapping_is_unlinked_and_held(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=subprocess.run([str(self.bin),'--mode','idle','--memory-mib','4','--memory-kind','tmpfs','--memory-dir',d,'--duration','1'],capture_output=True,text=True,timeout=30)
+   self.assertEqual(r.returncode,0,r.stderr);self.assertIn('memory_mib=4 memory_kind=tmpfs',r.stdout);self.assertEqual(list(Path(d).iterdir()),[])
  def test_sigterm_exits_zero(self):
   for sig in (signal.SIGTERM,signal.SIGINT):
    with subprocess.Popen([str(self.bin),'--threads','2'],stdout=subprocess.PIPE,text=True) as p:
     p.stdout.readline();time.sleep(0.2);p.send_signal(sig);self.assertEqual(p.wait(timeout=10),0)
  def test_bad_arguments(self):
-  for args in (['--bogus'],['--threads'],['--threads','0'],['--threads','x'],['--threads','99999'],['--duration','-1'],['--mode','spin']):
+  for args in (['--bogus'],['--threads'],['--threads','0'],['--threads','x'],['--threads','99999'],['--duration','-1'],['--mode','spin'],['--memory-mib','0'],['--memory-mib','513'],['--memory-kind','invalid'],['--memory-kind','tmpfs'],['--memory-dir','/tmp'],['--memory-mib','1','--memory-kind','anon','--memory-dir','/tmp']):
    self.assertEqual(subprocess.run([str(self.bin)]+args,capture_output=True,timeout=10).returncode,2,args)
  def test_image_layout_and_reproducible(self):
   j=json.loads((self.work/'image.json').read_text());self.assertEqual(j['user'],'65535:65535')
