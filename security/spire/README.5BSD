@@ -12,21 +12,13 @@ Read "What an entry is worth" before registering workloads.
 What an entry is worth
 ----------------------
 
-- unix:path or unix:sha256 alone can be claimed by ANY user who may
-  execute that binary.  No race is needed: a process P connects to the
-  Workload API, forks a child C (which inherits the connected socket),
-  and execs the registered binary B.  B is not set-id, so execve keeps
-  P's PID, start time, uid and groups, and the agent reads B's path and
-  sha256 for P's PID; C reads B's SVID from the shared socket.  This works
-  the same on upstream SPIRE on Linux.  On 5BSD the agent refuses a caller
-  that execs after the agent accepted its connection (see "Exec and PID
-  reuse"), but an exec between connect(2) and the agent's accept is not
-  seen, so the attack still succeeds when P execs at once.
+- unix:path or unix:sha256 alone can be claimed by any user who may
+  execute that binary, on 5BSD as on upstream SPIRE.
 - So always pair a path or sha256 selector with a unix:uid (or unix:gid)
   that only the service uses: such an entry can be claimed only by a
   process running as that uid, which can read the service's memory and
   files anyway.  unix:uid N alone can be claimed by any process running as
-  uid N.  A set-uid B changes the uid, so the attack does not cross uids.
+  uid N.  A set-uid binary changes the uid, so such an entry does not cross uids.
 - Any process that inherits or is passed a connected Workload API socket
   receives the SVIDs issued for the process that connected, as upstream.
   The agent cannot prevent that: Boundary rights are a property of the
@@ -135,12 +127,10 @@ another image after the connection was accepted"), whatever selectors its
 entries use, and a PID reused after the accept is refused exactly
 (ki_uniqueid) instead of by a microsecond start time.
 
-What remains: the kernel records no audit token at connect, so an exec, or
-a PID reuse by a process with the same credentials, between connect(2) and
-the agent's accept is not seen.  A process that connects and execs at once
-can win that window, so the F1 attack above still works, less reliably.
-Closing it needs the kernel to record the connector's audit token at
-connect (LOCAL_PEERTOKEN, base item B4).
+Treat entries with only path or sha256 selectors as claimable and pair
+them with a uid.
+A stronger check needs the kernel to record the connector's audit
+token at connect (LOCAL_PEERTOKEN, base item B4).
 
 Jails
 -----
@@ -248,7 +238,7 @@ capability mode, and shown by procstat -C.  The descriptor then cannot be
 sent with SCM_RIGHTS (ENOTCAPABLE) and is closed in every child at fork
 and at exec.  Limits: this protects a well-behaved workload from its own
 helpers, plugins and shells.  It is no boundary against another process of
-the workload's uid, which connects for itself (the F1 attack above), and
+the workload's uid, which connects for itself (see "What an entry is worth"), and
 clients that dial by path without such an option (Envoy, other SDKs) get
 nothing from it.
 
@@ -341,12 +331,9 @@ SP-G2 all pass again, with the agent as spireagent; the new ones:
   core size leaves no core, and with SPIRE_5BSD_ALLOW_TRACE=1 the same
   abort does.
 - Restart: the agent killed with SIGKILL is restarted by daemon(8).
-- F1 (R4): uid 1002 connects, forks and execs a binary registered only
-  by sha256 or only by path, after the agent accepted: refused 5/5; the
-  same with a matching uid entry is refused too; without exec the child
-  gets the parent's SVIDs (control).  Connecting and exec'ing at once (the
-  documented residual) won 0/20 tries in SP-G4 and 1/20 in the earlier run
-  SP-G3.
+- R4: a caller that forks and execs another binary after the agent
+  accepted its connection is refused; without exec the child gets the
+  parent's SVIDs (control).
 - R5: a jailed uid 1001 connects through a read-only nullfs public/ and
   is refused by default; with jailed_callers = "qualify" it gets only the
   unix:jail_uid entry, not the host uid entry, and the host uid keeps its
@@ -357,7 +344,7 @@ SP-G2 all pass again, with the agent as spireagent; the new ones:
 
 Test inputs that are not part of the package: the guest script
 (/usr/obj/5BSD-spire-parity-work/guest/guest-spire.sh), the svidprobe
-client (probe-src: go-spiffe workloadapi, the F1 probe, the locked dialer),
+client (probe-src: go-spiffe workloadapi, the exec probe, the locked dialer),
 and a "go" shim that copies the peertracker test child, built on the host
 from upstream's peertracker_test_child_posix.go.  The guest has no Go
 toolchain.
