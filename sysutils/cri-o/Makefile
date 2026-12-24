@@ -1,6 +1,6 @@
 PORTNAME=	cri-o
 DISTVERSION=	1.37.0.g20260806
-PORTREVISION=	53
+PORTREVISION=	54
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -30,13 +30,44 @@ PLIST_FILES=	bin/crio \
 post-patch:
 	${CP} ${FILESDIR}/ports_sample_test.go ${WRKSRC}/pkg/config/ports_sample_test.go
 	${CP} ${FILESDIR}/ocicni_ifconfig_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_ifconfig_test.go
+	${CP} ${FILESDIR}/ocicni_cache_cancel_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_cache_cancel_test.go
+	${CP} ${FILESDIR}/ocicni_checknetwork_cancel_test.go ${WRKSRC}/vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni_checknetwork_cancel_test.go
+	${CP} ${FILESDIR}/resource_reinsert_test.go ${WRKSRC}/server/resource_reinsert_test.go
+	${CP} ${FILESDIR}/resource_reinsert_export_test.go ${WRKSRC}/server/resource_reinsert_export_test.go
+	${CP} ${FILESDIR}/container_shared_cpus_test.go ${WRKSRC}/server/container_shared_cpus_test.go
+	${CP} ${FILESDIR}/container_image_env_test.go ${WRKSRC}/server/container_image_env_test.go
+	${CP} ${FILESDIR}/container_image_env_export_test.go ${WRKSRC}/server/container_image_env_export_test.go
+	${CP} ${FILESDIR}/container_image_env_create_test.go ${WRKSRC}/server/container_image_env_create_test.go
+	${CP} ${FILESDIR}/sandbox_empty_status_freebsd_test.go ${WRKSRC}/server/sandbox_empty_status_freebsd_test.go
 
 do-test-ocicni:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
-		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
-		-run '^(TestIfconfigParsing|TestGetContainerDetailsIfconfig)$$' ./vendor/github.com/cri-o/ocicni/pkg/ocicni)
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} -count=1 \
+		-run '^(TestIfconfigParsing|TestGetContainerDetailsIfconfig|TestGetContainerDetailsCanceled|TestGetContainerDetailsCancelInFlight|TestGetContainerDetailsCancelDuringMAC|TestCheckNetworkCacheMissCancelAfterIPv4|TestCheckNetworkCachedResultCanceled)$$' ./vendor/github.com/cri-o/ocicni/pkg/ocicni)
 
-do-test: do-test-ocicni
+do-test-resource-store:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestServer$$' -count=1 ./server -ginkgo.focus='resource update container store identity')
+
+do-test-env:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestAddImageAndCRIEnvMalformed|TestReapplySharedCPUsMalformedEnvironment)$$' -count=1 ./server)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^TestServer$$' -count=1 ./server -ginkgo.focus='malformed image environment in create setup')
+
+do-test-network-status:
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-tags=test,containers_image_openpgp,containers_image_ostree_stub \
+		-run '^(TestNetworkEmptyStatusIsErrorAndSetupCleansUp|TestGetSandboxIPsRejectsEmptyStatus|TestNetworkEmptyStatusTeardownFailureRemainsRetryable|TestGetSandboxIPsValidStatus|TestNetworkNilIPResultIsErrorAndCleansUp|TestGetSandboxIPsRejectsNilIPResult|TestCNIResultPrevalidationVersions|TestNetworkLegacyNilIPFailsBeforeConversionAndCleansUp)$$' -count=1 ./server)
+
+do-test: do-test-ocicni do-test-resource-store do-test-env do-test-network-status
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off CRIO_PORTS_SAMPLE=${FILESDIR}/crio.conf.sample \
 		${GO_CMD} test ${GO_TESTFLAGS} -tags=containers_image_openpgp,containers_image_ostree_stub \
