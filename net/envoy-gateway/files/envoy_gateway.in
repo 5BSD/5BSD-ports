@@ -79,10 +79,6 @@ envoy_gateway_prestart()
 	envoy_gateway_stop_grace
 	install -d -o "${_envoy_gateway_runas}" -g "${group}" -m 0750 \
 	    /var/db/envoy-gateway /var/run/envoy-gateway || return 1
-
-	# daemon(8) keeps the caller's HOME, which is not the service account's.
-	# The controller keeps its Wasm module cache below HOME.
-	export HOME=/var/db/envoy-gateway
 }
 
 run_rc_command "$1"

@@ -1,6 +1,6 @@
 --- internal/utils/file/file_test.go.orig
 +++ internal/utils/file/file_test.go
-@@ -26,3 +26,88 @@
+@@ -26,3 +26,114 @@
  	require.NoError(t, err)
  	require.Equal(t, data, got)
  }
@@ -88,4 +88,30 @@
 +	requireMode(t, wide, 0o600)
 +	requireMode(t, narrow, 0o400)
 +	require.ErrorIs(t, RestrictPrivate(filepath.Join(dir, "missing")), os.ErrNotExist)
++}
++
++// The re-mode of an existing path never follows a symbolic link: whoever can
++// write the link's directory would otherwise choose the file whose mode
++// changes (review 2 N-L11).
++func TestPrivateModesRefuseSymlinks(t *testing.T) {
++	dir := t.TempDir()
++	target := filepath.Join(dir, "target")
++	require.NoError(t, os.WriteFile(target, []byte("x"), 0o644))
++	require.NoError(t, os.Chmod(target, 0o644)) // whatever the umask
++	link := filepath.Join(dir, "link")
++	require.NoError(t, os.Symlink(target, link))
++	require.Error(t, RestrictPrivate(link))
++
++	targetDir := filepath.Join(dir, "targetdir")
++	require.NoError(t, os.Mkdir(targetDir, 0o755))
++	require.NoError(t, os.Chmod(targetDir, 0o755))
++	linkDir := filepath.Join(dir, "linkdir")
++	require.NoError(t, os.Symlink(targetDir, linkDir))
++	require.Error(t, MkdirPrivate(linkDir))
++
++	for path, want := range map[string]os.FileMode{target: 0o644, targetDir: 0o755} {
++		info, err := os.Stat(path)
++		require.NoError(t, err)
++		require.Equal(t, want, info.Mode().Perm(), "mode of %s changed through a link", path)
++	}
 +}

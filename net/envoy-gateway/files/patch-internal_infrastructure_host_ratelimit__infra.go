@@ -1,6 +1,6 @@
 --- internal/infrastructure/host/ratelimit_infra.go.orig
 +++ internal/infrastructure/host/ratelimit_infra.go
-@@ -7,18 +7,268 @@
+@@ -7,18 +7,277 @@
  
  import (
  	"context"
@@ -116,8 +116,10 @@
 +	// The kernel kills the service when this process exits without having
 +	// stopped it (procctl(2) PROC_PDEATHSIG_CTL): nobody is left to give it a
 +	// stop grace, and it keeps no state outside Redis.  An orderly stop goes
-+	// through cmd.Cancel below.
-+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
++	// through cmd.Cancel below.  The service gets its own process group, so a
++	// terminal's interrupt reaches the controller, which then stops the
++	// service in order, and not the service directly.
++	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
 +	// Request graceful shutdown.  WaitDelay is the configured stop grace:
 +	// when it is positive the service is killed that long after the request,
 +	// when it is zero the stop waits for the service to finish.
@@ -138,8 +140,9 @@
 +	go func() {
 +		defer cancel()
 +		err := cmd.Wait()
-+		process.err = rateLimitWaitError(err, processCtx.Err() != nil)
-+		if processCtx.Err() == nil {
++		stopping := processCtx.Err() != nil
++		process.err = rateLimitWaitError(err, stopping)
++		if !stopping {
 +			if err == nil {
 +				err = errors.New("exited without being stopped")
 +			}
@@ -191,6 +194,12 @@
 +		"CONFIG_GRPC_XDS_CLIENT_TLS_KEY=" + key,
 +		"CONFIG_GRPC_XDS_SERVER_TLS_CACERT=" + ca,
 +		"CONFIG_GRPC_XDS_SERVER_TLS_SAN=localhost",
++		// The backend, the Redis topology and the Prometheus listener are the
++		// controller's: a pass-through must not move the service to another
++		// backend or open a metrics listener on every address.
++		"BACKEND_TYPE=redis",
++		"REDIS_TYPE=SINGLE",
++		"USE_PROMETHEUS=false",
 +		"REDIS_SOCKET_TYPE=tcp",
 +		"REDIS_URL=" + redisURL,
 +		"REDIS_TLS=" + strconv.FormatBool(redisTLS),

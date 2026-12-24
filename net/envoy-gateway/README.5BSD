@@ -47,7 +47,9 @@ answers health checks only and is not restricted to loopback, so filter it if
 the host is reachable from an untrusted network.
 
 The ENVOY_GATEWAY_HOST_* variables are read once, from the environment of the
-controller, and only in standalone mode. With the rc.d service:
+controller. They are checked at start in either mode, so an invalid value
+stops a Kubernetes-mode controller too, but they take effect only in
+standalone mode. With the rc.d service:
 
     envoy_gateway_env="ENVOY_GATEWAY_HOST_METRICS_ADDRESS=192.0.2.10"
 
@@ -60,9 +62,12 @@ controller, and only in standalone mode. With the rc.d service:
   ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE    unset: no limit; the rc.d service
                                              sets it, see below
 
-An invalid value, or one port used twice, stops the controller at start. The
-xDS address has only two choices because the managed Envoy always connects to
-127.0.0.1.
+An invalid value, or two of the port variables above set to the same port,
+stops the controller at start. A clash with one of the fixed ports (18000,
+18002, 19001, 19003, and the admin port of the configuration file) is not
+checked: it shows as a failed bind when the listener starts (see the table).
+The xDS address has only two choices because the managed Envoy always
+connects to 127.0.0.1.
 
 The rate-limit service's debug listener serves profiles, statistics and the
 loaded rate-limit configuration without authentication to every local user.
@@ -100,7 +105,8 @@ controller refuses to start the service and says which one.
 
 If the rate-limit service cannot be started, or exits while the controller
 runs, the controller stops its Envoy processes and exits with a non-zero
-status. It does not restart the service, and neither does the rc.d script:
+status. The same holds for a managed Envoy process that exits while the
+controller runs. It does not restart the service, and neither does the rc.d script:
 the cause is in the log, under the tag envoy-gateway.
 
 Managed rate-limit shutdown
@@ -114,13 +120,15 @@ rc.d script refuses to start with a larger one. rcshutdown_timeout bounds the
 shutdown of all services together, so set a smaller grace if other services
 stop after this one. If rcshutdown_timeout is empty, nothing bounds the
 shutdown and the service is waited for without a limit. This limit is
-separate from request timeouts.
+separate from request timeouts. The rc.d script checks the rc.conf value and
+passes it as ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE; a value of that
+variable in envoy_gateway_env replaces the checked one, so set the grace in
+envoy_gateway_ratelimit_stop_grace only.
 
 If the controller is killed or crashes, the kernel kills the rate-limit
-service with it (procctl(2) PROC_PDEATHSIG_CTL). The managed Envoy is not
-covered: the func-e library that starts it arranges this on Linux only, so
-an Envoy left by a killed controller must be stopped by hand before the
-service is started again.
+service with it (procctl(2) PROC_PDEATHSIG_CTL). The port does the same for
+the managed Envoy processes: the func-e library that starts them arranged it
+on Linux only, and a small vendored patch adds FreeBSD.
 
 Host credentials and instance scope
 -----------------------------------
@@ -137,5 +145,6 @@ local servers; missing files cause startup to fail. Keep the full generated
 certificate set together when provisioning or replacing it. The provider
 reads the files once, at start: restart the service after replacing them.
 
-The rc.d script sets HOME to /var/db/envoy-gateway. The Wasm module cache is
-in .eg/wasm below it.
+daemon(8) -u sets HOME to the service account's home directory,
+/var/db/envoy-gateway for the packaged account. The Wasm module cache is in
+.eg/wasm below it.

@@ -1,6 +1,6 @@
 --- /dev/null
 +++ vendor/github.com/envoyproxy/gateway/internal/cmd/certgen_local_host_test.go
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,89 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
 +// The full text of the Apache license is available in the LICENSE file at
@@ -15,6 +15,7 @@
 +	"io"
 +	"os"
 +	"path/filepath"
++	"syscall"
 +	"testing"
 +)
 +
@@ -48,6 +49,10 @@
 +// them, is accessible to the owner alone: the keys and the HMAC secret are
 +// never readable by another user, whatever umask the caller runs with.
 +func TestLocalCertgenPrivateModes(t *testing.T) {
++	// A permissive umask, so that only the code's own modes can make the
++	// files private (under umask 077 the old code would pass too).
++	old := syscall.Umask(0o022)
++	t.Cleanup(func() { syscall.Umask(old) })
 +	root := t.TempDir()
 +	if err := certGen(context.Background(), io.Discard, true, root); err != nil {
 +		t.Fatal(err)

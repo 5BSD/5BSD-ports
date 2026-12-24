@@ -1,6 +1,6 @@
 --- vendor/github.com/envoyproxy/gateway/internal/utils/file/file.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/utils/file/file.go
-@@ -6,34 +6,92 @@
+@@ -6,34 +6,111 @@
  package file
  
  import (
@@ -31,18 +31,36 @@
 +	return file.Close()
 +}
 +
++// errSymlink refuses to change the mode of a symbolic link's target: whoever
++// could write the link's directory would choose which file is changed.
++var errSymlink = errors.New("is a symbolic link; refusing to change the mode of its target")
++
++// lstatNoLink returns the file information of path itself and refuses a
++// symbolic link.
++func lstatNoLink(path string) (os.FileInfo, error) {
++	info, err := os.Lstat(path)
+ 	if err != nil {
++		return nil, err
++	}
++	if info.Mode()&os.ModeSymlink != 0 {
++		return nil, &os.PathError{Op: "chmod", Path: path, Err: errSymlink}
++	}
++	return info, nil
++}
++
 +// MkdirPrivate makes dir, and any missing parent, a directory only its owner
 +// can enter.  Directories are created with that mode; a directory that
-+// already exists with group or other access loses it.
++// already exists with group or other access loses it.  A dir that is a
++// symbolic link is refused.
 +func MkdirPrivate(dir string) error {
 +	if err := os.MkdirAll(dir, privateDirMode); err != nil {
-+		return err
-+	}
-+	info, err := os.Stat(dir)
- 	if err != nil {
  		return err
  	}
 -	write.Flush()
++	info, err := lstatNoLink(dir)
++	if err != nil {
++		return err
++	}
 +	if info.Mode().Perm()&^privateDirMode != 0 {
 +		return os.Chmod(dir, privateDirMode)
 +	}
@@ -52,9 +70,10 @@
 +// RestrictPrivate takes group and other access away from the existing file or
 +// directory path and leaves the owner's access as it is.  It is for what an
 +// earlier version created with a wider mode; new files and directories are
-+// created private by WritePrivate and MkdirPrivate.
++// created private by WritePrivate and MkdirPrivate.  A path that is a symbolic
++// link is refused.
 +func RestrictPrivate(path string) error {
-+	info, err := os.Stat(path)
++	info, err := lstatNoLink(path)
 +	if err != nil {
 +		return err
 +	}

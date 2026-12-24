@@ -1,6 +1,6 @@
 --- /dev/null
 +++ internal/infrastructure/host/ratelimit_lifecycle_test.go
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,431 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
 +// The full text of the Apache license is available in the LICENSE file at
@@ -303,6 +303,9 @@
 +		"REDIS_URL=" + rateLimitTestRedisURL,
 +		"REDIS_TLS=true",
 +		"DEBUG_ENABLED=false",
++		"BACKEND_TYPE=redis",
++		"REDIS_TYPE=SINGLE",
++		"USE_PROMETHEUS=false",
 +	} {
 +		if !slices.Contains(env, want) {
 +			t.Errorf("managed environment lacks %s", want)
@@ -414,5 +417,18 @@
 +				t.Fatalf("refusal:\n got %s\nwant %s", err, refusal.want)
 +			}
 +		})
++	}
++}
++
++// A pass-through cannot select another backend or Redis topology, or open the
++// Prometheus listener: the controller decides those settings (review 2 N-L5).
++func TestHostRateLimitEnvironmentBackendDecided(t *testing.T) {
++	managed := rateLimitManagedEnvironment(rateLimitTestSettings(), "/data/ratelimit",
++		"/config/certs/envoy-rate-limit", rateLimitTestRedisURL, false)
++	for _, name := range []string{"BACKEND_TYPE", "REDIS_TYPE", "USE_PROMETHEUS"} {
++		variable := rateLimitPassThroughPrefix + name + "=x"
++		if got, err := rateLimitEnvironment(managed, []string{variable}); err == nil {
++			t.Errorf("accepted %s: %q", variable, got)
++		}
 +	}
 +}

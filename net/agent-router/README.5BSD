@@ -53,8 +53,9 @@ upstream's: it answers health checks only and is not restricted to loopback.
 
 The ENVOY_GATEWAY_HOST_* variables are read once at start; with the rc.d
 service, set them in the environment file. net/envoy-gateway's README.5BSD
-describes their values. An invalid value, or one port used twice, stops the
-program at start. The debug listener serves profiles, statistics and the
+describes their values; they are checked at start even where they take no
+effect. An invalid value, or two of the port variables set to the same port,
+stops the program at start; a clash with a fixed port shows as a failed bind. The debug listener serves profiles, statistics and the
 loaded configuration without authentication to every local user, so it stays
 closed unless a port is set for it.
 
@@ -148,10 +149,9 @@ An `aigw run` started by hand waits for the service without a limit unless
 ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE is set, for example to 30s.
 
 If the program is killed or crashes, the kernel kills the rate-limit service
-with it (procctl(2) PROC_PDEATHSIG_CTL). The managed Envoy is not covered: the
-func-e library that starts it arranges this on Linux only, so an Envoy left by
-a killed controller must be stopped by hand before the service is started
-again.
+with it (procctl(2) PROC_PDEATHSIG_CTL). The port does the same for the
+managed Envoy: the func-e library that starts it arranged it on Linux only,
+and a small vendored patch adds FreeBSD.
 
 Host credentials and instance scope
 -----------------------------------
