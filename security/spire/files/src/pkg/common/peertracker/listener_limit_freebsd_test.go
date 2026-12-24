@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"unsafe"
 
+	"github.com/spiffe/spire/pkg/common/bsdproc/bsdproctest"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
@@ -85,19 +85,6 @@ func TestListenerLimits(t *testing.T) {
 	require.Equal(t, "ping", string(buf))
 }
 
-// 5BSD's descriptor-state getters (sys/kern/syscalls.master), called by
-// number because the build host's libc may predate them, and the states they
-// report (sys/sys/capsicum.h).
-const (
-	sysCapXferGet    = 1032
-	sysCapCloexecGet = 1033
-	sysCapCloforkGet = 1034
-
-	capXferNone      = 2 // CAP_XFER_NONE
-	capCloexecLocked = 1 // CAP_CLOEXEC_LOCKED
-	capCloforkLocked = 1 // CAP_CLOFORK_LOCKED
-)
-
 // The listener and every accepted connection carry the locked descriptor
 // states that limitListener and limitAcceptedConn set: no transfer,
 // close-on-exec and close-on-fork, all locked (review 1 L3: the accepted
@@ -115,6 +102,11 @@ func TestDescriptorStatesLocked(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 
+	want := bsdproctest.DescriptorStates{
+		Xfer:    bsdproctest.CapXferNone,
+		Cloexec: bsdproctest.CapCloexecLocked,
+		Clofork: bsdproctest.CapCloforkLocked,
+	}
 	for _, d := range []struct {
 		what string
 		c    syscall.Conn
@@ -124,26 +116,13 @@ func TestDescriptorStatesLocked(t *testing.T) {
 	} {
 		rc, err := d.c.SyscallConn()
 		require.NoError(t, err)
-		for _, g := range []struct {
-			name string
-			nr   uintptr
-			want int32
-		}{
-			{"cap_xfer_get", sysCapXferGet, capXferNone},
-			{"cap_cloexec_get", sysCapCloexecGet, capCloexecLocked},
-			{"cap_clofork_get", sysCapCloforkGet, capCloforkLocked},
-		} {
-			var state int32
-			var errno syscall.Errno
-			require.NoError(t, rc.Control(func(fd uintptr) {
-				_, _, errno = unix.Syscall(g.nr, fd, uintptr(unsafe.Pointer(&state)), 0)
-			}))
-			if errno == unix.ENOSYS {
-				t.Skipf("this kernel has no %s (syscall %d): the states cannot be read", g.name, g.nr)
-			}
-			require.Zero(t, errno, "%s on the %s", g.name, d.what)
-			require.Equal(t, g.want, state, "%s on the %s", g.name, d.what)
-		}
+		var states bsdproctest.DescriptorStates
+		var readErr error
+		require.NoError(t, rc.Control(func(fd uintptr) {
+			states, readErr = bsdproctest.ReadDescriptorStates(fd)
+		}))
+		require.NoError(t, readErr, "the %s", d.what)
+		require.Equal(t, want, states, "the %s", d.what)
 	}
 }
 

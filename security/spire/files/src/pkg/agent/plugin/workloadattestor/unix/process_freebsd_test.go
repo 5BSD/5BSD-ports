@@ -7,14 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"testing"
-	"unsafe"
 
 	workloadattestorv1 "github.com/spiffe/spire-plugin-sdk/proto/spire/plugin/agent/workloadattestor/v1"
 	"github.com/spiffe/spire/pkg/common/bsdproc/bsdproctest"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -38,7 +35,7 @@ func TestFreeBSDProcessInfo(t *testing.T) {
 
 	groups, err := proc.Groups()
 	require.NoError(t, err)
-	want, err := getgroups()
+	want, err := bsdproctest.Getgroups()
 	require.NoError(t, err)
 	// kinfo_proc holds at most 15 supplementary groups after the
 	// effective GID.
@@ -168,21 +165,4 @@ func TestFreeBSDJailedCallersSynthetic(t *testing.T) {
 
 	_, _, err = attestPlatform(ps, &Configuration{JailedCallers: "bogus"})
 	require.Equal(t, codes.Internal, status.Code(err))
-}
-
-// getgroups returns the supplementary groups through getgroups(2), system
-// call 595 since FreeBSD 15 (no effective GID).  x/sys's Getgroups uses the
-// FreeBSD 14 compat number 79, absent from kernels without COMPAT_FREEBSD14.
-func getgroups() ([]string, error) {
-	const sysGetgroups = 595
-	gids := make([]uint32, 1024)
-	n, _, errno := unix.Syscall(sysGetgroups, uintptr(len(gids)), uintptr(unsafe.Pointer(&gids[0])), 0)
-	if errno != 0 {
-		return nil, errno
-	}
-	groups := make([]string, 0, n)
-	for _, gid := range gids[:n] {
-		groups = append(groups, strconv.FormatUint(uint64(gid), 10))
-	}
-	return groups, nil
 }
