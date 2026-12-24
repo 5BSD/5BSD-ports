@@ -37,5 +37,14 @@ class SelectionTests(unittest.TestCase):
     def test_missing_patch_phase(self):
         del self.proof['patch'];self.save()
         with self.assertRaisesRegex(ValueError,'did not pass patch'):self.check()
+    def test_symlinked_report_rejected(self):
+        target=self.root/'real-result.json';target.write_text(json.dumps(self.proof))
+        self.report.unlink();self.report.symlink_to(target)
+        with self.assertRaisesRegex(ValueError,'report must not be a symlink'):self.check()
+    def test_symlinked_archive_rejected(self):
+        target=self.root/'real-fixture.pkg';target.write_bytes(self.archive.read_bytes())
+        self.archive.unlink();self.archive.symlink_to(target)
+        self.item['archive']=str(self.archive)
+        with self.assertRaisesRegex(ValueError,'archive must not be a symlink'):self.check()
 
 if __name__=='__main__':unittest.main()
