@@ -1,0 +1,55 @@
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/ocicni.go
+@@ -668,7 +668,7 @@
+ 	defer plugin.podUnlock(&podNetwork)
+ 
+ 	// Set up loopback interface
+-	if err := bringUpLoopback(podNetwork.NetNS); err != nil {
++	if err := bringUpLoopbackWithContext(ctx, podNetwork.NetNS); err != nil {
+ 		logrus.Error(err)
+ 
+ 		return nil, err
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/util_freebsd.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/util_freebsd.go
+@@ -148,8 +148,11 @@
+ 	return ipNet, mac, nil
+ }
+ 
+-func bringUpLoopback(netns string) error {
+-	if err := exec.Command("ifconfig", "-j", netns, "lo0", "inet", "127.0.0.1").Run(); err != nil {
++func bringUpLoopbackWithContext(ctx context.Context, netns string) error {
++	if err := exec.CommandContext(ctx, "ifconfig", "-j", netns, "lo0", "inet", "127.0.0.1").Run(); err != nil {
++		if ctx.Err() != nil {
++			return ctx.Err()
++		}
+ 		return fmt.Errorf("failed to initialize loopback: %w", err)
+ 	}
+ 	return nil
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/util_linux.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/util_linux.go
+@@ -88,7 +88,10 @@
+ 	return ipNet, &mac, nil
+ }
+ 
+-func bringUpLoopback(netns string) error {
++func bringUpLoopbackWithContext(ctx context.Context, netns string) error {
++	if err := ctx.Err(); err != nil {
++		return err
++	}
+ 	if err := ns.WithNetNSPath(netns, func(_ ns.NetNS) error {
+ 		link, err := netlink.LinkByName(loIfname)
+ 		if err == nil {
+--- vendor/github.com/cri-o/ocicni/pkg/ocicni/util_unsupported.go
++++ vendor/github.com/cri-o/ocicni/pkg/ocicni/util_unsupported.go
+@@ -26,7 +26,10 @@
+ 	return errUnsupportedPlatform
+ }
+ 
+-func bringUpLoopback(netns string) error {
++func bringUpLoopbackWithContext(ctx context.Context, netns string) error {
++	if err := ctx.Err(); err != nil {
++		return err
++	}
+ 	return errUnsupportedPlatform
+ }
+ 
