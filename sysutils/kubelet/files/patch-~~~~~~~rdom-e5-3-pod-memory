@@ -1,0 +1,205 @@
+--- /dev/null
++++ pkg/kubelet/kuberuntime/kuberuntime_pod_memory_freebsd.go
+@@ -0,0 +1,65 @@
++//go:build freebsd
++
++package kuberuntime
++
++import (
++	"fmt"
++	"os"
++
++	v1 "k8s.io/api/core/v1"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
++	"k8s.io/kubernetes/pkg/features"
++)
++
++// podMemoryLimitEnv is set to "1" by the kubelet's rc script (through
++// kubelet-rdom-labels --pod-memory) exactly when the node's runtime enforces
++// memory limits on a kernel with RDOM_CAP_MEMORY (design
++// kubernetes-e5-runtime-enforcement.md 3.3, slice E5-3, row K12).  Like the pod
++// CPU quota gate it is only a request to send the pod memory limit: a runtime
++// that cannot apply one refuses the sandbox loudly (CRI-O RunPodSandbox).
++const podMemoryLimitEnv = "KUBELET_FREEBSD_POD_MEMORY_LIMIT"
++
++// freeBSDPodMemoryLimitEnabled reports whether the sandbox carries the pod
++// memory limit.  A variable so that a test can answer for the node.
++var freeBSDPodMemoryLimitEnabled = func() bool { return os.Getenv(podMemoryLimitEnv) == "1" }
++
++// applySandboxMemoryPolicy keeps the declared-all memory aggregate that
++// calculateSandboxResources made (ResourceConfigForPod: a pod limit only when
++// every container, or the pod itself, declares a memory limit; never the sum
++// of the limits that exist, which would starve an unlimited sibling) when the
++// node enforces pod memory limits, and sends no pod limit otherwise: the
++// container domains then carry the containers' limits, as before E5-3.
++func applySandboxMemoryPolicy(r *runtimeapi.LinuxContainerResources, enabled bool) {
++	if r == nil {
++		return
++	}
++	if !enabled || r.MemoryLimitInBytes < 0 {
++		r.MemoryLimitInBytes = 0
++	}
++}
++
++// podLevelMemoryLimitSet reports whether the pod declares a memory limit in
++// spec.resources.
++func podLevelMemoryLimitSet(pod *v1.Pod) bool {
++	return pod.Spec.Resources != nil && !pod.Spec.Resources.Limits.Memory().IsZero()
++}
++
++// validateFreeBSDPodLevelMemory: a pod-level memory limit is a limit on the
++// pod domain, so it is accepted only where the node enforces pod memory
++// limits, and only if this kubelet reads spec.resources at all (with
++// PodLevelResources off the aggregate ignores it and the limit would be
++// accepted and dropped).  Without them the pod fails sandbox creation with
++// this error instead (design 3.3 table).
++func validateFreeBSDPodLevelMemory(pod *v1.Pod) error {
++	if !podLevelMemoryLimitSet(pod) {
++		return nil
++	}
++	if !freeBSDPodMemoryLimitEnabled() {
++		return fmt.Errorf("FreeBSD pod-level memory limits are unsupported on this node (the runtime or kernel does not enforce memory limits)")
++	}
++	if !utilfeature.DefaultFeatureGate.Enabled(features.PodLevelResources) {
++		return fmt.Errorf("FreeBSD pod-level memory limits need the PodLevelResources feature gate, which is off: the pod limit would be ignored")
++	}
++	return nil
++}
+--- /dev/null
++++ pkg/kubelet/kuberuntime/pod_memory_e53_freebsd_test.go
+@@ -0,0 +1,99 @@
++//go:build freebsd
++
++package kuberuntime
++
++import (
++	"strings"
++	"testing"
++
++	v1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/api/resource"
++)
++
++// withPodMemoryLimit turns the node's pod memory limit gate on or off for one test.
++func withPodMemoryLimit(t *testing.T, on bool) {
++	t.Helper()
++	old := freeBSDPodMemoryLimitEnabled
++	freeBSDPodMemoryLimitEnabled = func() bool { return on }
++	t.Cleanup(func() { freeBSDPodMemoryLimitEnabled = old })
++}
++
++func memContainer(name, limit string) v1.Container {
++	c := v1.Container{Name: name}
++	if limit != "" {
++		c.Resources.Requests = v1.ResourceList{v1.ResourceMemory: resource.MustParse(limit)}
++		c.Resources.Limits = v1.ResourceList{v1.ResourceMemory: resource.MustParse(limit)}
++	}
++	return c
++}
++
++func TestFreeBSDE53PodMemoryGateComesFromTheEnvironment(t *testing.T) {
++	for value, want := range map[string]bool{"": false, "0": false, "yes": false, "1": true} {
++		t.Setenv(podMemoryLimitEnv, value)
++		if got := freeBSDPodMemoryLimitEnabled(); got != want {
++			t.Fatalf("%s=%q: enabled=%v, want %v", podMemoryLimitEnv, value, got, want)
++		}
++	}
++	if podMemoryLimitEnv != "KUBELET_FREEBSD_POD_MEMORY_LIMIT" {
++		t.Fatalf("the rc script and the kubelet disagree on the variable: %s", podMemoryLimitEnv)
++	}
++}
++
++// K12 (design 3.3): with the gate on the sandbox carries the declared-all memory
++// aggregate (every container limited: the sum; mixed or none: 0); with it off,
++// no pod limit at all.  Red before E5-3 review 1: the aggregate was sent
++// whatever the node enforced, so a CRI-O without the memory bit refused every
++// fully limited pod, and one with it accepted and dropped the limit (H2).
++func TestFreeBSDE53SandboxMemoryFollowsTheGate(t *testing.T) {
++	e52Gates(t, false)
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	limited := v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{memContainer("a", "64Mi"), memContainer("b", "32Mi")}}}
++	mixed := v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{memContainer("a", "64Mi"), memContainer("b", "")}}}
++	for _, tc := range []struct {
++		name string
++		on   bool
++		pod  v1.Pod
++		want int64
++	}{
++		{"gate on, every container limited", true, limited, 96 << 20},
++		{"gate on, mixed", true, mixed, 0},
++		{"gate off, every container limited", false, limited, 0},
++		{"gate off, mixed", false, mixed, 0},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			withPodMemoryLimit(t, tc.on)
++			r, err := sandboxCPU(t, m, &tc.pod)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if r.MemoryLimitInBytes != tc.want {
++				t.Fatalf("sandbox memory %d, want %d", r.MemoryLimitInBytes, tc.want)
++			}
++		})
++	}
++}
++
++// A pod-level memory limit is the pod domain's limit: accepted only with the
++// gate on and PodLevelResources on, refused (sandbox creation fails) otherwise,
++// never accepted and dropped.
++func TestFreeBSDE53PodLevelMemory(t *testing.T) {
++	m := &kubeGenericRuntimeManager{cpuCFSQuota: true}
++	pod := v1.Pod{Spec: v1.PodSpec{
++		Resources:  &v1.ResourceRequirements{Limits: v1.ResourceList{v1.ResourceMemory: resource.MustParse("256Mi")}},
++		Containers: []v1.Container{memContainer("a", ""), memContainer("b", "")}}}
++	e52Gates(t, true)
++	withPodMemoryLimit(t, true)
++	r, err := sandboxCPU(t, m, &pod)
++	if err != nil || r.MemoryLimitInBytes != 256<<20 {
++		t.Fatalf("pod-level memory with the gate on: %+v %v", r, err)
++	}
++	withPodMemoryLimit(t, false)
++	if r, err := sandboxCPU(t, m, &pod); err == nil || r != nil || !strings.Contains(err.Error(), "pod-level memory") {
++		t.Fatalf("pod-level memory with the gate off: %+v %v", r, err)
++	}
++	withPodMemoryLimit(t, true)
++	e52Gates(t, false)
++	if r, err := sandboxCPU(t, m, &pod); err == nil || r != nil || !strings.Contains(err.Error(), "PodLevelResources") {
++		t.Fatalf("pod-level memory with the feature off: %+v %v", r, err)
++	}
++}
+--- pkg/kubelet/kuberuntime/kuberuntime_sandbox_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_sandbox_freebsd.go
+@@ -80,6 +80,9 @@
+ 	// the node nests quotas (freeBSDPodCPUQuotaEnabled); elsewhere the sandbox
+ 	// still carries the neutral CPU triple, whatever the containers declare.
+ 	applySandboxCPUPolicy(config.Linux.Resources, freeBSDPodCPUQuotaEnabled())
++	// E5-3 (K12): the declared-all memory aggregate goes to the pod domain only
++	// where the node enforces pod memory limits; elsewhere no pod limit.
++	applySandboxMemoryPolicy(config.Linux.Resources, freeBSDPodMemoryLimitEnabled())
+ 	config.Linux.Overhead = m.convertOverheadToLinuxResources(pod)
+ 
+ 	return nil
+--- pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
++++ pkg/kubelet/kuberuntime/kuberuntime_container_freebsd.go
+@@ -78,7 +78,11 @@
+ 		return fmt.Errorf("FreeBSD pod CPU overhead is unsupported")
+ 	}
+ 	// Pod-level CPU needs the pod quota (nested quotas), enabled per node (E5-2).
+-	return validateFreeBSDPodLevelCPU(pod)
++	if err := validateFreeBSDPodLevelCPU(pod); err != nil {
++		return err
++	}
++	// Pod-level memory needs the pod memory limit, enabled per node (E5-3).
++	return validateFreeBSDPodLevelMemory(pod)
+ }
+ 
+ // validateFreeBSDPodCPUIntent is the pod-wide check: the pod must exist and
+@@ -142,6 +146,7 @@
+ 		return nil
+ 	}
+ 	resources := convertResourceConfigToLinuxContainerResources(podResources)
++	applySandboxMemoryPolicy(resources, freeBSDPodMemoryLimitEnabled())
+ 	return &runtimeapi.UpdatePodSandboxResourcesRequest{
+ 		PodSandboxId: sandboxID,
+ 		Resources:    resources,

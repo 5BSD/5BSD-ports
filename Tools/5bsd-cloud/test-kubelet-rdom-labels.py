@@ -146,8 +146,29 @@ class KubeletRdomLabels(unittest.TestCase):
         text = RC.read_text()
         self.assertIn('kubelet-rdom-labels --pod-quota 2>>"${kubelet_log}") || kubelet_pod_cpu_quota=0', text)
         # Always set explicitly (never inherited): the kubelet reads exactly "1".
-        self.assertIn('/usr/bin/env KUBELET_FREEBSD_POD_CPU_QUOTA=${kubelet_pod_cpu_quota} ${kubelet_exec}', text)
+        self.assertIn('/usr/bin/env KUBELET_FREEBSD_POD_CPU_QUOTA=${kubelet_pod_cpu_quota} '
+                      'KUBELET_FREEBSD_POD_MEMORY_LIMIT=${kubelet_pod_memory_limit} ${kubelet_exec}', text)
         self.assertIn('kubelet_pod_cpu_quota=0', text)
+
+    # E5-3 (K12): the pod memory limit is sent only from a node that enforces
+    # memory limits.  Red before the E5-3 review 1 fix: no such mode existed.
+    def test_pod_memory_mode_prints_one_only_with_the_memory_bit(self):
+        for kernel, enforce, want in [
+            (4, 'memory.limit', '1'),
+            (13, 'cpu.quota,cpu.nested,memory.limit', '1'),
+            (9, 'cpu.quota,cpu.nested', '0'),
+            (0, 'memory.limit', '0'),
+            (1, 'cpu.quota', '0'),
+        ]:
+            rc, out, err = run(check(kernel, enforce), kernel, args=('--pod-memory',))
+            self.assertEqual((rc, out), (0, want), (kernel, enforce))
+        self.assertEqual(run([], 4, ocijail_present=False, args=('--pod-memory',))[:2], (0, '0'))
+        self.assertEqual(run(check(4, 'memory.limit'), 0, args=('--pod-memory',))[:2], (0, '0'))
+
+    def test_rc_script_passes_the_pod_memory_gate_to_the_kubelet(self):
+        text = RC.read_text()
+        self.assertIn('kubelet-rdom-labels --pod-memory 2>>"${kubelet_log}") || kubelet_pod_memory_limit=0', text)
+        self.assertIn('kubelet_pod_memory_limit=0', text)
 
 
     def test_rc_script_command_line_is_unchanged_without_labels(self):

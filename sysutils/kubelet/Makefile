@@ -1,6 +1,6 @@
 PORTNAME=	kubelet
 DISTVERSION=	1.36.1.g20260724
-PORTREVISION=	39
+PORTREVISION=	40
 CATEGORIES=	sysutils
 
 MAINTAINER=	ports@FreeBSD.org
@@ -49,8 +49,11 @@ post-patch:
 do-test:
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
-		-run '^(TestCreatePodSandboxRequestedOSBinding|TestRequestedPodOS|TestRequestedPodOSCapability|TestCreatePodSandbox_RuntimeClass|TestFreeBSDCPUIntentBeforeCreateAndResize|TestFreeBSDPodResizeRejectsQuantizedCPUIntent|TestFreeBSDMultiContainerResizePreflight|TestFreeBSDMinimumSharesStatusIsNotPositiveRequest|TestFreeBSDLegacyCPUResizePreflightBeforeCRI|TestFreeBSDDoPodResizePreflightBeforeAnyMutation|TestFreeBSDCPUResourceEnvelope|TestFreeBSDSandboxCPUInitialAndUpdate|TestFreeBSDSandboxDoesNotCapUnlimitedSibling|TestFreeBSDSandboxSidecarAndPodLevelResources|TestFreeBSDE51SharesAlwaysNeutralAndLimitIsQuota|TestFreeBSDE51SandboxCarriesNeutralCPU|TestFreeBSDE51SplitIntentChecks|TestFreeBSDE51NoResizeLoopForAnyQoSClass|TestFreeBSDE51CPURequestEventOncePerPod|TestFreeBSDE52PodCPUQuotaGateComesFromTheEnvironment|TestFreeBSDE52SandboxCarriesTheDeclaredAllQuota|TestFreeBSDE52GateOffKeepsTheInterimRule|TestFreeBSDE52PodLevelCPU|TestFreeBSDE52ResizeStaysRefusedWithTheGateOn)$$' \
+		-run '^(TestCreatePodSandboxRequestedOSBinding|TestRequestedPodOS|TestRequestedPodOSCapability|TestCreatePodSandbox_RuntimeClass|TestFreeBSDCPUIntentBeforeCreateAndResize|TestFreeBSDPodResizeRejectsQuantizedCPUIntent|TestFreeBSDMultiContainerResizePreflight|TestFreeBSDMinimumSharesStatusIsNotPositiveRequest|TestFreeBSDLegacyCPUResizePreflightBeforeCRI|TestFreeBSDDoPodResizePreflightBeforeAnyMutation|TestFreeBSDCPUResourceEnvelope|TestFreeBSDSandboxCPUInitialAndUpdate|TestFreeBSDSandboxDoesNotCapUnlimitedSibling|TestFreeBSDSandboxSidecarAndPodLevelResources|TestFreeBSDE51SharesAlwaysNeutralAndLimitIsQuota|TestFreeBSDE51SandboxCarriesNeutralCPU|TestFreeBSDE51SplitIntentChecks|TestFreeBSDE51NoResizeLoopForAnyQoSClass|TestFreeBSDE51CPURequestEventOncePerPod|TestFreeBSDE52PodCPUQuotaGateComesFromTheEnvironment|TestFreeBSDE52SandboxCarriesTheDeclaredAllQuota|TestFreeBSDE52GateOffKeepsTheInterimRule|TestFreeBSDE52PodLevelCPU|TestFreeBSDE52ResizeStaysRefusedWithTheGateOn|TestFreeBSDE53PodMemoryGateComesFromTheEnvironment|TestFreeBSDE53SandboxMemoryFollowsTheGate|TestFreeBSDE53PodLevelMemory)$$' \
 		./pkg/kubelet/kuberuntime)
+	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
+		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
+		-run '^(TestFreeBSDPodAggregateHeadroomOnlyWhenEveryPodIsLimited|TestSummaryProviderGetStatsNoSplitFileSystem|TestSummaryProviderGetStatsSplitImageFs|TestSummaryProviderGetCPUAndMemoryStats)$$' ./pkg/kubelet/server/stats)
 	(cd ${GO_WRKSRC}; ${SETENVI} ${WRK_ENV} ${MAKE_ENV} ${GO_ENV} \
 		GOPROXY=off ${GO_CMD} test ${GO_TESTFLAGS} \
 		-run '^TestFreeBSDResourcePolicies$$' ./pkg/kubelet/cm)
@@ -64,6 +67,8 @@ do-vet-e51:
 	(cd ${GO_WRKSRC}/pkg/kubelet/kuberuntime; ${LOCALBASE}/bin/gofmt126 -l \
 		cpu_intent_freebsd_test.go kuberuntime_container_freebsd.go kuberuntime_cpu_freebsd.go \
 		kuberuntime_cpu_freebsd_test.go kuberuntime_sandbox_freebsd.go kuberuntime_cpu_request_freebsd.go \
-		cpu_quota_e51_freebsd_test.go; echo GOFMT_DONE)
+		cpu_quota_e51_freebsd_test.go kuberuntime_pod_memory_freebsd.go pod_memory_e53_freebsd_test.go; \
+		cd ../server/stats && ${LOCALBASE}/bin/gofmt126 -l summary_sys_containers_freebsd.go \
+		summary_available_freebsd_test.go; echo GOFMT_DONE)
 
 .include <bsd.port.mk>

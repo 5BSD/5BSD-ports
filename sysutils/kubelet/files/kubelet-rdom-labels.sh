@@ -21,14 +21,21 @@
 # reason it would print no label.  The rc script hands it to the kubelet as
 # KUBELET_FREEBSD_POD_CPU_QUOTA, which makes the kubelet send the pod's quota to
 # the runtime; a runtime that cannot apply it still refuses the pod loudly.
+#
+# With --pod-memory (E5-3) it prints "1" when the node enforces memory limits
+# (the runtime enforces memory.limit AND the kernel has RDOM_CAP_MEMORY: the
+# same test as the memory label) and "0" otherwise.  The rc script hands it to
+# the kubelet as KUBELET_FREEBSD_POD_MEMORY_LIMIT, which makes the kubelet send
+# the pod's declared-all memory limit to the runtime (design 3.3, K12).
 MODE=labels
 [ "$1" = --pod-quota ] && MODE=pod-quota
+[ "$1" = --pod-memory ] && MODE=pod-memory
 OCIJAIL=${KUBELET_RDOM_OCIJAIL:-%%PREFIX%%/bin/ocijail}
 SYSCTL=${KUBELET_RDOM_SYSCTL:-/sbin/sysctl}
 
 say() { echo "rdom check: $*" >&2; }
 # Nothing to advertise: no label, or "0" in the pod-quota mode.
-nothing() { [ "$MODE" = pod-quota ] && echo 0; exit 0; }
+nothing() { [ "$MODE" != labels ] && echo 0; exit 0; }
 
 if [ ! -x "$OCIJAIL" ]; then
 	say "no runtime at $OCIJAIL: no resource labels"
@@ -62,6 +69,7 @@ labels=""
 add() { labels="${labels:+$labels,}$1"; }
 quota=0
 nested=0
+memory=0
 oldifs=$IFS
 IFS=,
 for control in $enforce; do
@@ -78,8 +86,13 @@ for control in $enforce; do
 	add "$label"
 	[ "$control" = cpu.quota ] && quota=1
 	[ "$control" = cpu.nested ] && nested=1
+	[ "$control" = memory.limit ] && memory=1
 done
 IFS=$oldifs
+if [ "$MODE" = pod-memory ]; then
+	echo "$memory"
+	exit 0
+fi
 if [ "$MODE" = pod-quota ]; then
 	# Nesting is meaningful with the quota only (the runtime lists both).
 	if [ "$nested" -eq 1 ] && [ "$quota" -eq 1 ]; then echo 1; else echo 0; fi

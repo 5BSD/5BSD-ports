@@ -1,69 +1,42 @@
 --- pkg/kubelet/server/stats/summary_sys_containers_freebsd.go
 +++ pkg/kubelet/server/stats/summary_sys_containers_freebsd.go
-@@ -49,7 +49,6 @@
+@@ -49,9 +49,10 @@
  	// Sum up all pod's stats.
  	var usageCoreNanoSeconds uint64
  	var usageNanoCores uint64
 -	var availableBytes uint64
  	var usageBytes uint64
  	var workingSetBytes uint64
++	var availableBytes uint64
++	limitedPods := 0
  	for _, pod := range podStats {
-@@ -65,9 +64,6 @@
- 
- 		if pod.Memory != nil {
+ 		if pod.CPU != nil {
+ 			podsSummary.CPU.Time = now
+@@ -67,6 +68,7 @@
  			podsSummary.Memory.Time = now
--			if pod.Memory.AvailableBytes != nil {
--				availableBytes = availableBytes + *pod.Memory.AvailableBytes
--			}
+ 			if pod.Memory.AvailableBytes != nil {
+ 				availableBytes = availableBytes + *pod.Memory.AvailableBytes
++				limitedPods++
+ 			}
  			if pod.Memory.UsageBytes != nil {
  				usageBytes = usageBytes + *pod.Memory.UsageBytes
- 			}
-@@ -84,9 +80,8 @@
+@@ -84,7 +86,12 @@
  	if usageNanoCores != 0 {
  		podsSummary.CPU.UsageNanoCores = &usageNanoCores
  	}
 -	if availableBytes != 0 {
--		podsSummary.Memory.AvailableBytes = &availableBytes
--	}
-+	// Per-pod headroom cannot describe a shared pods accounting domain.
-+	// Leave AvailableBytes absent until such a domain can be measured.
- 	if usageBytes != 0 {
- 		podsSummary.Memory.UsageBytes = &usageBytes
++	// A pod's AvailableBytes is its pod domain's limit minus its committed
++	// bytes, present only for a pod with a limit (CRI-O, E5-3).  The pods'
++	// headroom is their sum only when EVERY pod has one: a pod without a limit
++	// can take any amount, so a sum would claim a bound that does not exist
++	// (design 5.4, K10).  Absent otherwise, and for no pods.
++	if len(podStats) != 0 && limitedPods == len(podStats) {
+ 		podsSummary.Memory.AvailableBytes = &availableBytes
  	}
---- pkg/kubelet/server/stats/summary_test.go
-+++ pkg/kubelet/server/stats/summary_test.go
-@@ -125,7 +125,7 @@
- 			assert.Equal(statsapi.ContainerStats{
- 				Name: statsapi.SystemContainerPods, StartTime: actual.StartTime,
- 				CPU:    &statsapi.CPUStats{Time: actual.StartTime, UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores},
--				Memory: &statsapi.MemoryStats{Time: actual.StartTime, AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working},
-+				Memory: &statsapi.MemoryStats{Time: actual.StartTime, UsageBytes: &used, WorkingSetBytes: &working},
- 			}, actual)
- 		}
- 	} else {
-@@ -371,7 +371,7 @@
- 			assert.Equal(statsapi.ContainerStats{
- 				Name: statsapi.SystemContainerPods, StartTime: actual.StartTime,
- 				CPU:    &statsapi.CPUStats{Time: actual.StartTime, UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores},
--				Memory: &statsapi.MemoryStats{Time: actual.StartTime, AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working},
-+				Memory: &statsapi.MemoryStats{Time: actual.StartTime, UsageBytes: &used, WorkingSetBytes: &working},
- 			}, actual)
- 		}
- 	} else {
---- pkg/kubelet/server/stats/summary_test.go
-+++ pkg/kubelet/server/stats/summary_test.go
-@@ -490,7 +490,7 @@
- 				Name:      statsapi.SystemContainerPods,
- 				StartTime: actual.StartTime,
- 				CPU:       &statsapi.CPUStats{Time: actual.StartTime, UsageCoreNanoSeconds: &nanoSeconds, UsageNanoCores: &nanoCores},
--				Memory:    &statsapi.MemoryStats{Time: actual.StartTime, AvailableBytes: &available, UsageBytes: &used, WorkingSetBytes: &working},
-+				Memory:    &statsapi.MemoryStats{Time: actual.StartTime, UsageBytes: &used, WorkingSetBytes: &working},
- 			}, actual)
- 		}
- 	} else {
+ 	if usageBytes != 0 {
 --- /dev/null
 +++ pkg/kubelet/server/stats/summary_available_freebsd_test.go
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,44 @@
 +//go:build freebsd
 +
 +package stats
@@ -75,23 +48,35 @@
 +	"k8s.io/kubernetes/pkg/kubelet/cm"
 +)
 +
-+func TestFreeBSDPodAggregateDoesNotSumHeadroom(t *testing.T) {
++// The pods' aggregate headroom is the sum of the pods' own only when every pod
++// reports one (each has a measured limit, E5-3 / design K10).  Red before the
++// E5-3 review 1 fix: AvailableBytes was always absent.
++func TestFreeBSDPodAggregateHeadroomOnlyWhenEveryPodIsLimited(t *testing.T) {
 +	a, b, used := uint64(100), uint64(200), uint64(42)
++	zero := uint64(0)
 +	tests := []struct {
 +		name string
 +		pods []statsapi.PodStats
++		want *uint64
 +	}{
 +		{name: "no pods"},
-+		{name: "one headroom", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a, UsageBytes: &used}}}},
-+		{name: "different headrooms", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a}}, {Memory: &statsapi.MemoryStats{AvailableBytes: &b}}}},
++		{name: "one headroom", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a, UsageBytes: &used}}}, want: &a},
++		{name: "every pod limited", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a}}, {Memory: &statsapi.MemoryStats{AvailableBytes: &b}}}, want: func() *uint64 { v := a + b; return &v }()},
++		{name: "a pod at its limit", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &zero}}}, want: &zero},
 +		{name: "missing memory", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a}}, {}}},
-+		{name: "missing headroom", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a}}, {Memory: &statsapi.MemoryStats{UsageBytes: &used}}}},
++		{name: "an unlimited pod", pods: []statsapi.PodStats{{Memory: &statsapi.MemoryStats{AvailableBytes: &a}}, {Memory: &statsapi.MemoryStats{UsageBytes: &used}}}},
 +	}
 +	for _, tc := range tests {
 +		t.Run(tc.name, func(t *testing.T) {
 +			got := (&summaryProviderImpl{}).getSystemPodsCPUAndMemoryStats(cm.NodeConfig{}, tc.pods, false)
-+			if got.Memory == nil || got.Memory.AvailableBytes != nil {
-+				t.Fatalf("aggregate headroom must be absent: %#v", got.Memory)
++			if got.Memory == nil {
++				t.Fatal("no memory stats")
++			}
++			switch {
++			case tc.want == nil && got.Memory.AvailableBytes != nil:
++				t.Fatalf("aggregate headroom must be absent, got %d", *got.Memory.AvailableBytes)
++			case tc.want != nil && (got.Memory.AvailableBytes == nil || *got.Memory.AvailableBytes != *tc.want):
++				t.Fatalf("aggregate headroom %v, want %d", got.Memory.AvailableBytes, *tc.want)
 +			}
 +		})
 +	}
