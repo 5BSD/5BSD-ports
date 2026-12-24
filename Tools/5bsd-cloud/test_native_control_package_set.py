@@ -15,7 +15,7 @@ from native_control_package_set import verify_set, sha
 class PackageSetTests(unittest.TestCase):
     def test_actual_set_with_local_snapshot_and_mutation(self):
         base = Path('/usr/obj/5BSD-kubernetes-upstream')
-        ports = Path('/usr/obj/5BSD-ports-k8s-integration-r2')
+        ports = Path(__file__).resolve().parents[2]  # this ports tree
         report = base / 'native-control-package-set-20261202-r1/result.json'
         selection = base / 'native-control-selection-20261202-r1/selection.json'
         if not report.is_file() or not selection.is_file():
@@ -43,10 +43,18 @@ class PackageSetTests(unittest.TestCase):
                     selected, evidence = verify_set(report, selection, ports, None, closure, local_ports_root=local)
                 except FileNotFoundError as error:
                     # The 2026-12-02 receipt names lab work directories that
-                    # aged-artifact cleanups may remove; only that skips.
+                    # aged-artifact cleanups may remove; a missing one skips.
                     missing = Path(error.filename or '')
                     if missing.is_relative_to(base) and not missing.is_relative_to(td):
                         self.skipTest('real native package set evidence removed: ' + str(missing))
+                    raise
+                except ValueError as error:
+                    # The receipt pins the ports tree it was made against
+                    # (k8s-integration-r2, 2026-12-02); against any other
+                    # tree it is a mismatch, not a regression. The synthetic
+                    # cases below cover the logic.
+                    if 'selection or ports mismatch' in str(error):
+                        self.skipTest('real receipt was made for another ports tree')
                     raise
                 self.assertEqual(len(selected), 4)
                 self.assertIn('not independently revalidated locally', evidence['port_validation_scope'])

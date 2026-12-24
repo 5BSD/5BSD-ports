@@ -1,8 +1,12 @@
 import hashlib, json, sys, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
-sys.path.insert(0,'/usr/obj/5BSD-ports-k8s-integration-r2/Tools/5bsd-cloud')
+# Test this tree's module (and the worker_package_build_provenance it
+# imports), whatever the current directory.
+HERE=Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
 import ocijail_deploy_provenance as m
+def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 class Verify(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.p=Path(self.tmp.name)/'result.json';self.runtime=b'ocijail';self.report={k:'PASS' for k in m.REQUIRED};self.report.update(result='PASS',package_payload_matches_stage=True,package_path='/usr/obj/ocijail.pkg',package_sha256='1'*64,stage_binary_sha256=hashlib.sha256(self.runtime).hexdigest());self.manifest={'name':'ocijail','origin':'sysutils/ocijail','version':'1_15','abi':'FreeBSD:16:amd64'};self.crio={'deps':{'ocijail':{'version':'1_15'}},'abi':'FreeBSD:16:amd64'}
@@ -55,14 +59,17 @@ class Digests(unittest.TestCase):
     with self.assertRaises(ValueError):m.verify_runtime(p,Path('/fake/port'),'crio.pkg')
     verify.assert_not_called()
 class Evidence(unittest.TestCase):
+ # The maintained builder and gate inputs of this tree, with a synthetic
+ # report and logs; no retained receipt is needed.
  def setUp(self):
   import shutil
   self.tmp=tempfile.TemporaryDirectory();root=Path(self.tmp.name);self.tools=root/'tools';self.tools.mkdir();self.result=root/'result';self.result.mkdir()
-  self.report=json.loads(Path('/usr/obj/5BSD-ocijail-r15-package-20261204-r1/result.json').read_text())
-  realtools=Path('/usr/obj/5BSD-ports-k8s-integration-r2/Tools/5bsd-cloud')
-  for name in (*m.GATE_FILES,'build-ocijail-package.py'):shutil.copyfile(realtools/name,self.tools/name)
-  real=Path('/usr/obj/5BSD-ocijail-r15-package-20261204-r1');shutil.copytree(real/'user-gates',self.result/'user-gates')
-  for name in (*m.GATE_MARKERS,'upstream-create-test.log'):shutil.copyfile(real/name,self.result/name)
+  for name in (*m.GATE_FILES,'build-ocijail-package.py'):shutil.copyfile(HERE/name,self.tools/name)
+  (self.result/'user-gates').mkdir()
+  for name in m.GATE_FILES:shutil.copyfile(HERE/name,self.result/'user-gates'/name)
+  for name,marker in m.GATE_MARKERS.items():(self.result/name).write_text('build output\n'+marker+'\n')
+  (self.result/'upstream-create-test.log').write_text('............\nRan 12 tests in 1.000s\n\nOK\n')
+  self.report={'builder_sha256':digest(HERE/'build-ocijail-package.py'),'user_gate_inputs':{n:digest(HERE/n) for n in m.GATE_FILES}}
  def tearDown(self):self.tmp.cleanup()
  def test_pass(self):m.verify_gate_evidence(self.report,self.result,self.tools)
  def test_builder_changed(self):
@@ -84,15 +91,20 @@ class Evidence(unittest.TestCase):
   (self.result/'upstream-create-test.log').write_text('Ran 12 tests in 1s')
   with self.assertRaises(ValueError):m.verify_gate_evidence(self.report,self.result,self.tools)
 class SourceEvidence(unittest.TestCase):
+ # A synthetic retained work tree laid out as the ports framework leaves it.
  def setUp(self):
-  import shutil
-  self.tmp=tempfile.TemporaryDirectory();root=Path(self.tmp.name);self.reportdir=root/'report';self.reportdir.mkdir();self.port=Path('/usr/obj/5BSD-ports-k8s-integration-r2/sysutils/ocijail')
-  original=Path('/usr/obj/5BSD-ocijail-r15-package-20261204-r1')
-  self.report=json.loads((original/'result.json').read_text())
-  src=original/'workdirs'/str(self.port).lstrip('/')/'work'
-  self.work=self.reportdir/'workdirs'/str(self.port).lstrip('/')/'work';self.work.mkdir(parents=True)
-  shutil.copytree(src/'headers',self.work/'headers')
-  source=next(src.glob('ocijail-*'));self.source=self.work/source.name;shutil.copytree(source,self.source)
+  self.tmp=tempfile.TemporaryDirectory();root=Path(self.tmp.name);self.reportdir=root/'report';self.reportdir.mkdir()
+  self.port=root/'ports/sysutils/ocijail';self.port.mkdir(parents=True)
+  self.work=self.reportdir/'workdirs'/str(self.port.resolve()).lstrip('/')/'work'
+  self.source=self.work/'ocijail-0.6.1';(self.source/'ocijail').mkdir(parents=True)
+  (self.source/'ocijail/process.cpp').write_text('int process;\n')
+  (self.source/'ocijail/create.h').write_text('#pragma once\n')
+  (self.work/'headers/include/nlohmann').mkdir(parents=True);(self.work/'headers/include/nlohmann/json.hpp').write_text('// json\n')
+  (self.work/'headers/CLI11-2.3.2/include/CLI').mkdir(parents=True);(self.work/'headers/CLI11-2.3.2/include/CLI/CLI.hpp').write_text('// cli\n')
+  self.report={'user_gate_process_sha256':digest(self.source/'ocijail/process.cpp'),
+   'header_inputs':{'source/ocijail/create.h':digest(self.source/'ocijail/create.h'),
+    'json/nlohmann/json.hpp':digest(self.work/'headers/include/nlohmann/json.hpp'),
+    'cli/CLI/CLI.hpp':digest(self.work/'headers/CLI11-2.3.2/include/CLI/CLI.hpp')}}
  def tearDown(self):self.tmp.cleanup()
  def test_pass(self):m.verify_source_evidence(self.report,self.reportdir,self.port)
  def test_process_changed(self):
