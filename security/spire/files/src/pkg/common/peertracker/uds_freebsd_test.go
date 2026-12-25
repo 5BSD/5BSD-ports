@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"unsafe"
 
+	"github.com/spiffe/spire/pkg/common/bsdproc"
 	"github.com/spiffe/spire/pkg/common/bsdproc/bsdproctest"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -58,9 +60,9 @@ func TestLocalPeercredAccepted(t *testing.T) {
 	require.Equal(t, uint32(os.Geteuid()), info.UID)
 	require.Equal(t, uint32(os.Getegid()), info.GID)
 
-	kp, err := kinfoProc(int32(os.Getpid()))
+	proc, err := bsdproc.Read(int32(os.Getpid()))
 	require.NoError(t, err)
-	require.Equal(t, kp.Groups[:kp.Ngroups], info.groups)
+	require.Equal(t, append([]uint32{proc.GID}, proc.SupplementaryGroups...), info.groups)
 }
 
 // The option LOCAL_PEERPID has on other BSDs is LOCAL_CREDS on FreeBSD; a
@@ -82,43 +84,30 @@ func TestCallerCheck(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, check())
 
-	kp, err := kinfoProc(self.PID)
+	original, err := bsdproc.Read(self.PID)
 	require.NoError(t, err)
-	snap := snapshotOf(kp)
-	require.NotZero(t, snap.uniqueid)
-	require.NoError(t, matchCaller(kp, snap, self))
+	require.NoError(t, matchCaller(original, original, self))
 
-	otherStart := snap
-	otherStart.start[1]++
-	require.ErrorContains(t, matchCaller(kp, otherStart, self), "start time")
-
-	otherProcess := snap
-	otherProcess.uniqueid++
-	require.ErrorContains(t, matchCaller(kp, otherProcess, self), "lifetime id")
-
-	execed := snap
-	execed.execgen++
-	require.ErrorContains(t, matchCaller(kp, execed, self), "executed another image")
-
-	jailed := snap
-	jailed.jid++
-	require.ErrorContains(t, matchCaller(kp, jailed, self), "jail")
-
-	otherUID := self
-	otherUID.UID++
-	require.ErrorContains(t, matchCaller(kp, snap, otherUID), "uid")
-
-	otherGroups := self
-	otherGroups.groups = append([]uint32{self.groups[0] + 1}, self.groups[1:]...)
-	require.ErrorContains(t, matchCaller(kp, snap, otherGroups), "groups")
-
-	fewerGroups := self
-	fewerGroups.groups = append(self.groups[:len(self.groups):len(self.groups)], 4242)
-	require.ErrorContains(t, matchCaller(kp, snap, fewerGroups), "groups")
-
-	zombie := *kp
-	zombie.Stat = procZombie
-	require.ErrorContains(t, matchCaller(&zombie, snap, self), "exited")
+	for name, tt := range map[string]struct {
+		mutate func(current *bsdproc.Proc)
+		expect string
+	}{
+		"other process": {func(p *bsdproc.Proc) { p.Uniqueid++ }, "new process detected"},
+		"exited":        {func(p *bsdproc.Proc) { p.Exited = true }, "caller exit detected"},
+		"exec":          {func(p *bsdproc.Proc) { p.Execgen++ }, "executed another image"},
+		"jail":          {func(p *bsdproc.Proc) { p.JID++ }, "process jail"},
+		"uid":           {func(p *bsdproc.Proc) { p.UID++ }, "process uid"},
+		"gid":           {func(p *bsdproc.Proc) { p.GID++ }, "process groups"},
+		"more groups": {func(p *bsdproc.Proc) {
+			p.SupplementaryGroups = append(slices.Clone(p.SupplementaryGroups), 4242)
+		}, "process groups"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			current := *original
+			tt.mutate(&current)
+			require.ErrorContains(t, matchCaller(&current, original, self), tt.expect)
+		})
+	}
 
 	_, err = newCallerCheck(CallerInfo{PID: self.PID, UID: self.UID})
 	require.Error(t, err)
@@ -176,7 +165,7 @@ func TestCallerCheckExitedProcess(t *testing.T) {
 
 	require.NoError(t, cmd.Process.Kill())
 	_ = cmd.Wait()
-	require.Error(t, check())
+	require.EqualError(t, check(), "caller exit detected: process does not exist")
 
 	_, err = newCallerCheck(info)
 	require.Error(t, err)

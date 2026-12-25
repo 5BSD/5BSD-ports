@@ -8,7 +8,8 @@
 # Inputs, in $D (default /root/vm-extra.d):
 #   pkg-static        pkg(8), static
 #   spire.pkg         the package under test
-#   NAME.test         go test -c binaries: bsdproc, bsdharden, peertracker, unix
+#   NAME.test         go test -c binaries: agentclient (pkg/agent/client),
+#                     bsdproc, bsdharden, peertracker, unix
 #   peertracker_child upstream's peertracker_test_child_posix.go, built (the
 #                     guest has no Go toolchain)
 #
@@ -38,6 +39,10 @@ uname -v
 yes package-installs "$D/pkg-static" add "$D/spire.pkg"
 yes user-spire id spire
 yes user-spireagent id spireagent
+modes() { [ "$(stat -f '%Su:%Sg %Lp' $ETC/server.conf $ETC/agent.conf | tr '\n' ,)" = 'root:spire 640,root:spireagent 640,' ]; }
+yes configuration-files-private modes
+no configuration-unreadable-by-others su -m nobody -c "cat $ETC/server.conf"
+yes control-others-read-a-public-sample su -m nobody -c "cat $ETC/oidc-discovery-provider.conf.sample"
 
 echo "== unit tests"
 mkdir -p "$W/bin"
@@ -48,7 +53,7 @@ cat > "$W/bin/go" <<SHIM
 exec cp "$D/peertracker_child" "\$3"
 SHIM
 chmod 0755 "$W/bin/go"
-for t in bsdproc bsdharden peertracker unix; do
+for t in agentclient bsdproc bsdharden peertracker unix; do
 	mkdir -p "$W/$t"
 	(cd "$W/$t" && PATH=$W/bin:$PATH "$D/$t.test" -test.v -test.timeout 300s) \
 	    > "$W/$t.log" 2>&1

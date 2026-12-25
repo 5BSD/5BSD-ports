@@ -5,7 +5,7 @@
  		case "unix":
  			caller, err = CallerFromUDSConn(conn)
 +			if err == nil {
-+				err = limitAcceptedConn(conn)
++				err = limitUDSConn(conn)
 +			}
  		case "pipe":
  			caller, err = CallerFromNamedPipeConn(conn)

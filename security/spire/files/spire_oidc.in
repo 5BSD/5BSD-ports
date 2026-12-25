@@ -1,0 +1,84 @@
+#!/bin/sh
+
+# PROVIDE: spire_oidc
+# REQUIRE: LOGIN NETWORKING spire_agent
+# KEYWORD: shutdown
+#
+# Add to /etc/rc.conf to enable the SPIRE OIDC discovery provider:
+#
+# spire_oidc_enable (bool):	Default "NO".
+# spire_oidc_config (path):	Default
+#				"%%ETCDIR%%/oidc-discovery-provider.conf".
+# spire_oidc_user (user):	Default "%%SPIRE_OIDC_USER%%".  Never "%%SPIRE_USER%%",
+#				"%%SPIRE_AGENT_USER%%" or root: the provider answers
+#				the network and needs none of their keys.
+# spire_oidc_group (group):	Default "%%SPIRE_OIDC_GROUP%%".
+# spire_oidc_flags (str):	Extra oidc-discovery-provider arguments.
+# spire_oidc_logfile (path):	Default "" (output goes to syslog).
+# spire_oidc_limits (str):	Default "-c 0" (no core files; limits(1)).
+# spire_oidc_restart_delay (int): Default "5": daemon(8) restarts the
+#				provider this many seconds after it exits.
+
+. /etc/rc.subr
+
+name=spire_oidc
+rcvar=spire_oidc_enable
+desc="SPIRE OIDC discovery provider"
+
+load_rc_config $name
+
+: ${spire_oidc_enable:="NO"}
+: ${spire_oidc_config:="%%ETCDIR%%/oidc-discovery-provider.conf"}
+: ${spire_oidc_user:="%%SPIRE_OIDC_USER%%"}
+: ${spire_oidc_group:="%%SPIRE_OIDC_GROUP%%"}
+: ${spire_oidc_logfile:=""}
+: ${spire_oidc_limits:="-c 0"}
+: ${spire_oidc_restart_delay:="5"}
+
+# The pid file names daemon(8), the supervisor that restarts the provider;
+# rc.subr signals it, and it stops the provider and does not restart it.
+pidfile=/var/run/spire/${name}.pid
+procname=/usr/sbin/daemon
+command=/usr/sbin/daemon
+required_files="${spire_oidc_config}"
+start_precmd=spire_oidc_precmd
+
+# daemon(8) starts as root (it writes the pid files and the log) and runs
+# the provider as the user, so rc.subr itself must not switch users.
+_runas=${spire_oidc_user}
+_rungroup=${spire_oidc_group}
+# rc.subr gives ${name}_flags to ${command}, which is daemon(8) here: keep them
+# for the provider, at the end of command_args.
+_options=${flags:-${spire_oidc_flags}}
+unset spire_oidc_user spire_oidc_group spire_oidc_flags flags
+
+if [ -n "${spire_oidc_logfile}" ]; then
+	_output="-o ${spire_oidc_logfile}"
+else
+	_output="-S -T ${name}"
+fi
+# daemon(8) -u sets the user's login class limits, so limits(1) applies
+# spire_oidc_limits again after the switch, to the provider itself.
+_limitcmd=
+if [ -n "${spire_oidc_limits}" ]; then
+	_limitcmd="/usr/bin/limits ${spire_oidc_limits}"
+fi
+command_args="-f -R ${spire_oidc_restart_delay} -u ${_runas} -P ${pidfile} -p /var/run/spire/${name}.child.pid ${_output} ${_limitcmd} %%PREFIX%%/bin/oidc-discovery-provider -config ${spire_oidc_config} ${_options}"
+
+spire_oidc_precmd()
+{
+	local _uid _u
+
+	_uid=$(id -u "${_runas}") || err 1 "no such user: ${_runas}"
+	for _u in root %%SPIRE_USER%% %%SPIRE_AGENT_USER%%; do
+		if [ "${_uid}" = "$(id -u ${_u})" ]; then
+			err 1 "spire_oidc_user must not be ${_u}: the provider answers the network"
+		fi
+	done
+	install -d -o root -g wheel -m 0755 /var/run/spire
+	# For listen_socket_path: any local user, such as the front proxy's,
+	# may connect; only the provider's user can replace the socket.
+	install -d -o "${_runas}" -g "${_rungroup}" -m 0755 /var/run/spire/oidc
+}
+
+run_rc_command "$1"

@@ -19,6 +19,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ExecPath is the program that the helper of StartExec execs.
+const ExecPath = "/bin/cat"
+
 const (
 	modeEnv = "SPIRE_5BSD_TEST_HELPER"
 	jidEnv  = "SPIRE_5BSD_TEST_HELPER_JID"
@@ -26,19 +29,26 @@ const (
 
 // When the test binary runs as a helper, the helper's work happens here,
 // before the tests start, and never returns.  fd 3 is the write end of a
-// pipe whose read end the test holds: it is closed when the action has
-// happened (by close-on-exec for "exec").
+// pipe whose read end the test holds.  The helper writes one byte to it when
+// it runs, and one more once the action has happened.
 func init() {
 	mode := os.Getenv(modeEnv)
 	if mode == "" {
 		return
 	}
+	done := os.NewFile(3, "done")
+	notify := func() { _, _ = done.Write([]byte{0}) }
+	notify()
+
 	var b [1]byte
 	switch mode {
 	case "exec":
-		syscall.CloseOnExec(3)
+		// The new image itself reports, by echoing Act's second byte: a
+		// descriptor closed by close-on-exec would not do, because the
+		// kernel closes it before it changes the exec generation.
 		_, _ = os.Stdin.Read(b[:])
-		err := syscall.Exec("/bin/sleep", []string{"sleep", "60"}, os.Environ())
+		_ = unix.Dup2(3, 1)
+		err := syscall.Exec(ExecPath, []string{"cat", "-u"}, os.Environ())
 		os.Stderr.WriteString("helper exec: " + err.Error() + "\n")
 	case "jail":
 		jid, _ := strconv.Atoi(os.Getenv(jidEnv))
@@ -47,7 +57,8 @@ func init() {
 			os.Stderr.WriteString("helper jail_attach: " + errno.Error() + "\n")
 			os.Exit(2)
 		}
-		unix.Close(3)
+		_, _ = os.Stdin.Read(b[:])
+		notify()
 		_, _ = os.Stdin.Read(b[:])
 		os.Exit(0)
 	}
@@ -77,10 +88,11 @@ func start(t testing.TB, env ...string) *Helper {
 		_ = cmd.Wait()
 		r.Close()
 	})
+	h.wait(t) // The helper's own exec is complete.
 	return h
 }
 
-// StartExec starts a helper that execs /bin/sleep when Act is called.
+// StartExec starts a helper that execs ExecPath when Act is called.
 func StartExec(t testing.TB) *Helper {
 	return start(t, modeEnv+"=exec")
 }
@@ -97,9 +109,15 @@ func (h *Helper) Pid() int32 {
 
 // Act asks the helper to act and returns once it has.
 func (h *Helper) Act(t testing.TB) {
-	_, err := h.stdin.Write([]byte("\n"))
-	require.NoError(t, err)
-	_, err = io.ReadAll(h.done)
+	for range 2 {
+		_, err := h.stdin.Write([]byte{0})
+		require.NoError(t, err)
+	}
+	h.wait(t)
+}
+
+func (h *Helper) wait(t testing.TB) {
+	_, err := io.ReadFull(h.done, make([]byte, 1))
 	require.NoError(t, err)
 }
 

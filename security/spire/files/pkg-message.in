@@ -1,7 +1,8 @@
 [
 { type: install
   message: <<EOM
-SPIRE server and agent are installed.  Edit server.conf and agent.conf in
+SPIRE server, agent and OIDC discovery provider are installed.  Edit
+server.conf and agent.conf in
 %%ETCDIR%% (created from the samples), then enable them in /etc/rc.conf:
 
   spire_server_enable="YES"
@@ -19,15 +20,23 @@ With audit_log_enabled = true and security.bsd.see_other_uids=0 the server
 refuses root's spire-server
 CLI on its admin socket: run the CLI as %%SPIRE_USER%%.
 
-Both daemons disable ptrace, ktrace and core dumps for every user but
+The daemons disable ptrace, ktrace and core dumps for every user but
 root at start (procctl PROC_TRACE_CTL), set no_new_privs, run with
 "limits -c 0", and are restarted by daemon(8) 5 seconds after they exit.
 SPIRE_5BSD_ALLOW_TRACE=1 in their environment turns the procctl part off
-for debugging.  Both log to syslog unless spire_*_logfile is set.  The
+for debugging.  They log to syslog unless spire_*_logfile is set.  The
 server's administrative socket is /var/run/spire/server/private/api.sock:
 pass it to the CLI with -socketPath.  Keys and the datastore live in
 /var/db/spire, which is kept when the package is removed; KeyManager
 "memory" in server.conf keeps the server's keys off disk.
+
+The OIDC discovery provider lets other systems (Microsoft Entra, AWS, Google
+Cloud, Keycloak) verify this trust domain's JWT-SVIDs.  It is off by default.
+Set the issuer in server.conf and in oidc-discovery-provider.conf, register
+the user %%SPIRE_OIDC_USER%% as a workload, and set spire_oidc_enable="YES".
+It runs as
+%%SPIRE_OIDC_USER%% and reads public keys from the agent's Workload API; never give it
+the server's administrative socket.
 
 Workload attestation (unix attestor), what an entry is worth:
 
@@ -48,7 +57,7 @@ Workload attestation (unix attestor), what an entry is worth:
   Prefer one agent per jail.
 - At most the first 15 supplementary groups are seen.
 - Only the unix workload attestor is qualified on 5BSD; the TPM DevID node
-  attestor is not built.
+  attestor is built but untested.
 
 See %%DOCSDIR%%/README.5BSD.
 EOM
@@ -62,6 +71,18 @@ other jails by default.  Its existing /var/db/spire/agent is handed to
 spire_agent_group="wheel".  Jailed workloads that used this agent need an
 agent in their jail, or jailed_callers = "qualify" and entries with jail
 selectors.  See %%DOCSDIR%%/README.5BSD.
+EOM
+}
+{ type: upgrade
+  maximum_version: "1.15.4_2"
+  message: <<EOM
+New server.conf and agent.conf files are readable only by root and the
+daemon's group: server.conf can hold a database password, agent.conf a join
+token.  Yours keep their mode.  To protect them too:
+
+  chown root:%%SPIRE_GROUP%% %%ETCDIR%%/server.conf
+  chown root:%%SPIRE_AGENT_GROUP%% %%ETCDIR%%/agent.conf
+  chmod 0640 %%ETCDIR%%/server.conf %%ETCDIR%%/agent.conf
 EOM
 }
 ]

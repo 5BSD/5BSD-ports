@@ -86,7 +86,7 @@ func TestListenerLimits(t *testing.T) {
 }
 
 // The listener and every accepted connection carry the locked descriptor
-// states that limitListener and limitAcceptedConn set: no transfer,
+// states that listenUnix and limitUDSConn set: no transfer,
 // close-on-exec and close-on-fork, all locked (review 1 L3: the accepted
 // socket's close-on-exec and close-on-fork locks were set but not checked).
 func TestDescriptorStatesLocked(t *testing.T) {
@@ -124,10 +124,4 @@ func TestDescriptorStatesLocked(t *testing.T) {
 		require.NoError(t, readErr, "the %s", d.what)
 		require.Equal(t, want, states, "the %s", d.what)
 	}
-}
-
-// A listener without a descriptor is reported to the caller, which logs it,
-// instead of being skipped silently (review 1 L9).
-func TestLimitListenerReportsNoDescriptor(t *testing.T) {
-	require.ErrorIs(t, limitListener(&net.UnixListener{}), errListenerNoDescriptor)
 }

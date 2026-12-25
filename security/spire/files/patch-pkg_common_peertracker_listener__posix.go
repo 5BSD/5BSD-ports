@@ -1,27 +1,11 @@
---- pkg/common/peertracker/listener_posix.go.orig
+--- pkg/common/peertracker/listener_posix.go.orig	1979-11-30 00:00:00 UTC
 +++ pkg/common/peertracker/listener_posix.go
-@@ -2,7 +2,10 @@
+@@ -10,7 +10,7 @@ type ListenerFactoryOS struct {
  
- package peertracker
- 
--import "net"
-+import (
-+	"errors"
-+	"net"
-+)
- 
- type ListenerFactoryOS struct {
- 	NewUnixListener func(network string, laddr *net.UnixAddr) (*net.UnixListener, error)
-@@ -26,6 +29,12 @@
- 	if err != nil {
- 		return nil, err
+ func (lf *ListenerFactory) ListenUnix(network string, laddr *net.UnixAddr) (*Listener, error) {
+ 	if lf.NewUnixListener == nil {
+-		lf.NewUnixListener = net.ListenUnix
++		lf.NewUnixListener = listenUnix
  	}
-+	if err := limitListener(l); errors.Is(err, errListenerNoDescriptor) {
-+		lf.Log.Warn(err.Error())
-+	} else if err != nil {
-+		l.Close()
-+		return nil, err
-+	}
- 
- 	tracker, err := lf.NewTracker(lf.Log)
- 	if err != nil {
+ 	if lf.NewTracker == nil {
+ 		lf.NewTracker = NewTracker
