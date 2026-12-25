@@ -17,11 +17,13 @@ LICENSE_FILE=	${WRKSRC}/LICENSE
 ONLY_FOR_ARCHS=	amd64
 ONLY_FOR_ARCHS_REASON=	only amd64 is built and tested, and the dependency list has the amd64 Go toolchain
 
-BUILD_DEPENDS=	bazel9>=9.3.1:devel/bazel9 \
+BUILD_DEPENDS=	bazel9>=9.3.3:devel/bazel9 \
 		bash:shells/bash \
 		go-yq>=4.54.3:textproc/go-yq
 
-USES=		compiler:c++20-lang cpe python:build
+USES=		compiler:c++20-lang cpe java:build python:build
+# As devel/bazel9: Bazel runs on, and builds its Java tools with, this JDK.
+JAVA_VERSION=	21
 CPE_VENDOR=	${PORTNAME}proxy
 USE_GITHUB=	yes
 GH_ACCOUNT=	envoyproxy
@@ -75,7 +77,7 @@ do-build:
 	cd ${WRKSRC} && ${SETENV} HOME=${WRKDIR}/bazel-home \
 		LANG=C.UTF-8 LC_ALL=C.UTF-8 DO_NOT_TRACK=1 \
 		GOPROXY=file://${BAZEL_GOPROXY} \
-		JAVA_HOME=${LOCALBASE}/openjdk21 \
+		JAVA_HOME=${JAVA_HOME} \
 		PYTHON_BIN_PATH=${PYTHON_CMD} \
 		${LOCALBASE}/bin/bazel --batch --nohome_rc --nosystem_rc \
 		--output_user_root=${WRKDIR}/bazel-root \
@@ -86,7 +88,7 @@ do-build:
 		--features=system_include_paths --host_features=system_include_paths \
 		--extra_toolchains=//bazel/freebsd:host_python_toolchain \
 		--repo_env=PYTHON_BIN_PATH=${PYTHON_CMD} \
-		--repo_env=JAVA_HOME=${LOCALBASE}/openjdk21 \
+		--repo_env=JAVA_HOME=${JAVA_HOME} \
 		--repo_env=YQ_BIN=${BAZEL_YQ_BIN} \
 		--repo_env=GOPROXY=file://${BAZEL_GOPROXY} \
 		--repo_env=DO_NOT_TRACK=1 \

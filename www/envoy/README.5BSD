@@ -124,8 +124,10 @@ Apple, Kotlin and Android rules). Module resolution reads them.
 
 ## Differences from the 1.40.2 dependency set
 
-Envoy 1.40.2 pins Bazel 8.8.1. This port uses Bazel 9.3.1, because that is the
-Bazel in the ports tree. Upstream moved its main branch to Bazel 9.3.1 in
+Envoy 1.40.2 pins Bazel 8.8.1. This port uses Bazel 9.3.3, because that is the
+Bazel in the ports tree. The lock file and the distfile list were generated with
+9.3.1; 9.3.3 accepts them unchanged under `--lockfile_mode=error` with downloads
+disabled. Upstream moved its main branch to Bazel 9.3.1 in
 commit 4f5e668583bd7430181e29893b9578519245c44d (2026-10-23). The port takes
 `MODULE.bazel` from upstream main at that commit, not only the lines that
 commit changed. The package is therefore the Envoy 1.40.2 source with
