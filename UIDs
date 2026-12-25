@@ -363,7 +363,7 @@ paseo-hub:*:413:413::0:0:Paseo Hub:/nonexistent:/usr/sbin/nologin
 # free: 414
 # free: 415
 opa:*:416:416::0:0:Open Policy Agent:/nonexistent:/usr/sbin/nologin
-# free: 417
+openfga:*:417:417::0:0:OpenFGA:/var/db/openfga:/usr/sbin/nologin
 # free: 418
 # free: 419
 oxidized:*:420:420::0:0:Oxidized Owner:/var/db/oxidized:/usr/sbin/nologin

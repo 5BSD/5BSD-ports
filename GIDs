@@ -358,7 +358,7 @@ paseo-hub:*:413:
 # free: 414
 # free: 415
 opa:*:416:
-# free: 417
+openfga:*:417:
 # free: 418
 # free: 419
 oxidized:*:420:
