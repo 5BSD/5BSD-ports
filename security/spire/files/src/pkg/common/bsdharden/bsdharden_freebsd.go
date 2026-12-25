@@ -18,8 +18,9 @@
 // keys), so neither must ever opt in to a core with PROC_GRANTCORE_CTL.
 //
 // SPIRE_5BSD_ALLOW_TRACE=1 in the environment skips both, for debugging
-// with truss or gcore.  The Go runtime ignores the environment of a
-// set-id process, and so is this variable then in effect.
+// with truss or gcore.  Neither binary is set-id, so whoever starts the
+// program controls it: root through rc.conf spire_*_env for the services,
+// or a user for a CLI run as that user.
 package bsdharden
 
 import (

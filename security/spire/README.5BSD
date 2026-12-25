@@ -49,7 +49,13 @@ The agent needs no privilege on a default 5BSD host:
 Run the agent as root (spire_agent_user="root", spire_agent_group="wheel")
 only if it must hash binaries that are not world-readable.  With
 see_other_uids=0 a non-root agent cannot attest other users' processes;
-that fails closed.  rc.d hands an earlier root agent's /var/db/spire/agent
+that fails closed.  The server checks its callers only with
+audit_log_enabled = true (off by default); then, with see_other_uids=0,
+the server, as spire, cannot see root's processes and refuses root's
+spire-server CLI on the admin socket.  Run the CLI as spire in that case,
+or run the server as root.
+
+rc.d hands an earlier root agent's /var/db/spire/agent
 to the agent user at the next start, and only while that directory is
 still root-owned, so no link planted by another user redirects the chown.
 
@@ -59,16 +65,20 @@ Debugging, cores and restart
 - At start (Go init, before main) both binaries call procctl(2)
   PROC_TRACE_CTL with PROC_TRACE_CTL_DISABLE: ptrace, ktrace, procstat
   -e/-f/-k, truss and gcore are refused to every user but root (root keeps
-  PRIV_DEBUG_DENIED), and so are new DTrace pid-provider probes and hwpmc;
+  PRIV_DEBUG_DENIED), and so are new DTrace pid-provider probes and hwpmc
+  (the guest runs checked procstat -e, -f and -k, truss -p and ktrace -p,
+  with controls on an unprotected process; gcore, DTrace pid probes and
+  hwpmc follow from the kernel source and were not run);
   the kernel refuses every core dump of them (P2_NOTRACE), whatever
   kern.sugid_coredump or RLIMIT_CORE say.  They also set
   PROC_NO_NEW_PRIVS_CTL: nothing they exec gains set-id privilege.  A
   failing procctl stops the program.  This applies to every subcommand,
   the CLIs included.
 - SPIRE_5BSD_ALLOW_TRACE=1 in the environment skips both calls, for
-  debugging with truss or gcore.  It is read before the calls.  The Go
-  runtime ignores the environment of a set-id process, and then this
-  variable too.
+  debugging with truss or gcore.  It is read before the calls.  For the
+  rc.d services only root can set it, with
+  spire_agent_env="SPIRE_5BSD_ALLOW_TRACE=1" (or spire_server_env) in
+  rc.conf; a user running a CLI as themselves can set it for that CLI.
 - Neither program ever opts in to a core with PROC_GRANTCORE_CTL: both
   hold key material.
 - rc.d runs both under "limits -c 0" (spire_*_limits) as well.
@@ -76,7 +86,10 @@ Debugging, cores and restart
   spire_*_restart_delay seconds (5).  /var/run/spire/spire_*.pid names
   daemon(8), which rc.subr signals to stop (daemon then stops the SPIRE
   process and does not restart it); spire_*.child.pid names the SPIRE
-  process.
+  process.  daemon(8) restarts without a limit: a program that fails at
+  every start (a bad configuration, or procctl refused, for example under
+  an inherited ktrace -i) is restarted every 5 seconds and logs each
+  failure.  Stop the service to end the loop.
 
 Root is not stopped.  Stopping root's ptrace needs a capprotect shield
 applied by the launcher (base work: a daemon(8) --protect option) or the
@@ -158,7 +171,7 @@ Deployment patterns:
   jail (pkg -j <jail> install spire), with its own join token, socket and
   data directory, and run its agent there as spireagent.  A jailed agent
   sees only its jail's processes (and its child jails'), so plain uid
-  selectors mean "in this jail".  It needs no root.
+  selectors mean "in this jail".  It needs no root.  Not run in a guest.
 - A host agent with its socket exposed to a jail.  Mount only the public/
   directory read-only into the jail, never all of /var/run/spire:
 
@@ -173,7 +186,9 @@ Deployment patterns:
   /var/db/spire/server inside the jail, and reach its admin socket with
   jexec, or by nullfs-exposing its private/ directory to the host CLI.  A
   compromise of the server process is then contained to the jail; host
-  root can still read the keys.
+  root can still read the keys.  Not run in a guest.
+
+Only the read-only nullfs pattern was run (guest run SP-G4, E5).
 
 Keys
 ----
@@ -245,13 +260,20 @@ nothing from it.
 The agent's own descriptors
 ---------------------------
 
-The Workload API listener (and the server's API listener) has its
+The Workload API listener (and the server's admin listener, only with
+audit_log_enabled = true) has its
 capability rights limited with cap_rights_limit(2) to accept, event, read,
 write, shutdown, getsockopt, setsockopt, getpeername, getsockname and
 fcntl (F_GETFL and F_SETFL only); accepted sockets inherit these rights.
 The listener and every accepted connection are locked against transfer
 and closed at fork and at exec (Boundary rights, as above), so no future
-plugin or code change can inherit or receive them.  This is defense in
+plugin or code change can inherit or receive them.  Checked: the
+listener's three locked states and no-transfer on an accepted socket.  The
+unit test TestDescriptorStatesLocked also reads the accepted socket's
+close-on-fork and close-on-exec locks (guest run SP-G5).  The agent's
+experimental broker
+endpoint (experimental.broker, off by default) listens without these
+limits and is not qualified on 5BSD.  This is defense in
 depth only: outside capability mode the agent can open the socket path
 again.  Capability mode itself is not possible for either program (SPIRE
 opens files by absolute path, reads kern.proc and dials the server).
@@ -305,12 +327,41 @@ Files
 Qualification
 -------------
 
+Guest run SP-G5, 2026-12-24, 45 PASS and 0 FAIL, VM_CLEAN: port revision 2
+(ports commit 9d7ff9571c08; the commit that adds this record changes only
+this file), package built by poudriere with go126-1.26.12_1, on a 5BSD
+16.0-CURRENT GENERIC-TEST guest (src ports-kernel/2026-12-24 b608baf1a75 with
+one annotation the build requires), plane on, 4 vCPUs, bhyve on an Intel
+host.  The script is files/guest/guest-spire.sh:
+
+- Unit tests: bsdproc 5, bsdharden 4, peertracker 22 (adds the locked states
+  of an accepted socket and the listener without a descriptor), unix
+  attestor 26; none skipped.
+- Services: the agent is refused the server's uid under another user name;
+  it starts with spire_agent_flags (a join token), runs as spireagent, and
+  after SIGKILL is restarted and serves again.
+- Attestation: uid, and uid with path and sha256, get their SVIDs; another
+  uid and the same uid in another jail get none.
+- Tracing: truss -p, ktrace -p and procstat -e and -k of the agent are
+  refused to the agent's own uid, which can use ktrace and procstat on an
+  ordinary process of its own; root sees the agent.
+- see_other_uids=0: the agent attests nothing.  The server refuses root's
+  CLI only with audit_log_enabled = true, and then still serves spire's.
+
+SP-G5 did not repeat SP-G4's exec checks, core-dump checks,
+jailed_callers = "qualify" against the running agent, or SCM_RIGHTS dialer.
+
+Running it: src's tools/build/fuchsia/vm-provider.sh with EXTRA_SCRIPT set to
+the script and EXTRA_DIR to a directory of its inputs, which its header
+lists.  Use a disposable guest: it adds users, jails and sysctl changes.
+
 Guest run SP-G4, 2026-12-20, 51 PASS and 0 FAIL, VM_CLEAN: a 5BSD
 16.0-CURRENT GENERIC-TEST guest (n288767-d500253a1d8f), plane on, 4 vCPUs
 under QEMU TCG.  The run directory is
 /usr/obj/5BSD-spire-parity-work/runs/SP-G4; results are in
-results/kyua-results/spire/results.txt.  The 32 checks of the parity run
-SP-G2 all pass again, with the agent as spireagent; the new ones:
+results/kyua-results/spire/results.txt.  The 27 checks of the parity run
+SP-G2 all pass again (the commit of port revision 0 and earlier records
+said 32; SP-G2 had 27 PASS, 0 FAIL and 4 NOTE), with the agent as spireagent; the new ones:
 
 - Unit tests built on the host from the patched source and run in the
   guest as root: peertracker 20 passed (adds the audit-token caller check:
@@ -342,7 +393,7 @@ SP-G2 all pass again, with the agent as spireagent; the new ones:
   and states "nll"; the README dialer fetches SVIDs over a locked
   descriptor that SCM_RIGHTS refuses to send (ENOTCAPABLE).
 
-Test inputs that are not part of the package: the guest script
+Inputs of SP-G4 that are not part of the package: the guest script
 (/usr/obj/5BSD-spire-parity-work/guest/guest-spire.sh), the svidprobe
 client (probe-src: go-spiffe workloadapi, the exec probe, the locked dialer),
 and a "go" shim that copies the peertracker test child, built on the host

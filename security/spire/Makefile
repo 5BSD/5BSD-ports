@@ -1,7 +1,7 @@
 PORTNAME=	spire
 DISTVERSIONPREFIX=	v
 DISTVERSION=	1.15.4
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	security
 
 MAINTAINER=	kory@5bsd.org
@@ -10,6 +10,9 @@ WWW=		https://spiffe.io/
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
+
+ONLY_FOR_ARCHS=	aarch64 amd64 riscv64
+ONLY_FOR_ARCHS_REASON=	the 5BSD kinfo_proc mirror (pkg/common/bsdproc) is checked against the 64-bit layout at compile time; only amd64 is tested
 
 USES=		go:1.26,modules
 USE_RC_SUBR=	spire_agent spire_server

@@ -2,7 +2,13 @@
 
 package peertracker
 
-import "net"
+import (
+	"errors"
+	"net"
+)
+
+// errListenerNoDescriptor is never returned here; listener_posix.go names it.
+var errListenerNoDescriptor = errors.New("listener has no descriptor")
 
 func limitListener(*net.UnixListener) error { return nil }
 

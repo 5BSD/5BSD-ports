@@ -49,8 +49,9 @@ func newProcessInfo(pid int32) (processInfo, error) {
 
 // Exe returns the path of the process's image.  It fails if the process
 // has made an exec (or the PID names another process) since attestation
-// started, so the path and the sha256 of that path describe the image the
-// process ran when it was attested.
+// started, so the path names the image the process ran when it was
+// attested.  The sha256 is computed later from that name, as upstream does:
+// a file renamed over the name in between is hashed instead (README.5BSD).
 func (ps freebsdProcessInfo) Exe() (string, error) {
 	exe, err := ps.Process.Exe()
 	if err != nil {
@@ -87,7 +88,10 @@ func (ps freebsdProcessInfo) Groups() ([]string, error) {
 	return groups, nil
 }
 
-// agentJail is the jail the agent runs in (0 on the host).
+// agentJail is the agent's own jail as kinfo_proc reports it.  The kernel
+// reports jail 0 for a process in the reader's own jail, so this is always
+// 0, on the host and in a jail alike; a caller with any other jid runs in
+// another (child) jail.
 var agentJail = sync.OnceValues(func() (int32, error) {
 	kp, err := bsdproc.Read(int32(os.Getpid()))
 	if err != nil {
@@ -125,7 +129,7 @@ func attestPlatform(proc processInfo, config *Configuration) (selectorValues []s
 	switch config.JailedCallers {
 	case "", jailedCallersRefuse:
 		return nil, false, status.Errorf(codes.PermissionDenied,
-			"caller runs in jail %d, not in the agent's jail %d (jailed_callers = %q)", jid, own, jailedCallersRefuse)
+			"caller runs in jail %d, not in the agent's own jail (jailed_callers = %q)", jid, jailedCallersRefuse)
 	case jailedCallersQualify:
 		name, err := jailName(jid)
 		if err != nil {

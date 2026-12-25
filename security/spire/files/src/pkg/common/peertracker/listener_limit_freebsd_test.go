@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/spiffe/spire/pkg/common/bsdproc/bsdproctest"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
@@ -82,4 +83,51 @@ func TestListenerLimits(t *testing.T) {
 	_, err = io.ReadFull(client, buf)
 	require.NoError(t, err)
 	require.Equal(t, "ping", string(buf))
+}
+
+// The listener and every accepted connection carry the locked descriptor
+// states that limitListener and limitAcceptedConn set: no transfer,
+// close-on-exec and close-on-fork, all locked (review 1 L3: the accepted
+// socket's close-on-exec and close-on-fork locks were set but not checked).
+func TestDescriptorStatesLocked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "states.sock")
+	lf := ListenerFactory{}
+	l, err := lf.ListenUnix("unix", &net.UnixAddr{Net: "unix", Name: path})
+	require.NoError(t, err)
+	defer l.Close()
+	client, err := net.Dial("unix", path)
+	require.NoError(t, err)
+	defer client.Close()
+	conn, err := l.Accept()
+	require.NoError(t, err)
+	defer conn.Close()
+
+	want := bsdproctest.DescriptorStates{
+		Xfer:    bsdproctest.CapXferNone,
+		Cloexec: bsdproctest.CapCloexecLocked,
+		Clofork: bsdproctest.CapCloforkLocked,
+	}
+	for _, d := range []struct {
+		what string
+		c    syscall.Conn
+	}{
+		{"listener", l.l.(*net.UnixListener)},
+		{"accepted connection", conn.(*Conn).Conn.(*net.UnixConn)},
+	} {
+		rc, err := d.c.SyscallConn()
+		require.NoError(t, err)
+		var states bsdproctest.DescriptorStates
+		var readErr error
+		require.NoError(t, rc.Control(func(fd uintptr) {
+			states, readErr = bsdproctest.ReadDescriptorStates(fd)
+		}))
+		require.NoError(t, readErr, "the %s", d.what)
+		require.Equal(t, want, states, "the %s", d.what)
+	}
+}
+
+// A listener without a descriptor is reported to the caller, which logs it,
+// instead of being skipped silently (review 1 L9).
+func TestLimitListenerReportsNoDescriptor(t *testing.T) {
+	require.ErrorIs(t, limitListener(&net.UnixListener{}), errListenerNoDescriptor)
 }
