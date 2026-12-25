@@ -359,20 +359,14 @@ A name difference calls for review; it does not alone prove dependency
 incompatibility, and the screen does not check options or provenance.
 Clean package qualification
 and installation remain outstanding.
-The synced Go 1.27 compatibility candidate selects the modern group syscall
-ABI on 5BSD 16 and checks its bootstrap filesystem ABI. Its native full
-port test passed; the privileged credential test was skipped on the host.
-A fresh build passed packing-list and stage QA and produced a package with
-NO_DEPENDS; its archive contains no patch backups. FreeBSD 15 without
-COMPAT14 remains an unresolved compatibility case. In a 5BSD guest, the
-ABI-selection test passed, but the privileged credential case skipped after
-the nobody child received EACCES; the guest script reported failure. Its
-temporary-directory permissions are a possible cause, not a proven diagnosis.
-A separate 5BSD 16 guest ran Go as root, queried parent groups, and used
-`syscall.Credential` to launch /usr/bin/id as nobody with an explicit
-supplementary group; uid and group checks passed. This used an earlier
-candidate archive and does not explain the skipped death-signal test or
-cover other kernels or policies. The guest verdict was VM_CLEAN.
+Go 1.26 and 1.27 (lang/go126 and lang/go127) use the getgroups and setgroups
+system calls of FreeBSD 15 from osreldate 1500061 on, and the older pair
+before; the choice is made on the running kernel. On 2026-12-25 both packages
+passed all their checks (12 each) as root in a 5BSD guest whose kernel has no COMPAT_FREEBSD14: reading and setting
+groups, starting a child as another account with and without groups, refusal
+for an ordinary user, and the parent-death signal. The same checks show that
+the old number is not answered there. The script is
+lang/go127/files/guest/guest-go.sh. FreeBSD 14 and 15 were not run.
 
 The synced libffi 3.8.3 candidate uses GNU Make: the BSD make
 build warned that it could not interpret the release's `$(shell ...)`
