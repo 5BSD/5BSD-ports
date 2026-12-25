@@ -874,6 +874,7 @@
     SUBDIR += omnibackup
     SUBDIR += onefetch
     SUBDIR += opa
+    SUBDIR += opa-envoy-plugin
     SUBDIR += open
     SUBDIR += opencorsairlink
     SUBDIR += opendircolors

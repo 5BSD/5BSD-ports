@@ -1,0 +1,5 @@
+TIMESTAMP = 1798175349
+SHA256 (go/sysutils_opa-envoy-plugin/opa-envoy-plugin-v1.23.3-envoy/v1.23.3-envoy.mod) = 769839dc4d51dd0ad4ff9a3d4d3053efc37292e698ec03aad60d589a0106e27e
+SIZE (go/sysutils_opa-envoy-plugin/opa-envoy-plugin-v1.23.3-envoy/v1.23.3-envoy.mod) = 5542
+SHA256 (go/sysutils_opa-envoy-plugin/opa-envoy-plugin-v1.23.3-envoy/v1.23.3-envoy.zip) = 9247a489d74a8aaf1a988dc4087f9a8bf584dcad8a8d5329f5cf912219604626
+SIZE (go/sysutils_opa-envoy-plugin/opa-envoy-plugin-v1.23.3-envoy/v1.23.3-envoy.zip) = 643412

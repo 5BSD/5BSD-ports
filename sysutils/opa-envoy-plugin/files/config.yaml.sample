@@ -1,0 +1,10 @@
+# Open Policy Agent for Envoy.  All settings of the plugin:
+# https://www.openpolicyagent.org/docs/envoy
+plugins:
+  envoy_ext_authz_grpc:
+    # Where Envoy's ext_authz filter asks.  The plugin's own default is every
+    # address; the connection has neither encryption nor authentication.
+    addr: 127.0.0.1:9191
+    # The rule that decides, here "allow" in package envoy.authz.  Without
+    # such a rule in the policies every request is refused.
+    path: envoy/authz/allow

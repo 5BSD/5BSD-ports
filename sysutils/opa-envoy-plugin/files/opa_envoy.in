@@ -1,0 +1,59 @@
+#!/bin/sh
+
+# PROVIDE: opa_envoy
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Add the following line to /etc/rc.conf to run Open Policy Agent for Envoy:
+# opa_envoy_enable="YES"
+#
+# opa_envoy_addr (str):	Listen address of the REST API.
+#			Default: 127.0.0.1:8182 (loopback only)
+# opa_envoy_config (path): OPA configuration file.  Its plugin section opens
+#			the listener for Envoy, so the file is required.
+#			Default: %%ETCDIR%%/config.yaml
+# opa_envoy_policies (str): Policy and data paths loaded at start.
+#			Default: %%ETCDIR%%/policies
+# opa_envoy_flags (str): Additional "opa-envoy-plugin run" options.
+# opa_envoy_user (user): Account the server runs as.  Default: %%OPA_USER%%
+
+. /etc/rc.subr
+
+name=opa_envoy
+rcvar=opa_envoy_enable
+desc="Open Policy Agent server for Envoy"
+
+load_rc_config "$name"
+
+: ${opa_envoy_enable:="NO"}
+: ${opa_envoy_addr:="127.0.0.1:8182"}
+: ${opa_envoy_config:="%%ETCDIR%%/config.yaml"}
+: ${opa_envoy_policies:="%%ETCDIR%%/policies"}
+: ${opa_envoy_flags:=""}
+: ${opa_envoy_user:="%%OPA_USER%%"}
+
+# daemon(8) stays privileged to supervise; it starts OPA as the account.
+_opa_envoy_runas=${opa_envoy_user}
+_opa_envoy_options=${flags:-${opa_envoy_flags}}
+unset opa_envoy_user opa_envoy_flags flags
+
+pidfile="/var/run/${name}.pid"
+required_files="${opa_envoy_config}"
+command="/usr/sbin/daemon"
+command_args="-S -T ${name} -P ${pidfile} -u ${_opa_envoy_runas} \
+	%%PREFIX%%/bin/opa-envoy-plugin run --server --addr ${opa_envoy_addr} \
+	--config-file ${opa_envoy_config} ${_opa_envoy_options} ${opa_envoy_policies}"
+
+start_precmd="${name}_prestart"
+
+# daemon(8) reports success even if the server cannot read its configuration
+# and exits: say so here instead.
+opa_envoy_prestart()
+{
+	if ! /usr/bin/su -m "${_opa_envoy_runas}" -c \
+	    "test -r '${opa_envoy_config}'"; then
+		err 1 "${_opa_envoy_runas} cannot read ${opa_envoy_config}"
+	fi
+}
+
+run_rc_command "$1"
