@@ -445,6 +445,7 @@
     SUBDIR += opencryptoki
     SUBDIR += openct
     SUBDIR += opendoas
+    SUBDIR += openfga
     SUBDIR += openfhe
     SUBDIR += openfortivpn
     SUBDIR += openiked

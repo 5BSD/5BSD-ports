@@ -1,0 +1,28 @@
+# OpenFGA server configuration.  All settings:
+# https://openfga.dev/docs/getting-started/setup-openfga/configuration
+#
+# This file differs from OpenFGA's built-in defaults, which listen on every
+# interface without authentication and keep all data in memory.
+
+# Data survives a restart.  For several servers use postgres or mysql.
+datastore:
+  engine: sqlite
+  uri: file:/var/db/openfga/openfga.sqlite
+
+# Loopback only.  8080 and 8081, the usual OpenFGA ports, are Keycloak's and
+# the SPIRE server's defaults.
+http:
+  addr: 127.0.0.1:8090
+grpc:
+  addr: 127.0.0.1:8091
+metrics:
+  addr: 127.0.0.1:2112
+
+# Anyone who can reach the ports above can read and change every
+# relationship.  Before listening beyond loopback, or on a host with
+# untrusted local users, require a key (or method: oidc):
+#
+# authn:
+#   method: preshared
+#   preshared:
+#     keys: ["change-me"]

@@ -1,0 +1,5 @@
+TIMESTAMP = 1798168524
+SHA256 (go/security_openfga/openfga-v1.23.1/v1.23.1.mod) = f8afb9e19eed4e6ab1c90784abfc9d9d5dde40995e7d5e1492c02bf8572de6f1
+SIZE (go/security_openfga/openfga-v1.23.1/v1.23.1.mod) = 7364
+SHA256 (go/security_openfga/openfga-v1.23.1/v1.23.1.zip) = 4eab0ebcade0701a470a4e86d462347bdec3e4572a44f9439e93ed5772b7d50b
+SIZE (go/security_openfga/openfga-v1.23.1/v1.23.1.zip) = 1539461

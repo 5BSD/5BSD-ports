@@ -1,0 +1,65 @@
+#!/bin/sh
+
+# PROVIDE: openfga
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Add the following line to /etc/rc.conf to run the OpenFGA server:
+# openfga_enable="YES"
+#
+# openfga_flags (str):	Additional "openfga run" options.
+# openfga_user (user):	Account the server runs as.  Default: %%OPENFGA_USER%%
+# openfga_group (group): Group of /var/db/openfga.  Default: %%OPENFGA_GROUP%%
+# openfga_migrate (bool): Bring the database schema up to date before each
+#			start.  Default: YES.  Set to NO when several
+#			servers share a database, and run "service openfga
+#			migrate" once instead.
+#
+# The configuration is %%ETCDIR%%/config.yaml.
+
+. /etc/rc.subr
+
+name=openfga
+rcvar=openfga_enable
+desc="OpenFGA authorization server"
+
+load_rc_config "$name"
+
+: ${openfga_enable:="NO"}
+: ${openfga_flags:=""}
+: ${openfga_user:="%%OPENFGA_USER%%"}
+: ${openfga_group:="%%OPENFGA_GROUP%%"}
+: ${openfga_migrate:="YES"}
+
+# daemon(8) stays privileged to supervise; it starts the server as the
+# account.  The flags are the server's, not daemon's.
+_openfga_runas=${openfga_user}
+_openfga_rungroup=${openfga_group}
+_openfga_options=${flags:-${openfga_flags}}
+unset openfga_user openfga_group openfga_flags flags
+
+pidfile="/var/run/${name}.pid"
+required_files="%%ETCDIR%%/config.yaml"
+command="/usr/sbin/daemon"
+command_args="-S -T ${name} -P ${pidfile} -u ${_openfga_runas} \
+	%%PREFIX%%/bin/openfga run ${_openfga_options}"
+start_precmd="${name}_prestart"
+extra_commands="migrate"
+migrate_cmd="${name}_migrate"
+
+openfga_migrate()
+{
+	install -d -o "${_openfga_runas}" -g "${_openfga_rungroup}" -m 0700 \
+	    /var/db/openfga || return 1
+	/usr/bin/su -m "${_openfga_runas}" -c \
+	    "cd / && umask 077 && exec %%PREFIX%%/bin/openfga migrate"
+}
+
+openfga_prestart()
+{
+	if checkyesno openfga_migrate; then
+		openfga_migrate || return 1
+	fi
+}
+
+run_rc_command "$1"

@@ -1,0 +1,15 @@
+[
+{ type: install
+  message: <<EOM
+To run the OpenFGA server, review %%ETCDIR%%/config.yaml and enable
+it in /etc/rc.conf:
+
+  openfga_enable="YES"
+
+It listens on loopback only (HTTP 127.0.0.1:8090, gRPC 127.0.0.1:8091),
+runs as %%OPENFGA_USER%% and stores its data in /var/db/openfga.  Requests are not
+authenticated until you configure "authn": anyone who can reach the ports
+can read and change every relationship.
+EOM
+}
+]
