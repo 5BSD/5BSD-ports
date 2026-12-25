@@ -243,6 +243,7 @@ def neutron():
                '%(e)sneutron/plugins/ml2/ml2_conf.ini upgrade heads'
                % {'e': ETC})
     og.start('neutron-server', 9696)
+    og.start('neutron-periodic-workers')
     nets = og.NEUTRON + '/networks'
     status, _, _ = og.call('GET', nets)
     og.check('neutron-refuses-no-token', status == 401, status)

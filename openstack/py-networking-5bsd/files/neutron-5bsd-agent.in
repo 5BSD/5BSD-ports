@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # PROVIDE: neutron_5bsd_agent
-# REQUIRE: LOGIN NETWORKING
+# REQUIRE: LOGIN NETWORKING rabbitmq neutron_rpc_server
 # KEYWORD: shutdown
 #
 # Add the following line to /etc/rc.conf to run the Neutron agent of the 5BSD network fabric:

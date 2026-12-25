@@ -18,8 +18,9 @@ auth_strategy = keystone
 dhcp_agent_notification = false
 notify_nova_on_port_status_changes = false
 notify_nova_on_port_data_changes = false
-# Set a message bus when agents exist; until then the in-process driver
-# keeps the server from depending on one.
+# Set a message bus when agents exist, and run neutron-rpc-server, which
+# answers them: rabbit://neutron:PASSWORD@127.0.0.1:5672/ (net/rabbitmq).
+# Until then the in-process driver keeps the server from depending on one.
 transport_url = fake:/
 
 [database]

@@ -10,7 +10,13 @@ see openstack/py-nova/README.5BSD.
   glance-api      openstack/py-glance     127.0.0.1:9292   glance
   neutron-server  openstack/py-neutron    127.0.0.1:9696   neutron
 
-Each runs under gunicorn(1) and daemon(8), with its own account and with
+Neutron has two more services, which listen on no port:
+  neutron-periodic-workers  work that is not part of a request, such as the
+                            removal of expired quota reservations
+  neutron-rpc-server        answers agents on the message bus; needed only
+                            with agents
+
+Those with a port run under gunicorn(1), all under daemon(8), with its own account and with
 state in /var/db and logs in /var/log that no other account can read.  Set
 <name>_bind in rc.conf to listen elsewhere, behind a proxy that does TLS: the
 services speak plain HTTP.  The steps are in the message of each package
@@ -35,4 +41,6 @@ Passwords
 Tests
   files/guest/guest-openstack.sh installs the packages in a disposable
   machine, sets them up as the package messages say, and checks access
-  control, stop and restart.  Result with this version: not run yet.
+  control, stop and restart.  openstack/py-neutron/files/guest/guest-neutron.sh
+  makes the calls of an agent on the message bus, and checks the periodic tasks.
+  Result with this version: not run yet.

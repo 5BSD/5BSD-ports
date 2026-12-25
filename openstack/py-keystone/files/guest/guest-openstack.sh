@@ -41,9 +41,9 @@ message_bootstrap() {
 	cat "$W/bootstrap.out"
 	grep -q '^left=\[\]$' "$W/bootstrap.out" && ! grep -q Traceback "$W/bootstrap.out"
 }
-# message_upgrade PACKAGE: the commands from "service ... stop" to the start.
+# message_upgrade PACKAGE: the commands from "service ... stop" to the end.
 message_upgrade() {
-	"$D/pkg-static" info -qD "py312-$1" | sed -n '/^ *service .* stop$/,/^ *service .* start$/p' | grep -v '^ *(back up' > "$W/upgrade"
+	"$D/pkg-static" info -qD "py312-$1" | sed -n '/^ *service .* stop$/,$p' | grep '^     ' | grep -v '^ *(back up' > "$W/upgrade"
 	[ "$(grep -c "su -m" "$W/upgrade")" -gt 0 ] || return 1
 	sh -ex "$W/upgrade" < /dev/null
 }
@@ -51,6 +51,8 @@ off keystone 5000
 off placement 8778
 off glance-api 9292
 off neutron-server 9696
+off neutron-rpc-server -
+off neutron-periodic-workers -
 # A configuration that the account cannot read must stop the start.
 chmod 600 $E/keystone/keystone.conf
 no keystone-refuses-an-unreadable-configuration service keystone onestart
@@ -95,6 +97,7 @@ echo "== neutron"
 steps control.py neutron
 yes neutron-loopback loopback 9696
 yes neutron-account runs_as neutron neutron.wsgi
+yes neutron-periodic-workers-run until_ok 60 runs_as neutron neutron-periodic-workers
 
 echo "== stop and restart"
 restarted placement 8778 placement.wsgi.api

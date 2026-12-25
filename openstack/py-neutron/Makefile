@@ -8,8 +8,8 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack networking service
 WWW=		https://docs.openstack.org/neutron/latest/
 
-# Only neutron-server is supported.  The agents in this package are made for
-# Linux.
+# Only the server is supported: its HTTP, RPC and periodic services.  The
+# agents in this package are made for Linux.
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
@@ -107,7 +107,7 @@ PLIST_FILES=	"@sample(root,neutron,0640) etc/neutron/neutron.conf.sample" \
 		"@dir(neutron,neutron,0750) /var/log/neutron"
 SUB_FILES=	neutron.conf.sample pkg-message
 SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
-USE_RC_SUBR=	neutron-server
+USE_RC_SUBR=	neutron-periodic-workers neutron-rpc-server neutron-server
 USERS=		neutron
 GROUPS=		neutron
 

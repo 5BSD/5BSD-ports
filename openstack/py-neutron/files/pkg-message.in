@@ -1,10 +1,9 @@
 [
 { type: install
   message: <<EOM
-This package runs the Neutron API server only: the ML2 plugin with no
-mechanism driver, so networks, subnets and ports are stored and their
-addresses allocated, but ports stay unbound and nothing is plumbed on any
-host.
+This package runs the Neutron server only: the ML2 plugin with no mechanism
+driver, so networks, subnets and ports are stored and their addresses
+allocated, but ports stay unbound and nothing is plumbed on any host.
 
 To set up the API server on this host:
 
@@ -18,9 +17,16 @@ To set up the API server on this host:
 4. As root, create the schema:
      su -m neutron -c 'neutron-db-manage --config-file %%PREFIX%%/etc/neutron/neutron.conf \
        --config-file %%PREFIX%%/etc/neutron/plugins/ml2/ml2_conf.ini upgrade heads'
-5. Enable and start the service:
-     sysrc neutron_server_enable=YES
+5. Enable and start the API server, and the service that does its periodic
+   work, such as the removal of expired quota reservations:
+     sysrc neutron_server_enable=YES neutron_periodic_workers_enable=YES
      service neutron-server start
+     service neutron-periodic-workers start
+6. Only with agents (none is in this package): set transport_url in
+   neutron.conf to the message bus, restart both services, and start the one
+   that answers the agents:
+     sysrc neutron_rpc_server_enable=YES
+     service neutron-rpc-server start
 
 The API listens on 127.0.0.1:9696 (neutron_server_bind in rc.conf) through
 the gunicorn WSGI server.
@@ -29,12 +35,15 @@ EOM
 { type: upgrade
   message: <<EOM
 After an upgrade to another release of OpenStack, change the database before
-the new version runs.  Upgrade the other services first.  As root:
+the new version runs.  Upgrade the other services first.  If neutron-rpc-server
+is in use, stop and start it with the others.  As root:
+     service neutron-periodic-workers stop
      service neutron-server stop
      (back up the database: a schema cannot be taken back)
      su -m neutron -c 'neutron-db-manage --config-file %%PREFIX%%/etc/neutron/neutron.conf \
        --config-file %%PREFIX%%/etc/neutron/plugins/ml2/ml2_conf.ini upgrade heads'
      service neutron-server start
+     service neutron-periodic-workers start
 EOM
 }
 ]

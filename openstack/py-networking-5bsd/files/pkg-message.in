@@ -7,7 +7,11 @@ FABRIC option.  See %%DOCSDIR%%/README.5BSD.
 
 On the Neutron server, in plugins/ml2/ml2_conf.ini:
   [ml2] mechanism_drivers = 5bsd
-and in neutron.conf a transport_url for the message bus.
+and in neutron.conf a transport_url for the message bus.  The agents need the
+service that answers them; without it they stop after their first call:
+  sysrc neutron_rpc_server_enable=YES
+  service neutron-server restart
+  service neutron-rpc-server start
 
 On each compute host, set the message bus and the physical networks in
 %%PREFIX%%/etc/neutron/5bsd_agent.ini, then:

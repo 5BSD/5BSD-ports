@@ -16,6 +16,11 @@ Parts, all off by default
   devel/libvirt          FABRIC   passes the port's descriptor to bhyve(8)
 Build all four together.
 
+Services on the Neutron server
+  neutron-server serves only HTTP.  The agent's calls are answered by
+  neutron-rpc-server (openstack/py-neutron), which has to run with the same
+  transport_url as the agents.
+
 Limits
   A security group rule that the fabric cannot express is left out, with a
   warning in the agent's log.  Rules only allow traffic, so the port gets

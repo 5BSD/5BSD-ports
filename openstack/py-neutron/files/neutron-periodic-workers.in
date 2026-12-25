@@ -1,0 +1,62 @@
+#!/bin/sh
+
+# PROVIDE: neutron_periodic_workers
+# REQUIRE: LOGIN NETWORKING mysql rabbitmq
+# KEYWORD: shutdown
+#
+# Add the following line to /etc/rc.conf to run Neutron's periodic tasks:
+# neutron_periodic_workers_enable="YES"
+#
+# neutron-server serves only HTTP.  This service does the work that is not part
+# of a request, such as the removal of expired quota reservations.  Run it once
+# for each database.
+#
+# neutron_periodic_workers_logdir (path):	Default: /var/log/neutron
+# neutron_periodic_workers_user (str):	Default: %%USERS%%
+# neutron_periodic_workers_group (str):	Default: %%GROUPS%%
+#
+# It reads %%PREFIX%%/etc/neutron/neutron.conf and plugins/ml2/ml2_conf.ini, as
+# neutron-server does, and logs to neutron-periodic-workers.log in its log directory.
+
+. /etc/rc.subr
+
+name=neutron_periodic_workers
+desc="OpenStack network periodic tasks"
+rcvar=neutron_periodic_workers_enable
+
+load_rc_config "$name"
+
+: ${neutron_periodic_workers_enable:="NO"}
+: ${neutron_periodic_workers_logdir:="/var/log/neutron"}
+: ${neutron_periodic_workers_user:="%%USERS%%"}
+: ${neutron_periodic_workers_group:="%%GROUPS%%"}
+
+# daemon(8) stays privileged to supervise; it starts the service as the account.
+_neutron_periodic_workers_runas=${neutron_periodic_workers_user}
+_neutron_periodic_workers_group=${neutron_periodic_workers_group}
+unset neutron_periodic_workers_user neutron_periodic_workers_group
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -S -T ${name} -P ${pidfile} -u ${_neutron_periodic_workers_runas} \
+	%%PREFIX%%/bin/neutron-periodic-workers \
+	--config-file %%PREFIX%%/etc/neutron/neutron.conf \
+	--config-file %%PREFIX%%/etc/neutron/plugins/ml2/ml2_conf.ini \
+	--log-dir ${neutron_periodic_workers_logdir} --log-file neutron-periodic-workers.log"
+required_files="%%PREFIX%%/etc/neutron/neutron.conf
+	%%PREFIX%%/etc/neutron/plugins/ml2/ml2_conf.ini"
+
+start_precmd="neutron_periodic_workers_prestart"
+
+neutron_periodic_workers_prestart()
+{
+	install -d -o "${_neutron_periodic_workers_runas}" -g "${_neutron_periodic_workers_group}" -m 0750 \
+	    "${neutron_periodic_workers_logdir}"
+	# daemon(8) reports success even if the service cannot read its
+	# configuration and exits: say so here instead.
+	if ! /usr/bin/su -m "${_neutron_periodic_workers_runas}" -c "test -r '%%PREFIX%%/etc/neutron/neutron.conf'"; then
+		err 1 "${_neutron_periodic_workers_runas} cannot read %%PREFIX%%/etc/neutron/neutron.conf"
+	fi
+}
+
+run_rc_command "$1"
