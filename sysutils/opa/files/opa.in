@@ -1,0 +1,51 @@
+#!/bin/sh
+
+# PROVIDE: opa
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Add the following line to /etc/rc.conf to run the Open Policy Agent server:
+# opa_enable="YES"
+#
+# opa_addr (str):	Listen address of the REST API.
+#			Default: 127.0.0.1:8181 (loopback only)
+# opa_config (path):	Optional OPA configuration file (services, bundles,
+#			decision logs).  Default: %%ETCDIR%%/config.yaml,
+#			used only if it exists.
+# opa_policies (str):	Policy and data paths loaded at start.
+#			Default: %%ETCDIR%%/policies
+# opa_flags (str):	Additional "opa run" options.
+# opa_user (user):	Account the server runs as.  Default: %%OPA_USER%%
+
+. /etc/rc.subr
+
+name=opa
+rcvar=opa_enable
+desc="Open Policy Agent server"
+
+load_rc_config "$name"
+
+: ${opa_enable:="NO"}
+: ${opa_addr:="127.0.0.1:8181"}
+: ${opa_config:="%%ETCDIR%%/config.yaml"}
+: ${opa_policies:="%%ETCDIR%%/policies"}
+: ${opa_flags:=""}
+: ${opa_user:="%%OPA_USER%%"}
+
+# daemon(8) stays privileged to supervise; it starts OPA as the account.
+_opa_runas=${opa_user}
+_opa_options=${flags:-${opa_flags}}
+unset opa_user opa_flags flags
+
+_opa_config_arg=""
+if [ -f "${opa_config}" ]; then
+	_opa_config_arg="--config-file ${opa_config}"
+fi
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-S -T ${name} -P ${pidfile} -u ${_opa_runas} \
+	%%PREFIX%%/bin/opa run --server --addr ${opa_addr} \
+	${_opa_config_arg} ${_opa_options} ${opa_policies}"
+
+run_rc_command "$1"
