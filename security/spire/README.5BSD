@@ -66,10 +66,9 @@ Debugging, cores and restart
   PROC_TRACE_CTL with PROC_TRACE_CTL_DISABLE: ptrace, ktrace, procstat
   -e/-f/-k, truss and gcore are refused to every user but root (root keeps
   PRIV_DEBUG_DENIED), and so are new DTrace pid-provider probes and hwpmc
-  (the guest run checked procstat -e, procstat -f and truss -p; the guest
-  script now also checks ktrace -p and procstat -k, not yet run; gcore,
-  DTrace pid probes and hwpmc follow from the kernel source and were not
-  run);
+  (the guest runs checked procstat -e, -f and -k, truss -p and ktrace -p,
+  with controls on an unprotected process; gcore, DTrace pid probes and
+  hwpmc follow from the kernel source and were not run);
   the kernel refuses every core dump of them (P2_NOTRACE), whatever
   kern.sugid_coredump or RLIMIT_CORE say.  They also set
   PROC_NO_NEW_PRIVS_CTL: nothing they exec gains set-id privilege.  A
@@ -271,7 +270,8 @@ and closed at fork and at exec (Boundary rights, as above), so no future
 plugin or code change can inherit or receive them.  Checked: the
 listener's three locked states and no-transfer on an accepted socket.  The
 unit test TestDescriptorStatesLocked also reads the accepted socket's
-close-on-fork and close-on-exec locks; it has not run in a guest yet.  The agent's experimental broker
+close-on-fork and close-on-exec locks (guest run SP-G5).  The agent's
+experimental broker
 endpoint (experimental.broker, off by default) listens without these
 limits and is not qualified on 5BSD.  This is defense in
 depth only: outside capability mode the agent can open the socket path
@@ -327,6 +327,34 @@ Files
 Qualification
 -------------
 
+Guest run SP-G5, 2026-12-24, 45 PASS and 0 FAIL, VM_CLEAN: port revision 2
+(ports commit 9d7ff9571c08; the commit that adds this record changes only
+this file), package built by poudriere with go126-1.26.12_1, on a 5BSD
+16.0-CURRENT GENERIC-TEST guest (src ports-kernel/2026-12-24 b608baf1a75 with
+one annotation the build requires), plane on, 4 vCPUs, bhyve on an Intel
+host.  The script is files/guest/guest-spire.sh:
+
+- Unit tests: bsdproc 5, bsdharden 4, peertracker 22 (adds the locked states
+  of an accepted socket and the listener without a descriptor), unix
+  attestor 26; none skipped.
+- Services: the agent is refused the server's uid under another user name;
+  it starts with spire_agent_flags (a join token), runs as spireagent, and
+  after SIGKILL is restarted and serves again.
+- Attestation: uid, and uid with path and sha256, get their SVIDs; another
+  uid and the same uid in another jail get none.
+- Tracing: truss -p, ktrace -p and procstat -e and -k of the agent are
+  refused to the agent's own uid, which can use ktrace and procstat on an
+  ordinary process of its own; root sees the agent.
+- see_other_uids=0: the agent attests nothing.  The server refuses root's
+  CLI only with audit_log_enabled = true, and then still serves spire's.
+
+SP-G5 did not repeat SP-G4's exec checks, core-dump checks,
+jailed_callers = "qualify" against the running agent, or SCM_RIGHTS dialer.
+
+Running it: src's tools/build/fuchsia/vm-provider.sh with EXTRA_SCRIPT set to
+the script and EXTRA_DIR to a directory of its inputs, which its header
+lists.  Use a disposable guest: it adds users, jails and sysctl changes.
+
 Guest run SP-G4, 2026-12-20, 51 PASS and 0 FAIL, VM_CLEAN: a 5BSD
 16.0-CURRENT GENERIC-TEST guest (n288767-d500253a1d8f), plane on, 4 vCPUs
 under QEMU TCG.  The run directory is
@@ -365,7 +393,7 @@ said 32; SP-G2 had 27 PASS, 0 FAIL and 4 NOTE), with the agent as spireagent; th
   and states "nll"; the README dialer fetches SVIDs over a locked
   descriptor that SCM_RIGHTS refuses to send (ENOTCAPABLE).
 
-Test inputs that are not part of the package: the guest script
+Inputs of SP-G4 that are not part of the package: the guest script
 (/usr/obj/5BSD-spire-parity-work/guest/guest-spire.sh), the svidprobe
 client (probe-src: go-spiffe workloadapi, the exec probe, the locked dialer),
 and a "go" shim that copies the peertracker test child, built on the host
