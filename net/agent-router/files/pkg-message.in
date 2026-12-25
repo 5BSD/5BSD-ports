@@ -10,8 +10,8 @@ uses the published "default-insecure-seed" defaults. Keep production seeds
 out of command-line arguments and protect the environment or secret store
 used to provide them.
 
-Upstream documents `aigw run` for Linux and macOS. Its 5BSD runtime behavior
-is not qualified yet. For a local OpenAI-compatible backend, set OPENAI_API_KEY
+Upstream documents `aigw run` for Linux and macOS. README.5BSD says what was
+tested on 5BSD. For a local OpenAI-compatible backend, set OPENAI_API_KEY
 and OPENAI_BASE_URL in the environment before running `aigw run`.
 
 The port uses the matching Envoy binary from www/envoy, so startup does not
@@ -27,11 +27,11 @@ backend. Its HTTP listener, port 1975, accepts connections on every address.
 
 Native global token limiting is available through --rate-limit-redis-url or
 AIGW_RATELIMIT_REDIS_URL together with BackendTrafficPolicy token-cost rules.
-It requires an existing Redis server and remains pending guest qualification.
+It requires an existing Redis server.
 The distinct QuotaPolicy extension retains its Kubernetes service default.
 
 Kubernetes mode and the upstream workload-specific integrations have not
-been qualified on 5BSD.
+been run on 5BSD.
 EOM
 }
 ]

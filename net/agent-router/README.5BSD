@@ -2,9 +2,10 @@ Agent Router on 5BSD
 ====================
 
 This port builds the upstream Agent Router 1.3.0 `aigw` program. The CLI
-supports standalone routing and Kubernetes integration. Kubernetes mode is
-not qualified on 5BSD. Upstream's `aigw run` documentation lists Linux and
-macOS support; the 5BSD standalone path still needs guest qualification.
+supports standalone routing and Kubernetes integration. Kubernetes mode has
+not been run on 5BSD. Upstream's `aigw run` documentation lists Linux and
+macOS support; on 5BSD the rc.d service passed the guest test described under
+"Guest test".
 
 Standalone mode uses the matching Envoy executable from www/envoy. The port
 patches the func-e launcher to use that binary instead of downloading Envoy
@@ -71,8 +72,8 @@ messages (as upstream does for the server log): the program then reports
 only that the service exited. A failed bind of the Gateway admin, metrics
 or Wasm listener is only logged, as upstream does.
 
-Native global rate limiting (pending guest qualification)
----------------------------------------------------------
+Native global rate limiting
+---------------------------
 The port adds a managed envoy-ratelimit child under the same unprivileged
 account. Enable it with `aigw run --rate-limit-redis-url 127.0.0.1:6379` or
 AIGW_RATELIMIT_REDIS_URL, and supply BackendTrafficPolicy global rate-limit
@@ -107,10 +108,6 @@ Envoy and the rate-limit service use the controller's generated local mTLS
 credentials. The CLI option does not enable the distinct QuotaPolicy
 extension, which still refers to its upstream Kubernetes service.
 
-Native token accounting, enforcement, failure handling, and shutdown still
-require guest qualification. Do not treat a successful package build as
-proof of token-limit operation.
-
 The host bootstrap connects to the local xDS server at 127.0.0.1. The
 upstream wildcard destination 0.0.0.0 is not routable on 5BSD.
 
@@ -131,7 +128,7 @@ AIGW_RATELIMIT_REDIS_URL can be set in the same protected environment file.
 State and generated credentials live below /var/db/agent-router; runtime files
 live below /var/run/agent-router. agent_router_config, agent_router_env_file,
 agent_router_flags and agent_router_user are rc.conf overrides. Overrides must
-be readable by the selected account. The rc service still needs guest proof.
+be readable by the selected account.
 
 Managed rate-limit shutdown
 ---------------------------
@@ -181,3 +178,26 @@ addresses and ports, credential modes, runner errors. These differ:
   * A failed resource provider ends `aigw run`; envoy-gateway only logs it.
     Both are upstream's choices.
   * Tests that upstream does not vendor exist in net/envoy-gateway only.
+
+Guest test
+----------
+net/envoy-gateway/files/guest/guest-envoy.sh tests this port together with
+www/envoy, net/envoy-ratelimit and net/envoy-gateway. On 2026-12-25 all 113
+checks passed; net/envoy-gateway's README.5BSD gives the system and how to
+run it. The backend was a local stand-in for an OpenAI-style server that
+reports 10 tokens per answer. For this port the checks cover:
+
+- refusal to start with empty or upstream-default seeds;
+- a chat request, a streamed one, and refusal of an unknown model;
+- the service account, private state, metrics, seeds absent from the process
+  arguments, and the listeners: only 1975 and 19003 are open beyond loopback;
+- a budget of 25 tokens per user and day: three answers of 10 tokens are
+  served and counted as 30 in Redis, the next request is refused, and another
+  user is not affected. A request is admitted while the count is below the
+  limit, so a user can exceed it by the cost of the answers in progress;
+- requests refused while Redis is down;
+- the provider key and a seed not reaching the rate-limit service;
+- no process left behind after a stop or after the program is killed.
+
+Not tested: Kubernetes mode, real providers, the MCP proxy, budgets with
+streamed answers, --rate-limit-fail-open, the timeout, and load.

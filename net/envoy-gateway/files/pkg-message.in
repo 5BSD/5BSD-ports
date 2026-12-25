@@ -12,9 +12,8 @@ Standalone mode is experimental upstream. To try the local file provider:
   4. Place Gateway API resources under %%ETCDIR%%/resources.
 
 The host provider runs Envoy from the matching www/envoy package. Kubernetes
-mode is not qualified on 5BSD. Standalone service operation still needs guest
-qualification. README.5BSD lists every listener, its address and the settings
-that change it.
+mode has not been run on 5BSD. README.5BSD lists every listener, its address
+and the settings that change it, and what was tested.
 EOM
 }
 ]

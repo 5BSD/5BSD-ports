@@ -2,14 +2,13 @@ Envoy Gateway on 5BSD
 ====================
 
 This port builds the upstream Envoy Gateway 1.10.1 Go programs. The
-standalone file-provider mode is experimental upstream and is not qualified
-for production on 5BSD. Kubernetes mode has not been qualified on 5BSD.
+standalone file-provider mode is experimental upstream; it passed the guest
+test described under "Guest test". Kubernetes mode has not been run on 5BSD.
 
 Standalone mode uses the matching Envoy Proxy binary from www/envoy. The port
 patches the host runner to use that local binary rather than downloading Envoy
 on startup. The package provides an rc.d service that runs the controller and
-managed Envoy process as the unprivileged `envoy_gateway` account; that service
-is not guest-qualified yet.
+managed Envoy process as the unprivileged `envoy_gateway` account.
 
 Copy `standalone.yaml.sample` to `standalone.yaml`, then generate the local
 certificates into the service account's private config directory:
@@ -85,8 +84,8 @@ a rate-limit service that cannot bind one of its ports, exit with an error
 that names the address. A failed bind of the admin, metrics, health or Wasm
 listener is only logged, as upstream does.
 
-Native global rate limiting (pending guest qualification)
----------------------------------------------------------
+Native global rate limiting
+---------------------------
 The host backend can manage the packaged envoy-ratelimit executable as a
 child of the controller's unprivileged account. Configure `rateLimit.backend`
 with type Redis and an explicit `redis.url` (host:port); supply global
@@ -98,8 +97,7 @@ appropriate `rateLimit.timeout` for the deployment.
 
 Generated local credentials secure the gRPC connections with mTLS.
 Kubernetes Redis secret references, client-certificate references, and
-rate-limit telemetry settings are rejected in host mode. Runtime and token
-limit qualification remain pending.
+rate-limit telemetry settings are rejected in host mode.
 
 The service does not inherit the controller's environment. It receives the
 settings the controller decides and nothing else, not even TZ. To give it one
@@ -153,3 +151,38 @@ reads the files once, at start: restart the service after replacing them.
 daemon(8) -u sets HOME to the service account's home directory,
 /var/db/envoy-gateway for the packaged account. The Wasm module cache is in
 .eg/wasm below it.
+
+Guest test
+----------
+files/guest/guest-envoy.sh tests www/envoy, net/envoy-ratelimit, this port and
+net/agent-router together, as installed packages started by their rc.d
+scripts. On 2026-12-25 all 113 checks passed in a disposable bhyve guest on
+Intel (5BSD 16.0-CURRENT, src b608baf1a75 with local changes, GENERIC-TEST).
+For this port the checks cover:
+
+- start, stop, the service account, private modes of the generated keys, and
+  the listeners: only the Gateway's port and 19003 are open beyond loopback;
+- no route served without certificates; refusal to start with an xDS address
+  that is not allowed or with a stop grace above rcshutdown_timeout;
+- routing by host name, and a changed route file taking effect while running;
+- a limit of 3 requests per user, counted in Redis: the fourth is refused,
+  another user is not affected, requests are refused while Redis is down with
+  failClosed, and service resumes when it returns;
+- no process left behind after a stop or after the controller is killed, and
+  the controller exiting when Envoy or the rate-limit service dies;
+- the controller's environment not reaching the rate-limit service.
+
+It also runs unit tests this port adds, for the host settings, the health
+address, the offline client and start errors. They are compiled on a build host
+from the patched source (`go test -c` in internal/provider/file,
+internal/provider/kubernetes and the host-settings package, for each port) and
+delivered as unit-{eg,ar}-{file,kube,config}.test; without them those checks
+fail.
+
+Not tested: Kubernetes mode, load, TLS or authentication towards Redis, the
+default (pass) behaviour when Redis is down, a rate-limit service that
+outlives its stop grace, and IPv6 clients of a Gateway.
+
+Run the script as root in a disposable guest only: it installs packages,
+overwrites configuration and kills processes. Its header lists the files it
+needs beside it.
