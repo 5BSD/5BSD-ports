@@ -34,6 +34,7 @@ Listeners of `aigw run`
     127.0.0.1:18002           Wasm module server, TLS      -
     127.0.0.1:19000           Gateway controller admin     -
     127.0.0.1:19001           Gateway controller metrics   ENVOY_GATEWAY_HOST_METRICS_ADDRESS
+    127.0.0.1:18082           controller health probes     ENVOY_GATEWAY_HOST_HEALTH_PORT
     127.0.0.1:18080           rate-limit service, HTTP     ENVOY_GATEWAY_HOST_RATELIMIT_HTTP_PORT
     127.0.0.1:18081           rate-limit service, gRPC     ENVOY_GATEWAY_HOST_RATELIMIT_GRPC_PORT
     none                      rate-limit service, debug    ENVOY_GATEWAY_HOST_RATELIMIT_DEBUG_PORT
@@ -46,8 +47,9 @@ Listeners of `aigw run`
                               the sample)
 
 18001, 18080 and 18081 exist only when rate limiting is enabled. Upstream
-binds 18000, 18002, 19001 and 1064 to every address. The port changes this for
-`aigw run` only: the listeners of a Kubernetes deployment are upstream's. An
+binds 18000, 18002, 19001 and 1064 to every address, and the health probes to
+every address at port 8081. The port changes this for `aigw run` only: the
+listeners of a Kubernetes deployment are upstream's. An
 empty --admin-address restores every address. The Envoy readiness listener is
 upstream's: it answers health checks only and is not restricted to loopback.
 

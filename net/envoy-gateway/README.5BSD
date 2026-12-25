@@ -33,6 +33,7 @@ Listeners in standalone mode
     127.0.0.1:18002           Wasm module server, TLS      -
     127.0.0.1:19000           controller admin             admin.address in the configuration file
     127.0.0.1:19001           controller metrics           ENVOY_GATEWAY_HOST_METRICS_ADDRESS
+    127.0.0.1:18082           controller health probes     ENVOY_GATEWAY_HOST_HEALTH_PORT
     127.0.0.1:18080           rate-limit service, HTTP     ENVOY_GATEWAY_HOST_RATELIMIT_HTTP_PORT
     127.0.0.1:18081           rate-limit service, gRPC     ENVOY_GATEWAY_HOST_RATELIMIT_GRPC_PORT
     none                      rate-limit service, debug    ENVOY_GATEWAY_HOST_RATELIMIT_DEBUG_PORT
@@ -41,10 +42,13 @@ Listeners in standalone mode
     every address:<port>      the listeners of each Gateway resource
 
 18001, 18080 and 18081 exist only when rate limiting is configured. Upstream
-binds 18000, 18002 and 19001 to every address; this port does so only in
-Kubernetes mode, where the pod network separates them. The Envoy readiness listener is upstream's: it
-answers health checks only and is not restricted to loopback, so filter it if
-the host is reachable from an untrusted network.
+binds 18000, 18002 and 19001 to every address, and serves the health probes
+(/healthz, /readyz) on every address at port 8081; this port does so only
+outside standalone mode. The probes have another port here because 8081 is a
+common choice of other services, the SPIRE server among them. The Envoy
+readiness listener is upstream's: it answers health checks only and is not
+restricted to loopback, so filter it if the host is reachable from an
+untrusted network.
 
 The ENVOY_GATEWAY_HOST_* variables are read once, from the environment of the
 controller. They are checked at start in either mode, so an invalid value
@@ -55,6 +59,7 @@ standalone mode. With the rc.d service:
 
   ENVOY_GATEWAY_HOST_XDS_ADDRESS             127.0.0.1 (default) or 0.0.0.0
   ENVOY_GATEWAY_HOST_METRICS_ADDRESS         any IP address; 127.0.0.1
+  ENVOY_GATEWAY_HOST_HEALTH_PORT             18082
   ENVOY_GATEWAY_HOST_RATELIMIT_XDS_PORT      18001
   ENVOY_GATEWAY_HOST_RATELIMIT_HTTP_PORT     18080
   ENVOY_GATEWAY_HOST_RATELIMIT_GRPC_PORT     18081
@@ -77,8 +82,8 @@ The remaining ports are fixed, so one host network stack (or vnet jail) can
 run one Gateway or Agent Router controller. Separate accounts or HTTP listener
 ports do not change that. A controller that cannot bind an xDS listener, and
 a rate-limit service that cannot bind one of its ports, exit with an error
-that names the address. A failed bind of the admin, metrics or Wasm listener
-is only logged, as upstream does.
+that names the address. A failed bind of the admin, metrics, health or Wasm
+listener is only logged, as upstream does.
 
 Native global rate limiting (pending guest qualification)
 ---------------------------------------------------------

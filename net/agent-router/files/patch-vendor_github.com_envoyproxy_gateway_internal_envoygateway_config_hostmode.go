@@ -1,6 +1,6 @@
 --- /dev/null
 +++ vendor/github.com/envoyproxy/gateway/internal/envoygateway/config/hostmode.go
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,189 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
 +// The full text of the Apache license is available in the LICENSE file at
@@ -27,6 +27,9 @@
 +	// HostMetricsAddressEnv selects the address of the controller's
 +	// Prometheus metrics endpoint.
 +	HostMetricsAddressEnv = "ENVOY_GATEWAY_HOST_METRICS_ADDRESS"
++	// HostHealthPortEnv selects the loopback port of the controller's health
++	// probes.
++	HostHealthPortEnv = "ENVOY_GATEWAY_HOST_HEALTH_PORT"
 +	// HostRateLimitXDSPortEnv selects the loopback port of the xDS server
 +	// that configures the managed rate-limit service.
 +	HostRateLimitXDSPortEnv = "ENVOY_GATEWAY_HOST_RATELIMIT_XDS_PORT"
@@ -58,6 +61,12 @@
 +	defaultHostRateLimitXDSPort  = 18001
 +	defaultHostRateLimitHTTPPort = 18080
 +	defaultHostRateLimitGRPCPort = 18081
++
++	// Upstream's 8081 is a common port for other services of a host, for
++	// example the SPIRE server.  FreeBSD lets 127.0.0.1:8081 be bound next
++	// to another service's *:8081 and then delivers that service's loopback
++	// connections here, so host mode uses a port beside its own others.
++	defaultHostHealthPort = 18082
 +)
 +
 +// HostSettings is the part of the host-mode configuration that the
@@ -67,6 +76,8 @@
 +	XDSAddress string
 +	// MetricsAddress is the address the metrics endpoint listens on.
 +	MetricsAddress string
++	// HealthPort is the loopback port of the controller's health probes.
++	HealthPort int
 +	// RateLimitXDSPort is the loopback port of the rate-limit xDS server.
 +	RateLimitXDSPort int
 +	// RateLimitHTTPPort is the loopback HTTP port of the managed
@@ -91,6 +102,7 @@
 +	return HostSettings{
 +		XDSAddress:        HostLoopbackAddress,
 +		MetricsAddress:    HostLoopbackAddress,
++		HealthPort:        defaultHostHealthPort,
 +		RateLimitXDSPort:  defaultHostRateLimitXDSPort,
 +		RateLimitHTTPPort: defaultHostRateLimitHTTPPort,
 +		RateLimitGRPCPort: defaultHostRateLimitGRPCPort,
@@ -132,6 +144,7 @@
 +		port     *int
 +		optional bool
 +	}{
++		{name: HostHealthPortEnv, port: &settings.HealthPort},
 +		{name: HostRateLimitXDSPortEnv, port: &settings.RateLimitXDSPort},
 +		{name: HostRateLimitHTTPPortEnv, port: &settings.RateLimitHTTPPort},
 +		{name: HostRateLimitGRPCPortEnv, port: &settings.RateLimitGRPCPort},

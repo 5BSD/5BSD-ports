@@ -1,6 +1,6 @@
 --- /dev/null
 +++ vendor/github.com/envoyproxy/gateway/internal/envoygateway/config/hostmode_test.go
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,185 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
 +// The full text of the Apache license is available in the LICENSE file at
@@ -34,6 +34,7 @@
 +			want: HostSettings{
 +				XDSAddress:        "127.0.0.1",
 +				MetricsAddress:    "127.0.0.1",
++				HealthPort:        18082,
 +				RateLimitXDSPort:  18001,
 +				RateLimitHTTPPort: 18080,
 +				RateLimitGRPCPort: 18081,
@@ -44,6 +45,7 @@
 +			env: map[string]string{
 +				HostXDSAddressEnv:         "0.0.0.0",
 +				HostMetricsAddressEnv:     "::1",
++				HostHealthPortEnv:         "28003",
 +				HostRateLimitXDSPortEnv:   "28001",
 +				HostRateLimitHTTPPortEnv:  "28080",
 +				HostRateLimitGRPCPortEnv:  "28081",
@@ -53,6 +55,7 @@
 +			want: HostSettings{
 +				XDSAddress:         "0.0.0.0",
 +				MetricsAddress:     "::1",
++				HealthPort:         28003,
 +				RateLimitXDSPort:   28001,
 +				RateLimitHTTPPort:  28080,
 +				RateLimitGRPCPort:  28081,
@@ -132,6 +135,11 @@
 +			name:     "debug port on a default port",
 +			env:      map[string]string{HostRateLimitDebugPortEnv: "18081"},
 +			variable: HostRateLimitDebugPortEnv,
++		},
++		{
++			name:     "health port on a rate-limit port",
++			env:      map[string]string{HostHealthPortEnv: "18080"},
++			variable: HostHealthPortEnv,
 +		},
 +		{
 +			name:     "stop grace without a unit",
