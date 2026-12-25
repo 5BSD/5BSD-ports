@@ -1,4 +1,4 @@
---- /dev/null
+--- vendor/github.com/tetratelabs/func-e/internal/envoy/proc_attr_freebsd.go.orig
 +++ vendor/github.com/tetratelabs/func-e/internal/envoy/proc_attr_freebsd.go
 @@ -0,0 +1,14 @@
 +// Copyright func-e contributors

@@ -1,4 +1,4 @@
---- /dev/null
+--- vendor/github.com/envoyproxy/gateway/internal/metrics/hostmode_test.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/metrics/hostmode_test.go
 @@ -0,0 +1,60 @@
 +// Copyright Envoy Gateway Authors
@@ -38,7 +38,7 @@
 +}
 +
 +// The host-mode metrics endpoint listens on loopback unless the host settings
-+// select another address; Kubernetes mode keeps the upstream address.
++// select another address; Kubernetes mode keeps its address.
 +func TestMetricsListenAddress(t *testing.T) {
 +	port := strconv.Itoa(egv1a1.GatewayMetricsPort)
 +

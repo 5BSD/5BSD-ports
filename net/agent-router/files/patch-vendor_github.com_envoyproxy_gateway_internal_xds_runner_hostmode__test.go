@@ -1,4 +1,4 @@
---- /dev/null
+--- vendor/github.com/envoyproxy/gateway/internal/xds/runner/hostmode_test.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/xds/runner/hostmode_test.go
 @@ -0,0 +1,59 @@
 +// Copyright Envoy Gateway Authors
@@ -53,7 +53,7 @@
 +	require.Equal(t, net.JoinHostPort("0.0.0.0", port), r.listenAddress())
 +}
 +
-+// Kubernetes mode keeps the upstream address whatever the host settings say.
++// Kubernetes mode keeps its address whatever the host settings say.
 +func TestKubernetesXdsListenAddress(t *testing.T) {
 +	cfg, err := config.New(io.Discard, io.Discard)
 +	require.NoError(t, err)

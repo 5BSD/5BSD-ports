@@ -3,12 +3,13 @@
   message: <<EOM
 Agent Router %%DISTVERSION%% on 5BSD
 
-For `aigw run`, set unique, high-entropy AIGW_MCP_SESSION_ENCRYPTION_SEED and
-AIGW_FILE_ID_ENCRYPTION_SEED values in its environment before exposing the
-listener to untrusted or multi-tenant clients. The standalone CLI otherwise
-uses the published "default-insecure-seed" defaults. Keep production seeds
-out of command-line arguments and protect the environment or secret store
-used to provide them.
+`aigw run` listens on 127.0.0.1. --listen-address or AIGW_LISTEN_ADDRESS
+selects another address. The program does not authenticate clients: to serve
+other machines, put a proxy that does in front of it.
+
+Without AIGW_MCP_SESSION_ENCRYPTION_SEED and AIGW_FILE_ID_ENCRYPTION_SEED,
+`aigw run` generates random seeds and keeps them in its configuration
+directory. Every machine that serves the same clients needs the same seeds.
 
 Upstream documents `aigw run` for Linux and macOS. README.5BSD says what was
 tested on 5BSD. For a local OpenAI-compatible backend, set OPENAI_API_KEY
@@ -23,7 +24,7 @@ independent private seeds in environment (generate each with openssl rand
 -hex 32), keep it root:agent_router mode 0640, then enable agent_router_enable=YES.
 The service runs as agent_router and keeps state in /var/db/agent-router.
 The sample routes the local-test model to 127.0.0.1:8080; edit it for your
-backend. Its HTTP listener, port 1975, accepts connections on every address.
+backend. Its HTTP listener is 127.0.0.1:1975.
 
 Native global token limiting is available through --rate-limit-redis-url or
 AIGW_RATELIMIT_REDIS_URL together with BackendTrafficPolicy token-cost rules.

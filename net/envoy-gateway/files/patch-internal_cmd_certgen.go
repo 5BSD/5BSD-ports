@@ -4,8 +4,8 @@
  	}
  	log := cfg.Logger
  
-+	// Local files serve the host provider's loopback xDS endpoints. Select
-+	// that identity before generation; Kubernetes defaults omit localhost.
++	// Local certificates serve the host provider, whose managed processes connect
++	// over localhost, a name the Kubernetes provider's certificates lack.
 +	if local {
 +		cfg.EnvoyGateway.Provider = &egv1a1.EnvoyGatewayProvider{Type: egv1a1.ProviderTypeCustom}
 +	}

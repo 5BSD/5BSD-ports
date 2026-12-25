@@ -16,59 +16,65 @@
  	"github.com/envoyproxy/gateway/internal/utils/path"
  )
  
-+// healthProbePort is the port upstream serves the health probes on.
++// healthProbePort is the port of the health probes, except in host mode.
 +const healthProbePort = "8081"
 +
  type Provider struct {
  	paths        []string
  	logger       logr.Logger
-@@ -39,6 +44,8 @@
- 	store        *resourcesStore
- 	status       *StatusHandler
+@@ -41,6 +46,9 @@
  	envoyGateway *egv1a1.EnvoyGateway
+ 	svr          *config.Server
+ 
 +	// healthAddress is the address the health probes are served on.
 +	healthAddress string
- 
++
  	// ready indicates whether the provider can start watching filesystem events.
  	ready atomic.Bool
-@@ -71,7 +78,19 @@
- 		status:       statusHandler,
+ 
+@@ -73,9 +81,21 @@
  		envoyGateway: svr.EnvoyGateway,
+ 		svr:          svr,
  		errors:       errors,
 +
 +		healthAddress: healthProbeAddress(svr),
  	}, nil
-+}
-+
-+// healthProbeAddress returns upstream's address, except in host mode.  There
-+// only the host itself probes the controller, and the network stack is shared
+ }
+ 
++// healthProbeAddress returns every address, except in host mode. There only
++// the host itself probes the controller, and the network stack is shared
 +// with services for which 8081 is a common choice.
 +func healthProbeAddress(svr *config.Server) string {
 +	if svr.EnvoyGateway.GetEnvoyGatewayProvider().IsRunningOnHost() {
 +		return net.JoinHostPort(config.HostLoopbackAddress, strconv.Itoa(svr.HostSettings().HealthPort))
 +	}
 +	return net.JoinHostPort("", healthProbePort)
- }
- 
++}
++
  func (p *Provider) Type() egv1a1.ProviderType {
-@@ -100,8 +119,15 @@
+ 	return egv1a1.ProviderTypeCustom
+ }
+@@ -101,9 +121,9 @@
+ 
  	// workers tracks the goroutines that write to shared state so Start can
  	// block until they've actually exited, rather than returning as soon as
- 	// ctx is cancelled while they're still running.
-+	//
-+	// They end with ctx, so cancel it before waiting: after a panic below, the
-+	// caller's ctx is still live, and waiting for it would hide the panic.
-+	ctx, cancel := context.WithCancel(ctx)
+-	// ctx is cancelled while they're still running.
++	// ctx is cancelled while they're still running. Wait only on the ctx.Done
++	// return: a deferred Wait would hold a panic in Start until shutdown.
  	var workers sync.WaitGroup
 -	defer workers.Wait()
-+	defer func() {
-+		cancel()
-+		workers.Wait()
-+	}()
  	workers.Go(func() {
  		p.startReconciling(ctx, wg)
  	})
-@@ -234,7 +260,7 @@
+@@ -146,6 +166,7 @@
+ 	for {
+ 		select {
+ 		case <-ctx.Done():
++			workers.Wait()
+ 			return nil
+ 		case event := <-aggCh:
+ 			// Ignore the irrelevant event.
+@@ -236,7 +257,7 @@
  
  	mux := http.NewServeMux()
  	srv := &http.Server{

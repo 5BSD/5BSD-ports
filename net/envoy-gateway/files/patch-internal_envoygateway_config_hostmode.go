@@ -1,6 +1,6 @@
---- /dev/null
+--- internal/envoygateway/config/hostmode.go.orig
 +++ internal/envoygateway/config/hostmode.go
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,206 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
 +// The full text of the Apache license is available in the LICENSE file at
@@ -14,12 +14,13 @@
 +	"net/netip"
 +	"strconv"
 +	"time"
++
++	egv1a1 "github.com/envoyproxy/gateway/api/v1alpha1"
 +)
 +
-+// Host-mode settings are read from the controller's environment, once, when
-+// the server configuration is created.  They apply only when the controller
-+// runs with the host infrastructure provider; Kubernetes deployments keep the
-+// upstream listeners.
++// Host-mode settings are read from the controller's environment together with
++// the EnvoyGateway configuration. They are read only when that configuration
++// selects the host infrastructure provider.
 +const (
 +	// HostXDSAddressEnv selects the address of the xDS server the managed
 +	// Envoy proxies connect to.
@@ -42,9 +43,9 @@
 +	// HostRateLimitDebugPortEnv, when set, makes the managed rate-limit
 +	// service open its debug listener on that loopback port.
 +	HostRateLimitDebugPortEnv = "ENVOY_GATEWAY_HOST_RATELIMIT_DEBUG_PORT"
-+	// HostRateLimitStopGraceEnv, when set, bounds how long the controller
-+	// waits for the managed rate-limit service to finish after SIGTERM
-+	// before it sends SIGKILL.
++	// HostRateLimitStopGraceEnv selects how long the controller waits for
++	// the managed rate-limit service to finish after SIGTERM before it sends
++	// SIGKILL.
 +	HostRateLimitStopGraceEnv = "ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE"
 +)
 +
@@ -52,21 +53,24 @@
 +	// HostLoopbackAddress is the address the managed processes of one host
 +	// use to reach each other.
 +	HostLoopbackAddress = "127.0.0.1"
-+	// hostWildcardAddress is the address upstream binds the xDS server to.
++	// hostWildcardAddress is every IPv4 address.
 +	hostWildcardAddress = "0.0.0.0"
 +
 +	// The default rate-limit xDS port is the one a Kubernetes deployment
-+	// uses; the two service ports are the ones this host mode has used
-+	// since it first managed the service.
++	// uses.
 +	defaultHostRateLimitXDSPort  = 18001
 +	defaultHostRateLimitHTTPPort = 18080
 +	defaultHostRateLimitGRPCPort = 18081
 +
-+	// Upstream's 8081 is a common port for other services of a host, for
-+	// example the SPIRE server.  FreeBSD lets 127.0.0.1:8081 be bound next
++	// The 8081 of a Kubernetes deployment is a common port for other services
++	// of a host, for example the SPIRE server. FreeBSD lets 127.0.0.1:8081 be bound next
 +	// to another service's *:8081 and then delivers that service's loopback
 +	// connections here, so host mode uses a port beside its own others.
 +	defaultHostHealthPort = 18082
++
++	// The managed Envoy proxies have exited before the rate-limit service is
++	// asked to stop, so it has no requests left to finish.
++	defaultHostRateLimitStopGrace = 30 * time.Second
 +)
 +
 +// HostSettings is the part of the host-mode configuration that the
@@ -90,22 +94,22 @@
 +	// service's debug listener.  Zero means the service opens none.
 +	RateLimitDebugPort int
 +	// RateLimitStopGrace is how long a stop waits for the managed
-+	// rate-limit service after SIGTERM before it sends SIGKILL.  Zero
-+	// means the stop waits for the service to finish without a bound.
++	// rate-limit service after SIGTERM before it sends SIGKILL.
 +	RateLimitStopGrace time.Duration
 +}
 +
 +// DefaultHostSettings returns the host-mode settings of a controller whose
-+// environment selects nothing: every listener on loopback, no rate-limit
-+// debug listener and no forced kill.
++// environment selects nothing: every listener on loopback and no rate-limit
++// debug listener.
 +func DefaultHostSettings() HostSettings {
 +	return HostSettings{
-+		XDSAddress:        HostLoopbackAddress,
-+		MetricsAddress:    HostLoopbackAddress,
-+		HealthPort:        defaultHostHealthPort,
-+		RateLimitXDSPort:  defaultHostRateLimitXDSPort,
-+		RateLimitHTTPPort: defaultHostRateLimitHTTPPort,
-+		RateLimitGRPCPort: defaultHostRateLimitGRPCPort,
++		XDSAddress:         HostLoopbackAddress,
++		MetricsAddress:     HostLoopbackAddress,
++		HealthPort:         defaultHostHealthPort,
++		RateLimitXDSPort:   defaultHostRateLimitXDSPort,
++		RateLimitHTTPPort:  defaultHostRateLimitHTTPPort,
++		RateLimitGRPCPort:  defaultHostRateLimitGRPCPort,
++		RateLimitStopGrace: defaultHostRateLimitStopGrace,
 +	}
 +}
 +
@@ -113,6 +117,20 @@
 +// as the managed Envoy proxies reach it.
 +func (h HostSettings) RateLimitServiceURL() string {
 +	return "grpc://" + net.JoinHostPort(HostLoopbackAddress, strconv.Itoa(h.RateLimitGRPCPort))
++}
++
++// LoadHostSettings returns the host-mode settings for eg. The environment is
++// read, and has to be valid, only when eg selects the host infrastructure
++// provider: the settings have no effect on any other deployment.
++func LoadHostSettings(eg *egv1a1.EnvoyGateway, lookup func(string) (string, bool)) (*HostSettings, error) {
++	settings := DefaultHostSettings()
++	if eg.GetEnvoyGatewayProvider().IsRunningOnHost() {
++		var err error
++		if settings, err = HostSettingsFromEnvironment(lookup); err != nil {
++			return nil, err
++		}
++	}
++	return &settings, nil
 +}
 +
 +// HostSettingsFromEnvironment returns the host-mode settings selected by the
@@ -174,8 +192,7 @@
 +			return HostSettings{}, fmt.Errorf("%s=%q: not a duration: %w", HostRateLimitStopGraceEnv, value, err)
 +		}
 +		if grace <= 0 {
-+			return HostSettings{}, fmt.Errorf("%s=%q: the stop grace is positive; leave the variable unset to wait without a bound",
-+				HostRateLimitStopGraceEnv, value)
++			return HostSettings{}, fmt.Errorf("%s=%q: the stop grace must be positive", HostRateLimitStopGraceEnv, value)
 +		}
 +		settings.RateLimitStopGrace = grace
 +	}
@@ -183,7 +200,7 @@
 +}
 +
 +// HostSettings returns the server's host-mode settings, the defaults for a
-+// Server that was not made by New.
++// Server that loaded none.
 +func (s *Server) HostSettings() HostSettings {
 +	if s == nil || s.Host == nil {
 +		return DefaultHostSettings()

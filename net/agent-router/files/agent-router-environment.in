@@ -10,6 +10,10 @@ AIGW_FILE_ID_ENCRYPTION_SEED=''
 # passes when the service cannot decide it (default: it is refused).
 # AIGW_RATELIMIT_TIMEOUT='1s'
 # AIGW_RATELIMIT_FAIL_OPEN='false'
-# Listener settings; README.5BSD lists all of them with their defaults.
+# Address of the listeners in config.yaml.  With 127.0.0.1, the default, only
+# this machine can connect.  0.0.0.0 accepts other machines; put a proxy that
+# authenticates clients in front, as this program does not.
+# AIGW_LISTEN_ADDRESS='127.0.0.1'
+# Other listener settings; README.5BSD lists all of them with their defaults.
 # ENVOY_GATEWAY_HOST_METRICS_ADDRESS='127.0.0.1'
 # The shutdown grace is set in rc.conf: agent_router_ratelimit_stop_grace.

@@ -1,4 +1,4 @@
---- /dev/null
+--- cmd/envoy-gateway/root/runner_exit_test.go.orig
 +++ cmd/envoy-gateway/root/runner_exit_test.go
 @@ -0,0 +1,73 @@
 +// Copyright Envoy Gateway Authors

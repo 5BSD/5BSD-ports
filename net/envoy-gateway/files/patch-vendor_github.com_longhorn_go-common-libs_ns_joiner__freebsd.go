@@ -1,4 +1,4 @@
---- /dev/null
+--- vendor/github.com/longhorn/go-common-libs/ns/joiner_freebsd.go.orig
 +++ vendor/github.com/longhorn/go-common-libs/ns/joiner_freebsd.go
 @@ -0,0 +1,7 @@
 +package ns

@@ -1,6 +1,6 @@
---- /dev/null
+--- internal/envoygateway/config/hostmode_test.go.orig
 +++ internal/envoygateway/config/hostmode_test.go
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,206 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
 +// The full text of the Apache license is available in the LICENSE file at
@@ -9,11 +9,12 @@
 +package config
 +
 +import (
-+	"io"
 +	"testing"
 +	"time"
 +
 +	"github.com/stretchr/testify/require"
++
++	egv1a1 "github.com/envoyproxy/gateway/api/v1alpha1"
 +)
 +
 +func hostEnvironment(env map[string]string) func(string) (string, bool) {
@@ -32,12 +33,13 @@
 +		{
 +			name: "nothing set keeps every listener on loopback",
 +			want: HostSettings{
-+				XDSAddress:        "127.0.0.1",
-+				MetricsAddress:    "127.0.0.1",
-+				HealthPort:        18082,
-+				RateLimitXDSPort:  18001,
-+				RateLimitHTTPPort: 18080,
-+				RateLimitGRPCPort: 18081,
++				XDSAddress:         "127.0.0.1",
++				MetricsAddress:     "127.0.0.1",
++				HealthPort:         18082,
++				RateLimitXDSPort:   18001,
++				RateLimitHTTPPort:  18080,
++				RateLimitGRPCPort:  18081,
++				RateLimitStopGrace: 30 * time.Second,
 +			},
 +		},
 +		{
@@ -170,18 +172,37 @@
 +	require.Equal(t, "grpc://127.0.0.1:28081", HostSettings{RateLimitGRPCPort: 28081}.RateLimitServiceURL())
 +}
 +
-+// New reads the settings from the process environment and refuses a setting
-+// it cannot use.
-+func TestNewReadsHostSettings(t *testing.T) {
-+	t.Setenv(HostRateLimitGRPCPortEnv, "28081")
-+	server, err := New(io.Discard, io.Discard)
-+	require.NoError(t, err)
-+	require.Equal(t, 28081, server.HostSettings().RateLimitGRPCPort)
++// The environment is the host infrastructure provider's: every other deployment
++// starts whatever the variables say.
++func TestLoadHostSettings(t *testing.T) {
++	host := &egv1a1.EnvoyGateway{EnvoyGatewaySpec: egv1a1.EnvoyGatewaySpec{
++		Provider: &egv1a1.EnvoyGatewayProvider{
++			Type: egv1a1.ProviderTypeCustom,
++			Custom: &egv1a1.EnvoyGatewayCustomProvider{
++				Infrastructure: &egv1a1.EnvoyGatewayInfrastructureProvider{
++					Type: egv1a1.InfrastructureProviderTypeHost,
++					Host: &egv1a1.EnvoyGatewayHostInfrastructureProvider{},
++				},
++			},
++		},
++	}}
++	valid := hostEnvironment(map[string]string{HostRateLimitGRPCPortEnv: "28081"})
++	invalid := hostEnvironment(map[string]string{HostRateLimitGRPCPortEnv: "grpc"})
 +
-+	t.Setenv(HostRateLimitGRPCPortEnv, "grpc")
-+	_, err = New(io.Discard, io.Discard)
++	settings, err := LoadHostSettings(host, valid)
++	require.NoError(t, err)
++	require.Equal(t, 28081, settings.RateLimitGRPCPort)
++	_, err = LoadHostSettings(host, invalid)
 +	require.ErrorContains(t, err, HostRateLimitGRPCPortEnv)
 +
++	for _, lookup := range []func(string) (string, bool){valid, invalid} {
++		settings, err = LoadHostSettings(egv1a1.DefaultEnvoyGateway(), lookup)
++		require.NoError(t, err)
++		require.Equal(t, DefaultHostSettings(), *settings)
++	}
++}
++
++func TestHostSettingsDefaults(t *testing.T) {
 +	var unset *Server
 +	require.Equal(t, DefaultHostSettings(), unset.HostSettings())
 +	require.Equal(t, DefaultHostSettings(), (&Server{}).HostSettings())

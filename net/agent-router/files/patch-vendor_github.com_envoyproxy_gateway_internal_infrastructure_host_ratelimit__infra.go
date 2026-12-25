@@ -1,6 +1,6 @@
 --- vendor/github.com/envoyproxy/gateway/internal/infrastructure/host/ratelimit_infra.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/infrastructure/host/ratelimit_infra.go
-@@ -7,18 +7,277 @@
+@@ -7,18 +7,276 @@
  
  import (
  	"context"
@@ -20,7 +20,8 @@
  )
  
 -// TODO: add ratelimit support for host infra
-+// Set by the port to the packaged executable's absolute path.
++// rateLimitBinaryPath is the managed service's executable. A package sets the
++// installed path at link time.
 +var rateLimitBinaryPath = "envoy-ratelimit"
  
 -// CreateOrUpdateRateLimitInfra creates the managed host rate limit process, if it doesn't exist.
@@ -70,6 +71,9 @@
 +	if redis.URLRef != nil || redis.URL == nil || *redis.URL == "" {
 +		return fmt.Errorf("host rate limiting requires an explicit Redis URL; Kubernetes URL secrets are unsupported")
 +	}
++	if strings.Contains(*redis.URL, ",") {
++		return fmt.Errorf("host rate limiting supports a single Redis server, not a Sentinel or Cluster list")
++	}
 +	if redis.TLS != nil && redis.TLS.CertificateRef != nil {
 +		return fmt.Errorf("host rate limiting cannot resolve Kubernetes Redis client certificate references")
 +	}
@@ -113,18 +117,11 @@
 +	cmd.Dir = dataDir
 +	cmd.Stdout, cmd.Stderr = i.Stdout, i.Stderr
 +	cmd.Env = env
-+	// The kernel kills the service when this process exits without having
-+	// stopped it (procctl(2) PROC_PDEATHSIG_CTL): nobody is left to give it a
-+	// stop grace, and it keeps no state outside Redis.  An orderly stop goes
-+	// through cmd.Cancel below.  The service gets its own process group, so a
-+	// terminal's interrupt reaches the controller, which then stops the
-+	// service in order, and not the service directly.
-+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
-+	// Request graceful shutdown.  WaitDelay is the configured stop grace:
-+	// when it is positive the service is killed that long after the request,
-+	// when it is zero the stop waits for the service to finish.
++	cmd.SysProcAttr = rateLimitSysProcAttr()
++	// Request graceful shutdown, and kill the service when the configured
++	// stop grace has passed.
 +	cmd.Cancel = func() error {
-+		err := cmd.Process.Signal(syscall.SIGTERM)
++		err := stopRateLimitProcess(cmd.Process)
 +		if errors.Is(err, os.ErrProcessDone) {
 +			return nil
 +		}
@@ -182,7 +179,9 @@
 +		"CONFIG_TYPE=GRPC_XDS_SOTW",
 +		"CONFIG_GRPC_XDS_SERVER_URL=" + rateLimitLoopback(settings.RateLimitXDSPort),
 +		"CONFIG_GRPC_XDS_NODE_ID=envoy-ratelimit",
-+		"FORCE_START_WITHOUT_INITIAL_CONFIG=false",
++		// Without a policy there is no configuration to send, and a service
++		// that waits for its first one does not act on SIGTERM.
++		"FORCE_START_WITHOUT_INITIAL_CONFIG=true",
 +		"HEALTHY_WITH_AT_LEAST_ONE_CONFIG_LOADED=true",
 +		"GRPC_SERVER_USE_TLS=true",
 +		"GRPC_SERVER_TLS_CERT=" + cert,

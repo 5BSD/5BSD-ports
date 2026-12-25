@@ -1,5 +1,5 @@
---- internal/infrastructure/host/proxy_infra.go.orig
-+++ internal/infrastructure/host/proxy_infra.go
+--- vendor/github.com/envoyproxy/gateway/internal/infrastructure/host/proxy_infra.go.orig
++++ vendor/github.com/envoyproxy/gateway/internal/infrastructure/host/proxy_infra.go
 @@ -23,6 +23,8 @@
  	"github.com/envoyproxy/gateway/internal/xds/bootstrap"
  )
@@ -35,3 +35,15 @@
  			func_e_api.ConfigHome(i.Paths.ConfigHome),
  			func_e_api.DataHome(i.Paths.DataHome),
  			func_e_api.StateHome(i.Paths.StateHome),
+@@ -126,6 +129,11 @@
+ 			func_e_api.EnvoyOut(i.Stdout),
+ 			func_e_api.EnvoyErr(i.Stderr),
+ 			func_e_api.EnvoyVersion(envoyVersion))
++		if err == nil && pCtx.Err() == nil {
++			// Envoy exits with status 0 after SIGTERM or /quitquitquit, and
++			// nothing starts it again.
++			err = errors.New("envoy exited without being stopped")
++		}
+ 		if err != nil {
+ 			i.Logger.Error(err, "failed to run envoy")
+ 			// If the Envoy process fails to start, notify an unrecoverable error so that the main control

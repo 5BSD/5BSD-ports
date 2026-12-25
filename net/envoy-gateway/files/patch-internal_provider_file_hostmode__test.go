@@ -1,4 +1,4 @@
---- /dev/null
+--- internal/provider/file/hostmode_test.go.orig
 +++ internal/provider/file/hostmode_test.go
 @@ -0,0 +1,40 @@
 +// Copyright Envoy Gateway Authors
@@ -19,7 +19,7 @@
 +)
 +
 +// In host mode the health probes are served on loopback, on the port the host
-+// settings select; every other deployment keeps the upstream address.
++// settings select; every other deployment keeps its address.
 +func TestHealthProbeAddress(t *testing.T) {
 +	server, err := config.New(io.Discard, io.Discard)
 +	require.NoError(t, err)

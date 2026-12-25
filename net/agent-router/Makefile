@@ -1,6 +1,7 @@
 PORTNAME=	agent-router
 DISTVERSIONPREFIX=	v
 DISTVERSION=	1.3.0
+PORTREVISION=	1
 CATEGORIES=	net
 
 MAINTAINER=	kory@5bsd.org
@@ -15,7 +16,7 @@ USE_RC_SUBR=	agent_router
 GO_MODULE=	github.com/envoyproxy/ai-gateway
 GO_TARGET=	./cmd/aigw
 GO_LDFLAGS=	-X github.com/envoyproxy/ai-gateway/internal/version.version=${DISTVERSIONPREFIX}${DISTVERSION}-0-g5bsd \
-		-X main.envoyBinaryPath=${LOCALBASE}/bin/envoy \
+		-X github.com/envoyproxy/gateway/internal/infrastructure/host.envoyBinaryPath=${LOCALBASE}/bin/envoy \
 		-X github.com/envoyproxy/gateway/internal/infrastructure/host.rateLimitBinaryPath=${LOCALBASE}/bin/envoy-ratelimit
 RUN_DEPENDS=	envoy>=1.40.2:www/envoy \
 		envoy-ratelimit>=1.4.1.20261121:net/envoy-ratelimit
@@ -29,6 +30,22 @@ PORTDOCS=	README.5BSD
 OPTIONS_DEFINE=	DOCS
 
 PLIST_FILES=	bin/aigw libexec/agent-router-service
+
+# Envoy Gateway 1.10.1 instead of the 1.10.0 that upstream's go.mod requires.
+# USES=go fetches the modules of go.mod in the distfile directory after
+# post-fetch, and vendors those of go.mod and go.sum in WRKSRC after
+# post-extract.  The extract phase fetches again, possibly as a user who can
+# only read that directory: replace go.mod only if it differs.
+post-fetch:
+	@new=$$(${MKTEMP} -t ${PORTNAME}) && trap '${RM} "$$new"' EXIT && \
+		cd ${DISTDIR}/${DIST_SUBDIR} && ${CAT} ${GO_MODFILE} > "$$new" && \
+		${PATCH} -s -V none -i ${FILESDIR}/extra-patch-go.mod "$$new" && \
+		{ cmp -s "$$new" go.mod || \
+		{ ${RM} go.mod && ${INSTALL_DATA} "$$new" go.mod; }; }
+
+post-extract:
+	@${PATCH} -s -d ${WRKSRC} -i ${FILESDIR}/extra-patch-go.mod go.mod
+	@${PATCH} -s -d ${WRKSRC} -i ${FILESDIR}/extra-patch-go.sum go.sum
 
 post-install:
 	@${MKDIR} ${STAGEDIR}${ETCDIR} ${STAGEDIR}${PREFIX}/libexec
