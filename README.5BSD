@@ -20,7 +20,7 @@ advances latest. Hardware staging belongs under /usr/obj, not a second
 configured hardware update repository or a home-directory repository.
 
 
-Ports 5BSD maintains that FreeBSD does not have (48, 2026-12-24)
+Ports 5BSD maintains that FreeBSD does not have (49, 2026-12-25)
 ----------------------------------------------------------------
 Compared with FreeBSD ports 7ac8cdb2051b (2026-12-14), the last upstream commit
 merged here. A port is listed because this tree carries it, not because it is
@@ -28,6 +28,7 @@ qualified: [BROKEN] ports are unfinished and refuse to build, and the README.5BS
 pkg-message of a port gives its limits. Port Makefiles hold the versions.
 
   Identity, policy and agents
+    net/envoy-ratelimit                  Generic rate limit service for Envoy
     security/openfga                     Relationship-based authorization server (Google Zanzibar style)
     security/spire                       SPIFFE Runtime Environment identity server and agent
 
@@ -96,7 +97,7 @@ it over. Print the current list with:
   l() { git ls-tree -r --name-only $1 | awk -F/ 'NF==3&&$3=="Makefile"&&$1!~/^(Mk|Tools|Templates)$/{print $1"/"$2}' | sort; }
   l $U >/tmp/upstream; l HEAD | comm -13 /tmp/upstream -
 
-FreeBSD ports that carry a 5BSD change (118, 2026-12-24)
+FreeBSD ports that carry a 5BSD change (119, 2026-12-25)
 --------------------------------------------------------
 FreeBSD or the upstream project maintains these; 5BSD keeps only its change.
 
@@ -131,8 +132,8 @@ FreeBSD or the upstream project maintains these; 5BSD keeps only its change.
   sysutils/podman sysutils/py-psutil sysutils/symon
   textproc/py-charset-normalizer textproc/py-markdown-it-py
   textproc/py-mdit-py-plugins textproc/py-packageurl-python
-  textproc/py-pygments textproc/py-textual www/libnghttp2 www/opencloud
-  www/py-quart www/py-quart-trio www/squid www/transproxy
+  textproc/py-pygments textproc/py-textual www/envoy www/libnghttp2
+  www/opencloud www/py-quart www/py-quart-trio www/squid www/transproxy
 
 What 5BSD maintains beyond upstream FreeBSD
 -----------------------------------------
@@ -144,6 +145,10 @@ own user spireagent (810), both daemons disable trace and cores
 token fields), callers in other jails are refused by default
 (jailed_callers), listener rights and Boundary states are locked, and
 daemon(8) restarts both.  Limits in its pkg-message and README.5BSD.
+
+Envoy: www/envoy is brought up to a current release and builds offline from
+checksummed distfiles, with an rc.d service that checks the configuration
+first.  Limits in its README.5BSD.
 
 Inventory checked 2026-11-05 after merging FreeBSD ports main 30927e6a72.
 Upstream is the "freebsd" remote (https://git.freebsd.org/ports.git); later
