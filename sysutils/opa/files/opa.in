@@ -11,7 +11,8 @@
 #			Default: 127.0.0.1:8181 (loopback only)
 # opa_config (path):	Optional OPA configuration file (services, bundles,
 #			decision logs).  Default: %%ETCDIR%%/config.yaml,
-#			used only if it exists.
+#			used only if it exists.  A file named here must
+#			exist, or OPA does not start.
 # opa_policies (str):	Policy and data paths loaded at start.
 #			Default: %%ETCDIR%%/policies
 # opa_flags (str):	Additional "opa run" options.
@@ -27,7 +28,6 @@ load_rc_config "$name"
 
 : ${opa_enable:="NO"}
 : ${opa_addr:="127.0.0.1:8181"}
-: ${opa_config:="%%ETCDIR%%/config.yaml"}
 : ${opa_policies:="%%ETCDIR%%/policies"}
 : ${opa_flags:=""}
 : ${opa_user:="%%OPA_USER%%"}
@@ -37,8 +37,14 @@ _opa_runas=${opa_user}
 _opa_options=${flags:-${opa_flags}}
 unset opa_user opa_flags flags
 
+# Without its configuration OPA would run with no bundles and no decision log.
 _opa_config_arg=""
-if [ -f "${opa_config}" ]; then
+if [ -n "${opa_config}" ]; then
+	required_files="${opa_config}"
+elif [ -f "%%ETCDIR%%/config.yaml" ]; then
+	opa_config="%%ETCDIR%%/config.yaml"
+fi
+if [ -n "${opa_config}" ]; then
 	_opa_config_arg="--config-file ${opa_config}"
 fi
 
@@ -47,5 +53,17 @@ command="/usr/sbin/daemon"
 command_args="-S -T ${name} -P ${pidfile} -u ${_opa_runas} \
 	%%PREFIX%%/bin/opa run --server --addr ${opa_addr} \
 	${_opa_config_arg} ${_opa_options} ${opa_policies}"
+
+start_precmd="${name}_prestart"
+
+# daemon(8) reports success even if the server cannot read its configuration
+# and exits: say so here instead.
+opa_prestart()
+{
+	if [ -n "${opa_config}" ] && ! /usr/bin/su -m "${_opa_runas}" -c \
+	    "test -r '${opa_config}'"; then
+		err 1 "${_opa_runas} cannot read ${opa_config}"
+	fi
+}
 
 run_rc_command "$1"
