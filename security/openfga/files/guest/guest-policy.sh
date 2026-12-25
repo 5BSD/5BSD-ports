@@ -23,6 +23,16 @@ package agent
 default allow := false
 allow if { input.agent == "spiffe://example.org/wl1"; input.action == "read" }
 R
+# A configuration that is named but missing, or not readable for the service, stops the start.
+sysrc -q opa_config=/usr/local/etc/opa/no.yaml >/dev/null
+no opa-missing-config-refused service opa onestart
+echo 'decision_logs: {console: true}' > /usr/local/etc/opa/no.yaml; chmod 600 /usr/local/etc/opa/no.yaml
+no opa-unreadable-config-refused service opa onestart
+no opa-refusals-start-nothing pgrep -x opa
+chgrp opa /usr/local/etc/opa/no.yaml; chmod 640 /usr/local/etc/opa/no.yaml
+yes opa-readable-config-starts service opa onestart
+yes opa-config-reaches-opa sh -c 'sleep 1; ps -axww -o command | grep "opa run" | grep -v grep | grep -q -- "--config-file /usr/local/etc/opa/no.yaml"'
+service opa onestop >/dev/null 2>&1; sysrc -qx opa_config; rm /usr/local/etc/opa/no.yaml
 yes opa-starts service opa onestart
 until_ok 30 fetch -qo - http://127.0.0.1:8181/health && pass opa-healthy || fail opa-healthy
 q=http://127.0.0.1:8181/v1/data/agent/allow
