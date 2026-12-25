@@ -1,0 +1,10 @@
+in-toto records how a piece of software was built and checks that record
+before it is used.  The project owner signs a layout that lists the steps,
+who may carry out each one and which files may pass between them.  Each step
+is run through in-toto, which signs what went in and what came out.
+in-toto-verify then refuses a product if a step is missing, was done by the
+wrong party, or if a file changed on the way.
+
+This is the reference implementation, in Python: the command line tools and
+the library.  in-toto is a graduated project of the Cloud Native Computing
+Foundation.
