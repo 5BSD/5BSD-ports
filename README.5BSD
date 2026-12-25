@@ -20,7 +20,7 @@ advances latest. Hardware staging belongs under /usr/obj, not a second
 configured hardware update repository or a home-directory repository.
 
 
-Ports 5BSD maintains that FreeBSD does not have (49, 2026-12-25)
+Ports 5BSD maintains that FreeBSD does not have (51, 2026-12-25)
 ----------------------------------------------------------------
 Compared with FreeBSD ports 7ac8cdb2051b (2026-12-14), the last upstream commit
 merged here. A port is listed because this tree carries it, not because it is
@@ -28,6 +28,8 @@ qualified: [BROKEN] ports are unfinished and refuse to build, and the README.5BS
 pkg-message of a port gives its limits. Port Makefiles hold the versions.
 
   Identity, policy and agents
+    net/agent-router                     Agent Router: AI and MCP gateway on Envoy
+    net/envoy-gateway                    Control plane that configures Envoy from Gateway API resources
     net/envoy-ratelimit                  Generic rate limit service for Envoy
     security/openfga                     Relationship-based authorization server (Google Zanzibar style)
     security/spire                       SPIFFE Runtime Environment identity server and agent
@@ -148,7 +150,11 @@ daemon(8) restarts both.  Limits in its pkg-message and README.5BSD.
 
 Envoy: www/envoy is brought up to a current release and builds offline from
 checksummed distfiles, with an rc.d service that checks the configuration
-first.  Limits in its README.5BSD.
+first.  net/envoy-gateway (Envoy Gateway control plane) and net/agent-router
+(aigw, AI and MCP gateway) are patched to start the packaged Envoy instead of
+downloading one, and to run net/envoy-ratelimit as a managed child for
+request and token limits.  Standalone mode passed a guest test; Kubernetes
+mode has not been run.  Limits in the README.5BSD of each.
 
 Inventory checked 2026-11-05 after merging FreeBSD ports main 30927e6a72.
 Upstream is the "freebsd" remote (https://git.freebsd.org/ports.git); later

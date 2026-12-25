@@ -10,6 +10,7 @@
     SUBDIR += activemq
     SUBDIR += addrwatch
     SUBDIR += afpfs-ng
+    SUBDIR += agent-router
     SUBDIR += aget
     SUBDIR += akhq
     SUBDIR += akonadi-calendar
@@ -154,6 +155,7 @@
     SUBDIR += empty
     SUBDIR += endlessh
     SUBDIR += enet
+    SUBDIR += envoy-gateway
     SUBDIR += envoy-ratelimit
     SUBDIR += eternalterminal
     SUBDIR += eturnal

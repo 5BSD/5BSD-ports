@@ -1,0 +1,4 @@
+Envoy Gateway provides a control plane for Envoy Proxy. It supports Kubernetes
+deployment and an experimental standalone mode that reads Gateway API
+resources from files and manages a host Envoy process. The standalone mode is
+not recommended for production by upstream.
