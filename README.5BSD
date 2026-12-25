@@ -20,7 +20,7 @@ advances latest. Hardware staging belongs under /usr/obj, not a second
 configured hardware update repository or a home-directory repository.
 
 
-Ports 5BSD maintains that FreeBSD does not have (52, 2026-12-25)
+Ports 5BSD maintains that FreeBSD does not have (53, 2026-12-25)
 ----------------------------------------------------------------
 Compared with FreeBSD ports 7ac8cdb2051b (2026-12-14), the last upstream commit
 merged here. A port is listed because this tree carries it, not because it is
@@ -34,6 +34,7 @@ pkg-message of a port gives its limits. Port Makefiles hold the versions.
     security/openfga                     Relationship-based authorization server (Google Zanzibar style)
     security/py-in-toto                  Framework to record and verify how software was built
     security/spire                       SPIFFE Runtime Environment identity server and agent
+    sysutils/opa-envoy-plugin            Open Policy Agent server that decides requests for Envoy
 
   Kubernetes and containers
     sysutils/cri-o                       Experimental FreeBSD Kubernetes CRI runtime using ocijail

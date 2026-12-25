@@ -1,0 +1,19 @@
+[
+{ type: install
+  message: <<EOM
+To let Envoy ask Open Policy Agent about each request, put Rego policies in
+%%ETCDIR%%/policies and enable the server in /etc/rc.conf:
+
+  opa_envoy_enable="YES"
+
+Envoy's ext_authz filter reaches it at 127.0.0.1:9191 (gRPC), set in
+%%ETCDIR%%/config.yaml.  The REST API is on 127.0.0.1:8182
+(opa_envoy_addr), beside sysutils/opa's 8181.  It asks for no credentials by
+default: whoever can reach it, every local user included, can replace the
+policies.  See https://www.openpolicyagent.org/docs/security.
+
+Set "failure_mode_allow: false", Envoy's default, in the filter: Envoy then
+refuses requests while this server is down.
+EOM
+}
+]
