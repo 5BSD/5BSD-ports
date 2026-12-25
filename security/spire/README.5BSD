@@ -49,10 +49,13 @@ The agent needs no privilege on a default 5BSD host:
 Run the agent as root (spire_agent_user="root", spire_agent_group="wheel")
 only if it must hash binaries that are not world-readable.  With
 see_other_uids=0 a non-root agent cannot attest other users' processes;
-that fails closed.  The same holds for the server: with see_other_uids=0
-the server, as spire, cannot see root's processes, so the caller check
-refuses root's spire-server CLI on the admin socket.  Run the CLI as spire
-in that case, or run the server as root.  rc.d hands an earlier root agent's /var/db/spire/agent
+that fails closed.  The server checks its callers only with
+audit_log_enabled = true (off by default); then, with see_other_uids=0,
+the server, as spire, cannot see root's processes and refuses root's
+spire-server CLI on the admin socket.  Run the CLI as spire in that case,
+or run the server as root.
+
+rc.d hands an earlier root agent's /var/db/spire/agent
 to the agent user at the next start, and only while that directory is
 still root-owned, so no link planted by another user redirects the chown.
 
@@ -258,7 +261,8 @@ nothing from it.
 The agent's own descriptors
 ---------------------------
 
-The Workload API listener (and the server's API listener) has its
+The Workload API listener (and the server's admin listener, only with
+audit_log_enabled = true) has its
 capability rights limited with cap_rights_limit(2) to accept, event, read,
 write, shutdown, getsockopt, setsockopt, getpeername, getsockname and
 fcntl (F_GETFL and F_SETFL only); accepted sockets inherit these rights.
