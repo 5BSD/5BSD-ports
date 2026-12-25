@@ -988,6 +988,7 @@
     SUBDIR += py-httpx-auth
     SUBDIR += py-iam-expand
     SUBDIR += py-iamdata
+    SUBDIR += py-in-toto
     SUBDIR += py-iris-check-module
     SUBDIR += py-iris-client
     SUBDIR += py-iris-evtx-module
