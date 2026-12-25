@@ -279,6 +279,29 @@ def neutron():
     og.check('neutron-deletes-the-network', status == 404, status)
 
 
+RANGES = ('service_plugins =', 'service_plugins = network_segment_range')
+
+
+def neutron_ranges_on():
+    og.configure(ETC + 'neutron/neutron.conf', [RANGES])
+    og.check('neutron-ranges-configured', True)
+
+
+def neutron_ranges_off():
+    og.configure(ETC + 'neutron/neutron.conf', [RANGES[::-1]])
+    og.check('neutron-ranges-not-configured', True)
+
+
+def neutron_ranges():
+    """Only the first worker writes the default ranges."""
+    data = og.must(200, 'GET', og.NEUTRON + '/network_segment_ranges',
+                   og.tok('admin', 'admin'))['network_segment_ranges']
+    og.check('neutron-has-its-default-range', [
+        (r['minimum'], r['maximum']) for r in data
+        if r['network_type'] == 'vxlan' and r['default']] == [(1, 1000)],
+        data)
+
+
 def secrets():
     shown = og.secret_in_arguments()
     og.check('no-password-in-ps', not shown, shown)
@@ -297,4 +320,5 @@ def answers():
 og.main({f.__name__: f for f in (
     keystone, keystone_restarted, keystone_rotates_keys, placement, glance,
     uploads_do_not_block, uploads_block, slow_upload_works,
-    slow_upload_fails, neutron, secrets, answers)})
+    slow_upload_fails, neutron, neutron_ranges_on, neutron_ranges,
+    neutron_ranges_off, secrets, answers)})

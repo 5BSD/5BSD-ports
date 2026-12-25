@@ -31,14 +31,15 @@ load_rc_config "$name"
 : ${neutron_periodic_workers_user:="%%USERS%%"}
 : ${neutron_periodic_workers_group:="%%GROUPS%%"}
 
-# daemon(8) stays privileged to supervise; it starts the service as the account.
+# daemon(8) stays privileged to supervise; it starts the service as the account,
+# in /, so that nothing depends on the directory of the caller.
 _neutron_periodic_workers_runas=${neutron_periodic_workers_user}
 _neutron_periodic_workers_group=${neutron_periodic_workers_group}
 unset neutron_periodic_workers_user neutron_periodic_workers_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-f -S -T ${name} -P ${pidfile} -u ${_neutron_periodic_workers_runas} \
+command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_neutron_periodic_workers_runas} \
 	%%PREFIX%%/bin/neutron-periodic-workers \
 	--config-file %%PREFIX%%/etc/neutron/neutron.conf \
 	--config-file %%PREFIX%%/etc/neutron/plugins/ml2/ml2_conf.ini \
@@ -52,6 +53,12 @@ neutron_periodic_workers_prestart()
 {
 	install -d -o "${_neutron_periodic_workers_runas}" -g "${_neutron_periodic_workers_group}" -m 0750 \
 	    "${neutron_periodic_workers_logdir}"
+	install -d -o "${_neutron_periodic_workers_runas}" -g "${_neutron_periodic_workers_group}" -m 0750 \
+	    "/var/run/${name}"
+	# Files named by the ID of a parent process: none may be left.
+	rm -f "/var/run/${name}"/neutron_first_worker* \
+	    "/var/run/${name}"/neutron_start_time*
+	export TMPDIR="/var/run/${name}"
 	# daemon(8) reports success even if the service cannot read its
 	# configuration and exits: say so here instead.
 	if ! /usr/bin/su -m "${_neutron_periodic_workers_runas}" -c "test -r '%%PREFIX%%/etc/neutron/neutron.conf'"; then

@@ -40,15 +40,16 @@ load_rc_config "$name"
 : ${placement_user:="%%USERS%%"}
 : ${placement_group:="%%GROUPS%%"}
 
-# daemon(8) stays privileged to supervise; it starts the service as the account.
+# daemon(8) stays privileged to supervise; it starts the service as the account,
+# in /, so that nothing depends on the directory of the caller.
 _placement_runas=${placement_user}
 _placement_group=${placement_group}
 unset placement_user placement_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-f -S -T ${name} -P ${pidfile} -u ${_placement_runas} \
-	%%PYTHON_CMD%% -m gunicorn --bind ${placement_bind} \
+command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_placement_runas} \
+	%%PYTHON_CMD%% -P -m gunicorn --bind ${placement_bind} \
 	--workers ${placement_workers} --timeout ${placement_timeout} \
 	--control-socket /var/run/placement/${name}-gunicorn.ctl \
 	--error-logfile ${placement_logdir}/gunicorn.log \

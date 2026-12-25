@@ -48,15 +48,16 @@ load_rc_config "$name"
 : ${glance_api_user:="%%USERS%%"}
 : ${glance_api_group:="%%GROUPS%%"}
 
-# daemon(8) stays privileged to supervise; it starts the service as the account.
+# daemon(8) stays privileged to supervise; it starts the service as the account,
+# in /, so that nothing depends on the directory of the caller.
 _glance_api_runas=${glance_api_user}
 _glance_api_group=${glance_api_group}
 unset glance_api_user glance_api_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-f -S -T ${name} -P ${pidfile} -u ${_glance_api_runas} \
-	%%PYTHON_CMD%% -m gunicorn --bind ${glance_api_bind} \
+command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_glance_api_runas} \
+	%%PYTHON_CMD%% -P -m gunicorn --bind ${glance_api_bind} \
 	--workers ${glance_api_workers} --timeout ${glance_api_timeout} \
 	--worker-class gthread --threads ${glance_api_threads} \
 	--control-socket /var/run/glance/${name}-gunicorn.ctl \

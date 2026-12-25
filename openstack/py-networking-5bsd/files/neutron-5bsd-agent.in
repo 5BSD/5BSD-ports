@@ -25,14 +25,15 @@ load_rc_config "$name"
 : ${neutron_5bsd_agent_user:="%%USERS%%"}
 : ${neutron_5bsd_agent_group:="%%GROUPS%%"}
 
-# daemon(8) stays privileged to supervise; it starts the service as the account.
+# daemon(8) stays privileged to supervise; it starts the service as the account,
+# in /, so that nothing depends on the directory of the caller.
 _neutron_5bsd_agent_runas=${neutron_5bsd_agent_user}
 _neutron_5bsd_agent_group=${neutron_5bsd_agent_group}
 unset neutron_5bsd_agent_user neutron_5bsd_agent_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-f -S -T ${name} -P ${pidfile} -u ${_neutron_5bsd_agent_runas} \
+command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_neutron_5bsd_agent_runas} \
 	%%PREFIX%%/bin/neutron-5bsd-agent \
 	--config-file %%PREFIX%%/etc/neutron/5bsd_agent.ini"
 required_files="%%PREFIX%%/etc/neutron/5bsd_agent.ini"

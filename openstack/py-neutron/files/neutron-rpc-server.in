@@ -31,14 +31,15 @@ load_rc_config "$name"
 : ${neutron_rpc_server_user:="%%USERS%%"}
 : ${neutron_rpc_server_group:="%%GROUPS%%"}
 
-# daemon(8) stays privileged to supervise; it starts the service as the account.
+# daemon(8) stays privileged to supervise; it starts the service as the account,
+# in /, so that nothing depends on the directory of the caller.
 _neutron_rpc_server_runas=${neutron_rpc_server_user}
 _neutron_rpc_server_group=${neutron_rpc_server_group}
 unset neutron_rpc_server_user neutron_rpc_server_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-f -S -T ${name} -P ${pidfile} -u ${_neutron_rpc_server_runas} \
+command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_neutron_rpc_server_runas} \
 	%%PREFIX%%/bin/neutron-rpc-server \
 	--config-file %%PREFIX%%/etc/neutron/neutron.conf \
 	--config-file %%PREFIX%%/etc/neutron/plugins/ml2/ml2_conf.ini \
@@ -52,6 +53,12 @@ neutron_rpc_server_prestart()
 {
 	install -d -o "${_neutron_rpc_server_runas}" -g "${_neutron_rpc_server_group}" -m 0750 \
 	    "${neutron_rpc_server_logdir}"
+	install -d -o "${_neutron_rpc_server_runas}" -g "${_neutron_rpc_server_group}" -m 0750 \
+	    "/var/run/${name}"
+	# Files named by the ID of a parent process: none may be left.
+	rm -f "/var/run/${name}"/neutron_first_worker* \
+	    "/var/run/${name}"/neutron_start_time*
+	export TMPDIR="/var/run/${name}"
 	# daemon(8) reports success even if the service cannot read its
 	# configuration and exits: say so here instead.
 	if ! /usr/bin/su -m "${_neutron_rpc_server_runas}" -c "test -r '%%PREFIX%%/etc/neutron/neutron.conf'"; then

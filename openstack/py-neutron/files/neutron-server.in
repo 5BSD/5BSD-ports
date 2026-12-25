@@ -39,15 +39,16 @@ load_rc_config "$name"
 : ${neutron_server_user:="%%USERS%%"}
 : ${neutron_server_group:="%%GROUPS%%"}
 
-# daemon(8) stays privileged to supervise; it starts the service as the account.
+# daemon(8) stays privileged to supervise; it starts the service as the account,
+# in /, so that nothing depends on the directory of the caller.
 _neutron_server_runas=${neutron_server_user}
 _neutron_server_group=${neutron_server_group}
 unset neutron_server_user neutron_server_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-f -S -T ${name} -P ${pidfile} -u ${_neutron_server_runas} \
-	%%PYTHON_CMD%% -m gunicorn --bind ${neutron_server_bind} \
+command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_neutron_server_runas} \
+	%%PYTHON_CMD%% -P -m gunicorn --bind ${neutron_server_bind} \
 	--workers ${neutron_server_workers} --timeout ${neutron_server_timeout} \
 	--control-socket /var/run/neutron/${name}-gunicorn.ctl \
 	--error-logfile ${neutron_server_logdir}/gunicorn.log \
@@ -61,6 +62,11 @@ neutron_server_prestart()
 {
 	install -d -o "${_neutron_server_runas}" -g "${_neutron_server_group}" -m 0750 \
 	    /var/run/neutron "${neutron_server_logdir}"
+	# The workers agree on a first one with files that are named by the ID
+	# of their parent.  IDs come again, so no such file may be left.
+	rm -f /var/run/neutron/neutron_first_worker* \
+	    /var/run/neutron/neutron_start_time*
+	export TMPDIR=/var/run/neutron
 	# daemon(8) reports success even if the service cannot read its
 	# configuration and exits: say so here instead.
 	if ! /usr/bin/su -m "${_neutron_server_runas}" -c "test -r '%%PREFIX%%/etc/neutron/neutron.conf'"; then

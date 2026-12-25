@@ -99,6 +99,30 @@ yes neutron-loopback loopback 9696
 yes neutron-account runs_as neutron neutron.wsgi
 yes neutron-periodic-workers-run until_ok 60 runs_as neutron neutron-periodic-workers
 
+# The first worker is known by a file; one of an earlier run must not count.
+steps control.py neutron_ranges_on
+touch /var/run/neutron/neutron_first_worker1
+yes neutron-restart-with-ranges service neutron-server restart
+yes neutron-listens-with-ranges until_ok 60 loopback 9696
+steps control.py neutron_ranges
+one_first_worker() { ls /var/run/neutron/neutron_first_worker*; [ "$(ls /var/run/neutron/neutron_first_worker* | wc -l)" -eq 1 ] && [ ! -e /var/run/neutron/neutron_first_worker1 ]; }
+yes neutron-has-one-first-worker one_first_worker
+no neutron-no-file-in-tmp sh -c 'ls /tmp/neutron_first_worker* /tmp/neutron_start_time*'
+steps control.py neutron_ranges_off
+
+echo "== start from another directory"
+# A service must not take files of the directory in which it is started.
+mkdir "$W/caller" "$W/mark"; chmod 1777 "$W/mark"
+for f in gunicorn.conf.py gunicorn.py; do echo "open('$W/mark/$f', 'w').close()" > "$W/caller/$f"; done
+su -m keystone -c "cd '$W/caller' && python3.12 -m gunicorn --check-config keystone.wsgi.api:application" > /dev/null 2>&1
+yes control-gunicorn-takes-files-of-its-directory test -e "$W/mark/gunicorn.py"
+rm -f "$W/mark"/*
+for s in keystone:5000 placement:8778 glance-api:9292 neutron-server:9696; do
+	yes "${s%:*}-starts-from-another-directory" sh -c "cd '$W/caller' && /usr/local/etc/rc.d/${s%:*} restart"
+	yes "${s%:*}-listens-from-another-directory" until_ok 60 loopback "${s#*:}"
+done
+no services-take-no-file-of-the-directory sh -c "ls '$W/mark' | grep ."
+
 echo "== stop and restart"
 restarted placement 8778 placement.wsgi.api
 restarted glance-api 9292 glance.wsgi.api
