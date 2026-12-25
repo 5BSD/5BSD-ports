@@ -16,6 +16,11 @@ says() { r=$1; shift; "$@" | tee $W/last | grep -qE "$r"; }
 owner() { ps -axo user,command | awk -v c="$1" 'index($0, c) && !/daemon/ && !/awk/ {print $1; exit}'; }
 only_loopback() { l=$(sockstat -46l -q | awk -v c="$1" '$2 == c {print $6}'); [ -n "$l" ] && ! echo "$l" | grep -v '^127\.0\.0\.1:'; }
 
+# back NAME COMMAND CHECK...: kill the server; daemon(8) must bring another one that passes CHECK.
+back() { n=$1 c=$2; shift 2; p=$(pgrep -f "^$c" | head -1); [ -n "$p" ] && kill -9 $p; until_ok 30 "$@" && q=$(pgrep -f "^$c" | head -1) && [ -n "$p" ] && [ -n "$q" ] && [ "$p" != "$q" ] && pass "$n" || fail "$n ($p -> $q)"; }
+# After "service stop", no longer than the restart delay may bring it back.
+stays_gone() { sleep 7; ! pgrep -f "^$1" >/dev/null; }
+
 echo "== OPA"
 yes opa-installs $D/pkg-static add $D/opa.pkg
 cat > /usr/local/etc/opa/policies/agent.rego <<'R'
@@ -41,7 +46,9 @@ yes opa-denies-action says '"result":false' post $q '{"input":{"agent":"spiffe:/
 yes opa-denies-agent says '"result":false' post $q '{"input":{"agent":"spiffe://example.org/other","action":"read"}}'
 [ "$(owner '/usr/local/bin/opa run')" = opa ] && pass opa-account || fail "opa-account ($(owner '/usr/local/bin/opa run'))"
 yes opa-loopback-only only_loopback opa
+back opa-killed-comes-back '/usr/local/bin/opa run' fetch -qo - http://127.0.0.1:8181/health
 yes opa-stops service opa onestop
+yes opa-stays-stopped stays_gone '/usr/local/bin/opa run'
 sysrc -q opa_flags="--log-level=debug" >/dev/null
 yes opa-starts-with-flags service opa onestart
 yes opa-flags-reach-opa sh -c 'sleep 1; ps -axo command | grep "opa run" | grep -v grep | grep -q -- --log-level=debug'
@@ -69,6 +76,8 @@ yes fga-loopback-only only_loopback openfga
 yes fga-restarts service openfga onerestart
 until_ok 30 fgaup || fail fga-healthy-after-restart
 yes fga-data-survives says '"allowed":true' chk wl1
+back fga-killed-comes-back '/usr/local/bin/openfga run' fgaup
 yes fga-stops service openfga onestop
+yes fga-stays-stopped stays_gone '/usr/local/bin/openfga run'
 no nothing-left pgrep -x 'opa|openfga'
 echo "POLICY_GUEST pass=$npass fail=$nfail"; [ $nfail = 0 ]

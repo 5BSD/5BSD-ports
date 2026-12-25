@@ -14,6 +14,9 @@
 #			start.  Default: YES.  Set to NO when several
 #			servers share a database, and run "service openfga
 #			migrate" once instead.
+# openfga_restart_delay (int): daemon(8) starts the server again this many
+#			seconds after it exits, unless it was stopped.
+#			Default: 5
 #
 # The configuration is %%ETCDIR%%/config.yaml.
 
@@ -27,6 +30,7 @@ load_rc_config "$name"
 
 : ${openfga_enable:="NO"}
 : ${openfga_flags:=""}
+: ${openfga_restart_delay:="5"}
 : ${openfga_user:="%%OPENFGA_USER%%"}
 : ${openfga_group:="%%OPENFGA_GROUP%%"}
 : ${openfga_migrate:="YES"}
@@ -41,7 +45,7 @@ unset openfga_user openfga_group openfga_flags flags
 pidfile="/var/run/${name}.pid"
 required_files="%%ETCDIR%%/config.yaml"
 command="/usr/sbin/daemon"
-command_args="-S -T ${name} -P ${pidfile} -u ${_openfga_runas} \
+command_args="-R ${openfga_restart_delay} -S -T ${name} -P ${pidfile} -u ${_openfga_runas} \
 	%%PREFIX%%/bin/openfga run ${_openfga_options}"
 start_precmd="${name}_prestart"
 extra_commands="migrate"

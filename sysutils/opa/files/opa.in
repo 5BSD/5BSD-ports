@@ -17,6 +17,8 @@
 #			Default: %%ETCDIR%%/policies
 # opa_flags (str):	Additional "opa run" options.
 # opa_user (user):	Account the server runs as.  Default: %%OPA_USER%%
+# opa_restart_delay (int): daemon(8) starts the server again this many seconds
+#			after it exits, unless it was stopped.  Default: 5
 
 . /etc/rc.subr
 
@@ -30,6 +32,7 @@ load_rc_config "$name"
 : ${opa_addr:="127.0.0.1:8181"}
 : ${opa_policies:="%%ETCDIR%%/policies"}
 : ${opa_flags:=""}
+: ${opa_restart_delay:="5"}
 : ${opa_user:="%%OPA_USER%%"}
 
 # daemon(8) stays privileged to supervise; it starts OPA as the account.
@@ -50,7 +53,7 @@ fi
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-S -T ${name} -P ${pidfile} -u ${_opa_runas} \
+command_args="-R ${opa_restart_delay} -S -T ${name} -P ${pidfile} -u ${_opa_runas} \
 	%%PREFIX%%/bin/opa run --server --addr ${opa_addr} \
 	${_opa_config_arg} ${_opa_options} ${opa_policies}"
 
