@@ -118,12 +118,14 @@ FreeBSD or the upstream project maintains these; 5BSD keeps only its change.
   devel/py-websockets devel/py-xmltodict dns/coredns dns/dnscrypt-proxy2
   dns/py-idna emulators/qemu emulators/virtualbox-ose-legacy
   filesystems/fusefs-libs filesystems/fusefs-libs3 filesystems/squashfuse
-  graphics/drm-612-kmod java/openjdk21 lang/dart lang/go lang/go126
+  graphics/drm-612-kmod java/openjdk21 java/openjdk25 lang/dart
+  lang/go lang/go126
   lang/go127 lang/perl5.42 lang/python312 lang/tcl86 mail/spamd
   misc/findutils misc/ggml misc/llama-cpp net-mgmt/chillispot
   net-mgmt/collectd5 net-mgmt/coovachilli net-mgmt/ipacctd
   net-mgmt/nagios-pf-plugin net-mgmt/ng_ipacct net-mgmt/p0f
-  net/containernetworking-plugins net/libdnet net/libpfctl net/librespeed-go
+  net/containernetworking-plugins net/keycloak net/libdnet net/libpfctl
+  net/librespeed-go
   net/miniupnpd net/mpd5 net/proxy-suite net/py-uritools net/py-urllib3
   net/relayd net/tcpmssd net/throttled net/ts-warp ports-mgmt/pkg
   ports-mgmt/poudriere print/pnm2ppa security/bruteblock security/fwknop
@@ -150,6 +152,10 @@ own user spireagent (810), both daemons disable trace and cores
 token fields), callers in other jails are refused by default
 (jailed_callers), listener rights and Boundary states are locked, and
 daemon(8) restarts them.  Limits in its pkg-message and README.5BSD.
+
+Keycloak: net/keycloak listens on loopback until configured, keeps secrets out
+of arguments, and has been tested with agent identities from security/spire.
+What it leaves to the gateway is in its README.5BSD.
 
 Envoy: www/envoy is brought up to a current release and builds offline from
 checksummed distfiles, with an rc.d service that checks the configuration
@@ -256,8 +262,8 @@ run and focused retests. See misc/llama-cpp/files/README.tests.5BSD.
 Mojo dependency work (2026-10-09): devel/bazel9 revision 4 builds its native
 launcher with the local JDK toolchain and standalone Java compilation; native
 version, stage QA and plist checks pass. java/openjdk21 revision 2 preserves
-the service-agent's int-sized C boolean when FreeBSD headers include stdbool.h;
-its native package now builds and passes virtual-thread/process checks and
+the service-agent's int-sized C boolean when FreeBSD headers include stdbool.h
+(java/openjdk25 has the same patch); its native package now builds and passes virtual-thread/process checks and
 Bazel C++/Java/Python build actions. Clean VM qualification continues.
 devel/glib20 revision 1 consistently selects base libelf to match its existing
 base ELF headers; an installed elfutils pkg-config file can no longer add an

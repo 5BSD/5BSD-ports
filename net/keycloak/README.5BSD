@@ -1,0 +1,36 @@
+Keycloak on 5BSD
+================
+
+What differs from FreeBSD's port
+--------------------------------
+- Keycloak listens on 127.0.0.1 until keycloak.conf says otherwise (upstream's
+  "start" listens on every address), and so does its cluster cache.  A cluster
+  node must set http-host and cache-embedded-network-bind-address.
+- root owns the log and pid directories, and the log is not readable by others.
+- Secrets go in a file that only root reads (keycloak_env_file), never in
+  keycloak_flags: arguments are visible to every user.
+
+Keycloak and agents
+-------------------
+An agent proves who it is with a token from SPIRE (security/spire, the OIDC
+discovery provider) and needs no stored secret.  It can act for a person, with
+both named in the token.  This uses three features that Keycloak 26.8 calls
+preview: spiffe, token-exchange-delegation and parameterized-scopes.
+
+What Keycloak does not do, so something else must:
+- End one session of an agent.  It can disable the agent; our gateway has to
+  check the session.
+- Take back a token.  A token lives until it expires, also after the person is
+  disabled, unless the gateway asks Keycloak (introspection).
+- Notice that a person was disabled in the customer's own sign-in system.
+  That system must tell it, by SCIM or back-channel logout.
+
+Test
+----
+files/guest/guest-keycloak.sh, in a disposable guest (src's
+tools/build/fuchsia/vm-provider.sh, EXTRA_SCRIPT and EXTRA_DIR).  Run of
+2026-12-25: 187 PASS, 0 FAIL, clean shutdown, with openjdk25 and PostgreSQL 18
+from these ports on a 5BSD 16.0-CURRENT GENERIC-TEST guest.  Identities come
+from SPIRE for one tenant.  The second tenant's issuer and the customer's
+sign-in system are stand-ins; no real Okta or Entra was used.
+Not tested: a cluster, an upgrade of an existing database.
