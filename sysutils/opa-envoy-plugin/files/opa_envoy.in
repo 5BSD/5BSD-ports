@@ -16,6 +16,9 @@
 #			Default: %%ETCDIR%%/policies
 # opa_envoy_flags (str): Additional "opa-envoy-plugin run" options.
 # opa_envoy_user (user): Account the server runs as.  Default: %%OPA_USER%%
+# opa_envoy_restart_delay (int): daemon(8) starts the server again this many
+#			seconds after it exits, unless it was stopped.
+#			Default: 5
 
 . /etc/rc.subr
 
@@ -30,6 +33,7 @@ load_rc_config "$name"
 : ${opa_envoy_config:="%%ETCDIR%%/config.yaml"}
 : ${opa_envoy_policies:="%%ETCDIR%%/policies"}
 : ${opa_envoy_flags:=""}
+: ${opa_envoy_restart_delay:="5"}
 : ${opa_envoy_user:="%%OPA_USER%%"}
 
 # daemon(8) stays privileged to supervise; it starts OPA as the account.
@@ -40,7 +44,7 @@ unset opa_envoy_user opa_envoy_flags flags
 pidfile="/var/run/${name}.pid"
 required_files="${opa_envoy_config}"
 command="/usr/sbin/daemon"
-command_args="-S -T ${name} -P ${pidfile} -u ${_opa_envoy_runas} \
+command_args="-R ${opa_envoy_restart_delay} -S -T ${name} -P ${pidfile} -u ${_opa_envoy_runas} \
 	%%PREFIX%%/bin/opa-envoy-plugin run --server --addr ${opa_envoy_addr} \
 	--config-file ${opa_envoy_config} ${_opa_envoy_options} ${opa_envoy_policies}"
 
