@@ -115,7 +115,7 @@ it over. Print the current list with:
   l() { git ls-tree -r --name-only $1 | awk -F/ 'NF==3&&$3=="Makefile"&&$1!~/^(Mk|Tools|Templates)$/{print $1"/"$2}' | sort; }
   l $U >/tmp/upstream; l HEAD | comm -13 /tmp/upstream -
 
-FreeBSD ports that carry a 5BSD change (135, 2026-12-25)
+FreeBSD ports that carry a 5BSD change (134, 2026-12-25)
 --------------------------------------------------------
 FreeBSD or the upstream project maintains these; 5BSD keeps only its change.
 
@@ -131,7 +131,7 @@ FreeBSD or the upstream project maintains these; 5BSD keeps only its change.
   devel/py-pyproject-metadata devel/py-python-sbom devel/py-pyyaml
   devel/py-setproctitle devel/py-setuptools devel/py-taskflow
   devel/py-typing-inspection devel/py-websockets devel/py-websockify
-  devel/py-xmltodict dns/coredns dns/dnscrypt-proxy2 dns/py-dnspython
+  devel/py-xmltodict dns/coredns dns/dnscrypt-proxy2
   dns/py-idna emulators/qemu emulators/virtualbox-ose-legacy
   filesystems/fusefs-libs filesystems/fusefs-libs3 filesystems/squashfuse
   graphics/drm-612-kmod graphics/py-pydot java/openjdk21 java/openjdk25

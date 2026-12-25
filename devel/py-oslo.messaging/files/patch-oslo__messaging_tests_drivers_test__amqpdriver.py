@@ -8,7 +8,7 @@
              mock.patch.object(amqpdriver.os, 'getpgrp', return_value=7),
              mock.patch('builtins.open', mock.mock_open(read_data=stat)),
          ):
-@@ -132,6 +133,53 @@
+@@ -132,6 +133,107 @@
          self.assertEqual(7, pg)
          self.assertEqual(424242, start_time)
  
@@ -27,6 +27,60 @@
 +    def test_service_identity_without_procfs(self):
 +        self.assertEqual(
 +            (7, 500), self._identity_without_procfs(1500.25, 1000.0)
++        )
++
++    def _names_without_procfs(self, qm, identities):
++        names = []
++        with mock.patch.object(amqpdriver.sys, 'platform', 'freebsd16'):
++            for identity in identities:
++                with mock.patch.object(
++                    qm, '_service_identity', return_value=identity
++                ):
++                    names.append(qm.get().rpartition(':')[2])
++        return names
++
++    def test_unseen_group_leader_without_procfs(self):
++        # The leader has exited, or belongs to another user and is hidden.
++        qm = self._make_qmanager()
++        for error in (
++            amqpdriver.psutil.NoSuchProcess(7),
++            amqpdriver.psutil.AccessDenied(7),
++        ):
++            with (
++                mock.patch.object(amqpdriver.sys, 'platform', 'freebsd16'),
++                mock.patch.object(amqpdriver.os, 'getpgrp', return_value=7),
++                mock.patch.object(
++                    amqpdriver.psutil, 'Process', side_effect=error
++                ),
++            ):
++                self.assertEqual(
++                    (7, amqpdriver.UNKNOWN_START_TIME), qm._service_identity()
++                )
++                qm.get()
++        # Two processes of one service never share a name.
++        with open(qm.file_name) as f:
++            self.assertEqual('7:2:-1', f.read())
++
++    def test_group_leader_that_exits_without_procfs_keeps_names_unique(self):
++        unknown = amqpdriver.UNKNOWN_START_TIME
++        self.assertEqual(
++            ['1', '2', '3', '4'],
++            self._names_without_procfs(
++                self._make_qmanager(),
++                [(7, 500), (7, unknown), (7, 500), (7, unknown)],
++            ),
++        )
++
++    def test_restart_without_procfs_starts_over(self):
++        unknown = amqpdriver.UNKNOWN_START_TIME
++        # A new process group is seen without the start time. The start time
++        # that was seen last still tells a restart with a reused group id.
++        self.assertEqual(
++            ['1', '2', '1', '2', '1'],
++            self._names_without_procfs(
++                self._make_qmanager(),
++                [(7, unknown), (7, unknown), (8, 500), (8, unknown), (8, 900)],
++            ),
 +        )
 +
 +    def test_clock_change_without_procfs_does_not_reset_counter(self):
@@ -62,7 +116,7 @@
      def test_service_identity_falls_back_to_pid_when_pgrp_zero(self):
          # crun edge case (https://github.com/containers/crun/issues/1642):
          # os.getpgrp() returns 0 and /proc/0 does not exist, so the start_time
-@@ -143,6 +191,7 @@
+@@ -143,6 +245,7 @@
              '2 0 424242 0 0'
          )
          with (

@@ -8,7 +8,6 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	Python framework for long-running services
 WWW=		https://github.com/sileht/cotyledon
 
-
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 

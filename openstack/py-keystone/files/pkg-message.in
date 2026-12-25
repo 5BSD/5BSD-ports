@@ -13,30 +13,34 @@ To set up the Keystone identity API on this host:
 3. Create the first administrator and the identity endpoint.  Give the
    password in the environment (sh syntax), not as an argument, which every
    user could read in the process list:
-     stty -echo; read -r OS_BOOTSTRAP_PASSWORD; stty echo; export OS_BOOTSTRAP_PASSWORD
+     (stty -echo; read -r OS_BOOTSTRAP_PASSWORD; stty echo
+     export OS_BOOTSTRAP_PASSWORD
      su -m keystone -c 'keystone-manage bootstrap \
        --bootstrap-public-url http://127.0.0.1:5000/v3/ \
        --bootstrap-internal-url http://127.0.0.1:5000/v3/ \
-       --bootstrap-admin-url http://127.0.0.1:5000/v3/ --bootstrap-region-id RegionOne'
+       --bootstrap-admin-url http://127.0.0.1:5000/v3/ --bootstrap-region-id RegionOne')
+   The parentheses keep the password out of the shell that you go on using.
    (keystonemiddleware in the other services uses the internal endpoint.)
 4. Enable and start the service:
      sysrc keystone_enable=YES
      service keystone start
 
 The API listens on 127.0.0.1:5000 (keystone_bind in rc.conf) through the
-gunicorn WSGI server.  Fernet keys must be rotated by the administrator
-(keystone-manage fernet_rotate).
+gunicorn WSGI server.
+
+Rotate the Fernet keys regularly, as the account that has to read them:
+     su -m keystone -c 'keystone-manage fernet_rotate'
 EOM
 }
 { type: upgrade
   message: <<EOM
-Keystone's default key and configuration paths now use
-%%PREFIX%%/etc/keystone instead of /etc/keystone. A configuration left
-only at /etc/keystone/keystone.conf is not discovered automatically; move it
-or specify it explicitly before starting the service. Explicitly configure
-previous key paths or securely migrate key repositories, and review their
-ownership and permissions.
-Otherwise existing tokens or encrypted credentials may become inaccessible.
+After an upgrade to another release of OpenStack, change the database before
+the new version runs.  Upgrade Keystone first, then Glance, Placement, Nova
+and Neutron.  As root:
+     service keystone stop
+     (back up the database: a schema cannot be taken back)
+     su -m keystone -c 'keystone-manage db_sync'
+     service keystone start
 EOM
 }
 ]

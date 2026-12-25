@@ -2,6 +2,9 @@
 say, and check them."""
 import hashlib
 import os
+import pwd
+import stat
+import threading
 import time
 
 import osguest as og
@@ -47,6 +50,35 @@ def keystone_restarted():
         'GET', og.KEYSTONE + '/auth/tokens', og.state()['token'],
         headers={'X-Subject-Token': og.state()['token']})
     og.check('token-outlives-a-restart', status == 200, status)
+
+
+def keys():
+    """Name, owner and mode of the Fernet keys."""
+    path = ETC + 'keystone/fernet-keys/'
+    found = {}
+    for name in sorted(os.listdir(path)):
+        st = os.stat(path + name)
+        found[name] = (st.st_uid, stat.S_IMODE(st.st_mode))
+    return found
+
+
+def keystone_rotates_keys():
+    """The way of the package message, while keystone runs."""
+    before, old = keys(), og.tok('admin', 'admin')
+    refused = og.status_of('keystone-manage', 'fernet_rotate')
+    og.check('keystone-control-root-may-not-rotate-without-the-account',
+             refused.returncode and keys() == before, refused.stdout)
+    og.as_user('keystone', 'keystone-manage fernet_rotate')
+    after = keys()
+    og.check('keystone-rotation-makes-a-key', len(after) == len(before) + 1,
+             after)
+    og.check('keystone-owns-all-keys', set(after.values()) ==
+             {(pwd.getpwnam('keystone').pw_uid, 0o600)}, after)
+    for name, value in (('old', old), ('new', og.tok('admin', 'admin'))):
+        status, _, _ = og.call('GET', og.KEYSTONE + '/auth/tokens', value,
+                               headers={'X-Subject-Token': value})
+        og.check('keystone-takes-the-%s-token-after-rotation' % name,
+                 status == 200, status)
 
 
 def placement():
@@ -127,8 +159,8 @@ filesystem_store_datadir = /var/db/glance/tasks/
              not os.listdir('/var/db/glance/images'), stored)
 
 
-def upload(name, payload, size=None):
-    demo = og.tok('demo', 'demo')
+def upload(name, payload, size=None, demo=None):
+    demo = demo or og.tok('demo', 'demo')
     one = og.GLANCE + '/images/' + og.must(
         201, 'POST', og.GLANCE + '/images', demo, {
             'name': name, 'disk_format': 'raw',
@@ -153,6 +185,39 @@ def slow_upload():
     og.remember(slow=status)
     print('slow upload:', status)
     og.call('DELETE', one, og.tok('demo', 'demo'))
+
+
+def answer_during_uploads():
+    """The status of a request while three uploads of 20 seconds run."""
+    def body():
+        for _ in range(20):
+            time.sleep(1)
+            yield bytes(4096)
+    results = []
+    demo = og.tok('demo', 'demo')
+    threads = [threading.Thread(target=lambda n=n: results.append(upload(
+        'parallel-%d' % n, body(), 20 * 4096, demo))) for n in range(3)]
+    for t in threads:
+        t.start()
+    time.sleep(5)
+    status, _, data = og.call('GET', og.GLANCE + '/images', demo, timeout=8)
+    print('answer during uploads:', status, str(data)[:200])
+    for t in threads:
+        t.join()
+    for one, _ in results:
+        og.call('DELETE', one, demo)
+    return status, [s for _, s in results]
+
+
+def uploads_do_not_block():
+    status, uploads = answer_during_uploads()
+    og.check('glance-answers-during-uploads', status == 200, status)
+    og.check('glance-stores-parallel-uploads', uploads == [204] * 3, uploads)
+
+
+def uploads_block():
+    status, _ = answer_during_uploads()
+    og.check('glance-control-one-thread-does-not-answer', status == 0, status)
 
 
 def slow_upload_works():
@@ -229,5 +294,6 @@ def answers():
 
 
 og.main({f.__name__: f for f in (
-    keystone, keystone_restarted, placement, glance, slow_upload_works,
+    keystone, keystone_restarted, keystone_rotates_keys, placement, glance,
+    uploads_do_not_block, uploads_block, slow_upload_works,
     slow_upload_fails, neutron, secrets, answers)})

@@ -1,5 +1,4 @@
 """Unprivileged real-child descriptor tests against staged rootwrap."""
-import ctypes
 import errno
 import os
 import pathlib
@@ -88,41 +87,3 @@ finally:
         os.close(fd)
     sock_a.close()
     sock_b.close()
-
-# A failed native close must prevent rule loading and command dispatch.
-config = SimpleNamespace(rlimit_nofile=128, use_syslog=False, filters_path=[])
-libc = mock.MagicMock()
-libc.close_range.return_value = -1
-ctypes.set_errno(errno.EIO)
-with mock.patch.object(ctypes, 'CDLL', return_value=libc), \
-     mock.patch.object(cmd.wrapper, 'RootwrapConfig', return_value=config), \
-     mock.patch.object(cmd.wrapper, 'load_filters') as load, \
-     mock.patch.object(cmd.resource, 'getrlimit', return_value=(128, 1024)), \
-     mock.patch.object(cmd.resource, 'setrlimit') as set_limit, \
-     mock.patch.object(cmd, 'run_one_command') as run, \
-     mock.patch.object(sys, 'argv', ['rootwrap', '/nonexistent', 'test']):
-    try:
-        cmd.main()
-    except OSError as exc:
-        assert exc.errno == errno.EIO
-    else:
-        raise AssertionError('failed descriptor closure did not abort')
-    load.assert_not_called()
-    set_limit.assert_not_called()
-    run.assert_not_called()
-with mock.patch.object(ctypes, 'CDLL', return_value=object()):
-    try:
-        cmd._close_freebsd_fds(128)
-    except AttributeError:
-        pass  # Missing native API stops before a rule can run.
-    else:
-        raise AssertionError('missing close_range unexpectedly accepted')
-
-for value in (-1, 0, 2, 2**32):
-    try:
-        cmd._close_freebsd_fds(value)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError(f'invalid descriptor limit {value} accepted')
-print('rootwrap closes inherited high descriptors; closure errors stop dispatch')

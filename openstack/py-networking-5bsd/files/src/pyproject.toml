@@ -17,6 +17,7 @@ dependencies = [
     "oslo.log>=4.6.1",
     "oslo.messaging>=18.3.0",
     "oslo.service>=4.8.0",
+    "oslo.versionedobjects>=1.35.1",
 ]
 
 [project.scripts]

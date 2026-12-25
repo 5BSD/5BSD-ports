@@ -1,6 +1,5 @@
 PORTNAME=	openstack-placement
 DISTVERSION=	16.0.0
-PORTREVISION=	1
 DISTNAME=	openstack_placement-${DISTVERSION}
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
@@ -9,7 +8,6 @@ PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack resource provider inventory and allocation service
 WWW=		https://docs.openstack.org/placement/latest/
-
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE

@@ -4,5 +4,3 @@ OpenStack family.
 
 It is most commonly deployed as an HTTP interface to existing identity
 systems, such as LDAP.
-
-WWW: https://docs.openstack.org/keystone/

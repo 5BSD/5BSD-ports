@@ -31,6 +31,22 @@ for a in keystone placement glance neutron; do
 done
 
 echo "== keystone"
+# message_bootstrap: the lines from "(stty" to ")".  The password comes from
+# the input; it must not be in the shell afterwards.
+message_bootstrap() {
+	"$D/pkg-static" info -qD py312-keystone | sed -n "/^ *(stty /,/RegionOne')/p" > "$W/bootstrap"
+	grep -q 'keystone-manage bootstrap' "$W/bootstrap" || return 1
+	echo 'echo "left=[$OS_BOOTSTRAP_PASSWORD]"' >> "$W/bootstrap"
+	sed -n 's/.*"pw-admin": "\([^"]*\)".*/\1/p' /root/openstack-guest.json | sh "$W/bootstrap" > "$W/bootstrap.out" 2>&1
+	cat "$W/bootstrap.out"
+	grep -q '^left=\[\]$' "$W/bootstrap.out" && ! grep -q Traceback "$W/bootstrap.out"
+}
+# message_upgrade PACKAGE: the commands from "service ... stop" to the start.
+message_upgrade() {
+	"$D/pkg-static" info -qD "py312-$1" | sed -n '/^ *service .* stop$/,/^ *service .* start$/p' | grep -v '^ *(back up' > "$W/upgrade"
+	[ "$(grep -c "su -m" "$W/upgrade")" -gt 0 ] || return 1
+	sh -ex "$W/upgrade" < /dev/null
+}
 off keystone 5000
 off placement 8778
 off glance-api 9292
@@ -47,6 +63,9 @@ yes keystone-account runs_as keystone keystone.wsgi
 
 restarted keystone 5000 keystone.wsgi.api
 steps control.py keystone_restarted
+steps control.py keystone_rotates_keys
+# The commands of the package message, as they are printed.
+yes keystone-message-bootstraps-and-forgets-the-password message_bootstrap
 
 echo "== placement"
 steps control.py placement
@@ -57,6 +76,11 @@ echo "== glance"
 steps control.py glance
 yes glance-loopback loopback 9292
 yes glance-account runs_as glance glance.wsgi
+steps control.py uploads_do_not_block
+sysrc glance_api_threads=1 > /dev/null
+yes glance-restart-one-thread service glance-api restart
+yes glance-listens-one-thread until_ok 60 loopback 9292
+steps control.py uploads_block
 sysrc glance_api_timeout=5 > /dev/null
 yes glance-restart-short-timeout service glance-api restart
 yes glance-listens until_ok 60 loopback 9292
@@ -65,7 +89,7 @@ sysrc glance_api_gunicorn_args="--worker-class sync" > /dev/null
 yes glance-restart-sync-worker service glance-api restart
 yes glance-listens-sync until_ok 60 loopback 9292
 steps control.py slow_upload_fails
-sysrc -x glance_api_timeout glance_api_gunicorn_args
+sysrc -x glance_api_timeout glance_api_threads glance_api_gunicorn_args
 
 echo "== neutron"
 steps control.py neutron
@@ -78,6 +102,17 @@ restarted glance-api 9292 glance.wsgi.api
 restarted neutron-server 9696 neutron.wsgi.api
 steps control.py answers
 steps control.py secrets
+
+echo "== upgrade"
+yes keystone-message-upgrades message_upgrade keystone
+yes keystone-listens-after-upgrade until_ok 60 loopback 5000
+yes glance-message-upgrades message_upgrade glance
+yes glance-listens-after-upgrade until_ok 60 loopback 9292
+yes placement-message-upgrades message_upgrade openstack-placement
+yes placement-listens-after-upgrade until_ok 60 loopback 8778
+yes neutron-message-upgrades message_upgrade neutron
+yes neutron-listens-after-upgrade until_ok 60 loopback 9696
+steps control.py answers
 # The check for passwords must see one that is there.
 sh -c 'sleep 60; :' sh "$(sed -n 's/.*"pw-admin": "\([^"]*\)".*/\1/p' /root/openstack-guest.json)" &
 python3.12 "$D/control.py" secrets > "$W/control" 2>&1

@@ -1,6 +1,5 @@
 PORTNAME=	keystone
 DISTVERSION=	30.0.0
-PORTREVISION=	3
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -8,7 +7,6 @@ PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack identity service
 WWW=		https://docs.openstack.org/keystone/latest/
-
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE

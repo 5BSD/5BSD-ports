@@ -9,9 +9,10 @@
 #
 # keystone_bind (str):	Listen address (gunicorn --bind).
 #			Default: 127.0.0.1:5000 (loopback only)
-# keystone_workers (int):	Gunicorn worker processes.  Default: 1
-#			SQLite takes one writer at a time: raise it only
-#			with a server database.
+# keystone_workers (int):	Gunicorn worker processes, each of which answers
+#			one request at a time.  Default: 1, because SQLite
+#			takes one writer at a time.  Raise it with a server
+#			database: Keystone's own example for uWSGI has 4.
 # keystone_timeout (int):	Seconds before gunicorn replaces a worker that
 #			does not answer.  Default: 300
 # keystone_logdir (path):	Default: /var/log/keystone

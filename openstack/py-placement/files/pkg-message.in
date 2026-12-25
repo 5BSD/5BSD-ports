@@ -18,4 +18,16 @@ The API listens on 127.0.0.1:8778 (placement_bind in rc.conf) through the
 gunicorn WSGI server.
 EOM
 }
+{ type: upgrade
+  message: <<EOM
+After an upgrade to another release of OpenStack, change the database before
+the new version runs.  Upgrade Keystone and Glance first, Nova later.  As root:
+     service placement stop
+     (back up the database: a schema cannot be taken back)
+     su -m placement -c 'placement-manage db sync'
+     su -m placement -c 'placement-manage db online_data_migrations'
+     su -m placement -c 'placement-status upgrade check'
+     service placement start
+EOM
+}
 ]

@@ -1,6 +1,5 @@
 PORTNAME=	os-ken
 DISTVERSION=	4.2.2
-PORTREVISION=	1
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -9,7 +8,6 @@ DISTNAME=	os_ken-${DISTVERSION}
 MAINTAINER=	ports@5bsd.org
 COMMENT=	Software defined networking framework for OpenStack
 WWW=		https://docs.openstack.org/os-ken/latest/
-
 
 # The VRRP service and the Zebra client assume Linux, and the OVSDB server
 # (services/protocols/ovsdb) does not know the state machine of ovs 3.x.

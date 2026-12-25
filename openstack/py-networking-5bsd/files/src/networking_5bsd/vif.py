@@ -27,10 +27,10 @@ from typing import Any
 from os_vif import exception
 from os_vif import objects
 from os_vif import plugin
-from os_vif.objects import base
-from os_vif.objects import fields
 from os_vif.objects import host_info
 from os_vif.objects import vif as osv_vif
+from oslo_versionedobjects import base
+from oslo_versionedobjects import fields
 
 
 _ROLE_ORDINARY = 0

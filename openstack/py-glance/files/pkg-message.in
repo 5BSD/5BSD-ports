@@ -8,6 +8,7 @@ To set up the Glance image API on this host:
 2. In %%PREFIX%%/etc/glance/glance-api.conf, which lists every option, set
    at least the following.  The file holds a password: keep it owned by
    root:glance with mode 0640.
+     [DEFAULT] log_dir = /var/log/glance
      [DEFAULT] enabled_backends = fs:file
      [glance_store] default_backend = fs
      [fs] filesystem_store_datadir = /var/db/glance/images/
@@ -25,6 +26,16 @@ To set up the Glance image API on this host:
 
 The API listens on 127.0.0.1:9292 (glance_api_bind in rc.conf) through the
 gunicorn WSGI server.
+EOM
+}
+{ type: upgrade
+  message: <<EOM
+After an upgrade to another release of OpenStack, change the database before
+the new version runs.  Upgrade Keystone first.  As root:
+     service glance-api stop
+     (back up the database: a schema cannot be taken back)
+     su -m glance -c 'glance-manage db_sync'
+     service glance-api start
 EOM
 }
 ]

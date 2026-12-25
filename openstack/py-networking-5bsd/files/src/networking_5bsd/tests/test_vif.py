@@ -17,6 +17,7 @@ from unittest import mock
 
 from os_vif import exception
 from os_vif import objects
+from os_vif.objects import base as osv_base
 from os_vif.objects import instance_info
 
 from networking_5bsd import vif as bsd
@@ -43,6 +44,17 @@ class BsdPluginTestCase(unittest.TestCase):
         self.assertEqual("1.0", info.vif_info[0].min_version)
         self.assertEqual(bsd.VIFBsdTap.VERSION,
                          info.vif_info[0].max_version)
+
+    def test_vif_is_a_registered_os_vif_object(self):
+        # As nova sends it from the conductor to nova-compute.
+        primitive = self.vif.obj_to_primitive()
+        self.assertEqual("os_vif", primitive["versioned_object.namespace"])
+        self.assertEqual(bsd.VIFBsdTap.__name__,
+                         primitive["versioned_object.name"])
+        copy = osv_base.VersionedObject.obj_from_primitive(primitive)
+        self.assertIsInstance(copy, bsd.VIFBsdTap)
+        self.assertEqual(self.vif.id, copy.id)
+        self.assertEqual(0, copy.plug_gen)
 
     def test_plug_persists_broker_state(self):
         self.networkcmp.plug.return_value = ("tap0123456789a", 17)

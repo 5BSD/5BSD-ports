@@ -9,7 +9,6 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	Shared routines for OpenStack Neutron
 WWW=		https://docs.openstack.org/neutron-lib/latest/
 
-
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 

@@ -12,6 +12,11 @@
 # glance_api_workers (int):	Gunicorn worker processes.  Default: 1
 #			SQLite takes one writer at a time: raise it only
 #			with a server database.
+# glance_api_threads (int):	Threads of each worker.  Default: 15
+#			An upload or a download of an image holds one for as
+#			long as it takes; with all of them busy the API does
+#			not answer.  15 is the number in Glance's own
+#			example for mod_wsgi.
 # glance_api_timeout (int):	Seconds before gunicorn replaces a worker that
 #			does not answer.  Default: 300
 # glance_api_logdir (path):	Default: /var/log/glance
@@ -36,6 +41,7 @@ load_rc_config "$name"
 : ${glance_api_enable:="NO"}
 : ${glance_api_bind:="127.0.0.1:9292"}
 : ${glance_api_workers:=1}
+: ${glance_api_threads:=15}
 : ${glance_api_timeout:=300}
 : ${glance_api_logdir:="/var/log/glance"}
 : ${glance_api_gunicorn_args:=""}
@@ -52,7 +58,7 @@ command="/usr/sbin/daemon"
 command_args="-f -S -T ${name} -P ${pidfile} -u ${_glance_api_runas} \
 	%%PYTHON_CMD%% -m gunicorn --bind ${glance_api_bind} \
 	--workers ${glance_api_workers} --timeout ${glance_api_timeout} \
-	--worker-class gthread --threads 1 \
+	--worker-class gthread --threads ${glance_api_threads} \
 	--control-socket /var/run/glance/${name}-gunicorn.ctl \
 	--error-logfile ${glance_api_logdir}/gunicorn.log \
 	--access-logfile ${glance_api_logdir}/access.log \

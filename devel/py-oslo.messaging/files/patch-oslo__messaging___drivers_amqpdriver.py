@@ -14,7 +14,19 @@
  from oslo_concurrency import lockutils
  from oslo_utils import eventletutils
  from oslo_utils import timeutils
-@@ -61,8 +63,14 @@
+@@ -40,7 +42,11 @@
+ ACK_REQUEUE_EVERY_SECONDS_MIN = 0.001
+ ACK_REQUEUE_EVERY_SECONDS_MAX = 5.0
+ 
++# In place of the start time of a process that cannot be examined. A start time
++# is counted from the boot and is never negative.
++UNKNOWN_START_TIME = -1
+ 
++
+ class QManager:
+     """Queue Manager to build queue name for reply (and fanout) type.
+     This class is used only when use_queue_manager is set to True in config
+@@ -61,8 +67,14 @@
          self.hostname = hostname
          self.processname = processname
          # This is where the counter is kept
@@ -31,7 +43,7 @@
          )
  
      @staticmethod
-@@ -101,9 +109,23 @@
+@@ -101,9 +113,34 @@
          # process gets no process group of its own, see
          # https://github.com/containers/crun/issues/1642
          proc_id = pg or os.getpid()
@@ -39,8 +51,14 @@
 +            # Without the Linux procfs only the wall clock start time is
 +            # available, and it moves when the clock is set. Count from the
 +            # boot time, which moves with it.
-+            created = psutil.Process(proc_id).create_time()
-+            return pg, int(created - psutil.boot_time())
++            try:
++                created = psutil.Process(proc_id).create_time()
++            except (psutil.NoSuchProcess, psutil.AccessDenied):
++                # The leader has exited, or belongs to another user and the
++                # system hides it (security.bsd.see_other_uids=0 on FreeBSD):
++                # a supervisor such as daemon(8) runs as root.
++                return pg, UNKNOWN_START_TIME
++            return pg, max(0, int(created - psutil.boot_time()))
          with open(f'/proc/{proc_id}/stat') as f:
              start_time = int(f.read().split()[21])
          return pg, start_time
@@ -49,13 +67,18 @@
 +    def _same_start_time(first, second):
 +        if sys.platform.startswith('linux'):
 +            return first == second
++        # A start time that is not known proves no restart. Counting on after
++        # one only gives new queue names, whereas starting over while the
++        # service runs would give one name to two of its processes.
++        if UNKNOWN_START_TIME in (first, second):
++            return True
 +        # The boot time is known in whole seconds only, so the start time of
 +        # one process can be off by one after the clock was set.
 +        return abs(first - second) <= 1
  
      def get(self):
          lock_name = f'oslo_read_shm_{self.hostname}_{self.processname}'
-@@ -129,7 +151,9 @@
+@@ -129,8 +166,13 @@
                  start_time = cur_start_time
  
              # Increment the counter
@@ -64,5 +87,9 @@
 +                start_time, cur_start_time
 +            ):
                  counter += 1
++                if cur_start_time == UNKNOWN_START_TIME:
++                    # Keep what another process of the group could see.
++                    cur_start_time = start_time
              else:
                  # The process group is changed, or start time since system boot
+                 # differs. Maybe service restarted ?

@@ -1,6 +1,5 @@
 PORTNAME=	networking-5bsd
 DISTVERSION=	1.0.0
-PORTREVISION=	2
 CATEGORIES=	openstack python
 MASTER_SITES=	# none
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -16,13 +15,14 @@ LICENSE_FILE=	${WRKSRC}/LICENSE
 BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}openstack-setuptools>=80.9.0:openstack/py-openstack-setuptools@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}wheel>=0:devel/py-wheel@${PY_FLAVOR}
 # neutron must have its FABRIC option on.
-RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}neutron>=29.0.0_3:openstack/py-neutron@${PY_FLAVOR} \
+RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}neutron>=29.0.0:openstack/py-neutron@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}neutron-lib>=5.0.0:openstack/py-neutron-lib@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}os-vif>=5.3.0:devel/py-os-vif@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.config>=9.3.0:devel/py-oslo.config@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.log>=4.6.1:devel/py-oslo.log@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}oslo.messaging>=18.3.0:devel/py-oslo.messaging@${PY_FLAVOR} \
-		${PYTHON_PKGNAMEPREFIX}oslo.service>=4.8.0:devel/py-oslo.service@${PY_FLAVOR}
+		${PYTHON_PKGNAMEPREFIX}oslo.service>=4.8.0:devel/py-oslo.service@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}oslo.versionedobjects>=1.35.1:devel/py-oslo.versionedobjects@${PY_FLAVOR}
 
 USES=		python:3.11+
 USE_PYTHON=	autoplist pep517

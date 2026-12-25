@@ -9,7 +9,9 @@
 #
 # neutron_server_bind (str):	Listen address (gunicorn --bind).
 #			Default: 127.0.0.1:9696 (loopback only)
-# neutron_server_workers (int):	Gunicorn worker processes.  Default: 1
+# neutron_server_workers (int):	Gunicorn worker processes, each of which
+#			answers one request at a time.  Default: 2, as in
+#			Neutron's own example for uWSGI.
 # neutron_server_timeout (int):	Seconds before gunicorn replaces a worker that
 #			does not answer.  Default: 300
 # neutron_server_logdir (path):	Default: /var/log/neutron
@@ -30,7 +32,7 @@ load_rc_config "$name"
 
 : ${neutron_server_enable:="NO"}
 : ${neutron_server_bind:="127.0.0.1:9696"}
-: ${neutron_server_workers:=1}
+: ${neutron_server_workers:=2}
 : ${neutron_server_timeout:=300}
 : ${neutron_server_logdir:="/var/log/neutron"}
 : ${neutron_server_gunicorn_args:=""}

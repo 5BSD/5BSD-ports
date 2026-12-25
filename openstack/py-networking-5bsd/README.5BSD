@@ -31,4 +31,5 @@ Limits
 Tests
   "make test" in this port, and in openstack/py-neutron and openstack/py-nova
   with FABRIC on.  They use a fake of the fabric.
+  The tests of this port use the installed os-vif and neutron.
   Result with this version: not run yet.  Nothing has run on a real fabric.
