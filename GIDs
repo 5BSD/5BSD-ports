@@ -356,7 +356,7 @@ uhub:*:411:
 paseo-relay:*:412:
 paseo-hub:*:413:
 envoy:*:414:
-# free: 415
+agent_router:*:415:
 opa:*:416:
 openfga:*:417:
 # free: 418
@@ -747,7 +747,7 @@ rauthy:*:801:
 languagetool:*:802:
 minetest:*:803:
 _dnscrypt-proxy:*:804:
-# free: 805
+envoy_gateway:*:805:
 act_runner:*:806:
 bosun:*:807:
 clixon:*:808:

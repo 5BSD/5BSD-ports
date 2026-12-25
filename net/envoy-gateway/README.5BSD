@@ -1,0 +1,188 @@
+Envoy Gateway on 5BSD
+====================
+
+This port builds the upstream Envoy Gateway 1.10.1 Go programs. The
+standalone file-provider mode is experimental upstream; it passed the guest
+test described under "Guest test". Kubernetes mode has not been run on 5BSD.
+
+Standalone mode uses the matching Envoy Proxy binary from www/envoy. The port
+patches the host runner to use that local binary rather than downloading Envoy
+on startup. The package provides an rc.d service that runs the controller and
+managed Envoy process as the unprivileged `envoy_gateway` account.
+
+Copy `standalone.yaml.sample` to `standalone.yaml`, then generate the local
+certificates into the service account's private config directory:
+
+    su -m envoy_gateway -c 'envoy-gateway certgen --local --config-home /var/db/envoy-gateway/config'
+
+Enable the service with `envoy_gateway_enable=YES`. Put Gateway API resource
+files in `/usr/local/etc/envoy-gateway/resources`. The sample directs
+certificates, managed Envoy data, state, and runtime sockets into dedicated
+service-owned paths. The package installs the upstream `quickstart.yaml` as an
+example. Standalone mode remains experimental upstream.
+
+The host bootstrap connects to the local xDS server at 127.0.0.1. The
+upstream wildcard destination 0.0.0.0 is not routable on 5BSD.
+
+Listeners in standalone mode
+----------------------------
+    Address:port              Listener                     Changed by
+    127.0.0.1:18000           xDS, mutual TLS              ENVOY_GATEWAY_HOST_XDS_ADDRESS
+    127.0.0.1:18001           rate-limit xDS, mutual TLS   ENVOY_GATEWAY_HOST_RATELIMIT_XDS_PORT
+    127.0.0.1:18002           Wasm module server, TLS      -
+    127.0.0.1:19000           controller admin             admin.address in the configuration file
+    127.0.0.1:19001           controller metrics           ENVOY_GATEWAY_HOST_METRICS_ADDRESS
+    127.0.0.1:18082           controller health probes     ENVOY_GATEWAY_HOST_HEALTH_PORT
+    127.0.0.1:18080           rate-limit service, HTTP     ENVOY_GATEWAY_HOST_RATELIMIT_HTTP_PORT
+    127.0.0.1:18081           rate-limit service, gRPC     ENVOY_GATEWAY_HOST_RATELIMIT_GRPC_PORT
+    none                      rate-limit service, debug    ENVOY_GATEWAY_HOST_RATELIMIT_DEBUG_PORT
+    127.0.0.1:<any free>      Envoy admin                  -
+    every address:19003       Envoy readiness              -
+    every address:<port>      the listeners of each Gateway resource
+
+18001, 18080 and 18081 exist only when rate limiting is configured. Upstream
+binds 18000, 18002 and 19001 to every address, and serves the health probes
+(/healthz, /readyz) on every address at port 8081; this port does so only
+outside standalone mode. The probes have another port here because 8081 is a
+common choice of other services, the SPIRE server among them. The Envoy
+readiness listener is upstream's: it answers health checks only and is not
+restricted to loopback, so filter it if the host is reachable from an
+untrusted network.
+
+The ENVOY_GATEWAY_HOST_* variables are read once, from the environment of the
+controller. They are checked at start in either mode, so an invalid value
+stops a Kubernetes-mode controller too, but they take effect only in
+standalone mode. With the rc.d service:
+
+    envoy_gateway_env="ENVOY_GATEWAY_HOST_METRICS_ADDRESS=192.0.2.10"
+
+  ENVOY_GATEWAY_HOST_XDS_ADDRESS             127.0.0.1 (default) or 0.0.0.0
+  ENVOY_GATEWAY_HOST_METRICS_ADDRESS         any IP address; 127.0.0.1
+  ENVOY_GATEWAY_HOST_HEALTH_PORT             18082
+  ENVOY_GATEWAY_HOST_RATELIMIT_XDS_PORT      18001
+  ENVOY_GATEWAY_HOST_RATELIMIT_HTTP_PORT     18080
+  ENVOY_GATEWAY_HOST_RATELIMIT_GRPC_PORT     18081
+  ENVOY_GATEWAY_HOST_RATELIMIT_DEBUG_PORT    unset: no debug listener
+  ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE    unset: no limit; the rc.d service
+                                             sets it, see below
+
+An invalid value, or two of the port variables above set to the same port,
+stops the controller at start. A clash with one of the fixed ports (18000,
+18002, 19001, 19003, and the admin port of the configuration file) is not
+checked: it shows as a failed bind when the listener starts (see the table).
+The xDS address has only two choices because the managed Envoy always
+connects to 127.0.0.1.
+
+The rate-limit service's debug listener serves profiles, statistics and the
+loaded rate-limit configuration without authentication to every local user.
+The package therefore leaves it closed. Set a port only while debugging.
+
+The remaining ports are fixed, so one host network stack (or vnet jail) can
+run one Gateway or Agent Router controller. Separate accounts or HTTP listener
+ports do not change that. A controller that cannot bind an xDS listener, and
+a rate-limit service that cannot bind one of its ports, exit with an error
+that names the address. A failed bind of the admin, metrics, health or Wasm
+listener is only logged, as upstream does.
+
+Native global rate limiting
+---------------------------
+The host backend can manage the packaged envoy-ratelimit executable as a
+child of the controller's unprivileged account. Configure `rateLimit.backend`
+with type Redis and an explicit `redis.url` (host:port); supply global
+BackendTrafficPolicy rules separately. Redis is an external dependency and
+is not started by this port. Upstream's defaults are a 20 ms timeout and
+letting requests through when the service cannot be reached. Set
+`rateLimit.failClosed: true` to reject requests in that case, and choose an
+appropriate `rateLimit.timeout` for the deployment.
+
+Generated local credentials secure the gRPC connections with mTLS.
+Kubernetes Redis secret references, client-certificate references, and
+rate-limit telemetry settings are rejected in host mode.
+
+The service does not inherit the controller's environment. It receives the
+settings the controller decides and nothing else, not even TZ. To give it one
+more of its own settings, set ENVOY_RATELIMIT_<NAME> for the controller; the
+service sees <NAME>. For example, ENVOY_RATELIMIT_LOG_LEVEL=debug sets
+LOG_LEVEL. A setting the controller decides cannot be replaced this way: the
+controller refuses to start the service and says which one.
+
+If the rate-limit service cannot be started, or exits while the controller
+runs, the controller stops its Envoy processes and exits with a non-zero
+status. The same holds for a managed Envoy process that exits while the
+controller runs. It does not restart the service, and neither does the rc.d script:
+the cause is in the log, under the tag envoy-gateway.
+
+Managed rate-limit shutdown
+---------------------------
+On an orderly stop the controller first stops its managed Envoy processes,
+then sends the rate-limit service SIGTERM and waits for it to finish. The
+rc.conf setting `envoy_gateway_ratelimit_stop_grace` is the number of seconds
+it may take before it is killed. The default is the value of
+`rcshutdown_timeout` (90 in the installed /etc/defaults/rc.conf), and the
+rc.d script refuses to start with a larger one. rcshutdown_timeout bounds the
+shutdown of all services together, so set a smaller grace if other services
+stop after this one. If rcshutdown_timeout is empty, nothing bounds the
+shutdown and the service is waited for without a limit. This limit is
+separate from request timeouts. The rc.d script checks the rc.conf value and
+passes it as ENVOY_GATEWAY_HOST_RATELIMIT_STOP_GRACE; a value of that
+variable in envoy_gateway_env replaces the checked one, so set the grace in
+envoy_gateway_ratelimit_stop_grace only.
+
+If the controller is killed or crashes, the kernel kills the rate-limit
+service with it (procctl(2) PROC_PDEATHSIG_CTL). The port does the same for
+the managed Envoy processes: the func-e library that starts them arranged it
+on Linux only, and a small vendored patch adds FreeBSD.
+
+Host credentials and instance scope
+-----------------------------------
+`certgen --local` and the managed proxies' credential files are created with
+mode 0600 in directories of mode 0700, both for private keys and for
+certificates. A directory or file left by an earlier version is brought to
+these modes when it is written again; run certgen again once after updating
+from a package that created them group- or world-readable, and replace keys
+that other users could read.
+
+Host xDS validates the DNS identity localhost. The offline resource provider
+loads its TLS secrets from the same private certificate files used by the
+local servers; missing files cause startup to fail. Keep the full generated
+certificate set together when provisioning or replacing it. The provider
+reads the files once, at start: restart the service after replacing them.
+
+daemon(8) -u sets HOME to the service account's home directory,
+/var/db/envoy-gateway for the packaged account. The Wasm module cache is in
+.eg/wasm below it.
+
+Guest test
+----------
+files/guest/guest-envoy.sh tests www/envoy, net/envoy-ratelimit, this port and
+net/agent-router together, as installed packages started by their rc.d
+scripts. On 2026-12-25 all 113 checks passed in a disposable bhyve guest on
+Intel (5BSD 16.0-CURRENT, src b608baf1a75 with local changes, GENERIC-TEST).
+For this port the checks cover:
+
+- start, stop, the service account, private modes of the generated keys, and
+  the listeners: only the Gateway's port and 19003 are open beyond loopback;
+- no route served without certificates; refusal to start with an xDS address
+  that is not allowed or with a stop grace above rcshutdown_timeout;
+- routing by host name, and a changed route file taking effect while running;
+- a limit of 3 requests per user, counted in Redis: the fourth is refused,
+  another user is not affected, requests are refused while Redis is down with
+  failClosed, and service resumes when it returns;
+- no process left behind after a stop or after the controller is killed, and
+  the controller exiting when Envoy or the rate-limit service dies;
+- the controller's environment not reaching the rate-limit service.
+
+It also runs unit tests this port adds, for the host settings, the health
+address, the offline client and start errors. They are compiled on a build host
+from the patched source (`go test -c` in internal/provider/file,
+internal/provider/kubernetes and the host-settings package, for each port) and
+delivered as unit-{eg,ar}-{file,kube,config}.test; without them those checks
+fail.
+
+Not tested: Kubernetes mode, load, TLS or authentication towards Redis, the
+default (pass) behaviour when Redis is down, a rate-limit service that
+outlives its stop grace, and IPv6 clients of a Gateway.
+
+Run the script as root in a disposable guest only: it installs packages,
+overwrites configuration and kills processes. Its header lists the files it
+needs beside it.
