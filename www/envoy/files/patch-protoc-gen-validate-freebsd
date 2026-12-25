@@ -1,0 +1,29 @@
+--- MODULE.bazel.orig
++++ MODULE.bazel
+@@ -598,3 +598,10 @@
+     patch_strip = 1,
+     patches = ["//bazel/freebsd:datadog-freebsd.patch"],
+ )
++
++# Include the socket declarations used by generated IP validators.
++single_version_override(
++    module_name = "protoc-gen-validate",
++    patch_strip = 1,
++    patches = ["//bazel/freebsd:protoc-gen-validate-freebsd.patch"],
++)
+--- /dev/null
++++ bazel/freebsd/protoc-gen-validate-freebsd.patch
+@@ -0,0 +1,13 @@
++diff --git a/validate/validate.h b/validate/validate.h
++--- a/validate/validate.h
+++++ b/validate/validate.h
++@@ -10,6 +10,9 @@
++ #include <unordered_map>
++ 
++ #if !defined(_WIN32)
+++#include <sys/types.h>
+++#include <sys/socket.h>
+++#include <netinet/in.h>
++ #include <arpa/inet.h>
++ #else
++ #include <winsock2.h>
