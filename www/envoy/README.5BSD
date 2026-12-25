@@ -26,6 +26,19 @@ disabled at build time on 5BSD and is not supported by this port. The guest
 proxy check exercises graceful listener drain; it does not validate hot
 restart handoff.
 
+## Guest test
+
+`net/envoy-gateway/files/guest/guest-envoy.sh` tests this package with the
+ports that use it. On 2026-12-25 all 113 checks passed in a disposable guest;
+that port's README.5BSD gives the system and how to run it. For Envoy alone
+they cover the rc.d service and its account, refusal of a missing or invalid
+configuration, a restart refused for an invalid configuration leaving the
+running process alone, HTTP proxying with a 24 MB body, a TLS listener, an
+IPv6 loopback listener, a unix-socket upstream, a dead upstream (503) and the
+admin listener. HTTP/2, HTTP/3 and load were not tested. The package tested
+was built before `BUILD_DEPENDS` was corrected to the Bazel version and JDK
+the build uses.
+
 ## Dependency closure
 
 Every file Bazel's repository rules read for `//source/exe:envoy-static` is a

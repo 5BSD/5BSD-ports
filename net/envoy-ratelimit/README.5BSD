@@ -17,8 +17,11 @@ TLS identity checks when consuming xDS configuration.
 
 The exact server revision has built and passed package/plist checks on 5BSD.
 Gateway and Agent Router host backends manage it as a child process when global
-rate limiting is configured. End-to-end runtime qualification is pending;
-this package alone does not enable token rate limiting.
+rate limiting is configured; this package alone does not enable token rate
+limiting. On 2026-12-25 request and token limits were enforced end to end
+through both in a guest, including refusal while Redis was down; see "Guest
+test" in the README.5BSD of net/envoy-gateway. The service has not been tested
+on its own, under load, or with TLS or authentication towards Redis.
 
 The port logs the HTTP, gRPC and debug listening messages only after each
 listener is bound. They confirm socket availability, not policy loading or
