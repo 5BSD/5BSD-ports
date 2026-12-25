@@ -42,44 +42,41 @@ spire_lock_states(int fd)
 import "C"
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"syscall"
 )
 
-// errListenerNoDescriptor reports a listener that has no descriptor to limit
-// (a zero UnixListener, as upstream's tests build).  The caller logs it and
-// keeps the listener: no real listener is ever such a value.
-var errListenerNoDescriptor = errors.New("listener has no descriptor; capability rights and descriptor states not applied")
-
-// limitListener limits the listener's capability rights to what accepting
-// and serving a connection needs (accept4, kevent, read, write, shutdown,
-// getsockopt for LOCAL_PEERCRED, getsockname, F_GETFL/F_SETFL), and locks
-// its descriptor states.  Accepted sockets inherit the rights, not the
-// states (limitAcceptedConn locks those).  This is defense in depth against
-// misuse of these descriptors by the daemon's own code: outside capability
-// mode the process can still open the socket path again.
-func limitListener(l *net.UnixListener) error {
-	// A zero UnixListener (upstream's tests use one whose Accept fails)
-	// has no descriptor to limit; SyscallConn reports EINVAL for it.
-	if _, err := l.SyscallConn(); errors.Is(err, syscall.EINVAL) {
-		return errListenerNoDescriptor
+// listenUnix listens as net.ListenUnix does, limits the listener's capability
+// rights to what accepting and serving a connection needs, and locks its
+// descriptor states. Accepted sockets inherit the rights, not the states
+// (limitUDSConn locks those). This is defense in depth against misuse of
+// these descriptors by the daemon's own code: outside capability mode the
+// process can still open the socket path again.
+func listenUnix(network string, laddr *net.UnixAddr) (*net.UnixListener, error) {
+	l, err := net.ListenUnix(network, laddr)
+	if err != nil {
+		return nil, err
 	}
-	return controlFD(l, "listener", func(fd int) C.int {
+	err = controlFD(l, "listener", func(fd int) C.int {
 		if e := C.spire_limit_listener(C.int(fd)); e != 0 {
 			return e
 		}
 		return C.spire_lock_states(C.int(fd))
 	})
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
 }
 
-// limitAcceptedConn locks the descriptor states of an accepted connection:
-// no transfer, close-on-fork and close-on-exec, all locked.
-func limitAcceptedConn(conn net.Conn) error {
+// limitUDSConn locks the descriptor states of an accepted connection: no
+// transfer, close-on-fork and close-on-exec.
+func limitUDSConn(conn net.Conn) error {
 	sc, ok := conn.(syscall.Conn)
 	if !ok {
-		return fmt.Errorf("connection %T has no descriptor", conn)
+		return ErrInvalidConnection
 	}
 	return controlFD(sc, "connection", func(fd int) C.int {
 		return C.spire_lock_states(C.int(fd))

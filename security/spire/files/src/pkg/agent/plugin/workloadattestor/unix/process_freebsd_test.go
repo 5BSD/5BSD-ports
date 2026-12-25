@@ -56,14 +56,6 @@ func TestFreeBSDProcessInfoNoProcess(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestFreeBSDRefusesHostProc(t *testing.T) {
-	require.NoError(t, checkPlatformConfig(&Configuration{}))
-	t.Setenv("HOST_PROC", "/compat/linux/proc")
-	err := checkPlatformConfig(&Configuration{})
-	require.EqualError(t, err, fmt.Sprintf("HOST_PROC is not supported on FreeBSD: %s",
-		"processes are read with sysctl kern.proc, in the agent's own jail"))
-}
-
 func TestFreeBSDJailedCallersConfig(t *testing.T) {
 	for _, v := range []string{"", "refuse", "qualify"} {
 		require.NoError(t, checkPlatformConfig(&Configuration{JailedCallers: v}))
@@ -90,7 +82,7 @@ func TestFreeBSDExeRefusedAfterExec(t *testing.T) {
 	require.NoError(t, err)
 	exe, err := proc.Exe()
 	require.NoError(t, err)
-	require.Equal(t, "/bin/sleep", exe)
+	require.Equal(t, bsdproctest.ExecPath, exe)
 }
 
 // A caller in the agent's own jail is attested as upstream does.
@@ -142,16 +134,16 @@ func TestFreeBSDJailedCallersSynthetic(t *testing.T) {
 	proc, err := newProcessInfo(int32(os.Getpid()))
 	require.NoError(t, err)
 	ps := proc.(freebsdProcessInfo)
-	kp := *ps.kp
-	kp.Jid += 1000
-	ps.kp = &kp
+	jailed := *ps.proc
+	jailed.JID += 1000
+	ps.proc = &jailed
 
 	_, _, err = attestPlatform(ps, &Configuration{})
 	require.Equal(t, codes.PermissionDenied, status.Code(err))
 
 	defer func(f func(int32) (string, error)) { jailName = f }(jailName)
 	jailName = func(jid int32) (string, error) {
-		require.Equal(t, kp.Jid, jid)
+		require.Equal(t, jailed.JID, jid)
 		return "tenant.web", nil
 	}
 	sel, done, err := attestPlatform(ps, &Configuration{JailedCallers: "qualify"})
@@ -159,8 +151,8 @@ func TestFreeBSDJailedCallersSynthetic(t *testing.T) {
 	require.True(t, done)
 	require.Equal(t, []string{
 		"jail:tenant.web",
-		fmt.Sprintf("jail_uid:tenant.web:%d", kp.Uid),
-		fmt.Sprintf("jail_gid:tenant.web:%d", kp.Groups[0]),
+		fmt.Sprintf("jail_uid:tenant.web:%d", jailed.UID),
+		fmt.Sprintf("jail_gid:tenant.web:%d", jailed.GID),
 	}, sel)
 
 	_, _, err = attestPlatform(ps, &Configuration{JailedCallers: "bogus"})

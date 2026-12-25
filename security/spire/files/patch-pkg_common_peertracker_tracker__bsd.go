@@ -1,6 +1,6 @@
 --- pkg/common/peertracker/tracker_bsd.go.orig	1979-11-30 00:00:00 UTC
 +++ pkg/common/peertracker/tracker_bsd.go
-@@ -88,7 +88,15 @@ func (b *bsdTracker) NewWatcher(info CallerInfo) (Watc
+@@ -88,7 +88,15 @@ func (b *bsdTracker) NewWatcher(info CallerInfo) (Watcher, error) {
  	}
  	log := b.log.WithField(telemetry.PID, pid)
  
@@ -17,7 +17,7 @@
  }
  
  func (b *bsdTracker) addKeventForWatcher(pid int) error {
-@@ -162,17 +170,19 @@ type bsdWatcher struct {
+@@ -162,17 +170,19 @@ func (b *bsdTracker) receiveKevents(kqfd int) {
  
  type bsdWatcher struct {
  	closed bool
@@ -49,8 +49,8 @@
  	}
 +
 +	if err := b.check(); err != nil {
-+		b.log.WithError(err).Warn("New process detected: process does not match original caller")
-+		return fmt.Errorf("new process detected: %w", err)
++		b.log.WithError(err).Warn("Caller is no longer the process that connected")
++		return err
 +	}
 +
 +	return nil

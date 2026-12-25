@@ -359,7 +359,7 @@ envoy:*:414:
 agent_router:*:415:
 opa:*:416:
 openfga:*:417:
-# free: 418
+spireoidc:*:418:
 # free: 419
 oxidized:*:420:
 # free: 421

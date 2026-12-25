@@ -8,14 +8,15 @@ import (
 
 	"github.com/spiffe/spire/pkg/common/bsdproc/bsdproctest"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 func TestReadSelf(t *testing.T) {
 	p, err := Read(int32(os.Getpid()))
 	require.NoError(t, err)
-	require.Equal(t, int32(os.Getpid()), p.Pid)
+	require.Equal(t, int32(os.Getpid()), p.PID)
 	require.NotZero(t, p.Uniqueid)
-	require.Equal(t, uint32(os.Geteuid()), p.Uid)
+	require.Equal(t, uint32(os.Geteuid()), p.UID)
 }
 
 // An exec keeps the PID, the start time and the lifetime id and changes the
@@ -42,16 +43,21 @@ func TestUniqueidDiffers(t *testing.T) {
 	require.NotEqual(t, self.Uniqueid, other.Uniqueid)
 }
 
-func TestDecodeRefusesNoToken(t *testing.T) {
-	buf, err := readRaw(int32(os.Getpid()))
+func TestReadNoProcess(t *testing.T) {
+	_, err := Read(99999999)
+	require.ErrorIs(t, err, unix.ESRCH)
+}
+
+func TestPath(t *testing.T) {
+	want, err := os.Executable()
 	require.NoError(t, err)
-	_, err = decode(buf[:len(buf)-1], int32(os.Getpid()))
-	require.ErrorContains(t, err, "size")
-	for i := tailOffset; i < uintptr(len(buf)); i++ {
-		buf[i] = 0
-	}
-	_, err = decode(buf, int32(os.Getpid()))
-	require.ErrorContains(t, err, "no audit token")
+	got, err := Path(int32(os.Getpid()))
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	// A kernel process has no image file.
+	_, err = Path(0)
+	require.Error(t, err)
 }
 
 func TestJailName(t *testing.T) {
@@ -67,5 +73,5 @@ func TestJailName(t *testing.T) {
 	h.Act(t)
 	p, err := Read(h.Pid())
 	require.NoError(t, err)
-	require.Equal(t, jid, p.Jid)
+	require.Equal(t, jid, p.JID)
 }

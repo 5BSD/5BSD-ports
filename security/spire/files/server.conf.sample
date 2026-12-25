@@ -11,6 +11,13 @@ server {
     log_level = "INFO"
     # default_x509_svid_ttl = "1h"
     # default_jwt_svid_ttl = "5m"
+    # For verifiers outside SPIFFE (Microsoft Entra, AWS, Google Cloud): the
+    # "iss" claim, exactly as jwt_issuer of the OIDC discovery provider, and
+    # RS256 signatures (the default key, ec-p256, signs ES256).  On a server
+    # that already has a JWT key the type applies from the next key: see
+    # README.5BSD, "OIDC discovery provider".
+    # jwt_issuer = "https://oidc.example.org"
+    # jwt_key_type = "rsa-2048"
 }
 
 plugins {

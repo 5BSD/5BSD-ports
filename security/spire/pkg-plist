@@ -1,4 +1,7 @@
+bin/oidc-discovery-provider
 bin/spire-agent
 bin/spire-server
-@sample %%ETCDIR%%/agent.conf.sample
-@sample %%ETCDIR%%/server.conf.sample
+@sample(root,spireagent,0640) %%ETCDIR%%/agent.conf.sample
+@sample %%ETCDIR%%/oidc-discovery-provider.conf.sample
+@sample(root,spire,0640) %%ETCDIR%%/server.conf.sample
+@dir(root,spireoidc,0750) %%ETCDIR%%/oidc

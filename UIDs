@@ -364,7 +364,7 @@ envoy:*:414:414::0:0:Envoy proxy:/nonexistent:/usr/sbin/nologin
 agent_router:*:415:415::0:0:Agent Router:/var/db/agent-router:/usr/sbin/nologin
 opa:*:416:416::0:0:Open Policy Agent:/nonexistent:/usr/sbin/nologin
 openfga:*:417:417::0:0:OpenFGA:/var/db/openfga:/usr/sbin/nologin
-# free: 418
+spireoidc:*:418:418::0:0:SPIRE OIDC discovery provider:/nonexistent:/usr/sbin/nologin
 # free: 419
 oxidized:*:420:420::0:0:Oxidized Owner:/var/db/oxidized:/usr/sbin/nologin
 # free: 421
