@@ -31,15 +31,15 @@ for a in keystone placement glance neutron; do
 done
 
 echo "== keystone"
-# message_bootstrap: the lines from "(stty" to ")".  The password comes from
-# the input; it must not be in the shell afterwards.
+# message_bootstrap PASSWORD: the lines of the message from "(stty" to ")".  The
+# password comes from the input; it must not be in the shell afterwards.
 message_bootstrap() {
 	"$D/pkg-static" info -qD py312-keystone | sed -n "/^ *(stty /,/RegionOne')/p" > "$W/bootstrap"
 	grep -q 'keystone-manage bootstrap' "$W/bootstrap" || return 1
-	echo 'echo "left=[$OS_BOOTSTRAP_PASSWORD]"' >> "$W/bootstrap"
-	sed -n 's/.*"pw-admin": "\([^"]*\)".*/\1/p' /root/openstack-guest.json | sh "$W/bootstrap" > "$W/bootstrap.out" 2>&1
+	echo 'echo "status=$? left=[$OS_BOOTSTRAP_PASSWORD]"' >> "$W/bootstrap"
+	echo "$1" | sh "$W/bootstrap" > "$W/bootstrap.out" 2>&1
 	cat "$W/bootstrap.out"
-	grep -q '^left=\[\]$' "$W/bootstrap.out" && ! grep -q Traceback "$W/bootstrap.out"
+	grep -q '^status=0 left=\[\]$' "$W/bootstrap.out"
 }
 # message_upgrade PACKAGE: the commands from "service ... stop" to the end.
 message_upgrade() {
@@ -47,6 +47,7 @@ message_upgrade() {
 	[ "$(grep -c "su -m" "$W/upgrade")" -gt 0 ] || return 1
 	sh -ex "$W/upgrade" < /dev/null
 }
+watch_ps
 off keystone 5000
 off placement 8778
 off glance-api 9292
@@ -59,6 +60,11 @@ no keystone-refuses-an-unreadable-configuration service keystone onestart
 cp "$W/out" "$W/refusal"
 yes keystone-says-why grep "cannot read" "$W/refusal"
 chmod 640 $E/keystone/keystone.conf
+steps control.py keystone_setup
+# The commands of the package message, as they are printed; nothing else makes
+# the administrator.
+no keystone-control-no-bootstrap-without-a-password message_bootstrap ""
+yes keystone-message-bootstraps-and-forgets-the-password message_bootstrap "$(password admin)"
 steps control.py keystone
 yes keystone-loopback loopback 5000
 yes keystone-account runs_as keystone keystone.wsgi
@@ -66,8 +72,6 @@ yes keystone-account runs_as keystone keystone.wsgi
 restarted keystone 5000 keystone.wsgi.api
 steps control.py keystone_restarted
 steps control.py keystone_rotates_keys
-# The commands of the package message, as they are printed.
-yes keystone-message-bootstraps-and-forgets-the-password message_bootstrap
 
 echo "== placement"
 steps control.py placement
@@ -83,8 +87,11 @@ sysrc glance_api_threads=1 > /dev/null
 yes glance-restart-one-thread service glance-api restart
 yes glance-listens-one-thread until_ok 60 loopback 9292
 steps control.py uploads_block
+# That check must not take a Glance that is not there for one that is busy.
+yes glance-stops-for-the-control service glance-api stop
+no glance-control-dead-is-not-busy python3.12 "$D/control.py" uploads_block
 sysrc glance_api_timeout=5 > /dev/null
-yes glance-restart-short-timeout service glance-api restart
+yes glance-start-short-timeout service glance-api start
 yes glance-listens until_ok 60 loopback 9292
 steps control.py slow_upload_works
 sysrc glance_api_gunicorn_args="--worker-class sync" > /dev/null
@@ -109,6 +116,8 @@ one_first_worker() { ls /var/run/neutron/neutron_first_worker*; [ "$(ls /var/run
 yes neutron-has-one-first-worker one_first_worker
 no neutron-no-file-in-tmp sh -c 'ls /tmp/neutron_first_worker* /tmp/neutron_start_time*'
 steps control.py neutron_ranges_off
+
+watched_ps
 
 echo "== start from another directory"
 # A service must not take files of the directory in which it is started.
@@ -141,7 +150,7 @@ yes neutron-message-upgrades message_upgrade neutron
 yes neutron-listens-after-upgrade until_ok 60 loopback 9696
 steps control.py answers
 # The check for passwords must see one that is there.
-sh -c 'sleep 60; :' sh "$(sed -n 's/.*"pw-admin": "\([^"]*\)".*/\1/p' /root/openstack-guest.json)" &
+sh -c 'sleep 60; :' sh "$(password admin)" &
 python3.12 "$D/control.py" secrets > "$W/control" 2>&1
 if grep -q "^FAIL no-password-in-ps.*pw-admin" "$W/control"; then pass password-check-control; else fail password-check-control; fi
 kill $! 2> /dev/null

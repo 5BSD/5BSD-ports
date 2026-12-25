@@ -51,9 +51,11 @@ def state():
 
 def remember(**values):
     data = {**state(), **values}
-    with open(os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
-              'w') as f:
+    # secret_in_arguments() reads this while a step writes it.
+    with open(os.open(STATE + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                      0o600), 'w') as f:
         json.dump(data, f)
+    os.rename(STATE + '.new', STATE)
 
 
 def password(name):

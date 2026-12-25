@@ -66,6 +66,23 @@ steps() {
 	status=$(sed -n 's/^STEPS_EXIT=//p' "$out")
 	[ "$status" = 0 ] && [ "$p" -gt 0 ] || { [ "$f" -gt 0 ] || fail "$1 $2 did not finish"; }
 }
+# watch_ps, watched_ps: look for the passwords of this test in ps(1) while the
+# commands between the two run.  A password that is there must be found.
+watch_ps() {
+	rm -f "$W/watched" "$W/watched.seen"
+	python3.12 "$D/control.py" watch "$W/watched" > "$W/watch.out" 2>&1 &
+	watcher=$!
+	python3.12 -c "import sys; sys.path.insert(0, '$D'); import osguest; osguest.password('watch-control')"
+	sh -c 'sleep 3; :' sh "$(password watch-control)"
+}
+watched_ps() {
+	touch "$W/watched"; wait $watcher
+	echo "passwords in ps: $(cat "$W/watched.seen")"
+	yes password-watch-control grep -w pw-watch-control "$W/watched.seen"
+	no no-password-in-ps-during-the-setup sh -c "tr ' ' '\n' < '$W/watched.seen' | grep -v '^pw-watch-control\$' | grep ."
+}
+# password NAME: what osguest.py keeps under this name.
+password() { sed -n "s/.*\"pw-$1\": \"\([^\"]*\)\".*/\1/p" /root/openstack-guest.json; }
 # off SERVICE PORT: not enabled in rc.conf, so "start" starts nothing.
 off() {
 	service "$1" start > "$W/out" 2>&1

@@ -4,6 +4,7 @@ import hashlib
 import os
 import pwd
 import stat
+import sys
 import threading
 import time
 
@@ -12,17 +13,15 @@ import osguest as og
 ETC = og.PREFIX + '/etc/'
 
 
-def keystone():
+def keystone_setup():
     og.as_user('keystone', 'keystone-manage db_sync')
     for setup in ('fernet_setup', 'credential_setup'):
         og.run('keystone-manage', setup, '--keystone-user', 'keystone',
                '--keystone-group', 'keystone')
-    og.as_user('keystone', 'keystone-manage bootstrap '
-               '--bootstrap-public-url {0}/ --bootstrap-internal-url {0}/ '
-               '--bootstrap-admin-url {0}/ --bootstrap-region-id RegionOne'
-               .format(og.KEYSTONE),
-               env=dict(os.environ,
-                        OS_BOOTSTRAP_PASSWORD=og.password('admin')))
+    og.check('keystone-has-a-password-to-set', og.password('admin'))
+
+
+def keystone():
     og.start('keystone', 5000)
     status, _, _ = og.token('admin', 'admin', pw='not the password')
     og.check('keystone-refuses-a-wrong-password', status == 401, status)
@@ -206,18 +205,21 @@ def answer_during_uploads():
         t.join()
     for one, _ in results:
         og.call('DELETE', one, demo)
-    return status, [s for _, s in results]
+    return status, data, [s for _, s in results]
 
 
 def uploads_do_not_block():
-    status, uploads = answer_during_uploads()
+    status, _, uploads = answer_during_uploads()
     og.check('glance-answers-during-uploads', status == 200, status)
     og.check('glance-stores-parallel-uploads', uploads == [204] * 3, uploads)
 
 
 def uploads_block():
-    status, _ = answer_during_uploads()
-    og.check('glance-control-one-thread-does-not-answer', status == 0, status)
+    status, data, uploads = answer_during_uploads()
+    og.check('glance-control-one-thread-does-not-answer', status == 0 and
+             'timed out' in str(data), (status, data))
+    og.check('glance-control-one-thread-was-busy-not-dead',
+             uploads == [204] * 3, uploads)
 
 
 def slow_upload_works():
@@ -307,6 +309,22 @@ def secrets():
     og.check('no-password-in-ps', not shown, shown)
 
 
+def watch():
+    """Look at ps(1) until the file argv[2] exists; names go to argv[2].seen.
+
+    Each step of the setup runs under this, because a command that is given a
+    password is gone when the setup is over.
+    """
+    seen, looks = set(), 0
+    while not os.path.exists(sys.argv[2]):
+        seen.update(og.secret_in_arguments())
+        looks += 1
+        time.sleep(0.1)
+    with open(sys.argv[2] + '.seen', 'w') as f:
+        f.write(' '.join(sorted(seen)))
+    og.check('ps-was-watched', looks, looks)
+
+
 def answers():
     """Every API answers an authorized request (after a restart)."""
     admin = og.tok('admin', 'admin')
@@ -318,7 +336,7 @@ def answers():
 
 
 og.main({f.__name__: f for f in (
-    keystone, keystone_restarted, keystone_rotates_keys, placement, glance,
+    keystone_setup, keystone, keystone_restarted, keystone_rotates_keys, placement, glance,
     uploads_do_not_block, uploads_block, slow_upload_works,
     slow_upload_fails, neutron, neutron_ranges_on, neutron_ranges,
-    neutron_ranges_off, secrets, answers)})
+    neutron_ranges_off, secrets, watch, answers)})
