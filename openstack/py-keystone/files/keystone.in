@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # PROVIDE: keystone
-# REQUIRE: LOGIN NETWORKING
+# REQUIRE: LOGIN NETWORKING mysql postgresql
 # KEYWORD: shutdown
 #
 # Add the following line to /etc/rc.conf to run the Keystone identity API:
@@ -16,6 +16,8 @@
 # keystone_timeout (int):	Seconds before gunicorn replaces a worker that
 #			does not answer.  Default: 300
 # keystone_logdir (path):	Default: /var/log/keystone
+#			The log of Keystone itself is keystone.log, in the
+#			log_dir of its configuration.
 # keystone_gunicorn_args (str):	More gunicorn arguments.  Default: none
 # keystone_user (str):	Default: %%USERS%%
 # keystone_group (str):	Default: %%GROUPS%%
@@ -48,7 +50,8 @@ unset keystone_user keystone_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_keystone_runas} \
+command_args="-c -f -S -T ${name} -P ${pidfile} \
+	-p /var/run/${name}-gunicorn.pid -u ${_keystone_runas} \
 	%%PYTHON_CMD%% -P -m gunicorn --bind ${keystone_bind} \
 	--workers ${keystone_workers} --timeout ${keystone_timeout} \
 	--control-socket /var/run/keystone/${name}-gunicorn.ctl \
@@ -62,7 +65,13 @@ start_precmd="keystone_prestart"
 keystone_prestart()
 {
 	install -d -o "${_keystone_runas}" -g "${_keystone_group}" -m 0750 \
-	    /var/run/keystone "${keystone_logdir}"
+	    /var/run/keystone
+	# The account writes the logs; root makes and rotates them.
+	install -d -o root -g "${_keystone_group}" -m 0750 "${keystone_logdir}"
+	for _log in gunicorn.log access.log keystone.log; do
+		[ -e "${keystone_logdir}/${_log}" ] || install -o "${_keystone_runas}" \
+		    -g "${_keystone_group}" -m 0640 /dev/null "${keystone_logdir}/${_log}"
+	done
 	# daemon(8) reports success even if the service cannot read its
 	# configuration and exits: say so here instead.
 	if ! /usr/bin/su -m "${_keystone_runas}" -c "test -r '%%PREFIX%%/etc/keystone/keystone.conf'"; then

@@ -5,7 +5,7 @@ MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 DISTNAME=	os_traits-${PORTVERSION}
 
-MAINTAINER=	chuck@tuffli.net
+MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack standardized trait strings
 WWW=		https://docs.openstack.org/os-traits/latest/
 

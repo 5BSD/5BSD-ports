@@ -7,7 +7,7 @@ DISTFILES=	# none
 
 MAINTAINER=	ports@5bsd.org
 COMMENT=	Neutron and os-vif drivers for the network fabric of 5BSD
-WWW=		https://docs.openstack.org/neutron/latest/
+WWW=		https://github.com/5BSD/5BSD-ports
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
@@ -37,7 +37,8 @@ SUB_FILES=	5bsd_agent.ini.sample pkg-message
 SUB_LIST=	USERS=${USERS} GROUPS=${GROUPS}
 PLIST_FILES=	"@sample(root,neutron5bsd,0640) etc/neutron/5bsd_agent.ini.sample" \
 		"@dir(neutron5bsd,neutron5bsd,0750) /var/db/neutron-5bsd" \
-		"@dir(neutron5bsd,neutron5bsd,0750) /var/log/neutron-5bsd"
+		"@dir(root,neutron5bsd,0750) /var/log/neutron-5bsd" \
+		"@sample etc/newsyslog.conf.d/networking-5bsd.conf.sample"
 PORTDOCS=	README.5BSD
 
 OPTIONS_DEFINE=	DOCS
@@ -50,9 +51,10 @@ do-extract:
 	(cd ${FILESDIR}/src && ${COPYTREE_SHARE} . ${WRKSRC})
 
 post-install:
-	@${MKDIR} ${STAGEDIR}${PREFIX}/etc/neutron \
+	@${MKDIR} ${STAGEDIR}${PREFIX}/etc/neutron ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d \
 		${STAGEDIR}/var/db/neutron-5bsd ${STAGEDIR}/var/log/neutron-5bsd
 	${INSTALL_DATA} ${WRKDIR}/5bsd_agent.ini.sample ${STAGEDIR}${PREFIX}/etc/neutron
+	${INSTALL_DATA} ${FILESDIR}/newsyslog.conf ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d/networking-5bsd.conf.sample
 
 post-install-DOCS-on:
 	@${MKDIR} ${STAGEDIR}${DOCSDIR}

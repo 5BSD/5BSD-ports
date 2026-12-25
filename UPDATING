@@ -5,6 +5,21 @@ they are unavoidable.
 You should get into the habit of checking this file for changes each time
 you update your ports collection, before attempting any port upgrades.
 
+20261225:
+  AFFECTS: users of net/openvswitch and devel/py-ovs
+  AUTHOR: ports@5bsd.org
+
+  Open vSwitch has been updated from 2.17 to 3.7, and its Python library from
+  2.9 to 3.7.  The database keeps the old schema until it is converted.
+  With both services stopped:
+
+    # cp -p /var/db/openvswitch/conf.db /var/db/openvswitch/conf.db.2.17
+    # ovsdb-tool convert /var/db/openvswitch/conf.db \
+        /usr/local/share/openvswitch/vswitch.ovsschema
+
+  LISP and STT tunnel ports, and TLS 1.0 and 1.1, are no longer supported.
+  See the NEWS file of Open vSwitch for the other changes.
+
 20261208:
   AFFECTS: users of www/remark42
   AUTHOR: delphij@FreeBSD.org

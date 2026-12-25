@@ -107,6 +107,7 @@ def placement():
 def glance():
     og.configure(ETC + 'glance/glance-api.conf', [
         ('[DEFAULT]\n', '[DEFAULT]\nlog_dir = /var/log/glance\n'
+         'log_file = glance-api.log\n'
          'enabled_backends = fs:file\n'),
         ('\n[glance_store]\n', '\n[glance_store]\ndefault_backend = fs\n'),
         ('\n[database]\n', '\n[database]\n'

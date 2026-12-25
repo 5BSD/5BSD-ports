@@ -57,9 +57,12 @@ KEYSTONE_ETCDIR=	${PREFIX}/etc/keystone
 PLIST_FILES=	"@sample etc/keystone/sso_callback_template.html.sample" \
 		"@sample(root,keystone,0640) etc/keystone/keystone.conf.sample" \
 		"@dir(keystone,keystone,0750) /var/db/keystone" \
-		"@dir(keystone,keystone,0750) /var/log/keystone"
+		"@dir(root,keystone,0750) /var/log/keystone" \
+		"@sample etc/newsyslog.conf.d/keystone.conf.sample"
 CONFLICTS_INSTALL=	py??-keystone-*
 SUB_FILES=	keystone.conf.sample pkg-message
+# keystone-manage runs before the first start of the service, and logs too.
+PLIST_FILES+=	"@postexec [ -e /var/log/keystone/keystone.log ] || install -o keystone -g keystone -m 0640 /dev/null /var/log/keystone/keystone.log"
 SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
 USE_RC_SUBR=	keystone
 USERS=		keystone
@@ -90,6 +93,8 @@ post-install-DOCS-on:
 	${INSTALL_DATA} ${.CURDIR}/README.5BSD ${STAGEDIR}${DOCSDIR}
 
 post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d
+	${INSTALL_DATA} ${FILESDIR}/newsyslog.conf ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d/keystone.conf.sample
 	${MKDIR} ${STAGEDIR}${KEYSTONE_ETCDIR} ${STAGEDIR}/var/db/keystone \
 		${STAGEDIR}/var/log/keystone
 	${INSTALL_DATA} ${WRKSRC}/etc/sso_callback_template.html ${STAGEDIR}${KEYSTONE_ETCDIR}/sso_callback_template.html.sample

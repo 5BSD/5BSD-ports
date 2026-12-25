@@ -5,6 +5,7 @@
 
 [DEFAULT]
 log_dir = /var/log/neutron-5bsd
+log_file = neutron-5bsd-agent.log
 state_path = /var/db/neutron-5bsd
 # RabbitMQ (net/rabbitmq), the same bus as neutron-server.
 transport_url = rabbit://neutron:CHANGE_ME_RABBIT@127.0.0.1:5672/

@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # PROVIDE: neutron_server
-# REQUIRE: LOGIN NETWORKING
+# REQUIRE: LOGIN NETWORKING mysql rabbitmq
 # KEYWORD: shutdown
 #
 # Add the following line to /etc/rc.conf to run the Neutron network API:
@@ -15,6 +15,8 @@
 # neutron_server_timeout (int):	Seconds before gunicorn replaces a worker that
 #			does not answer.  Default: 300
 # neutron_server_logdir (path):	Default: /var/log/neutron
+#			The log of Neutron itself is neutron-server.log, in the
+#			log_dir of its configuration.
 # neutron_server_gunicorn_args (str):	More gunicorn arguments.  Default: none
 # neutron_server_user (str):	Default: %%USERS%%
 # neutron_server_group (str):	Default: %%GROUPS%%
@@ -47,7 +49,8 @@ unset neutron_server_user neutron_server_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_neutron_server_runas} \
+command_args="-c -f -S -T ${name} -P ${pidfile} \
+	-p /var/run/${name}-gunicorn.pid -u ${_neutron_server_runas} \
 	%%PYTHON_CMD%% -P -m gunicorn --bind ${neutron_server_bind} \
 	--workers ${neutron_server_workers} --timeout ${neutron_server_timeout} \
 	--control-socket /var/run/neutron/${name}-gunicorn.ctl \
@@ -61,7 +64,13 @@ start_precmd="neutron_server_prestart"
 neutron_server_prestart()
 {
 	install -d -o "${_neutron_server_runas}" -g "${_neutron_server_group}" -m 0750 \
-	    /var/run/neutron "${neutron_server_logdir}"
+	    /var/run/neutron
+	# The account writes the logs; root makes and rotates them.
+	install -d -o root -g "${_neutron_server_group}" -m 0750 "${neutron_server_logdir}"
+	for _log in gunicorn.log access.log neutron-server.log; do
+		[ -e "${neutron_server_logdir}/${_log}" ] || install -o "${_neutron_server_runas}" \
+		    -g "${_neutron_server_group}" -m 0640 /dev/null "${neutron_server_logdir}/${_log}"
+	done
 	# The workers agree on a first one with files that are named by the ID
 	# of their parent.  IDs come again, so no such file may be left.
 	rm -f /var/run/neutron/neutron_first_worker* \

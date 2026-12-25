@@ -10,6 +10,7 @@
 
 [DEFAULT]
 log_dir = /var/log/neutron
+log_file = neutron-server.log
 core_plugin = ml2
 service_plugins =
 auth_strategy = keystone

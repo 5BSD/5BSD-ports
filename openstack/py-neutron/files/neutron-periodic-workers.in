@@ -51,8 +51,11 @@ start_precmd="neutron_periodic_workers_prestart"
 
 neutron_periodic_workers_prestart()
 {
-	install -d -o "${_neutron_periodic_workers_runas}" -g "${_neutron_periodic_workers_group}" -m 0750 \
-	    "${neutron_periodic_workers_logdir}"
+	# The account writes the logs; root makes and rotates them.
+	install -d -o root -g "${_neutron_periodic_workers_group}" -m 0750 "${neutron_periodic_workers_logdir}"
+	[ -e "${neutron_periodic_workers_logdir}/neutron-periodic-workers.log" ] || \
+	    install -o "${_neutron_periodic_workers_runas}" -g "${_neutron_periodic_workers_group}" -m 0640 \
+	    /dev/null "${neutron_periodic_workers_logdir}/neutron-periodic-workers.log"
 	install -d -o "${_neutron_periodic_workers_runas}" -g "${_neutron_periodic_workers_group}" -m 0750 \
 	    "/var/run/${name}"
 	# Files named by the ID of a parent process: none may be left.

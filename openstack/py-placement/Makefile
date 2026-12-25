@@ -45,8 +45,11 @@ CONFLICTS_INSTALL=	py??-openstack-placement-*
 PLACEMENT_ETCDIR=	${PREFIX}/etc/placement
 PLIST_FILES=	"@sample(root,placement,0640) etc/placement/placement.conf.sample" \
 		"@dir(placement,placement,0750) /var/db/placement" \
-		"@dir(placement,placement,0750) /var/log/placement"
+		"@dir(root,placement,0750) /var/log/placement" \
+		"@sample etc/newsyslog.conf.d/placement.conf.sample"
 SUB_FILES=	placement.conf.sample pkg-message
+# placement-manage runs before the first start of the service, and logs too.
+PLIST_FILES+=	"@postexec [ -e /var/log/placement/placement.log ] || install -o placement -g placement -m 0640 /dev/null /var/log/placement/placement.log"
 SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
 USE_RC_SUBR=	placement
 USERS=		placement
@@ -56,6 +59,8 @@ OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/pyth
 MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
 
 post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d
+	${INSTALL_DATA} ${FILESDIR}/newsyslog.conf ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d/placement.conf.sample
 	${MKDIR} ${STAGEDIR}${PLACEMENT_ETCDIR} ${STAGEDIR}/var/db/placement \
 		${STAGEDIR}/var/log/placement
 	${INSTALL_DATA} ${WRKDIR}/placement.conf.sample ${STAGEDIR}${PLACEMENT_ETCDIR}/placement.conf.sample

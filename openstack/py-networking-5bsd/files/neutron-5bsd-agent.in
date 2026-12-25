@@ -10,8 +10,8 @@
 # neutron_5bsd_agent_user (str):	Default: %%USERS%%
 # neutron_5bsd_agent_group (str):	Default: %%GROUPS%%
 #
-# It reads only %%PREFIX%%/etc/neutron/5bsd_agent.ini and logs to its log_dir,
-# which the sample sets to /var/log/neutron-5bsd.
+# It reads only %%PREFIX%%/etc/neutron/5bsd_agent.ini and logs to
+# /var/log/neutron-5bsd/neutron-5bsd-agent.log (log_dir and log_file there).
 
 . /etc/rc.subr
 
@@ -42,8 +42,11 @@ start_precmd="neutron_5bsd_agent_prestart"
 
 neutron_5bsd_agent_prestart()
 {
-	install -d -o "${_neutron_5bsd_agent_runas}" -g "${_neutron_5bsd_agent_group}" -m 0750 \
-	    /var/log/neutron-5bsd
+	# The account writes the log; root makes and rotates it.
+	install -d -o root -g "${_neutron_5bsd_agent_group}" -m 0750 /var/log/neutron-5bsd
+	[ -e /var/log/neutron-5bsd/neutron-5bsd-agent.log ] || \
+	    install -o "${_neutron_5bsd_agent_runas}" -g "${_neutron_5bsd_agent_group}" -m 0640 \
+	    /dev/null /var/log/neutron-5bsd/neutron-5bsd-agent.log
 	# daemon(8) reports success even if the service cannot read its
 	# configuration and exits: say so here instead.
 	if ! /usr/bin/su -m "${_neutron_5bsd_agent_runas}" -c "test -r '%%PREFIX%%/etc/neutron/5bsd_agent.ini'"; then

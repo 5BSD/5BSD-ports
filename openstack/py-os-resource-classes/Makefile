@@ -4,7 +4,7 @@ CATEGORIES=	openstack devel python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 
-MAINTAINER=	chuck@tuffli.net
+MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack standardized resource classes
 WWW=		https://docs.openstack.org/os-resource-classes/latest/
 

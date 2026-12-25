@@ -8,6 +8,7 @@
 
 [DEFAULT]
 log_dir = /var/log/keystone
+log_file = keystone.log
 
 [database]
 # SQLite suits a single host; for production use PostgreSQL or MySQL

@@ -66,12 +66,15 @@ USE_RC_SUBR=	glance-api
 USERS=		glance
 GROUPS=		glance
 SUB_FILES=	pkg-message
+# glance-manage runs before the first start of the service, and logs too.
+PLIST_FILES+=	"@postexec [ -e /var/log/glance/glance-api.log ] || install -o glance -g glance -m 0640 /dev/null /var/log/glance/glance-api.log"
 SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
 PLIST_FILES+=	"@dir(glance,glance,0750) /var/db/glance" \
 		"@dir(glance,glance,0750) /var/db/glance/images" \
 		"@dir(glance,glance,0750) /var/db/glance/staging" \
 		"@dir(glance,glance,0750) /var/db/glance/tasks" \
-		"@dir(glance,glance,0750) /var/log/glance"
+		"@dir(root,glance,0750) /var/log/glance" \
+		"@sample etc/newsyslog.conf.d/glance.conf.sample"
 GLANCE_ETCDIR=	${PREFIX}/etc/glance
 GLANCE_CONFS=	glance-api.conf glance-cache.conf glance-manage.conf glance-scrubber.conf glance-api-paste.ini
 GLANCE_METADEFS=	cim-processor-allocation-setting-data.json cim-resource-allocation-setting-data.json cim-storage-allocation-setting-data.json cim-virtual-system-setting-data.json compute-aggr-disk-filter.json compute-aggr-iops-filter.json compute-aggr-num-instances.json compute-cpu-pinning.json compute-guest-memory-backing.json compute-guest-shutdown.json compute-host-capabilities.json compute-hypervisor.json compute-instance-data.json compute-libvirt-image.json compute-libvirt.json compute-quota.json compute-randomgen.json compute-vcputopology.json compute-vmware-flavor.json compute-vmware-quota-flavor.json compute-vmware.json compute-vtpm-hw.json compute-vtpm.json compute-watchdog.json compute-xenapi.json glance-common-image-props.json image-signature-verification.json operating-system.json software-databases.json software-runtimes.json software-webservers.json storage-volume-type.json
@@ -92,6 +95,8 @@ post-patch:
 	@${REINPLACE_CMD} "s|/etc/glance|${GLANCE_ETCDIR}|g" ${WRKSRC}/etc/glance-api.conf ${WRKSRC}/etc/glance-cache.conf ${WRKSRC}/etc/glance-scrubber.conf ${WRKSRC}/etc/glance-api-paste.ini
 
 post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d
+	${INSTALL_DATA} ${FILESDIR}/newsyslog.conf ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d/glance.conf.sample
 	${MKDIR} ${STAGEDIR}${GLANCE_ETCDIR}/metadefs ${STAGEDIR}/var/log/glance \
 		${STAGEDIR}/var/db/glance/images ${STAGEDIR}/var/db/glance/staging \
 		${STAGEDIR}/var/db/glance/tasks

@@ -9,6 +9,7 @@ To set up the Glance image API on this host:
    at least the following.  The file holds a password: keep it owned by
    root:glance with mode 0640.
      [DEFAULT] log_dir = /var/log/glance
+     [DEFAULT] log_file = glance-api.log
      [DEFAULT] enabled_backends = fs:file
      [glance_store] default_backend = fs
      [fs] filesystem_store_datadir = /var/db/glance/images/

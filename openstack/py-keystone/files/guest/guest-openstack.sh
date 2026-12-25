@@ -27,7 +27,8 @@ for f in api cache manage scrubber; do private_config glance $E/glance/glance-$f
 private_config neutron $E/neutron/neutron.conf
 for a in keystone placement glance neutron; do
 	yes "private-state-$a" mode_is "$a:$a 750" /var/db/$a
-	yes "private-log-$a" mode_is "$a:$a 750" /var/log/$a
+	yes "private-log-$a" mode_is "root:$a 750" /var/log/$a
+	no "$a-makes-no-file-in-its-log-directory" su -m "$a" -c "touch /var/log/$a/new"
 done
 
 echo "== keystone"
@@ -138,6 +139,23 @@ restarted glance-api 9292 glance.wsgi.api
 restarted neutron-server 9696 neutron.wsgi.api
 steps control.py answers
 steps control.py secrets
+
+echo "== logs"
+no no-log-is-named-after-a-module sh -c 'ls /var/log/*/__main__*'
+for f in keystone/keystone placement/placement glance/glance-api neutron/neutron-server neutron/neutron-periodic-workers; do
+	yes "log-$f" test -s /var/log/$f.log
+done
+for a in keystone placement glance neutron; do
+	yes "newsyslog-takes-$a" newsyslog -F -f $E/newsyslog.conf.d/$a.conf
+done
+steps control.py answers
+# Written after the rotation: gunicorn on the signal, the service by itself.
+for f in keystone/access placement/access glance/access neutron/access; do
+	yes "log-goes-on-$f" until_ok 20 grep 'HTTP/1' /var/log/$f.log
+	yes "log-is-kept-$f" sh -c "bzcat /var/log/$f.log.0.bz2 | grep 'HTTP/1'"
+	yes "log-mode-$f" mode_is "${f%/*}:${f%/*} 640" /var/log/$f.log
+done
+yes log-goes-on-placement grep 'GET /resource_providers' /var/log/placement/placement.log
 
 echo "== upgrade"
 yes keystone-message-upgrades message_upgrade keystone

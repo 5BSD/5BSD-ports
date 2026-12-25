@@ -104,8 +104,11 @@ PLIST_FILES=	"@sample(root,neutron,0640) etc/neutron/neutron.conf.sample" \
 		"@sample etc/neutron/plugins/ml2/ml2_conf.ini.sample" \
 		"@dir(neutron,neutron,0750) /var/db/neutron" \
 		"@dir(neutron,neutron,0750) /var/db/neutron/lock" \
-		"@dir(neutron,neutron,0750) /var/log/neutron"
+		"@dir(root,neutron,0750) /var/log/neutron" \
+		"@sample etc/newsyslog.conf.d/neutron.conf.sample"
 SUB_FILES=	neutron.conf.sample pkg-message
+# neutron-db-manage runs before the first start of the service, and logs too.
+PLIST_FILES+=	"@postexec [ -e /var/log/neutron/neutron-server.log ] || install -o neutron -g neutron -m 0640 /dev/null /var/log/neutron/neutron-server.log"
 SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
 USE_RC_SUBR=	neutron-periodic-workers neutron-rpc-server neutron-server
 USERS=		neutron
@@ -116,6 +119,8 @@ post-patch:
 		${WRKSRC}/neutron/server/__init__.py
 
 post-install:
+	${MKDIR} ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d
+	${INSTALL_DATA} ${FILESDIR}/newsyslog.conf ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d/neutron.conf.sample
 	${MKDIR} ${STAGEDIR}${NEUTRON_ETCDIR}/plugins/ml2 ${STAGEDIR}/var/db/neutron/lock \
 		${STAGEDIR}/var/log/neutron
 	${INSTALL_DATA} ${WRKDIR}/neutron.conf.sample ${STAGEDIR}${NEUTRON_ETCDIR}/neutron.conf.sample

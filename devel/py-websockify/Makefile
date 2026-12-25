@@ -22,12 +22,14 @@ USE_PYTHON=	autoplist concurrent pep517
 
 NO_ARCH=	yes
 
-# NumPy is an option, off by default.  setup.py lists numpy in
-# install_requires, but websockify imports it only to speed up HyBi frame unmasking and falls back to pure
-# Python without it (websocket.py).  NumPy needs gfortran (lang/gcc14) at
-# build and run time.
+# NumPy is an option, off by default: it only makes the unmasking of HyBi
+# frames faster (websocket.py), and needs gfortran (lang/gcc14) at build and run
+# time.  setup.py names it as a requirement; the README says to edit that out.
 OPTIONS_DEFINE=		NUMPY
 NUMPY_DESC=		Faster WebSocket frame unmasking with NumPy
 NUMPY_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}numpy>=0,1:math/py-numpy@${PY_FLAVOR}
+
+post-patch-NUMPY-off:
+	@${REINPLACE_CMD} "s/'numpy', 'requests'/'requests'/" ${WRKSRC}/setup.py
 
 .include <bsd.port.mk>

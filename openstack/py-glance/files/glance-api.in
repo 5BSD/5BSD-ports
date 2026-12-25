@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # PROVIDE: glance_api
-# REQUIRE: LOGIN NETWORKING
+# REQUIRE: LOGIN NETWORKING mysql postgresql
 # KEYWORD: shutdown
 #
 # Add the following line to /etc/rc.conf to run the Glance image API:
@@ -10,8 +10,10 @@
 # glance_api_bind (str):	Listen address (gunicorn --bind).
 #			Default: 127.0.0.1:9292 (loopback only)
 # glance_api_workers (int):	Gunicorn worker processes.  Default: 1
-#			SQLite takes one writer at a time: raise it only
-#			with a server database.
+#			With SQLite a writer waits for all others, threads
+#			and processes alike, so more processes only help
+#			with a server database.  The data of images does
+#			not go through the database.
 # glance_api_threads (int):	Threads of each worker.  Default: 15
 #			An upload or a download of an image holds one for as
 #			long as it takes; with all of them busy the API does
@@ -20,6 +22,8 @@
 # glance_api_timeout (int):	Seconds before gunicorn replaces a worker that
 #			does not answer.  Default: 300
 # glance_api_logdir (path):	Default: /var/log/glance
+#			The log of Glance itself is glance-api.log, in the
+#			log_dir of its configuration.
 # glance_api_gunicorn_args (str):	More gunicorn arguments.  Default: none
 # glance_api_user (str):	Default: %%USERS%%
 # glance_api_group (str):	Default: %%GROUPS%%
@@ -56,7 +60,8 @@ unset glance_api_user glance_api_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_glance_api_runas} \
+command_args="-c -f -S -T ${name} -P ${pidfile} \
+	-p /var/run/${name}-gunicorn.pid -u ${_glance_api_runas} \
 	%%PYTHON_CMD%% -P -m gunicorn --bind ${glance_api_bind} \
 	--workers ${glance_api_workers} --timeout ${glance_api_timeout} \
 	--worker-class gthread --threads ${glance_api_threads} \
@@ -71,7 +76,13 @@ start_precmd="glance_api_prestart"
 glance_api_prestart()
 {
 	install -d -o "${_glance_api_runas}" -g "${_glance_api_group}" -m 0750 \
-	    /var/run/glance "${glance_api_logdir}"
+	    /var/run/glance
+	# The account writes the logs; root makes and rotates them.
+	install -d -o root -g "${_glance_api_group}" -m 0750 "${glance_api_logdir}"
+	for _log in gunicorn.log access.log glance-api.log; do
+		[ -e "${glance_api_logdir}/${_log}" ] || install -o "${_glance_api_runas}" \
+		    -g "${_glance_api_group}" -m 0640 /dev/null "${glance_api_logdir}/${_log}"
+	done
 	# daemon(8) reports success even if the service cannot read its
 	# configuration and exits: say so here instead.
 	if ! /usr/bin/su -m "${_glance_api_runas}" -c "test -r '%%PREFIX%%/etc/glance/glance-api.conf'"; then

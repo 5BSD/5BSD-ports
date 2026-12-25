@@ -22,16 +22,25 @@ state in /var/db and logs in /var/log that no other account can read.  Set
 services speak plain HTTP.  The steps are in the message of each package
 (pkg info -D).
 
-What works
+What it is made for
   Keystone and Placement with SQLite, Glance with SQLite and a local file
   store, Neutron with MariaDB or MySQL (it supports nothing else).
   Networks, subnets and ports are stored and get addresses.
+  See "Tests" for what has been proven.
 
 What does not
   Neutron binds no port and plumbs nothing: there is no DHCP, routing or
   metadata service.  Its Linux agents are installed but do not work here.
   Cinder (volumes) is not packaged.
   SQLite takes one writer at a time: keep one worker with it.
+
+Logs
+  /var/log/<account>/ has the log of the service (keystone.log, placement.log,
+  glance-api.log, neutron-server.log, neutron-rpc-server.log,
+  neutron-periodic-workers.log), and gunicorn.log and access.log.
+  newsyslog(8) rotates them.  The directory belongs to root: to log to another
+  file, make it first, owned by the account.  Run the *-manage commands as the
+  account, as the package messages do; they write to the log of the service.
 
 Passwords
   The configuration files hold passwords.  The packages install them as

@@ -51,8 +51,11 @@ start_precmd="neutron_rpc_server_prestart"
 
 neutron_rpc_server_prestart()
 {
-	install -d -o "${_neutron_rpc_server_runas}" -g "${_neutron_rpc_server_group}" -m 0750 \
-	    "${neutron_rpc_server_logdir}"
+	# The account writes the logs; root makes and rotates them.
+	install -d -o root -g "${_neutron_rpc_server_group}" -m 0750 "${neutron_rpc_server_logdir}"
+	[ -e "${neutron_rpc_server_logdir}/neutron-rpc-server.log" ] || \
+	    install -o "${_neutron_rpc_server_runas}" -g "${_neutron_rpc_server_group}" -m 0640 \
+	    /dev/null "${neutron_rpc_server_logdir}/neutron-rpc-server.log"
 	install -d -o "${_neutron_rpc_server_runas}" -g "${_neutron_rpc_server_group}" -m 0750 \
 	    "/var/run/${name}"
 	# Files named by the ID of a parent process: none may be left.

@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # PROVIDE: placement
-# REQUIRE: LOGIN NETWORKING
+# REQUIRE: LOGIN NETWORKING mysql postgresql
 # KEYWORD: shutdown
 #
 # Add the following line to /etc/rc.conf to run the Placement API:
@@ -16,6 +16,8 @@
 # placement_timeout (int):	Seconds before gunicorn replaces a worker that
 #			does not answer.  Default: 300
 # placement_logdir (path):	Default: /var/log/placement
+#			The log of Placement itself is placement.log, in the
+#			log_dir of its configuration.
 # placement_gunicorn_args (str):	More gunicorn arguments.  Default: none
 # placement_user (str):	Default: %%USERS%%
 # placement_group (str):	Default: %%GROUPS%%
@@ -48,7 +50,8 @@ unset placement_user placement_group
 
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-c -f -S -T ${name} -P ${pidfile} -u ${_placement_runas} \
+command_args="-c -f -S -T ${name} -P ${pidfile} \
+	-p /var/run/${name}-gunicorn.pid -u ${_placement_runas} \
 	%%PYTHON_CMD%% -P -m gunicorn --bind ${placement_bind} \
 	--workers ${placement_workers} --timeout ${placement_timeout} \
 	--control-socket /var/run/placement/${name}-gunicorn.ctl \
@@ -62,7 +65,13 @@ start_precmd="placement_prestart"
 placement_prestart()
 {
 	install -d -o "${_placement_runas}" -g "${_placement_group}" -m 0750 \
-	    /var/run/placement "${placement_logdir}"
+	    /var/run/placement
+	# The account writes the logs; root makes and rotates them.
+	install -d -o root -g "${_placement_group}" -m 0750 "${placement_logdir}"
+	for _log in gunicorn.log access.log placement.log; do
+		[ -e "${placement_logdir}/${_log}" ] || install -o "${_placement_runas}" \
+		    -g "${_placement_group}" -m 0640 /dev/null "${placement_logdir}/${_log}"
+	done
 	# daemon(8) reports success even if the service cannot read its
 	# configuration and exits: say so here instead.
 	if ! /usr/bin/su -m "${_placement_runas}" -c "test -r '%%PREFIX%%/etc/placement/placement.conf'"; then
