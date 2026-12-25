@@ -40,7 +40,8 @@ Keycloak was installed
 
 8) Development mode listen on 8080 port and production mode listen on 8443 port
    by default. Depending of your own configuration, the administration console
-   can be accesing from a web browser from localhost first time:
+   can be accesing from a web browser from localhost first time. The server
+   listens on 127.0.0.1 until http-host is changed in keycloak.conf:
 
    http://localhost:8080
 
@@ -48,18 +49,33 @@ Keycloak was installed
 
    https://ip_or_hostname:8443
 
-9) Also, you can create admin user by using KEYCLOAK_ADMIN and
-   KEYCLOAK_ADMIN_PASSWORD environment variables when keycloak is started first
-   time on production mode:
+9) To create the first admin user, put these two lines in a file that only
+   root can read, for example /root/keycloak.env (mode 600):
 
-   # cd %%PREFIX%%/etc/rc.d
-   # KEYCLOAK_ADMIN=admin_user KEYCLOAK_ADMIN_PASSWORD=pass_user sh keycloak start
+   KC_BOOTSTRAP_ADMIN_USERNAME=admin_user
+   KC_BOOTSTRAP_ADMIN_PASSWORD='a_long_random_password'
+
+   # sysrc keycloak_env_file=/root/keycloak.env
+   # service keycloak start
+
+   Create a permanent admin, delete this temporary one, then remove the file
+   and the setting (sysrc -x keycloak_env_file).
 
 10) For more information about keycloak configuration, visit:
 
    https://www.keycloak.org/documentation
 
 11) Enjoy it
+EOM
+}
+{ type: upgrade
+  maximum_version: "26.8.2_1"
+  message: <<EOM
+The default keycloak.conf now makes Keycloak listen on 127.0.0.1 only.  If you
+never edited that file and set everything in keycloak_flags or the environment,
+the upgrade has replaced it: set http-host, and in a cluster
+cache-embedded-network-bind-address, in
+%%JAVASHAREDIR%%/%%PORTNAME%%/conf/keycloak.conf.
 EOM
 }
 ]

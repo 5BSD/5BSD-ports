@@ -503,7 +503,7 @@ bin/kcreg
 @dir %%JAVASHAREDIR%%/keycloak/data
 @dir %%JAVASHAREDIR%%/keycloak/conf/truststores
 @dir %%JAVASHAREDIR%%/keycloak/lib/quarkus
-@dir /var/log/keycloak
-@dir /var/run/keycloak
+@dir(root,%%GROUP%%,750) /var/log/keycloak
+@dir(root,wheel,755) /var/run/keycloak
 @owner
 @group

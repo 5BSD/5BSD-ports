@@ -13,8 +13,13 @@
 #				Default: NO
 # %%PORTNAME%%_user (string):	User account to run with.
 #				Default: %%USER%%
-# %%PORTNAME%%_group (string):	Group for %%LOG_DIR%% and %%RUN_DIR%%.
+# %%PORTNAME%%_group (string):	Group that may read %%LOG_DIR%%.
 #				Default: %%GROUP%%
+# %%PORTNAME%%_env_file (path):	File, readable by root only, with NAME='value'
+#				lines for the server's environment.  sh(1) reads
+#				it, so quote the values.  The place for
+#				KC_DB_PASSWORD or KC_BOOTSTRAP_ADMIN_PASSWORD.
+#				Never put a secret in %%PORTNAME%%_flags.
 # %%PORTNAME%%_flags (string):	Additional flags for the startup script.
 #				Default: start
 # %%PORTNAME%%_java_home (string):	JAVA_HOME to run with.
@@ -38,7 +43,7 @@ load_rc_config $name
 
 pidfile=%%RUN_DIR%%/%%PORTNAME%%.pid
 command=/usr/sbin/daemon
-command_args="-u ${%%PORTNAME%%_user} -o %%LOG_DIR%%/%%PORTNAME%%.out -t %%PORTNAME%% -R 60 -P ${pidfile}"
+command_args="-u ${%%PORTNAME%%_user} -M 0640 -o %%LOG_DIR%%/%%PORTNAME%%.out -t %%PORTNAME%% -R 60 -P ${pidfile}"
 
 start_cmd="%%PORTNAME%%_start"
 stop_cmd="%%PORTNAME%%_stop"
@@ -46,14 +51,19 @@ build_cmd="%%PORTNAME%%_build"
 
 %%PORTNAME%%_start()
 {
-	if [ ! -d "%%LOG_DIR%%" ]; then
-		install -d -o ${%%PORTNAME%%_user} -g ${%%PORTNAME%%_group} %%LOG_DIR%%
-	fi
-	if [ ! -d "%%RUN_DIR%%" ]; then
-		install -d -o ${%%PORTNAME%%_user} -g ${%%PORTNAME%%_group} %%RUN_DIR%%
-	fi
+	local f
 
-	chown -R ${%%PORTNAME%%_user}:${%%PORTNAME%%_group} %%LOG_DIR%% %%RUN_DIR%%
+	# daemon(8) writes the log and the pid file, as root.
+	install -d -o root -g ${%%PORTNAME%%_group} -m 750 %%LOG_DIR%%
+	install -d -o root -g wheel -m 755 %%RUN_DIR%%
+	# Before 26.8.2_2 the server's account owned these directories: start
+	# with files of our own, not with links.
+	for f in %%LOG_DIR%%/%%PORTNAME%%.out ${pidfile}; do
+		if [ -L "$f" ] ||
+		    [ "$(stat -f %l "$f" 2>/dev/null || echo 1)" -gt 1 ]; then
+			rm -f "$f"
+		fi
+	done
 
 	echo "Starting %%PORTNAME%%."
         ${command} ${command_args} \
