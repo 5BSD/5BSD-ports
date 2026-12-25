@@ -1,0 +1,147 @@
+--- .bazelrc.orig
++++ .bazelrc
+@@ -26,7 +26,7 @@
+ common --legacy_external_runfiles
+ 
+ common --registry=https://bcr.bazel.build/
+-common --registry=https://raw.githubusercontent.com/envoyproxy/bazel-registry/8ef390e133ec41491e397681c91c30e9cda1395a
++common --registry=https://raw.githubusercontent.com/envoyproxy/bazel-registry/748821cc28a6c105d906fe893ba05bb4b7063e91
+ # common --registry=file:///bazel-registry
+ # this can be useful for dev
+ # common --lockfile_mode=off
+@@ -40,7 +40,6 @@
+ build --experimental_repository_downloader_retries=2
+ build --experimental_cc_static_library
+ build --enable_platform_specific_config
+-build --incompatible_merge_fixed_and_default_shell_env
+ # A workaround for slow ICU download.
+ build --http_timeout_scaling=6.0
+ 
+--- .bazelversion.orig
++++ .bazelversion
+@@ -1 +1 @@
+-8.8.1
++9.3.1
+--- MODULE.bazel.orig
++++ MODULE.bazel
+@@ -16,33 +16,32 @@
+ bazel_dep(name = "bazel_features", version = "1.51.0")
+ bazel_dep(name = "bazel_skylib", version = "1.9.2")
+ bazel_dep(name = "boringssl", version = "0.20260929.0")
+-bazel_dep(name = "boringssl-fips", version = "0.20260929.0.envoy")
++bazel_dep(name = "boringssl-fips", version = "0.20260929.0.envoy.1")
+ bazel_dep(name = "boringssl-source", version = "0.20260929.0.envoy")
+-bazel_dep(name = "boost.headers", version = "1.89.0.envoy")
++bazel_dep(name = "boost.headers", version = "1.89.0.envoy.1")
+ bazel_dep(name = "brotli", version = "1.2.0-260930-42a2ed4.envoy")
+ bazel_dep(name = "buildifier_prebuilt", version = "10.1.0", repo_name = "buildifier")
+-bazel_dep(name = "c-ares", version = "1.34.6.bcr.1")
++bazel_dep(name = "c-ares", version = "1.34.6.bcr.3")
+ bazel_dep(name = "cel-cpp", version = "0.16.1.envoy")
+ bazel_dep(name = "colm", version = "0.14.7-211228-2d8ba76.envoy")
+ bazel_dep(name = "cpp2sky", version = "0.6.0.envoy")
+ bazel_dep(name = "dd-trace-cpp", version = "2.1.1.envoy")
+-bazel_dep(name = "emsdk", version = "4.0.23.envoy")
+ bazel_dep(name = "envoy_api", version = "1.40.2")
+-bazel_dep(name = "envoy_toolshed", version = "0.5.3.envoy")
+-bazel_dep(name = "envoy_toolshed_jq", version = "0.5.3.envoy")
+-bazel_dep(name = "flatbuffers", version = "25.12.19")
++bazel_dep(name = "envoy_toolshed", version = "0.5.4.envoy")
++bazel_dep(name = "envoy_toolshed_jq", version = "0.5.4.envoy")
++bazel_dep(name = "flatbuffers", version = "25.12.19.bcr.1")
+ bazel_dep(name = "fmt", version = "12.2.0")
+ bazel_dep(name = "gazelle", version = "0.54.0")
+ bazel_dep(name = "googleapis", version = "0.0.0-20251003-2193a2bf")
+ bazel_dep(name = "googleapis-cc", version = "1.0.0")
+ bazel_dep(name = "googleapis-python", version = "1.0.0")
+ bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+-bazel_dep(name = "googleurl", version = "0.0.0-221103-dd4080f.envoy")
++bazel_dep(name = "googleurl", version = "0.0.0-221103-dd4080f.envoy.1")
+ bazel_dep(name = "gperftools", version = "2.18.1")
+ bazel_dep(name = "grpc", version = "1.83.0.envoy")
+-bazel_dep(name = "grpc-httpjson-transcoding", version = "0.0.0-20250507-a6e226f.envoy")
+-bazel_dep(name = "hessian2-codec", version = "0.0.0-250114-6f5a647.envoy")
+-bazel_dep(name = "hyperscan", version = "5.4.2.envoy")
++bazel_dep(name = "grpc-httpjson-transcoding", version = "0.0.0-20250507-a6e226f.envoy.1")
++bazel_dep(name = "hessian2-codec", version = "0.0.0-250114-6f5a647.envoy.1")
++bazel_dep(name = "hyperscan", version = "5.4.2.envoy.1")
+ bazel_dep(name = "icu", version = "78.2.envoy")
+ bazel_dep(name = "ipp-crypto", version = "2.2.0.envoy")
+ bazel_dep(name = "jemalloc", version = "5.3.0-bcr.4")
+@@ -54,15 +53,15 @@
+ bazel_dep(name = "libevent", version = "2.2.2-alpha.envoy")
+ bazel_dep(name = "libbpf", version = "1.7.0.envoy")
+ bazel_dep(name = "libsxg", version = "0.0.0-210708-beaa393.envoy")
+-bazel_dep(name = "liburing", version = "2.15.envoy")
++bazel_dep(name = "liburing", version = "2.15.envoy.1")
+ bazel_dep(name = "toolchains_llvm", version = "1.9.1.envoy")
+-bazel_dep(name = "lz4", version = "1.10.0.bcr.2.envoy")
++bazel_dep(name = "lz4", version = "1.10.0.bcr.2.envoy.1")
+ bazel_dep(name = "luajit", version = "0.0.0-260126-871db2c.envoy")
+ bazel_dep(name = "msgpack-c", version = "7.0.0", repo_name = "msgpack-cxx")
+-bazel_dep(name = "nghttp2", version = "1.66.0.envoy")
++bazel_dep(name = "nghttp2", version = "1.66.0.envoy.1")
+ bazel_dep(name = "numactl", version = "2.0.19")
+ bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.2")
+-bazel_dep(name = "ocp-diag-core", version = "0.0.0-230505-e965ac0.envoy")
++bazel_dep(name = "ocp-diag-core", version = "0.0.0-230505-e965ac0.envoy.1")
+ bazel_dep(name = "openssl", version = "3.5.9.envoy")
+ bazel_dep(name = "opentelemetry-cpp", version = "1.29.0")
+ bazel_dep(name = "opentelemetry-proto", version = "1.8.0")
+@@ -72,10 +71,10 @@
+ bazel_dep(name = "protobuf", version = "35.1.bcr.envoy")
+ bazel_dep(name = "protoc-gen-validate", version = "1.3.3.envoy")
+ bazel_dep(name = "proto-converter", version = "0.0.0-20260912-3850764.envoy")
+-bazel_dep(name = "proto-field-extraction", version = "0.0.0-240710-d5d39f0.envoy")
+-bazel_dep(name = "proto-processing", version = "0.0.0-250110-279353c.envoy")
+-bazel_dep(name = "proxy-wasm-cpp-host", version = "0.0.0-260704-f2db56a.envoy")
+-bazel_dep(name = "proxy-wasm-cpp-sdk", version = "0.0.0-250925-e5256b0.envoy")
++bazel_dep(name = "proto-field-extraction", version = "0.0.0-240710-d5d39f0.envoy.1")
++bazel_dep(name = "proto-processing", version = "0.0.0-250110-279353c.envoy.1")
++bazel_dep(name = "proxy-wasm-cpp-host", version = "0.0.0-260704-f2db56a.envoy.1")
++bazel_dep(name = "proxy-wasm-cpp-sdk", version = "0.0.0-250925-e5256b0.envoy.1")
+ bazel_dep(name = "proxy-wasm-rust-sdk", version = "0.2.5")
+ bazel_dep(name = "qat-zstd", version = "1.0.0.envoy")
+ bazel_dep(name = "qatlib", version = "26.02.0.envoy")
+@@ -85,7 +84,7 @@
+ bazel_dep(name = "re2", version = "2025-11-05.bcr.1")
+ bazel_dep(name = "rules_apple", version = "5.1.0")
+ bazel_dep(name = "rules_buf", version = "0.5.4")
+-bazel_dep(name = "rules_cc", version = "0.2.25")
++bazel_dep(name = "rules_cc", version = "0.2.26")
+ bazel_dep(name = "rules_foreign_cc", version = "0.16.0")
+ bazel_dep(name = "rules_go", version = "0.63.0")
+ bazel_dep(name = "rules_java", version = "9.9.0")
+@@ -94,21 +93,18 @@
+ bazel_dep(name = "rules_proto", version = "7.1.0")
+ bazel_dep(name = "rules_proto_grpc", version = "5.8.0")
+ bazel_dep(name = "rules_proto_grpc_cpp", version = "5.8.0")
+-bazel_dep(name = "rules_python", version = "2.3.3")
++bazel_dep(name = "rules_python", version = "2.4.3")
+ bazel_dep(name = "rules_rust", version = "0.74.0.envoy")
+ bazel_dep(name = "rules_shell", version = "0.8.0")
+ bazel_dep(name = "rules_swift", version = "4.0.1")
+ bazel_dep(name = "spdlog", version = "1.17.0")
+ bazel_dep(name = "sql-parser", version = "0.0.0-260715-52e5ad1.envoy")
+-bazel_dep(name = "su-exec", version = "0.3")
++bazel_dep(name = "su-exec", version = "0.3.envoy")
+ bazel_dep(name = "tclap", version = "1.2.5.bcr.1")
+ bazel_dep(name = "tcmalloc", version = "0.0.0-250926-12f2552.envoy")
+ bazel_dep(name = "thrift", version = "0.24.0.envoy")
+ bazel_dep(name = "uadk", version = "2.9.envoy")
+-bazel_dep(name = "v8", version = "14.6.202.10.envoy")
+ bazel_dep(name = "vectorscan", version = "5.4.11.envoy")
+-bazel_dep(name = "wamr", version = "2.4.5.envoy")
+-bazel_dep(name = "wasmtime", version = "45.0.2.envoy")
+ bazel_dep(name = "xds", version = "0.0.0-20251210-ee656c7")
+ bazel_dep(name = "vpp-vcl", version = "26.02-260111-85abefb.envoy")
+ bazel_dep(name = "wuffs", version = "0.4.0-alpha.9.envoy")
+@@ -143,7 +139,7 @@
+ 
+ single_version_override(
+     module_name = "proxy-wasm-cpp-sdk",
+-    version = "0.0.0-250925-e5256b0.envoy",
++    version = "0.0.0-250925-e5256b0.envoy.1",
+ )
+ 
+ single_version_override(

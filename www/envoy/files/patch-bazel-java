@@ -1,0 +1,42 @@
+--- api/bazel/BUILD.orig
++++ api/bazel/BUILD
+@@ -2,6 +2,7 @@
+ load("@envoy_toolshed//dependency:macros.bzl", "module_deps_json", "module_updater", "registry_updater")
+ load("@rules_go//proto:compiler.bzl", "go_proto_compiler")
+ load("@rules_java//toolchains:default_java_toolchain.bzl", "default_java_toolchain")
++load("@rules_java//toolchains:java_toolchain_alias.bzl", "java_runtime_version_alias")
+ load(
+     ":external_proto_deps.bzl",
+     "EXTERNAL_PROTO_CC_BAZEL_DEP_MAP",
+@@ -22,12 +23,17 @@
+     "deps.yaml",
+ ])
+ 
++# The host JDK (local_jdk): there is no hermetic remotejdk_25 for FreeBSD.
++java_runtime_version_alias(
++    name = "local_jdk_runtime",
++    runtime_version = "local_jdk",
++)
++
+ # envoy_api needs the same hermetic Java toolchain arrangement as Envoy itself because its proto
+ # build graph exposes Java artifacts independently of the main @envoy module.
+ default_java_toolchain(
+     name = "envoy_api_java_toolchain",
+-    java_runtime = "@rules_java//toolchains:remotejdk_25",
+-    javabuilder_jvm_opts = ["--sun-misc-unsafe-memory-access=allow"],
++    java_runtime = ":local_jdk_runtime",
+     # protobuf-java's UnsafeUtil uses sun.misc.Unsafe memory accessors that JDK 23+ marks
+     # forRemoval (JEP 471). Compile-time counterpart of
+     # --sun-misc-unsafe-memory-access=allow above; remove once protobuf migrates off Unsafe.
+--- bazel/BUILD.orig
++++ bazel/BUILD
+@@ -18,8 +18,7 @@
+ # bzlmod consumers get the same hermetic Java setup without copying .bazelrc flags.
+ default_java_toolchain(
+     name = "envoy_java_toolchain",
+-    java_runtime = "@rules_java//toolchains:remotejdk_25",
+-    javabuilder_jvm_opts = ["--sun-misc-unsafe-memory-access=allow"],
++    java_runtime = "//bazel/freebsd:local_jdk_runtime",
+     # protobuf-java's UnsafeUtil uses sun.misc.Unsafe memory accessors that JDK 23+ marks
+     # forRemoval (JEP 471). Compile-time counterpart of
+     # --sun-misc-unsafe-memory-access=allow above; remove once protobuf migrates off Unsafe.
