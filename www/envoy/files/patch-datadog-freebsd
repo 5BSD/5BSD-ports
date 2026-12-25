@@ -1,11 +1,11 @@
 --- MODULE.bazel.orig
 +++ MODULE.bazel
-@@ -591,3 +591,10 @@
+@@ -592,3 +592,10 @@
      patch_strip = 1,
      patches = ["//bazel/freebsd:libevent-freebsd-config.patch"],
  )
 +
-+# FreeBSD uses the Unix tracer backend with native process metadata.
++# dd-trace-cpp has one platform file per system; add the FreeBSD one.
 +single_version_override(
 +    module_name = "dd-trace-cpp",
 +    patch_strip = 1,
@@ -13,143 +13,185 @@
 +)
 --- /dev/null
 +++ bazel/freebsd/datadog-freebsd.patch
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,181 @@
 +diff --git a/BUILD.bazel b/BUILD.bazel
 +--- a/BUILD.bazel
 ++++ b/BUILD.bazel
-+@@ -90,6 +90,9 @@
-+         "@platforms//os:windows": [
-+             "src/datadog/platform_util_windows.cpp",
++@@ -96,6 +96,9 @@
++         "@platforms//os:macos": [
++             "src/datadog/platform_util_darwin.cpp",
 +         ],
 ++        "@platforms//os:freebsd": [
-++            "src/datadog/platform_util_unix.cpp",
+++            "src/datadog/platform_util_freebsd.cpp",
 ++        ],
-+         "@platforms//os:linux": [
-+             "src/datadog/platform_util_unix.cpp",
++         "//conditions:default": [
++             "src/datadog/platform_util_unknown.cpp",
 +         ],
-+diff --git a/src/datadog/platform_util_unix.cpp b/src/datadog/platform_util_unix.cpp
-+--- a/src/datadog/platform_util_unix.cpp
-++++ b/src/datadog/platform_util_unix.cpp
-+@@ -3,10 +3,17 @@
-+ #include <pthread.h>
-+ #include <sys/mman.h>
-+ #include <sys/stat.h>
-++#if !defined(__FreeBSD__)
-+ #include <sys/statfs.h>
-++#endif
-+ #include <sys/types.h>
-+ #include <sys/utsname.h>
-+ #include <unistd.h>
-++#if defined(__FreeBSD__)
++diff --git a/CMakeLists.txt b/CMakeLists.txt
++--- a/CMakeLists.txt
+++++ b/CMakeLists.txt
++@@ -226,6 +226,8 @@
++   target_sources(dd-trace-cpp-objects PRIVATE src/datadog/platform_util_windows.cpp)
++ elseif (APPLE)
++   target_sources(dd-trace-cpp-objects PRIVATE src/datadog/platform_util_darwin.cpp)
+++elseif (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+++  target_sources(dd-trace-cpp-objects PRIVATE src/datadog/platform_util_freebsd.cpp)
++ elseif (UNIX)
++   target_sources(dd-trace-cpp-objects PRIVATE src/datadog/platform_util_unix.cpp)
++ else ()
++diff --git a/src/datadog/platform_util_freebsd.cpp b/src/datadog/platform_util_freebsd.cpp
++--- /dev/null
+++++ b/src/datadog/platform_util_freebsd.cpp
++@@ -0,0 +1,152 @@
 ++#include <limits.h>
+++#include <pthread.h>
 ++#include <stdlib.h>
+++#include <sys/types.h>
 ++#include <sys/sysctl.h>
-++#endif
-+ 
-+ #include <cassert>
-+ #include <cstdint>
-+@@ -26,6 +33,7 @@
-+ namespace tracing {
-+ namespace {
-+ 
-++#if !defined(__FreeBSD__)
-+ std::string get_os_version() {
-+   std::ifstream os_release_file("/etc/os-release");
-+   if (!os_release_file.is_open()) {
-+@@ -51,6 +59,8 @@
-+   return "";
-+ }
-+ 
-++#endif
+++#include <sys/utsname.h>
+++#include <unistd.h>
 ++
-+ HostInfo _get_host_info() {
-+   HostInfo res;
-+ 
-+@@ -59,11 +69,20 @@
-+     return res;
-+   }
-+ 
-++#if defined(__FreeBSD__)
+++#include <cassert>
+++#include <cstdint>
+++#include <fstream>
+++#include <regex>
+++
+++#include "platform_util.h"
+++
+++namespace fs = std::filesystem;
+++
+++namespace datadog {
+++namespace tracing {
+++namespace {
+++
+++HostInfo _get_host_info() {
+++  HostInfo res;
+++
+++  struct utsname buffer;
+++  if (uname(&buffer) != 0) {
+++    return res;
+++  }
+++
 ++  res.os = buffer.sysname;
 ++  res.os_version = buffer.release;
-++#else
-+   res.os = DD_SDK_OS;
-+   res.os_version = get_os_version();
-++#endif
-+   res.hostname = buffer.nodename;
-+   res.cpu_architecture = DD_SDK_CPU_ARCH;
-++#if defined(__FreeBSD__)
+++  res.hostname = buffer.nodename;
+++  res.cpu_architecture = DD_SDK_CPU_ARCH;
 ++  res.kernel_name = buffer.sysname;
-++#else
-+   res.kernel_name = DD_SDK_KERNEL;
-++#endif
-+   res.kernel_version = buffer.version;
-+   res.kernel_release = buffer.release;
-+ 
-+@@ -82,10 +101,28 @@
-+ int get_process_id() { return ::getpid(); }
-+ 
-+ Optional<std::filesystem::path> get_process_path() {
-++#if defined(__FreeBSD__)
-++  int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
-++  char path[PATH_MAX] = {};
-++  size_t len = sizeof(path);
-++  if (sysctl(mib, 4, path, &len, nullptr, 0) != 0 || len == 0 ||
-++      len > sizeof(path) || path[0] == '\0' || path[len - 1] != '\0') {
+++  res.kernel_version = buffer.version;
+++  res.kernel_release = buffer.release;
+++
+++  return res;
+++}
+++
+++}  // namespace
+++
+++HostInfo get_host_info() {
+++  static const HostInfo host_info = _get_host_info();
+++  return host_info;
+++}
+++
+++std::string get_hostname() { return get_host_info().hostname; }
+++
+++int get_process_id() { return ::getpid(); }
+++
+++Optional<std::filesystem::path> get_process_path() {
+++  const int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+++  char pathbuf[PATH_MAX];
+++  size_t len = sizeof(pathbuf);
+++  if (sysctl(mib, 4, pathbuf, &len, nullptr, 0) != 0 || len == 0) {
 ++    return nullopt;
 ++  }
-++  return fs::path(path);
-++#else
-+   return fs::path(program_invocation_name);
-+-}
-+-
-+-std::string get_process_name() { return program_invocation_short_name; }
-++#endif
+++
+++  return fs::path(pathbuf);
 ++}
 ++
 ++std::string get_process_name() {
-++#if defined(__FreeBSD__)
-++  const char* name = getprogname();
-++  return name ? name : "unknown-service";
-++#else
-++  return program_invocation_short_name;
-++#endif
+++  const char* process_name = getprogname();
+++  return (process_name != nullptr) ? process_name : "unknown-service";
 ++}
-+ 
-+ int at_fork_in_child(void (*on_fork)()) {
-+   // https://pubs.opengroup.org/onlinepubs/9699919799/functions/pthread_atfork.html
-+@@ -137,6 +174,7 @@
-+ }
-+ 
-+ namespace container {
-++#if !defined(__FreeBSD__)
-+ namespace {
-+ /// Magic numbers from linux/magic.h:
-+ /// <https://github.com/torvalds/linux/blob/ca91b9500108d4cf083a635c2e11c884d5dd20ea/include/uapi/linux/magic.h#L71>
-+@@ -195,6 +233,7 @@
-+   return find_container_id(cgroup_fd);
-+ }
-+ }  // namespace
-++#endif
-+ 
-+ Optional<std::string> find_container_id(std::istream& source) {
-+   std::string line;
-+@@ -249,6 +288,10 @@
-+ }
-+ 
-+ Optional<ContainerID> get_id() {
-++#if defined(__FreeBSD__)
-++  // Datadog's container identifiers describe Linux cgroups, not BSD jails.
+++
+++int at_fork_in_child(void (*on_fork)()) {
+++  // https://pubs.opengroup.org/onlinepubs/9699919799/functions/pthread_atfork.html
+++  return pthread_atfork(/*before fork*/ nullptr, /*in parent*/ nullptr,
+++                        /*in child*/ on_fork);
+++}
+++
+++InMemoryFile::InMemoryFile(void* handle) : handle_(handle) {}
+++
+++InMemoryFile::~InMemoryFile() {}
+++
+++InMemoryFile::InMemoryFile(InMemoryFile&& rhs) {
+++  std::swap(rhs.handle_, handle_);
+++}
+++
+++InMemoryFile& InMemoryFile::operator=(InMemoryFile&& rhs) {
+++  std::swap(handle_, rhs.handle_);
+++  return *this;
+++}
+++
+++bool InMemoryFile::write_then_seal(const std::string&) { return false; }
+++Expected<InMemoryFile> InMemoryFile::make(StringView) {
+++  return Error{Error::Code::NOT_IMPLEMENTED, "In-memory file not implemented"};
+++}
+++
+++namespace container {
+++
+++Optional<std::string> find_container_id(std::istream& source) {
+++  std::string line;
+++
+++  // Look for Docker container IDs in the basic format: `docker-<uuid>.scope`.
+++  constexpr std::string_view docker_str = "docker-";
+++
+++  while (std::getline(source, line)) {
+++    // Example:
+++    // `0::/system.slice/docker-abcdef0123456789abcdef0123456789.scope`
+++    if (auto beg = line.find(docker_str); beg != std::string::npos) {
+++      beg += docker_str.size();
+++      auto end = line.find(".scope", beg);
+++      if (end == std::string::npos || end - beg <= 0) {
+++        continue;
+++      }
+++
+++      auto container_id = line.substr(beg, end - beg);
+++      return container_id;
+++    }
+++  }
+++
+++  // Reset the stream to the beginning.
+++  source.clear();
+++  source.seekg(0);
+++
+++  // Perform a second pass using a regular expression for matching container IDs
+++  // in a Fargate environment. This two-step approach is used because STL
+++  // `regex` is relatively slow, so we avoid using it unless necessary.
+++  static const std::string uuid_regex_str =
+++      "[0-9a-f]{8}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{12}"
+++      "|(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){4}$)";
+++  static const std::string container_regex_str = "[0-9a-f]{64}";
+++  static const std::string task_regex_str = "[0-9a-f]{32}-\\d+";
+++  static const std::regex path_reg("(?:.+)?(" + uuid_regex_str + "|" +
+++                                   container_regex_str + "|" + task_regex_str +
+++                                   ")(?:\\.scope)?$");
+++
+++  while (std::getline(source, line)) {
+++    // Example:
+++    // `0::/system.slice/docker-abcdef0123456789abcdef0123456789.scope`
+++    std::smatch match;
+++    if (std::regex_match(line, match, path_reg) && match.size() == 2) {
+++      assert(match.ready());
+++      assert(match.size() == 2);
+++
+++      return match.str(1);
+++    }
+++  }
+++
 ++  return nullopt;
-++#else
-+   auto maybe_cgroup = get_cgroup_version();
-+   if (!maybe_cgroup) return nullopt;
-+ 
-+@@ -276,6 +319,7 @@
-+   }
-+ 
-+   return id;
-++#endif
-+ }
-+ 
-+ }  // namespace container
+++}
+++
+++// The identifiers describe Linux control groups, not jails.
+++Optional<ContainerID> get_id() { return nullopt; }
+++
+++}  // namespace container
+++
+++}  // namespace tracing
+++}  // namespace datadog

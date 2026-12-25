@@ -1,6 +1,6 @@
 --- MODULE.bazel.orig
 +++ MODULE.bazel
-@@ -598,3 +598,10 @@
+@@ -599,3 +599,10 @@
      patch_strip = 1,
      patches = ["//bazel/freebsd:datadog-freebsd.patch"],
  )

@@ -8,8 +8,9 @@ and backend for your deployment, then enable the service:
     service envoy start
 
 The sample listens on 127.0.0.1:10000 and forwards to 127.0.0.1:8080. The
-administration interface listens on 127.0.0.1:9901. Review Envoy's security
-guidance before exposing either listener to an untrusted network.
+administration interface is the unix socket /var/run/envoy/admin/admin.sock,
+in a directory that only root and %%ENVOY_USER%% can enter. Review Envoy's
+security guidance before exposing either one to an untrusted network.
 
 The service checks the configuration with "envoy --mode validate" before it
 starts; "service envoy oneconfigtest" runs the check alone, also before

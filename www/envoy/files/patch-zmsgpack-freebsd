@@ -1,11 +1,13 @@
 --- MODULE.bazel.orig
 +++ MODULE.bazel
-@@ -605,3 +605,10 @@
+@@ -606,3 +606,12 @@
      patch_strip = 1,
      patches = ["//bazel/freebsd:protoc-gen-validate-freebsd.patch"],
  )
 +
-+# Use native FreeBSD byte swaps without foreign header macro collisions.
++# protobuf's stubs/port.h defines bswap_64 on FreeBSD as a macro for a function
++# in its own namespace, and msgpack uses any bswap_64 macro it finds.  Use the
++# system's bswap64().
 +single_version_override(
 +    module_name = "msgpack-c",
 +    patch_strip = 1,

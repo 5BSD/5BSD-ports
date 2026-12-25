@@ -1,43 +1,36 @@
 --- source/common/thread/signal_thread.cc.orig
 +++ source/common/thread/signal_thread.cc
-@@ -3,6 +3,11 @@
- #include <sys/types.h>
- 
- #include <csignal>
-+#if defined(__FreeBSD__)
-+#include <cerrno>
-+#include <limits>
-+#include <sys/thr.h>
-+#endif
+@@ -6,6 +6,8 @@
  #ifdef __linux__
  #include <sys/syscall.h>
  #include <unistd.h>
-@@ -22,7 +27,9 @@
++#elif defined(__FreeBSD__)
++#include <sys/thr.h>
+ #endif
+ 
+ #include "source/common/common/logger.h"
+@@ -22,7 +24,10 @@
  } // namespace
  
  bool terminateThread(const ThreadId& tid) {
 -#ifndef WIN32
-+#if defined(__FreeBSD__)
++#ifdef __FreeBSD__
++  // A ThreadId is a thread ID here, which kill() does not accept.
 +  return signalThread(tid, SIGABRT);
 +#elif !defined(WIN32)
    // Assume POSIX-compatible system and signal to the thread.
    return kill(toPlatformTid(tid.getId()), SIGABRT) == 0;
  #else
-@@ -35,11 +42,19 @@
+@@ -35,11 +40,14 @@
  bool signalThread(const ThreadId& tid, int signal) {
  #ifdef __linux__
    return syscall(SYS_tgkill, getpid(), toPlatformTid(tid.getId()), signal) == 0;
 +#elif defined(__FreeBSD__)
-+  // ThreadId contains pthread_getthreadid_np(), not a pthread_t or process ID.
-+  // Reject thr_kill's broadcast sentinel and values outside its native type.
-+  if (tid.getId() <= 0 || tid.getId() > std::numeric_limits<long>::max()) {
-+    errno = EINVAL;
-+    return false;
-+  }
-+  return thr_kill(static_cast<long>(tid.getId()), signal) == 0;
++  // thr_kill() takes -1 as every other thread of the process.
++  return tid.getId() > 0 && thr_kill(static_cast<long>(tid.getId()), signal) == 0;
  #else
 -  // Only Linux supports the tgkill system call.
-+  // No thread-directed signal implementation for this platform.
++  // Only Linux and FreeBSD have a call that signals a thread by its ID.
    UNREFERENCED_PARAMETER(tid);
    UNREFERENCED_PARAMETER(signal);
 -  ENVOY_LOG_MISC(error, "signalThread is only supported on Linux.");

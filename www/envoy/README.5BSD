@@ -12,7 +12,19 @@ WebAssembly execution is disabled in this build.
 The rc.d service runs Envoy as the unprivileged `envoy` user. It reads
 `/usr/local/etc/envoy/envoy.yaml`; the package installs a sample at
 `/usr/local/etc/envoy/envoy.yaml.sample`. Copy and edit the sample before
-enabling the service. The sample listens on loopback only.
+enabling the service. The sample listens on 127.0.0.1:10000 only. In a jail
+without its own loopback address the kernel uses the jail's address instead.
+
+## Administration interface
+
+Envoy's administration interface has no access control, and it can stop the
+process and show its configuration. The sample puts it on the unix socket
+`/var/run/envoy/admin/admin.sock`. The rc.d script creates that directory with
+mode 0700 for the service user, so only root and that user can connect:
+
+    curl --unix-socket /var/run/envoy/admin/admin.sock http://admin/server_info
+
+A TCP address there (`socket_address`) is open to every local user.
 
 The service runs `envoy --mode validate` as the service user before it starts
 and refuses to start on an invalid configuration (`envoy_validate="NO"` turns
@@ -29,15 +41,16 @@ restart handoff.
 ## Guest test
 
 `net/envoy-gateway/files/guest/guest-envoy.sh` tests this package with the
-ports that use it. On 2026-12-25 all 113 checks passed in a disposable guest;
+ports that use it. On 2026-12-25 all 204 checks passed in a disposable guest;
 that port's README.5BSD gives the system and how to run it. For Envoy alone
 they cover the rc.d service and its account, refusal of a missing or invalid
 configuration, a restart refused for an invalid configuration leaving the
 running process alone, HTTP proxying with a 24 MB body, a TLS listener, an
 IPv6 loopback listener, a unix-socket upstream, a dead upstream (503) and the
-admin listener. HTTP/2, HTTP/3 and load were not tested. The package tested
-was built before `BUILD_DEPENDS` was corrected to the Bazel version and JDK
-the build uses.
+admin listener. They also cover the administration socket and who may open it,
+and UDP (`udp_proxy` on 127.0.0.1, on `::` with `ipv4_compat` and on 0.0.0.0,
+with the source address of each answer). HTTP/2, HTTP/3 and load were not
+tested.
 
 ## Dependency closure
 
@@ -197,9 +210,13 @@ by a configure-style probe of each one.
 
 The lock patch and the distfile list are generated. After any change to a
 patch that edits `MODULE.bazel` or a file under `bazel/freebsd/`
-(`files/patch-bazel-freebsd` and the others), and after any update of
-devel/bazel9, regenerate both or at least rerun the offline fetch. Both steps need the network, and
-the first needs an amd64 host that can run Linux programs, because Bazel runs
+(`files/patch-bazel-*`, `patch-datadog-freebsd`,
+`patch-protoc-gen-validate-freebsd` and `patch-zmsgpack-freebsd`, which apply
+in alphabetical order), and after any update of devel/bazel9, regenerate both
+or at least rerun the offline fetch. The lock file has a digest of every
+`.bzl` file a module extension loads, comments included: a changed
+`rules_buf-no-freebsd-binaries.patch` always needs a new lock file. Both steps
+need the network, and the first needs an amd64 host that can run Linux programs, because Bazel runs
 the Linux `cargo-bazel` program to resolve crates.
 
 Set `P` to this port's directory, `S` to a clean extracted source tree, `T` to

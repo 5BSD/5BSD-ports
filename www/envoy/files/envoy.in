@@ -16,8 +16,13 @@
 #     as envoy_user before a start or restart. If the check fails, the
 #     service is not started, and a running one is not stopped.
 #     Default: YES
+# envoy_restart_delay (int): daemon(8) starts Envoy again this many seconds
+#     after it exits, unless it was stopped. Default: 5
 #
 # "service envoy configtest" runs the same check on its own.
+#
+# Before a start, the script creates /var/run/envoy/admin with mode 0700 for
+# envoy_user. The sample configuration has the administration socket there.
 
 . /etc/rc.subr
 
@@ -31,6 +36,7 @@ load_rc_config "$name"
 : ${envoy_config:="%%ETCDIR%%/envoy.yaml"}
 : ${envoy_user:="%%ENVOY_USER%%"}
 : ${envoy_flags:=""}
+: ${envoy_restart_delay:="5"}
 : ${envoy_validate:="YES"}
 
 # daemon owns the supervisor pid file; only its child changes user. Keep the
@@ -41,7 +47,7 @@ unset envoy_user envoy_flags flags
 
 pidfile="/var/run/${name}/${name}.pid"
 command="/usr/sbin/daemon"
-command_args="-S -T envoy -P ${pidfile} -u ${_envoy_runas} \
+command_args="-R ${envoy_restart_delay} -S -T envoy -P ${pidfile} -u ${_envoy_runas} \
 	%%PREFIX%%/bin/envoy --config-path ${envoy_config} ${_envoy_options}"
 required_files="${envoy_config}"
 extra_commands="configtest"
@@ -62,6 +68,9 @@ envoy_configtest()
 envoy_prestart()
 {
 	install -d -o root -g wheel -m 0755 "${pidfile%/*}"
+	# For the administration interface's socket, which has no access
+	# control of its own.
+	install -d -o "${_envoy_runas}" -g wheel -m 0700 "${pidfile%/*}/admin"
 	if checkyesno envoy_validate; then
 		envoy_configtest || return 1
 	fi
