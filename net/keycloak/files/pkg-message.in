@@ -69,7 +69,7 @@ Keycloak was installed
 EOM
 }
 { type: upgrade
-  maximum_version: "26.8.2_1"
+  maximum_version: "26.8.2_2"
   message: <<EOM
 The default keycloak.conf now makes Keycloak listen on 127.0.0.1 only.  If you
 never edited that file and set everything in keycloak_flags or the environment,
