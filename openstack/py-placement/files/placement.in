@@ -1,60 +1,71 @@
 #!/bin/sh
-#
+
 # PROVIDE: placement
-# REQUIRE: LOGIN
+# REQUIRE: LOGIN NETWORKING
 # KEYWORD: shutdown
 #
-# Add the following lines to /etc/rc.conf to run the Placement API:
+# Add the following line to /etc/rc.conf to run the Placement API:
+# placement_enable="YES"
 #
-# placement_enable (bool):	Set to "YES" to enable Placement.  Default: "NO".
-# placement_bind (str):		Listen address (gunicorn --bind).
-#				Default: "127.0.0.1:8778".
-# placement_workers (int):	Gunicorn worker processes.  Default: "1"; the
-#				SQLite sample takes one writer at a time, so
-#				raise it only with a server database.
-# placement_user (str):		Default: "%%USERS%%".
-# placement_group (str):		Default: "%%GROUPS%%".
-# placement_logdir (str):	Default: "/var/log/placement".
-# placement_gunicorn_args (str):	More gunicorn arguments.  Default: "".
+# placement_bind (str):	Listen address (gunicorn --bind).
+#			Default: 127.0.0.1:8778 (loopback only)
+# placement_workers (int):	Gunicorn worker processes.  Default: 1
+#			SQLite takes one writer at a time: raise it only
+#			with a server database.
+# placement_timeout (int):	Seconds before gunicorn replaces a worker that
+#			does not answer.  Default: 300
+# placement_logdir (path):	Default: /var/log/placement
+# placement_gunicorn_args (str):	More gunicorn arguments.  Default: none
+# placement_user (str):	Default: %%USERS%%
+# placement_group (str):	Default: %%GROUPS%%
 #
-# The API reads %%PREFIX%%/etc/placement/placement.conf.  The database
-# schema is created with placement-manage db sync before the first start
-# (see pkg-message).
+# It reads %%PREFIX%%/etc/placement/placement.conf.  Create the schema before
+# the first start: pkg-message.
 
 . /etc/rc.subr
 
 name=placement
+desc="OpenStack placement API"
 rcvar=placement_enable
 
-load_rc_config $name
+load_rc_config "$name"
 
-: ${placement_enable:=NO}
-: ${placement_bind:=127.0.0.1:8778}
+: ${placement_enable:="NO"}
+: ${placement_bind:="127.0.0.1:8778"}
 : ${placement_workers:=1}
-: ${placement_user:=%%USERS%%}
-: ${placement_group:=%%GROUPS%%}
-: ${placement_logdir:=/var/log/placement}
-: ${placement_gunicorn_args:=}
+: ${placement_timeout:=300}
+: ${placement_logdir:="/var/log/placement"}
+: ${placement_gunicorn_args:=""}
+: ${placement_user:="%%USERS%%"}
+: ${placement_group:="%%GROUPS%%"}
 
-pidfile=/var/run/placement/${name}.pid
-command=/usr/sbin/daemon
-command_args="-P ${pidfile} -f -S -T ${name} \
-    %%PYTHON_CMD%% -m gunicorn --bind ${placement_bind} \
-    --workers ${placement_workers} \
-    --control-socket /var/run/placement/gunicorn.ctl \
-    --error-logfile ${placement_logdir}/gunicorn.log \
-    --access-logfile ${placement_logdir}/access.log \
-    ${placement_gunicorn_args} placement.wsgi.api:application"
+# daemon(8) stays privileged to supervise; it starts the service as the account.
+_placement_runas=${placement_user}
+_placement_group=${placement_group}
+unset placement_user placement_group
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -S -T ${name} -P ${pidfile} -u ${_placement_runas} \
+	%%PYTHON_CMD%% -m gunicorn --bind ${placement_bind} \
+	--workers ${placement_workers} --timeout ${placement_timeout} \
+	--control-socket /var/run/placement/${name}-gunicorn.ctl \
+	--error-logfile ${placement_logdir}/gunicorn.log \
+	--access-logfile ${placement_logdir}/access.log \
+	${placement_gunicorn_args} placement.wsgi.api:application"
 required_files="%%PREFIX%%/etc/placement/placement.conf"
-start_precmd="placement_precmd"
-# rc.subr runs the command as ${placement_user} (su -m), so daemon(8) and its
-# pidfile directory belong to that account; precmd runs as root.
 
-placement_precmd()
+start_precmd="placement_prestart"
+
+placement_prestart()
 {
-	install -d -o ${placement_user} -g ${placement_group} -m 0755 /var/run/placement
-	install -d -o ${placement_user} -g ${placement_group} -m 0750 \
-	    ${placement_logdir}
+	install -d -o "${_placement_runas}" -g "${_placement_group}" -m 0750 \
+	    /var/run/placement "${placement_logdir}"
+	# daemon(8) reports success even if the service cannot read its
+	# configuration and exits: say so here instead.
+	if ! /usr/bin/su -m "${_placement_runas}" -c "test -r '%%PREFIX%%/etc/placement/placement.conf'"; then
+		err 1 "${_placement_runas} cannot read %%PREFIX%%/etc/placement/placement.conf"
+	fi
 }
 
 run_rc_command "$1"

@@ -1,0 +1,150 @@
+--- ocijail/features.cpp.orig
++++ ocijail/features.cpp
+@@ -4,6 +4,7 @@
+ #include "nlohmann/json.hpp"
+ 
+ #include "features.h"
++#include "ocijail/rdom_runtime.h"
+ 
+ namespace fs = std::filesystem;
+ 
+@@ -72,6 +73,11 @@
+     };
+ 
+     features["annotations"]["io.5bsd.resources.rss.max"] = "1";
++    // The resource-domain client (E5-0): what this binary can do and what the
++    // kernel it runs on has.  It enables nothing: no limit is enforced through
++    // it yet, so "enforce" is empty.  CRI-O reads this key (the handshake).
++    features["annotations"]["io.5bsd.resources.rdom"] =
++        rdom::features_json(rdom::current_features()).dump();
+     features["ociVersionMin"] = "1.0.0";
+     features["ociVersionMax"] = "1.2.0";
+     for (auto hook : hooks) {
+--- ocijail/kill.cpp.orig
++++ ocijail/kill.cpp
+@@ -4,7 +4,10 @@
+ 
+ #include "nlohmann/json.hpp"
+ 
++#include <ctime>
++
+ #include "kill.h"
++#include "ocijail/rdom_runtime.h"
+ #include "scoped_signal.h"
+ #include "scoped_jail.h"
+ 
+@@ -41,13 +44,34 @@
+         const int target=all_ ? -1 : (pid_ ? *pid_ : positive_container_id(state["pid"]));
+         if (!all_ && target<=0) throw std::runtime_error("invalid container process ID");
+         auto j=checked_container_jail(state,id_);
++        int kill_errno = ESRCH;
+         run_scoped_signal(lk.fd_, [&] {
+             auto current=checked_container_jail(state,id_);
+             if (current.jid()!=j.jid()) throw std::runtime_error("container jail changed");
+             current.attach();
+-            if (::kill(target,signum)<0 && errno!=ESRCH)
+-                throw std::system_error(errno,std::system_category(),"sending scoped signal");
++            kill_errno = 0;
++            if (::kill(target,signum)<0) {
++                kill_errno = errno;
++                if (errno!=ESRCH)
++                    throw std::system_error(errno,std::system_category(),"sending scoped signal");
++            }
+         });
++        // E5-0 (design 3.5, review 4 F3): a stop the runtime manager asked for
++        // survives its own restart.  Recorded only when the signal was
++        // delivered to a container whose jail was present, never for ESRCH or
++        // a probe, and only for the container's main process (a signal to
++        // another pid is not a stop).  A failure to record must not fail the
++        // kill: the signal has been sent.
++        if (!pid_ || *pid_ == target) {
++            try {
++                if (rdom::record_stop_if_delivered(state.json_state(), signum,
++                                                   true, kill_errno,
++                                                   ::time(nullptr)))
++                    state.save();
++            } catch (const std::exception& e) {
++                app_.log() << "recording stop request: " << e.what();
++            }
++        }
+     }
+ }
+ 
+--- ocijail/main.cpp.orig
++++ ocijail/main.cpp
+@@ -15,6 +15,7 @@
+ #include "ocijail/list.h"
+ #include "ocijail/main.h"
+ #include "ocijail/mount.h"
++#include "ocijail/rdom_cmd.h"
+ #include "ocijail/start.h"
+ #include "ocijail/state.h"
+ #include "ocijail/scoped_jail.h"
+@@ -37,6 +38,7 @@
+     list::init(app);
+     features::init(app);
+     update::init(app);
++    rdom_commands::init(app);
+ 
+     try {
+         app.parse(argc, argv);
+--- ocijail/main.h.orig
++++ ocijail/main.h
+@@ -59,6 +59,10 @@
+         return std::filesystem::is_regular_file(state_json_);
+     }
+     auto& get_state_dir() const { return state_dir_; }
++    // The loaded state document, for the rdom rules that work on it whole
++    // (the state record, stop_requested; E5-0).
++    nlohmann::json& json_state() { return state_; }
++    const nlohmann::json& json_state() const { return state_; }
+     void check_status();
+ 
+     locked_state create();
+--- ocijail/state.cpp.orig
++++ ocijail/state.cpp
+@@ -3,7 +3,10 @@
+ 
+ #include "nlohmann/json.hpp"
+ 
++#include <ctime>
++
+ #include "state.h"
++#include "ocijail/rdom_runtime.h"
+ 
+ namespace fs = std::filesystem;
+ 
+@@ -31,6 +34,33 @@
+     // update state
+     state.check_status();
+ 
++    // E5-0 (design 3.5, "The exact trigger"): the first report of "stopped"
++    // writes the final readback and, when the memory evidence is positive, the
++    // oom marker CRI-O tests for.  One flag read when there is nothing to do
++    // (every container without a resource-domain record).  The write side
++    // effect never turns a `state` into a failure: CRI-O reads a failure as
++    // "container vanished".  A failed write is logged and the next `state`
++    // retries it.
++    if (state["status"] == "stopped" && rdom::has_record(state.json_state())) {
++        try {
++            rdom::chain_source source = [](const nlohmann::json& rec,
++                                           rdom::chain_t* out) {
++                int err = 0;
++                auto dev = rdom::open_real_device(&err);
++                if (!dev) return err;
++                rdom::client c(*dev);
++                return rdom::read_chain(c, rec, out);
++            };
++            if (rdom::finalize_first_stop(
++                    state.json_state(), id_,
++                    std::filesystem::path(state["bundle"].get<std::string>()),
++                    source, ::time(nullptr)))
++                state.save();
++        } catch (const std::exception& e) {
++            app_.log() << "rdom final readback: " << e.what();
++        }
++    }
++
+     std::cout << state.report();
+ }
+ 

@@ -1,0 +1,14 @@
+--- psutil/arch/freebsd/cpu.c.before
++++ psutil/arch/freebsd/cpu.c
+@@ -160,8 +160,10 @@
+     // In case of failure, an empty string is returned.
+     size = sizeof(available_freq_levels);
+     str_format(sensor, sizeof(sensor), "dev.cpu.%d.freq_levels", core);
+-    if (psutil_sysctlbyname(sensor, &available_freq_levels, size) != 0)
++    if (psutil_sysctlbyname(sensor, &available_freq_levels, size) != 0) {
++        PyErr_Clear();
+         psutil_debug("cpu freq levels failed (ignored)");
++    }
+ 
+     return Py_BuildValue("is", current, available_freq_levels);
+ 

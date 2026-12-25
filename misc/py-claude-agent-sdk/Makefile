@@ -1,5 +1,5 @@
 PORTNAME=	claude-agent-sdk
-DISTVERSION=	0.2.177
+DISTVERSION=	0.2.193
 CATEGORIES=	misc python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -12,9 +12,6 @@ WWW=		https://github.com/anthropics/claude-agent-sdk-python
 LICENSE=	MIT
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
-ONLY_FOR_ARCHS=	aarch64 amd64
-ONLY_FOR_ARCHS_REASON=	depends on misc/claude-code
-
 BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}hatchling>=0:devel/py-hatchling@${PY_FLAVOR}
 RUN_DEPENDS=	claude:misc/claude-code \
 		${PYTHON_PKGNAMEPREFIX}anyio>=4.0.0:devel/py-anyio@${PY_FLAVOR} \
@@ -22,8 +19,11 @@ RUN_DEPENDS=	claude:misc/claude-code \
 		${PYTHON_PKGNAMEPREFIX}mcp>=1.23.0<3.0.0:misc/py-mcp@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}sniffio>=1.0.0:devel/py-sniffio@${PY_FLAVOR}
 
-USES=		python:3.11+
+USES=		cpe python:3.11+
 USE_PYTHON=	pep517 autoplist
+CPE_VENDOR=	anthropic
+CPE_PRODUCT=	${PORTNAME:tl:S/-/_/g}
+CPE_TARGET_SW=	python
 
 NO_ARCH=	yes
 

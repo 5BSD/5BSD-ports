@@ -1,0 +1,48 @@
+Nova on 5BSD
+============
+Nova 2026.2: the control plane (nova-api, nova-conductor, nova-scheduler) and
+nova-compute, which runs guests with bhyve(8) through libvirt.  It needs the
+services of openstack/py-keystone/README.5BSD, RabbitMQ, and MariaDB or
+MySQL.  The LIBVIRT option can be off on a host without guests.
+
+  Service                       Listens on       Account
+  nova-api                      127.0.0.1:8774   nova
+  nova-conductor, -scheduler    nothing          nova
+  nova-compute                  nothing          nova
+  libvirtd (devel/libvirt)      unix socket      root
+
+What works (see "Tests" for what was run)
+  Create, start, stop, reboot (soft and hard) and delete of servers with raw
+  disks.  Images are converted to raw when they are first used.
+  Guests get their metadata on a config drive.
+  FreeBSD and 5BSD images boot with bhyveload(8).  Other systems need UEFI:
+  install sysutils/edk2 (flavor bhyve) and set hw_firmware_type=uefi on the
+  image.  A graphical console exists only with UEFI.
+  The serial console is a pair of nmdm(4) devices on the host; "virsh
+  console" opens it.
+
+What does not, and is refused
+  Network ports: use "--nic none".  They need the network fabric of 5BSD
+  (FABRIC option, openstack/py-networking-5bsd).
+  Attach, detach and extend of volumes; resize, migration, suspend and pause.
+  nova-compute with qcow2 or LVM images: bhyve reads raw files only.
+What does not work
+  The console log and the console proxies of Nova.
+  Flavors with swap or ephemeral disks: Nova formats them with Linux tools.
+  Snapshot of a running server; stop it first.
+
+Security
+  libvirtd runs as root, and whoever can use its socket controls the host.
+  Its configuration must open the socket to the nova group for nova-compute:
+  treat that account, and the message bus that commands it, as root of the
+  compute host, and give the group to nobody else.
+  nova.conf holds passwords: root:nova, mode 0640.
+
+Tests
+  files/guest/guest-nova.sh     control plane, libvirt and nova-compute in a
+                                disposable machine; no server is booted
+  files/guest/guest-bhyve.sh    a server is booted, stopped, started, rebooted
+                                and deleted; the machine must have VT-x or
+                                AMD-V (nested virtualization or real hardware)
+  files/guest/guest-units.sh    the unit tests of the changes in files/
+  Result with this version: not run yet.

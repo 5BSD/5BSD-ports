@@ -1,6 +1,6 @@
---- chrome/browser/sessions/session_restore.cc.orig	2026-10-31 12:09:36 UTC
+--- chrome/browser/sessions/session_restore.cc.orig	2026-12-02 00:03:02 UTC
 +++ chrome/browser/sessions/session_restore.cc
-@@ -135,7 +135,7 @@
+@@ -140,7 +140,7 @@
  #include "ui/aura/window_occlusion_tracker.h"
  #endif
  
@@ -9,7 +9,7 @@
  #include "chrome/browser/ui/webui/whats_new/whats_new_fetcher.h"
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
  
-@@ -1385,7 +1385,7 @@ class SessionRestoreImpl : public BrowserCollectionObs
+@@ -1451,7 +1451,7 @@ class SessionRestoreImpl : public BrowserCollectionObs
      bool is_first_tab = true;
      for (const auto& startup_tab : startup_tabs) {
        const GURL& url = startup_tab.url;

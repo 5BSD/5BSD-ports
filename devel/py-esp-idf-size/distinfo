@@ -1,0 +1,7 @@
+TIMESTAMP = 1797046473
+SHA256 (esp_idf_size-2.4.0.tar.gz) = 8e23c4e0017419dc4c4093326f5012425c798270d674dc761762b00c708877a7
+SIZE (esp_idf_size-2.4.0.tar.gz) = 72257
+SHA256 (espressif-esp-idf-size-9407617cb16959900f6e38f023aeac5a79621e61_GH0.tar.gz) = 5670b6c8cef117e53fb8c87215d583b952eb968ea7a9d4dafbac3773258215c8
+SIZE (espressif-esp-idf-size-9407617cb16959900f6e38f023aeac5a79621e61_GH0.tar.gz) = 76668
+SHA256 (espressif-esp-idf-size-test-5cbc56a000d867554bddb1a62285e03759d87fa3_GH0.tar.gz) = bc6652fa292f98f94b14e52e436512351b3be1fd8b8be0ddd87f01c14e2e776b
+SIZE (espressif-esp-idf-size-test-5cbc56a000d867554bddb1a62285e03759d87fa3_GH0.tar.gz) = 22613872

@@ -68,12 +68,55 @@ def verify_source_headers(wrksrc, headers, cli_headers, expected):
         raise ValueError("header inputs changed during qualification")
 
 
+DEFAULT_RDOM_INCLUDE_ROOT = Path('/usr/obj/usr/src/amd64.amd64/tmp/usr/include')
+RDOM_SOURCE_HEADER = Path('/usr/src/sys/sys/rdom.h')
+# What a shipped ocijail must never contain: test-build defines and the fake
+# kernel backend (design 6, review N8 and review 4 L5).
+FORBIDDEN_IN_SHIPPED = (b'fake_device', b'OCIJAIL_TEST_RDOM_FAULT_POINT',
+                        b'OCIJAIL_TEST_SKIP_RDOM_POLICY', b'OCIJAIL_TEST_FAKE_RDOM',
+                        b'rdom-conformance')
+
+
+def validate_rdom_include_root(root, source_header=RDOM_SOURCE_HEADER):
+    """Require the staged world's rdom.h to be the one the source tree has."""
+    root = Path(root).resolve(strict=True)
+    source_header = Path(source_header).resolve(strict=True)
+    if not root.is_relative_to('/usr/obj'):
+        raise ValueError('rdom include root must be under /usr/obj')
+    header = (root / 'sys/rdom.h').resolve(strict=True)
+    if not header.is_file():
+        raise ValueError('staged sys/rdom.h is missing')
+    if sha(header) != sha(source_header):
+        raise ValueError('staged sys/rdom.h does not match the source tree (stale header)')
+    return header
+
+
+def stage_rdom_include(header, work):
+    """Copy only rdom.h into a private include dir, so no other staged header shadows the host's."""
+    destination = work / 'rdom-include' / 'sys'
+    destination.mkdir(parents=True)
+    shutil.copyfile(header, destination / 'rdom.h')
+    return destination.parent
+
+
+def scan_shipped_binary(path):
+    data = Path(path).read_bytes()
+    found = [m.decode() for m in FORBIDDEN_IN_SHIPPED if m in data]
+    if found:
+        raise ValueError('shipped binary contains test-build code: ' + ', '.join(found))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ports', type=Path, required=True,
                         help='maintained ports framework checkout under /usr/obj')
     parser.add_argument('--work', type=Path, required=True,
                         help='new isolated build directory under /usr/obj')
+    parser.add_argument('--rdom-include-root', type=Path, default=None,
+                        help='matching buildworld staged include root under /usr/obj (for example '
+                             + str(DEFAULT_RDOM_INCLUDE_ROOT) + '); its sys/rdom.h must equal the '
+                             'source tree header and is the one the resource-domain client builds '
+                             'against; without it the installed system header is used, unverified')
     args = parser.parse_args(argv)
     if args.ports.is_symlink():
         parser.error('ports and source roots must not be symlinks')
@@ -98,15 +141,23 @@ def main(argv=None):
     shutil.copyfile(Path(__file__), retained_builder)
     env = dict(os.environ, PATH='/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin',
                HOME=str(work), INSTALL_AS_USER='true', LC_ALL='C')
+    rdom_root = None
+    if args.rdom_include_root is not None:
+        header = validate_rdom_include_root(args.rdom_include_root)
+        rdom_root = stage_rdom_include(header, work)
     base = ['make', '-C', str(port), 'PORTSDIR=' + str(ports),
             '__MAKE_CONF=/dev/null', 'DISTDIR=' + str(ports / 'distfiles'),
             'FETCH_CMD=/usr/bin/false', 'WRKDIRPREFIX=' + str(work / 'workdirs'),
             'PACKAGES=' + str(work / 'packages'), 'PORT_DBDIR=' + str(work / 'options'),
             'BATCH=yes', 'NO_DEPENDS=yes', 'MAKE_JOBS_NUMBER=' + str(cpus)]
+    if rdom_root is not None:
+        base.append('RDOM_INCLUDE_ROOT=' + str(rdom_root))
     report = {'result': 'RUNNING',
               'scope': 'current-port ocijail source-bound build, parser and upstream create tests; guest runtime separate',
               'port_inputs': inputs,
               'builder_sha256': sha(retained_builder),
+              'rdom_header': ('system (unverified)' if rdom_root is None else
+                              {'path': str(rdom_root / 'sys/rdom.h'), 'sha256': sha(rdom_root / 'sys/rdom.h')}),
               'logical_cpus': cpus, 'user_gate_inputs': user_gate_pins, 'commands': []}
     result_path = work / 'result.json'
 
@@ -160,6 +211,28 @@ def main(argv=None):
              '-o', str(parser_binary)])
         run('resource-test', [str(parser_binary)],
             require='PASS 63 resource validation cases (no jail syscalls)')
+        if rdom_root is not None:
+            # The header the build used is the one validated (recorded by the port).
+            used = (wrksrc.parent.parent / 'rdom-header.sha256')
+            if not used.is_file() or used.read_text().strip() != sha(rdom_root / 'sys/rdom.h'):
+                raise ValueError('port did not build against the validated rdom.h')
+            files = root / 'sysutils/ocijail/files'
+            for name, sources, marker in (
+                ('rdom-client', ['tests/rdom-client.cpp', str(wrksrc / 'ocijail/rdom_client.cpp')],
+                 'rdom client checks'),
+                ('rdom-runtime', ['tests/rdom-runtime.cpp', str(wrksrc / 'ocijail/rdom_client.cpp'),
+                                  str(wrksrc / 'ocijail/rdom_runtime.cpp')], 'rdom runtime checks'),
+                ('rdom-apply', ['tests/rdom-apply.cpp', str(wrksrc / 'ocijail/rdom_client.cpp'),
+                                str(wrksrc / 'ocijail/rdom_runtime.cpp'),
+                                str(wrksrc / 'ocijail/rdom_apply.cpp')], 'rdom apply checks'),
+            ):
+                binary = work / (name + '-test')
+                run(name + '-test-build',
+                    ['c++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I' + str(wrksrc),
+                     '-I' + str(rdom_root), '-isystem', str(headers),
+                     '-I' + str(files / 'tests'), *[str(files / x) if x.startswith('tests/') else x for x in sources],
+                     '-o', str(binary)])
+                run(name + '-test', [str(binary)], require=marker)
         run('stage', [*base, 'stage'])
         run('upstream-create-test', ['python3.12', '-B',
             str(wrksrc / 'test/create_test.py')], cwd=wrksrc)
@@ -172,6 +245,8 @@ def main(argv=None):
         verify_source_headers(wrksrc, headers, cli_headers, header_pins)
         stage_binary = (work / 'workdirs' / str(port).lstrip('/') /
                         'work/stage/usr/local/bin/ocijail')
+        scan_shipped_binary(stage_binary)
+        report['shipped_binary_scan'] = 'PASS (no test-build code)'
         packages = list((work / 'workdirs' / str(port).lstrip('/') /
                          'work/pkg').glob('*.pkg'))
         if len(packages) != 1:

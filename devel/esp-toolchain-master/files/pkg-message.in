@@ -1,0 +1,11 @@
+[
+{ type: install
+  message: <<__EOM__
+To use the toolchain, add %%PREFIX%%/%%PORTNAME%%%%PKGNAMESUFFIX%%/bin to PATH environment
+variable.
+
+export PATH=%%PREFIX%%/%%PORTNAME%%%%PKGNAMESUFFIX%%/bin:${PATH}
+
+__EOM__
+}
+]

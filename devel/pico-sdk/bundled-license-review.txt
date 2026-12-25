@@ -1,0 +1,133 @@
+Pico SDK 2.3.1: top-level bundled component notice review
+
+This records the top-level notices in the staged package, not a complete
+license or redistribution review. The entire extracted trees are installed,
+including third-party files with additional terms. The filenames below remain
+in the installed SDK. Consult the actual notices and the filename inventory;
+do not infer permission for an entire component tree from its root notice.
+
+SDK root (LICENSE.TXT): BSD three-clause terms.
+TinyUSB (lib/tinyusb/LICENSE): MIT terms.
+lwIP (lib/lwip/COPYING): BSD three-clause terms.
+Mbed TLS (lib/mbedtls/LICENSE): Apache-2.0 OR GPL-2.0-or-later, with
+additional component notices to review.
+Mbed TLS framework (lib/mbedtls/framework/LICENSE): Apache-2.0 OR
+GPL-2.0-or-later, with additional component notices to review.
+BTstack (lib/btstack/LICENSE): personal, noncommercial use and
+redistribution terms; its README discusses separate commercial licensing.
+The SDK also contains src/rp2_common/pico_btstack/LICENSE.RP, which grants
+named Product purchasers a separate license limited to specified Raspberry
+Pi products and customer products, including Pico 2 W. Review its full
+definitions and distribution conditions before relying on that grant.
+CYW43 driver (lib/cyw43-driver/LICENSE): personal, noncommercial terms;
+lib/cyw43-driver/LICENSE.RP supplies alternative terms limited to Raspberry
+Pi semiconductor devices. Both notices require retention of notices.
+
+
+A separate text-file SPDX marker screen records 1,760 marker entries with
+shebang-normalized file hashes in spdx-marker-inventory.txt. Five entries mention
+LicenseRef-Nordic-5-Clause (four Zephyr board configuration files and one
+README excerpt). Nordic's nRF Connect SDK LICENSE defines that identifier and
+describes source/binary notice conditions, Nordic-device-only use and
+restrictions on reverse engineering and modification of supplied binaries:
+https://github.com/nrfconnect/sdk-nrf/blob/main/LICENSE
+The Pico SDK also ships two separately copyrighted Nordic files with embedded
+five-condition notices under lib/btstack/port/nrf5-cinnamon: main.c and
+pca10040/config/sdk_config.h. Their complete source files are now checked in
+the notice inventory. Eighteen TinyUSB Nordic S140 API headers under
+lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include also embed
+Nordic notices with the same device-use and binary reverse-engineering
+conditions; their copyright years differ and each full file is inventoried.
+These vendor-specific headers are shipped with TinyUSB, which has its own
+root license; that root notice does not replace their file notices.
+The Nordic source is evidence for reviewing the four
+marked files, not proof that this externally defined LicenseRef applies to
+every occurrence; confirm each file's provenance and the required terms.
+Markers may quote other files and do not themselves establish the license of
+a file. Binary files, differently formatted notices, and files without a
+marker require separate review. The port test checks the recorded screen.
+
+Additional bundled content identified in the installed package:
+- lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/
+  includes a header and two prebuilt libPDMFilter archives. Its LICENSE.txt
+  says package terms take precedence, with SLA0047 as a fallback; SLA0047
+  describes ST-device-limited use and object-code distribution conditions.
+  The parent STM32CubeF4/LICENSE.md instead lists STM32_Audio under SLA0044.
+  No file named Package_license or SLA0044 was found by filename in this
+  bundled tree. Determine the applicable terms and source/archive
+  redistribution permissions before treating the package as redistributable.
+  ST publishes a current SLA0044 text at
+  https://www.st.com/resource/en/license_agreement/dm00216740.pdf; its
+  existence does not establish which version or terms apply to these files.
+  The two archives and their associated header are checked by full-file hash
+  in bundled-binary-inventory.txt; this does not establish provenance, source
+  availability, applicable terms or a complete inventory of binary content.
+- A screen of the staged SDK for the standard ar archive magic found nine
+  archives in total. Besides the two PDM archives above, these include four
+  TI MSP432 driver libraries, a separate STM32 PDM library, a Renesas-tree
+  DSP library and an ASF-tree Arm math library. All nine archive files are
+  now checked by full-file hash in bundled-binary-inventory.txt. The TI
+  subtree includes license_simplelink_msp432p4_sdk_3_40_01_02.txt, with
+  three-clause redistribution terms; confirm its scope and provenance for
+  each of the four MSP432 libraries. The ASF thirdparty/CMSIS/Lib/license.txt
+  explicitly describes prebuilt libraries in its ARM and GCC directories
+  under three-clause terms; the inventoried Arm math archive is in that GCC
+  directory. Both notices are also hash-checked in license-notice-inventory.txt.
+  Establish source availability, applicable terms for the remaining archives,
+  and all redistribution conditions before release.
+- Each of the four TI MSP432 DriverLib archives lists 29 object members;
+  every member has a same-named C source file in the adjacent driverlib
+  directory. The 29 source files contain identical embedded TI three-clause
+  notices, and their full-file hashes are checked in the notice inventory.
+  This name and notice comparison does not establish that those files produced
+  the distributed archive objects or settle the archives' provenance or terms.
+- A later screen also found 14 .bin files and one .hex file. They include
+  test data and a firmware pair under port/renesas-ek-ra6m4a-da14531/firmware.
+  The port README describes DA14531 HCI firmware, points to the HCI project in
+  a DA145xx SDK and instructs programming the bundled HEX. The HEX converted
+  with GNU objcopy and 0xff gap fill matches the bundled BIN byte for byte.
+  This identifies the pair's intended use but does not establish the exact
+  source revision or redistribution terms. The README is hash-checked as
+  provenance evidence; the firmware files are hash-checked along with the
+  archives and associated header. The package
+  test rejects new unlisted ar, ELF, ZIP, PNG, JPEG or PDF-signature files
+  and .bin or .hex files. Other binary formats and opaque files with other
+  names remain outside the screen.
+- A ZIP-signature screen found five files: two identical Android support-v4
+  JARs under the BTstack MediaTek port, two identical TinyUSB fuzz-corpus ZIPs,
+  and a BTstack documentation PPTX. The 621451-byte JARs each have SHA-256
+  953efed5fd6d178c10384f242c8de6553752cedc4cfdc1c0d95ff34d509eacd1 and
+  exactly match support/v4/android-support-v4.jar and the second JAR in Google's
+  Android Support Library revision 19 archive (support/source.properties says
+  Pkg.Revision=19): https://dl.google.com/android/repository/support_r19.zip
+  The downloaded archive has SHA-256
+  18ef2951dabb4c529f2125b4d5163ec692c563d71ed71c74d290d3eac2fbeb95.
+  Its support/NOTICE.txt says it is a notice for all files in that folder and
+  contains Android Open Source Project copyright and Apache 2.0 terms. The JAR
+  contains 527 ZIP entries with no LICENSE or NOTICE entry. This port installs
+  the original notice next to each JAR; both notice copies are hash-checked.
+  Verify applicability and completeness of terms, including any third-party
+  material, before distribution. The fuzz ZIPs each contain 94 entries. All
+  five outer files are hash-checked; their nested contents remain unreviewed.
+- A signature screen found 156 PNG, 14 JPEG and nine PDF files (80 distinct
+  hashes), including documentation graphics and a CMSIS end-user license PDF.
+  Their full-file hashes are inventoried. The screen does not establish their
+  authorship, applicable terms or completeness, and does not examine embedded
+  assets or text-based graphics such as SVG.
+- lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/ contains 58 regular
+  files, including 53 C# sources and an LGPL 2.1 license file. Its assembly
+  metadata says LGPL 2.1 or later, identifies #SNMP contributors and gives
+  assembly version 7.0.011207.31. lwIP's src/apps/snmp/snmp_core.c describes
+  the MIB compiler as based on a heavily modified SharpSnmpLib revision
+  a4bd05c6afb4. Both evidence files and the license text are hash-checked.
+  The 58 regular files match the subtree bundled by ESP-IDF 6.1.1 byte for
+  byte. Review individual files and applicable distribution obligations;
+  these observations do not establish the terms of every file in the tree.
+- The bundled SEGGER RTT notices in the BTstack and TinyUSB trees have
+  different text and redistribution conditions; retain and assess each notice.
+
+Open: determine the effect of file-specific notices, firmware and all bundled
+third-party content; evaluate packaging, distribution, and use restrictions;
+then encode complete, accurate port license metadata. The current port's
+BSD3CLAUSE setting describes only the SDK root and is not a complete package
+license declaration.

@@ -12,9 +12,12 @@ WWW=		https://github.com/minimagick/minimagick
 LICENSE=	MIT
 LICENSE_FILE=	${WRKSRC}/MIT-LICENSE
 
-USES=		gem magick
+USES=		cpe gem magick
 
 NO_ARCH=	yes
+
+CPE_VENDOR=	minimagick_project
+CPE_PRODUCT=	minimagick
 
 PORTSCOUT=	limit:^4\.
 

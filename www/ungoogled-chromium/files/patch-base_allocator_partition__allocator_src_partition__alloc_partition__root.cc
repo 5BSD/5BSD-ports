@@ -1,6 +1,6 @@
---- base/allocator/partition_allocator/src/partition_alloc/partition_root.cc.orig	2026-10-31 12:09:36 UTC
+--- base/allocator/partition_allocator/src/partition_alloc/partition_root.cc.orig	2026-12-02 00:03:02 UTC
 +++ base/allocator/partition_allocator/src/partition_alloc/partition_root.cc
-@@ -53,7 +53,7 @@
+@@ -54,7 +54,7 @@
  #include "wow64apiset.h"
  #endif
  

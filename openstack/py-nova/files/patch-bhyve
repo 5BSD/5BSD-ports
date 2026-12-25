@@ -1,0 +1,338 @@
+--- nova/conf/libvirt.py.orig
++++ nova/conf/libvirt.py
+@@ -104,7 +104,7 @@
+ """),
+     cfg.StrOpt('virt_type',
+                default='kvm',
+-               choices=('kvm', 'lxc', 'qemu', 'parallels'),
++               choices=('kvm', 'lxc', 'qemu', 'parallels', 'bhyve'),
+                help="""
+ Describes the virtualization type (or so called domain type) libvirt should
+ use.
+--- nova/virt/libvirt/blockinfo.py.orig
++++ nova/virt/libvirt/blockinfo.py
+@@ -98,6 +98,9 @@
+     'kvm': ['virtio', 'scsi', 'ide', 'usb', 'fdc', 'sata'],
+     'lxc': ['lxc'],
+     'parallels': ['ide', 'scsi'],
++    # libvirt's bhyve driver: virtio-blk disks and AHCI (SATA) disks and
++    # CD-ROMs.
++    'bhyve': ['virtio', 'sata'],
+     # we no longer support UML or Xen, but we keep track of their bus types so
+     # we can reject them for other virt types
+     'xen': ['xen', 'ide'],
+@@ -242,6 +245,11 @@
+         if not is_disk_bus_valid_for_virt(virt_type, disk_bus):
+             raise exception.UnsupportedHardware(model=disk_bus,
+                                                 virt=virt_type)
++        # bhyve's virtio-blk carries disks only; CD-ROMs need AHCI.
++        if (virt_type == 'bhyve' and device_type == 'cdrom' and
++                disk_bus != 'sata'):
++            raise exception.UnsupportedHardware(model=disk_bus,
++                                                virt=virt_type)
+         return disk_bus
+ 
+     # Otherwise pick a hypervisor default disk bus
+@@ -271,6 +279,11 @@
+             return "virtio"
+         elif device_type == "floppy":
+             return "fdc"
++    elif virt_type == "bhyve":
++        if device_type == "cdrom":
++            return "sata"
++        elif device_type == "disk":
++            return "virtio"
+     elif virt_type == "lxc":
+         return "lxc"
+     elif virt_type == "parallels":
+--- nova/virt/libvirt/driver.py.orig
++++ nova/virt/libvirt/driver.py
+@@ -473,11 +473,26 @@
+             "supports_ephemeral_encryption_luks":
+                 self.image_backend.backend().SUPPORTS_LUKS,
+         }
++        # libvirt's bhyve driver cannot attach or detach a device, resize a
++        # disk of a running guest or migrate a guest.
++        if CONF.libvirt.virt_type == 'bhyve':
++            for name in ('supports_attach_interface',
++                         'supports_tagged_attach_interface',
++                         'supports_tagged_attach_volume',
++                         'supports_extend_volume',
++                         'supports_multiattach',
++                         'supports_accelerators'):
++                self.capabilities[name] = False
++
+         super().__init__(virtapi)
+ 
+-        if not sys.platform.startswith('linux'):
++        # bhyve is FreeBSD's hypervisor; every other virt type needs Linux.
++        if not (sys.platform.startswith('linux') or
++                (CONF.libvirt.virt_type == 'bhyve' and
++                 sys.platform.startswith('freebsd'))):
+             raise exception.InternalError(
+-                _('The libvirt driver only works on Linux'))
++                _('The libvirt driver only works on Linux, or on FreeBSD '
++                  'with virt_type bhyve'))
+ 
+         self._host = host.Host(self._uri(), read_only,
+                                lifecycle_event_handler=self.emit_event,
+@@ -895,6 +910,18 @@
+                         "force_raw_images to True.")
+                 raise exception.InvalidConfiguration(msg)
+ 
++        # bhyve does not know disk image formats: the guest would see the
++        # contents of any other file format as its disk.
++        if (
++            CONF.libvirt.virt_type == 'bhyve' and not (
++                self.image_backend.backend() is imagebackend.Flat and
++                CONF.force_raw_images
++            )
++        ):
++            raise exception.InvalidConfiguration(
++                _("bhyve needs raw disk images: set '[libvirt]/images_type = "
++                  "raw' and '[DEFAULT]/force_raw_images = True'."))
++
+         # NOTE(sbauza): We verify first if the dedicated CPU performances were
+         # modified by Nova before. Note that it can provide an exception if
+         # either the governor strategies are different between the cores or if
+@@ -1558,6 +1585,8 @@
+             uri = CONF.libvirt.connection_uri or 'lxc:///'
+         elif CONF.libvirt.virt_type == 'parallels':
+             uri = CONF.libvirt.connection_uri or 'parallels:///system'
++        elif CONF.libvirt.virt_type == 'bhyve':
++            uri = CONF.libvirt.connection_uri or 'bhyve:///system'
+         else:
+             uri = CONF.libvirt.connection_uri or 'qemu:///system'
+         return uri
+@@ -1568,6 +1597,7 @@
+             'kvm': 'qemu+%(scheme)s://%(dest)s/system',
+             'qemu': 'qemu+%(scheme)s://%(dest)s/system',
+             'parallels': 'parallels+tcp://%(dest)s/system',
++            'bhyve': 'bhyve+%(scheme)s://%(dest)s/system',
+         }
+         dest = oslo_netutils.escape_ipv6(dest)
+ 
+@@ -2446,8 +2476,15 @@
+                        'id': conf.serial},
+                       instance=instance)
+ 
++    @staticmethod
++    def _reject_unsupported_bhyve_operation():
++        if CONF.libvirt.virt_type == 'bhyve':
++            raise exception.NotSupported(
++                _('Operation is not supported by the libvirt bhyve driver'))
++
+     def attach_volume(self, context, connection_info, instance, mountpoint,
+                       disk_bus=None, device_type=None, encryption=None):
++        self._reject_unsupported_bhyve_operation()
+         guest = self._host.get_guest(instance)
+ 
+         disk_dev = mountpoint.rpartition("/")[2]
+@@ -3015,6 +3052,7 @@
+ 
+     def detach_volume(self, context, connection_info, instance, mountpoint,
+                       encryption=None):
++        self._reject_unsupported_bhyve_operation()
+         disk_dev = mountpoint.rpartition("/")[2]
+         try:
+             guest = self._host.get_guest(instance)
+@@ -3120,6 +3158,7 @@
+ 
+     def extend_volume(self, context, connection_info, instance,
+                       requested_size):
++        self._reject_unsupported_bhyve_operation()
+         volume_id = driver_block_device.get_volume_id(connection_info)
+         try:
+             new_size = self._extend_volume(
+@@ -3179,6 +3218,7 @@
+                               instance=instance)
+ 
+     def attach_interface(self, context, instance, image_meta, vif):
++        self._reject_unsupported_bhyve_operation()
+         guest = self._host.get_guest(instance)
+ 
+         self.vif_driver.plug(instance, vif)
+@@ -3229,6 +3269,7 @@
+             LOG.warning('updating libvirt metadata failed.', instance=instance)
+ 
+     def detach_interface(self, context, instance, vif):
++        self._reject_unsupported_bhyve_operation()
+         guest = self._host.get_guest(instance)
+         cfg = self.vif_driver.get_config(instance, vif,
+                                          instance.image_meta,
+@@ -6878,6 +6919,9 @@
+                 strutils.bool_from_string(
+                     flavor.extra_specs.get('hw:hide_hypervisor_id')) or
+                 image_meta.properties.get('img_hide_hypervisor_id'))
++
++        if CONF.libvirt.virt_type == 'bhyve':
++            guest.add_feature(vconfig.LibvirtConfigGuestFeatureACPI())
+ 
+         if CONF.libvirt.virt_type in ('qemu', 'kvm'):
+             guest.add_feature(vconfig.LibvirtConfigGuestFeatureACPI())
+@@ -6994,6 +7038,8 @@
+         guestarch = self._check_emulation_arch(image_meta)
+         if CONF.libvirt.virt_type == 'parallels':
+             return 'vga'
++        if CONF.libvirt.virt_type == 'bhyve':
++            return 'gop'
+ 
+         # NOTE(kchamart): 'virtio' is a sensible default whether or not
+         # the guest has the native kernel driver (called "virtio-gpu" in
+@@ -7410,6 +7456,18 @@
+                     flavor.extra_specs.get('hw:boot_menu', 'no'))
+             else:
+                 guest.os_bootmenu = image_meta.properties.hw_boot_menu
++        elif CONF.libvirt.virt_type == "bhyve":
++            # Without firmware libvirt starts the guest with bhyveload(8),
++            # which can load FreeBSD only. The variable store is named after
++            # the domain, so libvirt finds it again when the domain is
++            # defined anew.
++            if (
++                image_meta.properties.get('hw_firmware_type') ==
++                fields.FirmwareType.UEFI
++            ):
++                guest.os_firmware = 'efi'
++                if hardware.get_stateless_firmware_constraint(image_meta):
++                    guest.os_loader_stateless = True
+         elif CONF.libvirt.virt_type == "lxc":
+             guest.os_init_path = "/sbin/init"
+             guest.os_cmdline = CONSOLE
+@@ -7451,9 +7509,16 @@
+         #    3 |       yes |      no | see case 1
+         #    4 |       yes |     yes | tcp with logd
+         #
+-        #    * exception: `virt_type=parallels` doesn't create a device
++        #    * exceptions: `virt_type=parallels` doesn't create a device,
++        #      `virt_type=bhyve` creates an nmdm device
+         if CONF.libvirt.virt_type == 'parallels':
+             pass
++        elif CONF.libvirt.virt_type == 'bhyve':
++            # bhyve has no pty consoles; libvirt picks the nmdm(4) pair. There
++            # is nothing that logs its output.
++            console = vconfig.LibvirtConfigGuestSerial()
++            console.type = "nmdm"
++            guest_cfg.add_device(console)
+         elif CONF.libvirt.virt_type == 'lxc':
+             log_path = self._get_console_log_path(instance)
+             self._create_pty_device(
+@@ -7648,6 +7713,13 @@
+         here explicitly so that we can _disable_ it (by setting the model to
+         'none') if it's not necessary.
+         """
++        if (
++            CONF.libvirt.virt_type == 'bhyve' and
++            not self._guest_needs_usb(guest, image_meta)
++        ):
++            # bhyve has no default controller that must be disabled.
++            return
++
+         usbhost = vconfig.LibvirtConfigGuestUSBHostController()
+         usbhost.index = 0
+ 
+@@ -8114,6 +8186,13 @@
+         if CONF.libvirt.virt_type == 'lxc':
+             return False
+ 
++        # bhyve's framebuffer needs UEFI firmware.
++        if (
++            CONF.libvirt.virt_type == 'bhyve' and
++            guest.os_firmware != 'efi'
++        ):
++            return False
++
+         # NB some versions of libvirt support both SPICE and VNC
+         # at the same time. We're not trying to second guess which
+         # those versions are. We'll just let libvirt report the
+@@ -10793,6 +10872,10 @@
+         :param disk_over_commit: if true, allow disk over commit
+         :returns: a LibvirtLiveMigrateData object
+         """
++        if CONF.libvirt.virt_type == 'bhyve':
++            raise exception.MigrationPreCheckError(
++                reason=_("libvirt's bhyve driver cannot migrate guests"))
++
+         if disk_over_commit:
+             disk_available_gb = dst_compute_info['free_disk_gb']
+         else:
+@@ -12822,6 +12905,11 @@
+         LOG.debug("Starting migrate_disk_and_power_off",
+                    instance=instance)
+ 
++        if CONF.libvirt.virt_type == 'bhyve':
++            reason = _("Migration and resize are not supported with bhyve")
++            raise exception.InstanceFaultRollback(
++                exception.MigrationPreCheckError(reason=reason))
++
+         ephemerals = driver.block_device_info_get_ephemerals(block_device_info)
+ 
+         # get_bdm_ephemeral_disk_size() will return 0 if the new
+--- nova/virt/libvirt/guest.py.orig
++++ nova/virt/libvirt/guest.py
+@@ -317,9 +317,18 @@
+                 flags |= libvirt.VIR_DOMAIN_UNDEFINE_NVRAM
+             self._domain.undefineFlags(flags)
+         except libvirt.libvirtError:
++            # Drivers without managed save or vTPM reject those flags, but
++            # may still need to be told what to do with the NVRAM.
+             LOG.debug("Error from libvirt during undefineFlags for guest "
+-                      "%d. Retrying with undefine", self.id)
+-            self._domain.undefine()
++                      "%d. Retrying with NVRAM flags only", self.id)
++            try:
++                self._domain.undefineFlags(
++                    flags & (libvirt.VIR_DOMAIN_UNDEFINE_NVRAM |
++                             libvirt.VIR_DOMAIN_UNDEFINE_KEEP_NVRAM))
++            except libvirt.libvirtError:
++                LOG.debug("Error from libvirt during undefineFlags for guest "
++                          "%d. Retrying with undefine", self.id)
++                self._domain.undefine()
+         except AttributeError:
+             # Older versions of libvirt don't support undefine flags,
+             # trying to remove managed image
+--- nova/virt/libvirt/host.py.orig
++++ nova/virt/libvirt/host.py
+@@ -34,6 +34,7 @@
+ import operator
+ import os
+ import queue
++import sys
+ import threading
+ import typing as ty
+ 
+@@ -1319,6 +1320,13 @@
+             # For file_backed_memory, report the total usage of guests,
+             # ignoring host memory
+             return self._sum_domain_memory_mb()
++        elif not sys.platform.startswith('linux'):
++            # No /proc/meminfo (FreeBSD): libvirt's node memory statistics
++            # carry the same free, buffers and cached counters, in KiB.
++            stats = self.get_connection().getMemoryStats(
++                libvirt.VIR_NODE_MEMORY_STATS_ALL_CELLS, 0)
++            avail = stats['free'] + stats['buffers'] + stats['cached']
++            return self.get_memory_mb_total() - (avail // units.Ki)
+         else:
+             return (self.get_memory_mb_total() -
+                    (self._get_avail_memory_kb() // units.Ki))
+--- nova/virt/libvirt/vif.py.orig
++++ nova/virt/libvirt/vif.py
+@@ -77,6 +77,10 @@
+     'parallels': [
+         network_model.VIF_MODEL_VIRTIO,
+         network_model.VIF_MODEL_RTL8139,
++        network_model.VIF_MODEL_E1000,
++    ],
++    'bhyve': [
++        network_model.VIF_MODEL_VIRTIO,
+         network_model.VIF_MODEL_E1000,
+     ],
+ }
+@@ -173,7 +177,7 @@
+         # If the virt type is KVM/QEMU/VZ(Parallels), then use virtio according
+         # to the global config parameter
+         if (model is None and CONF.libvirt.virt_type in
+-                ('kvm', 'qemu', 'parallels') and
++                ('kvm', 'qemu', 'parallels', 'bhyve') and
+                 CONF.libvirt.use_virtio_for_bridges):
+             model = network_model.VIF_MODEL_VIRTIO
+ 

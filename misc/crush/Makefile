@@ -1,11 +1,12 @@
 PORTNAME=	crush
 DISTVERSIONPREFIX=	v
-DISTVERSION=	0.99.0
+DISTVERSION=	1.0.0
 CATEGORIES=	misc devel
 
 MAINTAINER=	tagattie@FreeBSD.org
 COMMENT=	Glamourous AI coding agent for your favourite terminal
-WWW=		https://github.com/charmbracelet/crush
+WWW=		https://crush.charm.land/ \
+		https://github.com/charmbracelet/crush
 
 LICENSE=	FSL-1.1-MIT
 LICENSE_NAME=	Functional Source License, Version 1.1, MIT Future License
@@ -15,22 +16,19 @@ LICENSE_PERMS=	dist-mirror pkg-mirror auto-accept
 USES=		go:modules
 
 GO_MODULE=	github.com/charmbracelet/crush
-GO_LDFLAGS=	-w -X github.com/charmbracelet/crush/internal/version.Version=${DISTVERSION}
+GO_LDFLAGS=	-w -X ${GO_MODULE}/internal/version.Version=${DISTVERSION}
 
 PLIST_FILES=	bin/${PORTNAME}
 PORTDOCS=	README.md
 
-OPTIONS_DEFINE=		COMPLETIONS DISABLE_COMMAND_BLOCKING DOCS MANPAGES
-OPTIONS_DEFAULT=	COMPLETIONS DISABLE_COMMAND_BLOCKING MANPAGES
+OPTIONS_DEFINE=		COMPLETIONS DOCS MANPAGES
+OPTIONS_DEFAULT=	COMPLETIONS MANPAGES
 
-COMPLETIONS_DESC=		Build and/or install shell completions
-DISABLE_COMMAND_BLOCKING_DESC=	Support for disabling dangerous command blocking
+COMPLETIONS_DESC=	Build and/or install shell completions
 
 COMPLETIONS_PLIST_FILES=etc/bash_completion.d/${PORTNAME} \
 			share/fish/completions/${PORTNAME}.fish \
 			share/zsh/site-functions/_${PORTNAME}
-
-DISABLE_COMMAND_BLOCKING_EXTRA_PATCHES=	${PATCHDIR}/extra-patch-disable-command-blocking
 
 MANPAGES_PLIST_FILES=	share/man/man1/${PORTNAME}.1.gz
 

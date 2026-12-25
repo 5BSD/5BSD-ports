@@ -1,0 +1,53 @@
+#!/bin/sh
+
+# PROVIDE: neutron_5bsd_agent
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Add the following line to /etc/rc.conf to run the Neutron agent of the 5BSD network fabric:
+# neutron_5bsd_agent_enable="YES"
+#
+# neutron_5bsd_agent_user (str):	Default: %%USERS%%
+# neutron_5bsd_agent_group (str):	Default: %%GROUPS%%
+#
+# It reads only %%PREFIX%%/etc/neutron/5bsd_agent.ini and logs to its log_dir,
+# which the sample sets to /var/log/neutron-5bsd.
+
+. /etc/rc.subr
+
+name=neutron_5bsd_agent
+desc="OpenStack agent for the 5BSD network fabric"
+rcvar=neutron_5bsd_agent_enable
+
+load_rc_config "$name"
+
+: ${neutron_5bsd_agent_enable:="NO"}
+: ${neutron_5bsd_agent_user:="%%USERS%%"}
+: ${neutron_5bsd_agent_group:="%%GROUPS%%"}
+
+# daemon(8) stays privileged to supervise; it starts the service as the account.
+_neutron_5bsd_agent_runas=${neutron_5bsd_agent_user}
+_neutron_5bsd_agent_group=${neutron_5bsd_agent_group}
+unset neutron_5bsd_agent_user neutron_5bsd_agent_group
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -S -T ${name} -P ${pidfile} -u ${_neutron_5bsd_agent_runas} \
+	%%PREFIX%%/bin/neutron-5bsd-agent \
+	--config-file %%PREFIX%%/etc/neutron/5bsd_agent.ini"
+required_files="%%PREFIX%%/etc/neutron/5bsd_agent.ini"
+
+start_precmd="neutron_5bsd_agent_prestart"
+
+neutron_5bsd_agent_prestart()
+{
+	install -d -o "${_neutron_5bsd_agent_runas}" -g "${_neutron_5bsd_agent_group}" -m 0750 \
+	    /var/log/neutron-5bsd
+	# daemon(8) reports success even if the service cannot read its
+	# configuration and exits: say so here instead.
+	if ! /usr/bin/su -m "${_neutron_5bsd_agent_runas}" -c "test -r '%%PREFIX%%/etc/neutron/5bsd_agent.ini'"; then
+		err 1 "${_neutron_5bsd_agent_runas} cannot read %%PREFIX%%/etc/neutron/5bsd_agent.ini"
+	fi
+}
+
+run_rc_command "$1"

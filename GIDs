@@ -346,25 +346,25 @@ spectrumknx:*:401:
 lid_switchd:*:402:
 airplane_radiosd:*:403:
 svn:*:404:
-placement:*:405:
-neutron:*:406:
-# free: 407
-# free: 408
-# free: 409
-# free: 410
+rustfs:*:405:
+tuwunel:*:406:
+continuwuity:*:407:
+woodpecker:*:408:
+emfor:*:409:
+cwagent:*:410:
 uhub:*:411:
-# free: 412
-# free: 413
-# free: 414
-# free: 415
-# free: 416
-# free: 417
-# free: 418
+paseo-relay:*:412:
+paseo-hub:*:413:
+envoy:*:414:
+agent_router:*:415:
+opa:*:416:
+openfga:*:417:
+spireoidc:*:418:
 # free: 419
 oxidized:*:420:
 # free: 421
 igmpproxy:*:422:
-# free: 423
+surrealdb:*:423:
 # free: 424
 # free: 425
 drweb:*:426:
@@ -376,9 +376,9 @@ vinyl:*:431:
 # free: 432
 # free: 433
 # free: 434
-# free: 435
-# free: 436
-# free: 437
+placement:*:435:
+neutron:*:436:
+neutron5bsd:*:437:
 # free: 438
 # free: 439
 # free: 440
@@ -444,7 +444,7 @@ microbin:*:499:
 qw:*:500:
 qwfwd:*:501:
 birdvty:*:502:
-# free: 503
+gerrit:*:503:
 # free: 504
 _bbstored:*:505:
 radmind:*:506:
@@ -709,7 +709,7 @@ sopel:*:757:
 # free: 764
 # free: 765
 # free: 766
-# free: 767
+kanidmd_tool:*:767:
 # free: 768
 # free: 769
 postgres:*:770:
@@ -747,12 +747,12 @@ rauthy:*:801:
 languagetool:*:802:
 minetest:*:803:
 _dnscrypt-proxy:*:804:
-# free: 805
+envoy_gateway:*:805:
 act_runner:*:806:
 bosun:*:807:
 clixon:*:808:
-# free: 809
-# free: 810
+spire:*:809:
+spireagent:*:810:
 calibreweb:*:811:
 foreman_proxy:*:812:
 hitch:*:813:
@@ -771,7 +771,7 @@ polw:*:825:
 statsd:*:826:
 _tuptime:*:827:
 cirrus:*:828:
-# free: 829
+opencloud:*:829:
 _otel:*:830:
 telemt:*:831:
 beehive:*:832:

@@ -1,0 +1,290 @@
+Pico SDK 2.3.1 staged-package notice filenames grouped by SHA-256.
+
+This filename-based inventory and selected evidence files are not exhaustive and do not determine applicable license terms.
+
+SHA256 65541519480733dbac92b99c66743b855f811d8fd93268ccd337bc14c3397d8a COUNT 32
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Adafruit_Shield/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ampire480272/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ampire640480/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/cs43l22/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/dp83848/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/exc7200/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ft3x67/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ft6x06/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/i3g4250d/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ili9325/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ili9341/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/l3gd20/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lis302dl/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lis3dsh/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ls016b8uy/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lsm303agr/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lsm303dlhc/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/mfxstm32l152/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q128a/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q256a/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/n25q512a/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/otm8009a/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ov2640/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ov5640/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/s25fl512s/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/s5k5cag/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/st7735/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/st7789h2/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/stmpe1600/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/stmpe811/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/ts3510/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/wm8994/LICENSE.txt
+
+SHA256 d5a162f3eaf2b7b6762f00700017cae5695ebbdce7932fead8316448baafd9c1 COUNT 16
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/lan8742/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/Components/nt35510/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32412G-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32446E_EVAL/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32469I-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32469I_EVAL/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM324x9I_EVAL/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM324xG_EVAL/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F401-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F411E-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F413H-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F429I-Discovery/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4xx-Nucleo/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/BSP/STM32F4xx_Nucleo_144/LICENSE.txt
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/STM32F4xx_HAL_Driver/LICENSE.txt
+
+SHA256 b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1 COUNT 5
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/CMSIS/LICENSE.txt
+  lib/btstack/port/renesas-ek-ra6m4a-da14531/e2-project/ra/arm/CMSIS_5/LICENSE.txt
+  lib/btstack/port/stm32-f4discovery-usb/Drivers/CMSIS/LICENSE.txt
+  lib/btstack/port/stm32-f4discovery-usb/Drivers/CMSIS/docs/General/html/LICENSE.txt
+  src/rp2_common/cmsis/stub/CMSIS/LICENSE.txt
+
+SHA256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 COUNT 3
+  lib/btstack/3rd-party/lc3-google/LICENSE
+  lib/btstack/3rd-party/lc3-google/python/LICENSE
+  lib/tinyusb/hw/bsp/espressif/components/led_strip/LICENSE
+
+SHA256 483f865953435b66c443dee7558debe3cc3cf8fcbb6a112fd9fc6a795d53f1f6 COUNT 1
+  LICENSE.TXT
+
+SHA256 135fb2d86e9ecdf6824cc3bba21c72b8e380c07b055fbebb6b995463eb609baf COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Drivers/CMSIS/Device/ST/STM32F4xx/LICENSE.txt
+
+SHA256 cb230b76b9e34417a3765b647b8a873913ab7e783bcf32b8634576524cdd42dd COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/LICENSE.md
+
+SHA256 43e8df32964c3e157a1980fc9e53cf91314d8bf7b923c03f48e50c666233619a COUNT 1
+  lib/btstack/3rd-party/STM32CubeF4/Middlewares/ST/STM32_Audio/Addons/PDM/LICENSE.txt
+
+SHA256 8fb15ebdb19eb669e1d37fcd8e57a44c477fcc0e93a9ab0d181760965f94d5ed COUNT 1
+  lib/btstack/3rd-party/lwip/core/COPYING
+
+SHA256 ca683f8ead190a7a1b7ea126494453b883e7a01f177ebf4bd3cd4780b3b6d231 COUNT 1
+  lib/btstack/3rd-party/lwip/dhcp-server/LICENSE
+
+SHA256 ffd8b033d2df7568c25a98866bd92b1656f7da82d7f813c0b2eb85ec36611193 COUNT 1
+  lib/btstack/3rd-party/micro-ecc/LICENSE.txt
+
+SHA256 426229dca7dcf9ea91e7cc0d9cb59caaa3752577197d38ba4ced4d51b807aa6f COUNT 1
+  lib/btstack/3rd-party/qr-code-generator/license.txt
+
+SHA256 9a160ebc4406ed363f5fb397cc8cd201613ab29e67a2439474f7bafd77e3ce07 COUNT 1
+  lib/btstack/3rd-party/segger-rtt/License.txt
+
+SHA256 b9b5ca63904b3cf589d5719be2968436550914dc3fdf5d81b37ddbdd67986d06 COUNT 1
+  lib/btstack/3rd-party/yxml/COPYING
+
+SHA256 10aa5f952979a9fa2f58bf63c1390c9795b41f8eca405ab975ab926e4d14fc5a COUNT 1
+  lib/btstack/LICENSE
+
+SHA256 ae16594cbc17c215512ee20383eff931cd0ce3e6634b17eed2110bd454f8ddef COUNT 1
+  lib/btstack/chipset/sx128x/SMTC_Drivers/sx1280-driver-c/LICENSE.txt
+
+SHA256 149a22ae08e06f464c7059e0c13d6071d54a0f273e432d626d92546c4670de41 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/license_simplelink_msp432p4_sdk_3_40_01_02.txt
+
+SHA256 20b2e96d88bd6de4d5e3ec99ea3895b534e77752dfd09f09556f7a98f99d9978 COUNT 1
+  lib/btstack/port/samv71-xplained-atwilc3000/ASF/thirdparty/CMSIS/Lib/license.txt
+
+SHA256 0ce42360898b7c3f168317b559d4783b55c892751580c2a12c76b548aa5858fb COUNT 1
+  lib/cyw43-driver/LICENSE
+
+SHA256 67aca4f10d9edf489871f64cd8f0dcd6c5df3e4ce75bd39e1914fc54f99e40b3 COUNT 1
+  lib/cyw43-driver/LICENSE.RP
+
+SHA256 ef4aac92e05e87cd1cdc140870ed52206ba03d4a7fe46c1e11d7ffa6c87d252b COUNT 1
+  lib/lwip/COPYING
+
+SHA256 ef1f7505cfdff240e72602bc50ef1cdba37c681c84611cdf30e4371320c70942 COUNT 1
+  lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/license.txt
+
+SHA256 9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b COUNT 1
+  lib/mbedtls/LICENSE
+
+SHA256 11402351e38392230bb8934ba1095c0c0049a296c0f8821f76e4672dff54b490 COUNT 1
+  lib/mbedtls/framework/LICENSE
+
+SHA256 b171720e8a442e7a3957d83c62cd3299dbb29da3db534cc626f9dded0de2ca44 COUNT 1
+  lib/tinyusb/LICENSE
+
+SHA256 4fe88073436555f5b8403316c2c78e06a20ac591bc4a612926544ace0f26aff8 COUNT 1
+  lib/tinyusb/lib/SEGGER_RTT/LICENSE.md
+
+SHA256 b896e32fb2cdb3fc8b3b6fd854706fca4ac55619fbb6d5eb2429cb05ee338966 COUNT 1
+  lib/tinyusb/lib/fatfs/LICENSE.txt
+
+SHA256 3b9280bbfedf57d9f7793d2f9af7beb5d5c45f16b587fa3c3568aaedd16fedf4 COUNT 1
+  src/rp2_common/pico_btstack/LICENSE.RP
+
+SHA256 3fd3a80a06465d0b4affa1d1a16e18a8d2ef42a52eb52060109ae12f1f878f72 COUNT 1
+  src/rp2_common/pico_printf/LICENSE
+
+SHA256 abd4d8794808bacb1eb6924d49efafd9ab6eef88faaaeb5d3cfa13ee3670d672 COUNT 1
+  test/pico_float_test/llvm/LICENSE.TXT
+
+
+# Additional embedded Nordic license notices, identified by contents.
+SHA256 7bc7c70865b049eafc2d9654423f818cd43227d4b86cd5fb44d6fc93c81c979f COUNT 1
+  lib/btstack/port/nrf5-cinnamon/main.c
+SHA256 9dd475344945b796e2675e833da3139c5f3c5c48b9896526f04cdf21d2f8e176 COUNT 1
+  lib/btstack/port/nrf5-cinnamon/pca10040/config/sdk_config.h
+
+# Embedded Nordic notices in bundled TinyUSB headers.
+SHA256 56fb5f7232348ed81df7409bfc9fd02d8c3ae83349270bf67f463d6902bbb5bf COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble.h
+SHA256 3a33c272f5f3a952d0985ccaf5dfb6976596a58063ee49d16962fd55e6969892 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_err.h
+SHA256 580007c2b20ab69de2bfd04c7fb29887416d82bdfd124eed4ad1db3e35b743a5 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_gap.h
+SHA256 f03494fc8d0c47f9fab172489df545fc2c7e821a931005721d2ac682257deddc COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_gatt.h
+SHA256 ad45aba9869432f9bbef7b45bb6ece28182476c7dec9e3b3f8ed83970382179c COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_gattc.h
+SHA256 309dabaf75e95d46dbf73e694d77ce6c9edf7ee1fdda0bc4ac77a75923d6d403 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_gatts.h
+SHA256 61f96a40c8e064771d47cd530707a7d94fe56ced0c463fc245a3a107de7d79f6 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_hci.h
+SHA256 5ec9ced90aae77116168929591a73100bc86b6119b55aef0381e3ac11ed5e93a COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_l2cap.h
+SHA256 85ff720d832563ff372241a494fdbb7a139ec202ee3808715122bf1c2ab81761 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_ranges.h
+SHA256 e6d6ab2ba07a6a1cc1ed7171f74267c0b9c36b016b0d00ba9d9b8557512e9285 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/ble_types.h
+SHA256 79af845fcaf5725c39852ffee67e075392598c2ccb944a1b47d5586c6e29de4c COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf52/nrf_mbr.h
+SHA256 e0b2a0aea6d28ca2f8215a66fb8816ae17852d505283e4d70863a7dc86f88fc5 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_error.h
+SHA256 06ff592f41b31ca4b9a465355d12bb0783d21efa328198169f1c0cc7992c459f COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_error_sdm.h
+SHA256 809df4e68f850f420a57c5e30b99fe93b58c69845a8cefdd58f14a75d9654598 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_error_soc.h
+SHA256 4505df359460dc12df197ab00cb523c0eb3214f379e1a0c24ae3bdc2070ea210 COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_nvic.h
+SHA256 d422fdae7719177b9311bd10a33252e9338f2a60803a0712867f24cefe6895fe COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_sdm.h
+SHA256 32f1e3bcd646ca960f4a9cb2e393f4bc8e13d77aa1530e15de78561678d4a3fc COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_soc.h
+SHA256 c8c9d41951a05ad7c87694bcd9659cdd15366dbd2fc199372362dbfbca485ffd COUNT 1
+  lib/tinyusb/hw/mcu/nordic/nrf5x/s140_nrf52_6.1.1_API/include/nrf_svc.h
+
+SHA256 88f7b87e7570f815ebec4ac5d7263ef3af3109717d3ffb090236ce279ee05e1f COUNT 1
+  lib/btstack/port/renesas-ek-ra6m4a-da14531/README.md
+
+SHA256 b193674306e54fdaed82c34261139f2d93590d8a6487ce605d4aba111ea0c058 COUNT 2
+  lib/btstack/port/mtk/LEScan/libs/NOTICE.android-support-v4.txt
+  lib/btstack/port/mtk/SPPClient/libs/NOTICE.android-support-v4.txt
+
+SHA256 fb2f6e53df317f25617e2f6c24b30d02e2b70c434aec88989f468b12870ac013 COUNT 1
+  lib/lwip/contrib/apps/LwipMibCompiler/SharpSnmpLib/Properties/AssemblyInfo.cs
+
+SHA256 6a158170bd5b18f3e802e2f43c39b0200d19972c47e7bbcf43b9590e0798f030 COUNT 1
+  lib/lwip/src/apps/snmp/snmp_core.c
+
+SHA256 d22ef49b1ba8ad2a52577dbeb6c78669b007cfb43f8914ec01933cfc45f98d70 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/adc14.c
+
+SHA256 7b8a8bd3af83d127ebc479e3d6c3cd52fbd55d912133be2496a62a30ca50d974 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/aes256.c
+
+SHA256 2aa072e4c0a2ee313f561b359c6a7da9edbd5abb9afb65e848891fc7f71c6ecb COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/comp_e.c
+
+SHA256 6a3c7c922261cf864c5af7f92765e79f586c95d4e63631a5885d267a928985d0 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/cpu.c
+
+SHA256 ab495ddb4feed41a82b7de098a310c58fa283d09f655bb0cd43bdaf6a63e4907 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/crc32.c
+
+SHA256 e69ade775ea17f3e170359363a1753c7be0333de7c2a3ae704c951f84a5dae2b COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/cs.c
+
+SHA256 7d1459f368a1aac8a58408586917add80d2bd4029231a142ad33dcdc9916d02f COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/dma.c
+
+SHA256 b52166a05562c15d43cf519ead03aa6c4862f82f31970f5c3471631cd1140be8 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/flash.c
+
+SHA256 23ab7e53edb5e7e29cc17de322c0bcfaffae53e039775dcc29066f3e95d54efd COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/flash_a.c
+
+SHA256 ca6bb403a38c2f4e868ca99402408aca4371590d05d37226a5a121693b2a4055 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/fpu.c
+
+SHA256 183b9f527d6f3df9f9f337725fc4333ec8d3287cf6f7d8081fa8b8542e6d62b1 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/gpio.c
+
+SHA256 c32cac20c253775f9040e4363c3553b6808be407495a99c53db8907ff868b5bd COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/i2c.c
+
+SHA256 c6c4017e193377229b6e9e4794fb2e198af6af12528ccb75550ad6830e638cce COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/interrupt.c
+
+SHA256 f653f3d284574197407984a3f868c3f88fbf4d0e3f34837531359a165c7bf49e COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/lcd_f.c
+
+SHA256 930821db876d845a77399e3723044143024de221893ef59f178b6075f1976b35 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/mpu.c
+
+SHA256 b2a47c2267b40d8e550fb288a737e4b8c0374b80253fa490c255315399d8c8d1 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/pcm.c
+
+SHA256 0dfcbb88e5113e7fb58aa3a5f985f13f83eeac5db640fa2c50e27c2bae70cc69 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/pmap.c
+
+SHA256 3ae80820b43591ac758e7ee50880b951b0d2567fe985e799da19b4322612afb3 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/pss.c
+
+SHA256 7ab0503519b9a257e0eca5e5b89c8c8c34ce2381a738253d0970f814764efe65 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/ref_a.c
+
+SHA256 e6bde0b088408fb7255cabf26dc23f0356585b254f24557a7fb1f4f292d69321 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/reset.c
+
+SHA256 3d07d6cdbd06b505009933dbad5faa5263e1ad2803002d972ff3e52e6e348676 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/rtc_c.c
+
+SHA256 7da0774773641b17c803607c95a92bddc90b60bfff8989df84b75e2db95e6d19 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/spi.c
+
+SHA256 f3320cc91af8ae2d5d8d96a288636e84bf6194b1f8afe8cd526101b103cd8db0 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/sysctl.c
+
+SHA256 1fe17b769c78584697970e35edfa94b7ee90821329ae3bd645f0a60e3c946aa3 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/sysctl_a.c
+
+SHA256 b094c14060375dfb1fd9bb281d258da72592334fc059f8d55c23beb4c78efda7 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/systick.c
+
+SHA256 f35772b9906f7446bab9b1bd4b9602f9eb815b2f8fffa2b90b3e1cef5481b54a COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/timer32.c
+
+SHA256 c8d100470aba42eb48c78696cce05c83b704e3156caaa25b1bad53a1a13d7ed2 COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/timer_a.c
+
+SHA256 63758a6dbd5b3c8eb2fe786b3514d2ec578933433615ef75e42d687c3ab96eeb COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/uart.c
+
+SHA256 5aef5e064628797c7b12d38c43b6bb707d706123678481a64a2e053a78b3e1dd COUNT 1
+  lib/btstack/port/msp432p401lp-cc256x/ti/devices/msp432p4xx/driverlib/wdt_a.c

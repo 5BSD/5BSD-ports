@@ -1,0 +1,196 @@
+--- src/syscall/syscall_bsd.go.orig
++++ src/syscall/syscall_bsd.go
+@@ -40,7 +40,7 @@
+ //sysnb	setgroups(ngid int, gid *_Gid_t) (err error)
+ 
+ func Getgroups() (gids []int, err error) {
+-	n, err := getgroups(0, nil)
++	n, err := rawGetgroups(0, nil)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -54,7 +54,7 @@
+ 	}
+ 
+ 	a := make([]_Gid_t, n)
+-	n, err = getgroups(n, &a[0])
++	n, err = rawGetgroups(n, &a[0])
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -67,14 +67,14 @@
+ 
+ func Setgroups(gids []int) (err error) {
+ 	if len(gids) == 0 {
+-		return setgroups(0, nil)
++		return rawSetgroups(0, nil)
+ 	}
+ 
+ 	a := make([]_Gid_t, len(gids))
+ 	for i, v := range gids {
+ 		a[i] = _Gid_t(v)
+ 	}
+-	return setgroups(len(a), &a[0])
++	return rawSetgroups(len(a), &a[0])
+ }
+ 
+ func ReadDirent(fd int, buf []byte) (n int, err error) {
+--- src/syscall/exec_freebsd.go.orig
++++ src/syscall/exec_freebsd.go
+@@ -69,8 +69,17 @@
+ 		cred            *Credential
+ 		ngroups, groups uintptr
+ 		upid, ppid      uintptr
++		setgroupsTrap   uintptr
+ 	)
+ 
++	// Choose the call before the fork; the child must not run the sysctl.
++	if sys.Credential != nil && !sys.Credential.NoSetGroups {
++		var e error
++		if _, setgroupsTrap, e = groupTraps(); e != nil {
++			return 0, ENOSYS
++		}
++	}
++
+ 	rlim := origRlimitNofile.Load()
+ 
+ 	// Record parent PID so child can test if it has died.
+@@ -182,7 +191,7 @@
+ 			groups = uintptr(unsafe.Pointer(&cred.Groups[0]))
+ 		}
+ 		if !cred.NoSetGroups {
+-			_, _, err1 = RawSyscall(SYS_SETGROUPS, ngroups, groups, 0)
++			_, _, err1 = RawSyscall(setgroupsTrap, ngroups, groups, 0)
+ 			if err1 != 0 {
+ 				goto childerror
+ 			}
+--- /dev/null
++++ src/syscall/groups_bsd.go
+@@ -0,0 +1,11 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build darwin || dragonfly || netbsd || openbsd
++
++package syscall
++
++func rawGetgroups(ngid int, gid *_Gid_t) (n int, err error) { return getgroups(ngid, gid) }
++
++func rawSetgroups(ngid int, gid *_Gid_t) (err error) { return setgroups(ngid, gid) }
+--- /dev/null
++++ src/syscall/groups_freebsd.go
+@@ -0,0 +1,69 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall
++
++import (
++	"sync/atomic"
++	"unsafe"
++)
++
++// FreeBSD 15 gave getgroups(2) and setgroups(2) new numbers, for lists that
++// no longer start with the effective group ID. SYS_GETGROUPS and SYS_SETGROUPS
++// are the old calls, and a kernel without COMPAT_FREEBSD14 answers them with
++// SIGSYS.
++const (
++	_SYS_GETGROUPS_FREEBSD15 = 595 // { int getgroups(int gidsetsize, gid_t *gidset); }
++	_SYS_SETGROUPS_FREEBSD15 = 596 // { int setgroups(int gidsetsize, const gid_t *gidset); }
++
++	// See https://docs.freebsd.org/en/books/porters-handbook/versions/.
++	_groups15First = 1500061
++)
++
++// osreldate caches the kernel's version once it has been read.
++var osreldate atomic.Uint32
++
++// groupTraps returns the numbers of getgroups and setgroups on this kernel.
++func groupTraps() (get, set uintptr, err error) {
++	version := osreldate.Load()
++	if version == 0 {
++		if version, err = SysctlUint32("kern.osreldate"); err != nil {
++			return 0, 0, err
++		}
++		osreldate.Store(version)
++	}
++	get, set = groupTrapsFor(version)
++	return get, set, nil
++}
++
++func groupTrapsFor(version uint32) (get, set uintptr) {
++	if version >= _groups15First {
++		return _SYS_GETGROUPS_FREEBSD15, _SYS_SETGROUPS_FREEBSD15
++	}
++	return SYS_GETGROUPS, SYS_SETGROUPS
++}
++
++func rawGetgroups(ngid int, gid *_Gid_t) (n int, err error) {
++	trap, _, err := groupTraps()
++	if err != nil {
++		return 0, err
++	}
++	r0, _, e1 := RawSyscall(trap, uintptr(ngid), uintptr(unsafe.Pointer(gid)), 0)
++	if e1 != 0 {
++		return 0, errnoErr(e1)
++	}
++	return int(r0), nil
++}
++
++func rawSetgroups(ngid int, gid *_Gid_t) (err error) {
++	_, trap, err := groupTraps()
++	if err != nil {
++		return err
++	}
++	_, _, e1 := RawSyscall(trap, uintptr(ngid), uintptr(unsafe.Pointer(gid)), 0)
++	if e1 != 0 {
++		return errnoErr(e1)
++	}
++	return nil
++}
+--- /dev/null
++++ src/syscall/groups_freebsd_test.go
+@@ -0,0 +1,31 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall_test
++
++import (
++	"syscall"
++	"testing"
++)
++
++func TestGroupTraps(t *testing.T) {
++	for _, tt := range []struct {
++		version  uint32
++		get, set uintptr
++	}{
++		{1400000, syscall.SYS_GETGROUPS, syscall.SYS_SETGROUPS},
++		{1500060, syscall.SYS_GETGROUPS, syscall.SYS_SETGROUPS},
++		{1500061, 595, 596},
++		{1600000, 595, 596},
++	} {
++		get, set := syscall.GroupTrapsFor(tt.version)
++		if get != tt.get || set != tt.set {
++			t.Errorf("GroupTrapsFor(%d) = %d, %d, want %d, %d", tt.version, get, set, tt.get, tt.set)
++		}
++	}
++	// Whichever number was chosen, the call itself must work.
++	if _, err := syscall.Getgroups(); err != nil {
++		t.Errorf("Getgroups: %v", err)
++	}
++}
+--- /dev/null
++++ src/syscall/export_freebsd_test.go
+@@ -0,0 +1,7 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall
++
++var GroupTrapsFor = groupTrapsFor

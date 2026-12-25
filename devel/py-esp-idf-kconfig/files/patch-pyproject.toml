@@ -1,0 +1,10 @@
+--- pyproject.toml.orig
++++ pyproject.toml
+@@ -52,7 +52,7 @@
+ 
+ [tool.setuptools.packages]
+-find = {exclude = ["test", "test.*"]}
++find = {exclude = ["test", "test.*", "docs", "docs.*"]}
+ 
+ [tool.setuptools.dynamic]
+ version = {attr = "esp_idf_kconfig.__version__"}

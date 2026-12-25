@@ -1,0 +1,288 @@
+--- nova/tests/unit/virt/libvirt/test_blockinfo.py.orig
++++ nova/tests/unit/virt/libvirt/test_blockinfo.py
+@@ -1080,6 +1080,19 @@
+                           blockinfo.get_disk_bus_for_device_type,
+                           instance, 'kvm', image_meta)
+ 
++    def test_get_disk_bus_bhyve(self):
++        instance = objects.Instance(**self.test_instance)
++        image_meta = objects.ImageMeta.from_dict(self.test_image_meta)
++        for dev, bus in (('disk', 'virtio'), ('cdrom', 'sata')):
++            self.assertEqual(bus, blockinfo.get_disk_bus_for_device_type(
++                instance, 'bhyve', image_meta, dev))
++
++        image_meta = objects.ImageMeta.from_dict(
++            {'properties': {'hw_cdrom_bus': 'virtio'}})
++        self.assertRaises(exception.UnsupportedHardware,
++                          blockinfo.get_disk_bus_for_device_type,
++                          instance, 'bhyve', image_meta, 'cdrom')
++
+     def test_get_disk_bus_with_osinfo(self):
+         self.useFixture(fixtures.MonkeyPatch(
+             'nova.virt.osinfo.libosinfo',
+--- nova/tests/unit/virt/libvirt/test_driver.py.orig
++++ nova/tests/unit/virt/libvirt/test_driver.py
+@@ -6044,7 +6044,65 @@
+                               vconfig.LibvirtConfigGuestUSBHostController)
+         self.assertIsInstance(cfg.devices[10],
+                               vconfig.LibvirtConfigMemoryBalloon)
++
++    def _get_bhyve_guest_config(self, properties=None):
++        drvr = libvirt_driver.LibvirtDriver(fake.FakeVirtAPI(), True)
++        # The driver starts with virt_type bhyve on FreeBSD only.
++        self.flags(virt_type='bhyve', group='libvirt')
++        image_meta = objects.ImageMeta.from_dict({
++            "disk_format": "raw", "properties": properties or {}})
++        instance_ref = objects.Instance(**self.test_instance)
++        disk_info = blockinfo.get_disk_info(
++            CONF.libvirt.virt_type, instance_ref, image_meta)
++        return drvr._get_guest_config(instance_ref, [], image_meta, disk_info)
++
++    def test_get_guest_config_bhyve(self):
++        # Without firmware bhyve has neither a framebuffer nor a use for a
++        # USB controller, even though nova enables VNC by default.
++        self.flags(enabled=True, group='vnc')
++        cfg = self._get_bhyve_guest_config()
++
++        self.assertIsNone(cfg.os_firmware)
++        self.assertEqual(['acpi'], [f.root_name for f in cfg.features])
++        self.assertEqual(
++            [vconfig.LibvirtConfigGuestDisk,
++             vconfig.LibvirtConfigGuestDisk,
++             vconfig.LibvirtConfigGuestSerial],
++            [type(device) for device in cfg.devices])
++        self.assertEqual('nmdm', cfg.devices[2].type)
+ 
++    def test_get_guest_config_bhyve_with_uefi(self):
++        self.flags(enabled=True, group='vnc')
++        cfg = self._get_bhyve_guest_config({"hw_firmware_type": "uefi"})
++
++        self.assertEqual('efi', cfg.os_firmware)
++        self.assertIsNone(cfg.os_loader_stateless)
++        graphics, video, tablet, controller = cfg.devices[3:]
++        self.assertEqual('vnc', graphics.type)
++        self.assertEqual('gop', video.type)
++        self.assertEqual(('tablet', 'usb'), (tablet.type, tablet.bus))
++        self.assertIsNone(controller.model)
++
++    def test_init_host_bhyve_needs_raw_images(self):
++        drvr = libvirt_driver.LibvirtDriver(fake.FakeVirtAPI(), True)
++        self.flags(virt_type='bhyve', group='libvirt')
++        for images_type, use_cow, force_raw in (
++            ('default', True, True),
++            ('qcow2', False, True),
++            ('raw', False, False),
++        ):
++            with self.subTest(images_type=images_type, force_raw=force_raw):
++                self.flags(images_type=images_type, group='libvirt')
++                self.flags(use_cow_images=use_cow, force_raw_images=force_raw)
++                drvr.image_backend = imagebackend.Backend(use_cow)
++                self.assertRaisesRegex(
++                    exception.InvalidConfiguration, 'raw disk images',
++                    drvr.init_host, 'dummyhost')
++
++        self.flags(images_type='raw', group='libvirt')
++        self.flags(force_raw_images=True)
++        drvr.init_host('dummyhost')
++
+     def test_get_guest_config_with_uefi(self):
+         drvr = libvirt_driver.LibvirtDriver(fake.FakeVirtAPI(), True)
+         drvr._host._supports_amd_sev = False
+@@ -31400,8 +31458,121 @@
+             drvr._get_pci_passthrough_devices()
+             drvr._get_pci_passthrough_devices()
+             assert mock_list.call_count == 1
++
+ 
++class BhyveUnsupportedOperationTestCase(test.NoDBTestCase):
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_reject_before_device_or_network_side_effects(self, conf):
++        conf.libvirt.virt_type = 'bhyve'
++        obj = libvirt_driver.LibvirtDriver.__new__(
++            libvirt_driver.LibvirtDriver)
++        obj._host = mock.Mock()
++        obj._connect_volume = mock.Mock()
++        obj._disconnect_volume = mock.Mock()
++        obj.vif_driver = mock.Mock()
++        calls = (
++            ('attach_volume', (None, None, None, None)),
++            ('detach_volume', (None, None, None, None)),
++            ('extend_volume', (None, None, None, None)),
++            ('attach_interface', (None, None, None, None)),
++            ('detach_interface', (None, None, None)),
++        )
++        for name, args in calls:
++            with self.subTest(operation=name):
++                self.assertRaises(exception.NotSupported,
++                                  getattr(obj, name), *args)
++        obj._host.assert_not_called()
++        self.assertEqual([], obj._host.mock_calls)
++        obj._connect_volume.assert_not_called()
++        obj._disconnect_volume.assert_not_called()
++        self.assertEqual([], obj.vif_driver.mock_calls)
+ 
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_migration_is_refused_while_the_guest_still_runs(self, conf):
++        conf.libvirt.virt_type = 'bhyve'
++        obj = libvirt_driver.LibvirtDriver.__new__(
++            libvirt_driver.LibvirtDriver)
++        obj.power_off = mock.Mock()
++        obj.unplug_vifs = mock.Mock()
++        obj._create_shared_storage_test_file = mock.Mock()
++
++        # The compute manager keeps the instance as it is after this one.
++        self.assertRaises(exception.InstanceFaultRollback,
++                          obj.migrate_disk_and_power_off, None, mock.Mock(),
++                          '192.0.2.1', mock.Mock(), None)
++        self.assertRaises(exception.MigrationPreCheckError,
++                          obj.check_can_live_migrate_destination, None,
++                          mock.Mock(), {}, {})
++        obj.power_off.assert_not_called()
++        obj.unplug_vifs.assert_not_called()
++        obj._create_shared_storage_test_file.assert_not_called()
++
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_other_hypervisors_keep_existing_operation_path(self, conf):
++        conf.libvirt.virt_type = 'kvm'
++        libvirt_driver.LibvirtDriver._reject_unsupported_bhyve_operation()
++        obj = libvirt_driver.LibvirtDriver.__new__(
++            libvirt_driver.LibvirtDriver)
++        obj._host = mock.Mock()
++        obj._host.get_guest.side_effect = RuntimeError('reached guest lookup')
++        self.assertRaisesRegex(RuntimeError, 'reached guest lookup',
++                               obj.attach_volume, None, None, None, None)
++        obj._host.get_guest.assert_called_once()
++
++    @mock.patch.object(driver.ComputeDriver, '__init__', return_value=None)
++    @mock.patch.object(libvirt_driver, 'imagebackend')
++    @mock.patch.object(libvirt_driver, 'libvirt')
++    @mock.patch.object(libvirt_driver.sys, 'platform', 'freebsd16')
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_bhyve_does_not_advertise_unsupported_capabilities(
++            self, conf, libvirt, imagebackend, base_init):
++        conf.libvirt.virt_type = 'bhyve'
++        conf.libvirt.images_type = 'raw'
++        conf.libvirt.swtpm_enabled = False
++        conf.force_raw_images = True
++        imagebackend.Backend.return_value.backend.return_value.SUPPORTS_LUKS = (
++            False)
++        for virt_type, expected in (('bhyve', False), ('kvm', True)):
++            with self.subTest(virt_type=virt_type):
++                conf.libvirt.virt_type = virt_type
++                obj = libvirt_driver.LibvirtDriver.__new__(
++                    libvirt_driver.LibvirtDriver)
++                # The existing platform guard is intentionally kept intact.
++                self.assertRaises(exception.InternalError, obj.__init__,
++                                  mock.Mock())
++                for name in ('supports_attach_interface',
++                             'supports_tagged_attach_interface',
++                             'supports_tagged_attach_volume',
++                             'supports_extend_volume',
++                             'supports_multiattach',
++                             'supports_accelerators'):
++                    self.assertEqual(expected, obj.capabilities[name])
++
++
++class BhyveLibvirtUriTestCase(test.NoDBTestCase):
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_bhyve_uri_default_and_override(self, conf):
++        conf.libvirt.virt_type = 'bhyve'
++        for configured, expected in (('', 'bhyve:///system'),
++                                     ('bhyve:///session', 'bhyve:///session'),
++                                     ('bhyve+ssh://host/system',
++                                      'bhyve+ssh://host/system')):
++            with self.subTest(configured=configured):
++                conf.libvirt.connection_uri = configured
++                self.assertEqual(expected, libvirt_driver.LibvirtDriver._uri())
++
++    @mock.patch.object(libvirt_driver, 'CONF')
++    def test_existing_default_uris(self, conf):
++        conf.libvirt.connection_uri = ''
++        for virt_type, expected in (('kvm', 'qemu:///system'),
++                                    ('qemu', 'qemu:///system'),
++                                    ('lxc', 'lxc:///'),
++                                    ('parallels', 'parallels:///system')):
++            with self.subTest(virt_type=virt_type):
++                conf.libvirt.virt_type = virt_type
++                self.assertEqual(expected, libvirt_driver.LibvirtDriver._uri())
++
++
+ class LibvirtVolumeUsageTestCase(test.NoDBTestCase):
+     """Test for LibvirtDriver.get_all_volume_usage."""
+ 
+--- nova/tests/unit/virt/libvirt/test_guest.py.orig
++++ nova/tests/unit/virt/libvirt/test_guest.py
+@@ -148,7 +148,25 @@
+         self.guest.delete_configuration(keep_nvram=True)
+         self.domain.undefineFlags.assert_called_once_with(
+             fakelibvirt.VIR_DOMAIN_UNDEFINE_MANAGED_SAVE |
++            fakelibvirt.VIR_DOMAIN_UNDEFINE_KEEP_NVRAM)
++
++    def test_delete_configuration_without_managed_save(self):
++        # As libvirt's bhyve driver: other flags than those for the NVRAM are
++        # an error, and so is undefining a guest with NVRAM without them.
++        def undefine_flags(flags):
++            if flags not in (fakelibvirt.VIR_DOMAIN_UNDEFINE_NVRAM,
++                             fakelibvirt.VIR_DOMAIN_UNDEFINE_KEEP_NVRAM):
++                raise fakelibvirt.libvirtError('unsupported flags')
++
++        self.domain.ID.return_value = -1
++        self.domain.undefineFlags.side_effect = undefine_flags
++        self.guest.delete_configuration(keep_vtpm=True, keep_nvram=True)
++        self.domain.undefineFlags.assert_called_with(
+             fakelibvirt.VIR_DOMAIN_UNDEFINE_KEEP_NVRAM)
++        self.guest.delete_configuration()
++        self.domain.undefineFlags.assert_called_with(
++            fakelibvirt.VIR_DOMAIN_UNDEFINE_NVRAM)
++        self.domain.undefine.assert_not_called()
+ 
+     def test_delete_configuration_exception(self):
+         self.domain.undefineFlags.side_effect = fakelibvirt.libvirtError(
+--- nova/tests/unit/virt/libvirt/test_host.py.orig
++++ nova/tests/unit/virt/libvirt/test_host.py
+@@ -22,6 +22,7 @@
+ import fixtures
+ from lxml import etree
+ from oslo_utils.fixture import uuidsentinel as uuids
++from oslo_utils import units
+ from oslo_utils import uuidutils
+ from oslo_utils import versionutils
+ import testtools
+@@ -1259,6 +1260,18 @@
+ 
+             self.assertEqual(8192, self.host._sum_domain_memory_mb())
+ 
++    @mock.patch.object(host.sys, 'platform', 'freebsd16')
++    def test_get_memory_used_without_procfs(self):
++        with (
++            mock.patch.object(host.Host, "get_connection") as mock_conn,
++            mock.patch.object(self.host, "get_memory_mb_total",
++                              return_value=8192),
++        ):
++            mock_conn().getMemoryStats.return_value = {
++                'total': 8192 * units.Ki, 'free': 1024 * units.Ki,
++                'buffers': 512 * units.Ki, 'cached': 2560 * units.Ki}
++            self.assertEqual(4096, self.host.get_memory_mb_used())
++
+     def test_get_memory_used_file_backed(self):
+         self.flags(file_backed_memory=1048576,
+                    group='libvirt')
+--- nova/tests/unit/virt/libvirt/test_vif.py.orig
++++ nova/tests/unit/virt/libvirt/test_vif.py
+@@ -847,6 +847,16 @@
+         d = vif.LibvirtGenericVIFDriver()
+         xml = self._get_instance_xml(d, self.vif_bridge)
+         self._assertModel(xml, network_model.VIF_MODEL_VIRTIO)
++
++    def test_model_bhyve(self):
++        # bhyve has no default model: an interface without one is refused.
++        self.flags(use_virtio_for_bridges=True, virt_type='bhyve',
++                   group='libvirt')
++
++        d = vif.LibvirtGenericVIFDriver()
++        self.assertEqual(network_model.VIF_MODEL_VIRTIO, d.get_vif_model())
++        self.assertTrue(vif.is_vif_model_valid_for_virt('bhyve', 'e1000'))
++        self.assertFalse(vif.is_vif_model_valid_for_virt('bhyve', 'rtl8139'))
+ 
+     def test_model_kvm_qemu_parallels_custom(self):
+         for virt in ('kvm', 'qemu', 'parallels'):

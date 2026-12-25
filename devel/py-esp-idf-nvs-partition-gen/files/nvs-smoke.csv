@@ -1,0 +1,4 @@
+key,type,encoding,value
+storage,namespace,,
+message,data,string,hello-5bsd
+count,data,u32,42

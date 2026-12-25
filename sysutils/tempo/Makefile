@@ -1,7 +1,7 @@
 PORTNAME=	tempo
 DISTVERSIONPREFIX=	v
 DISTVERSION=	2.10.5
-PORTREVISION=	7
+PORTREVISION=	9
 CATEGORIES=	sysutils
 MASTER_SITES+=	https://raw.githubusercontent.com/${GH_ACCOUNT}/${PORTNAME}/${DISTVERSIONFULL}/
 PKGNAMEPREFIX=	grafana-
@@ -14,10 +14,12 @@ WWW=		https://github.com/grafana/tempo
 LICENSE=	AGPLv3
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
-USES=		go:modules
+USES=		cpe go:modules
 USE_GITHUB=	yes
 GH_ACCOUNT=	grafana
 GH_PROJECT=	tempo
+
+CPE_VENDOR=	grafana
 
 USE_RC_SUBR=	tempo
 

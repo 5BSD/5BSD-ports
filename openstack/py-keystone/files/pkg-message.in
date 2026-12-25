@@ -3,14 +3,18 @@
   message: <<EOM
 To set up the Keystone identity API on this host:
 
-1. Copy %%PREFIX%%/etc/keystone/keystone.conf.sample to keystone.conf
-   and review it (database, key repositories).
+1. Review %%PREFIX%%/etc/keystone/keystone.conf (database, key
+   repositories).  Keep it owned by root:keystone with mode 0640 if it
+   holds a database password.
 2. As root, create the schema and the key repositories, owned by keystone:
      su -m keystone -c 'keystone-manage db_sync'
      keystone-manage fernet_setup --keystone-user keystone --keystone-group keystone
      keystone-manage credential_setup --keystone-user keystone --keystone-group keystone
-3. Create the first administrator and the identity endpoint:
-     su -m keystone -c 'keystone-manage bootstrap --bootstrap-password PASSWORD \
+3. Create the first administrator and the identity endpoint.  Give the
+   password in the environment (sh syntax), not as an argument, which every
+   user could read in the process list:
+     stty -echo; read -r OS_BOOTSTRAP_PASSWORD; stty echo; export OS_BOOTSTRAP_PASSWORD
+     su -m keystone -c 'keystone-manage bootstrap \
        --bootstrap-public-url http://127.0.0.1:5000/v3/ \
        --bootstrap-internal-url http://127.0.0.1:5000/v3/ \
        --bootstrap-admin-url http://127.0.0.1:5000/v3/ --bootstrap-region-id RegionOne'

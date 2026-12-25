@@ -5,8 +5,9 @@ To set up the Placement API on this host:
 
 1. In Keystone, create the service user (role admin or service in the
    service project) and the placement service and endpoint.
-2. Copy %%PREFIX%%/etc/placement/placement.conf.sample to placement.conf
-   and set the [keystone_authtoken] credentials and the database.
+2. In %%PREFIX%%/etc/placement/placement.conf, set the
+   [keystone_authtoken] credentials and the database.  The file holds a
+   password: keep it owned by root:placement with mode 0640.
 3. As root, create the schema:
      su -m placement -c 'placement-manage db sync'
 4. Enable and start the service:

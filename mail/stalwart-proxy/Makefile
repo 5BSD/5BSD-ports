@@ -1,28 +1,24 @@
 PORTNAME=	stalwart-proxy
 DISTVERSIONPREFIX=	v
-DISTVERSION=	1.0.5
+DISTVERSION=	2.0.0
 CATEGORIES=	mail
 
 MAINTAINER=	jsi@jules.de
 COMMENT=	Multi-protocol e-mail migration proxy for Stalwart
 WWW=		https://stalw.art/docs/migration/proxy/
 
-LICENSE=		AGPLv3 SELv2
-LICENSE_COMB=		dual
-LICENSE_NAME_SELv2=	Stalwart Enterprise License 2.0
-LICENSE_FILE_AGPLv3=	${WRKSRC}/LICENSES/AGPL-3.0-only.txt
-LICENSE_FILE_SELv2=	${WRKSRC}/LICENSES/LicenseRef-SEL.txt
-LICENSE_PERMS_SELv2=	pkg-mirror auto-accept
+LICENSE=			AGPL-3.0-only LicenseRef-SEL
+LICENSE_COMB=			dual
+LICENSE_NAME_LicenseRef-SEL=	Stalwart Enterprise License 2.0
+LICENSE_FILE_AGPL-3.0-only=	${WRKSRC}/LICENSES/AGPL-3.0-only.txt
+LICENSE_FILE_LicenseRef-SEL=	${WRKSRC}/LICENSES/LicenseRef-SEL.txt
+LICENSE_PERMS_LicenseRef-SEL=	pkg-mirror auto-accept
 
 USES=		cargo
 USE_GITHUB=	yes
 GH_ACCOUNT=	stalwartlabs
 GH_PROJECT=	proxy
 USE_RC_SUBR=	stalwart_proxy
-
-# These tests start Redis/PostgreSQL containers through testcontainers
-CARGO_TEST_AFTER_ARGS=	--skip tests::redis_store:: \
-			--skip tests::sql_store::
 
 SUB_FILES=	pkg-message
 SUB_LIST=	USERS=${USERS} \
@@ -45,10 +41,11 @@ post-patch:
 
 post-install:
 	${MV} ${STAGEDIR}${PREFIX}/bin/proxy ${STAGEDIR}${PREFIX}/bin/${PORTNAME}
-	${MKDIR} ${STAGEDIR}${ETCDIR}/tls
+	${MKDIR} ${STAGEDIR}${ETCDIR}/certs ${STAGEDIR}${ETCDIR}/mappings
 	${INSTALL_DATA} ${WRKSRC}/resources/config.sample.toml \
 		${STAGEDIR}${ETCDIR}/config.toml.sample
-	${INSTALL_DATA} ${FILESDIR}/mappings.tsv.sample ${STAGEDIR}${ETCDIR}
+	${INSTALL_DATA} ${FILESDIR}/mappings.tsv.sample \
+		${STAGEDIR}${ETCDIR}/mappings
 
 post-install-EXAMPLES-on:
 	${MKDIR} ${STAGEDIR}${EXAMPLESDIR}

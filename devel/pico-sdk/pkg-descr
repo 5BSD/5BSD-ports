@@ -1,0 +1,2 @@
+Raspberry Pi Pico C/C++ SDK, including support for the RP2350 used by Pico 2
+and Pico 2 W. Native host tools and cross toolchains are required.

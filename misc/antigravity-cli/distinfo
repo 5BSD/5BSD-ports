@@ -1,5 +1,5 @@
-TIMESTAMP = 1793816885
-SHA256 (antigravity-cli-1.5.0/cli_linux_x64.tar.gz) = f65e365a67be49abdaf92f5669c3157bd4b9c569f6b9f448340b00ca261b0f01
-SIZE (antigravity-cli-1.5.0/cli_linux_x64.tar.gz) = 69781910
-SHA256 (antigravity-cli-1.5.0/cli_linux_arm64.tar.gz) = 87e73a5ab4ecb3a9668660d259dafd13f5443149da0113664d59129a21a62ba4
-SIZE (antigravity-cli-1.5.0/cli_linux_arm64.tar.gz) = 66011999
+TIMESTAMP = 1796700290
+SHA256 (antigravity-cli-1.5.25/cli_linux_x64.tar.gz) = 1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210
+SIZE (antigravity-cli-1.5.25/cli_linux_x64.tar.gz) = 108905425
+SHA256 (antigravity-cli-1.5.25/cli_linux_arm64.tar.gz) = b0b2245872d8d1663d62567ecb8c58138c92597aca8ebaabcdfa30b03bfb9115
+SIZE (antigravity-cli-1.5.25/cli_linux_arm64.tar.gz) = 99467579

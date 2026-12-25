@@ -1,5 +1,6 @@
 PORTNAME=	xmltodict
-PORTVERSION=	1.0.4
+PORTVERSION=	1.1.1
+PORTREVISION=	1
 CATEGORIES=	devel python
 MASTER_SITES=	PYPI \
 		https://github.com/martinblech/xmltodict/releases/download/v${PORTVERSION}/
@@ -20,5 +21,10 @@ USES=		python
 USE_PYTHON=	autoplist concurrent pep517 pytest
 
 NO_ARCH=	yes
+
+do-test:
+	cd ${WRKDIR} && ${SETENV} PYTHONDONTWRITEBYTECODE=1 \
+	    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=${STAGEDIR}${PYTHONPREFIX_SITELIBDIR} \
+	    ${PYTHON_CMD} -m pytest -q -c /dev/null --import-mode=importlib ${WRKSRC}/tests
 
 .include <bsd.port.mk>

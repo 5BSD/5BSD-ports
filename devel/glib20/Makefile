@@ -24,10 +24,9 @@ FLAVORS=	default bootstrap
 FLAVOR?=	${FLAVORS:[1]}
 FLAVORS_SUB=	yes
 
-# Where the bootstrap flavors of gobject-introspection and glib are found
-# (overridable for builds that do not install their dependencies).
-GI_BOOTSTRAP_PREFIX?=	${LOCALBASE}/gobject-introspection-bootstrap
+# Allow isolated staged bootstrap tools; installed defaults remain unchanged.
 GLIB_BOOTSTRAP_PREFIX?=	${LOCALBASE}/glib-bootstrap
+GI_BOOTSTRAP_PREFIX?=	${LOCALBASE}/gobject-introspection-bootstrap
 
 default_EXTRACT_DEPENDS=	${GI_BOOTSTRAP_PREFIX}/bin/g-ir-scanner:devel/gobject-introspection@bootstrap
 default_USES=		trigger

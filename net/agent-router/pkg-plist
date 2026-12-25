@@ -1,0 +1,3 @@
+@sample(root,agent_router,0640) %%ETCDIR%%/config.yaml.sample
+@sample(root,agent_router,0640) %%ETCDIR%%/environment.sample
+@dir(agent_router,agent_router,0750) /var/db/agent-router

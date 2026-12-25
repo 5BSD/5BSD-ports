@@ -7,7 +7,7 @@ MAINTAINER=	bofh@FreeBSD.org
 COMMENT=	Common library of all Centreon projects written in C or C++
 WWW=		https://www.centreon.com/
 
-LICENSE=	APACHE20
+LICENSE=	Apache-2.0
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
 LIB_DEPENDS=	libfmt.so:devel/libfmt
@@ -21,7 +21,7 @@ GH_PROJECT=	centreon-collect
 WRKSRC_SUBDIR=	clib
 
 COLLECT_MAJOR=24
-COLLECT_MINOR=10
+COLLECT_MINOR=11
 COLLECT_PATCH=0
 
 CMAKE_ARGS=	-DCMAKE_INSTALL_PREFIX=${PREFIX} \

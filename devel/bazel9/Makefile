@@ -1,6 +1,6 @@
 PORTNAME=	bazel
-DISTVERSION=	9.3.1
-PORTREVISION=	1
+DISTVERSION=	9.3.3
+PORTREVISION=	3
 CATEGORIES=	devel java
 MASTER_SITES=	https://github.com/bazelbuild/${PORTNAME}/releases/download/${DISTVERSION}/
 PKGNAMESUFFIX=	9

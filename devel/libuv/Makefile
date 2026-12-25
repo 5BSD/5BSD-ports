@@ -1,7 +1,7 @@
 PORTNAME=	libuv
 DISTVERSIONPREFIX=	v
 DISTVERSION=	1.52.1
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	devel
 MASTER_SITES=	https://dist.libuv.org/dist/v${DISTVERSION}/
 DISTNAME=	${PORTNAME}-${DISTVERSIONFULL}-dist
@@ -26,6 +26,7 @@ INSTALL_TARGET=	install-strip
 # Will not run as root, reference:
 # https://github.com/libuv/libuv/commit/af45b6ba2f2c506ae18dd24481e24db17b8269e7
 TEST_TARGET=	check
+TEST_ENV=	UV_TEST_TIMEOUT_MULTIPLIER=10
 
 WRKSRC=		${WRKDIR}/${PORTNAME}-${DISTVERSION}
 

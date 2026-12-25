@@ -1,6 +1,5 @@
 PORTNAME=	uptime-kuma
-DISTVERSION=	2.5.5
-PORTREVISION=	1
+DISTVERSION=	2.5.13
 CATEGORIES=	net-mgmt www
 MASTER_SITES=	LOCAL/dch/${PORTNAME}/:npmcache \
 		https://github.com/louislam/${PORTNAME}/releases/download/${DISTVERSION}/:dist
@@ -21,8 +20,10 @@ BUILD_DEPENDS=	${LOCALBASE}/bin/npm:www/npm \
 		${PYTHON_PKGNAMEPREFIX}setuptools>0:devel/py-setuptools@${PY_FLAVOR} \
 		esbuild:devel/esbuild
 
-USES=		gmake nodejs:lts,build,run python:build sqlite
+USES=		cpe gmake nodejs:lts,build,run python:build sqlite
 USE_GITHUB=	yes
+CPE_VENDOR=	uptime_kuma_project
+CPE_PRODUCT=	uptime_kuma
 GH_ACCOUNT=	louislam
 USE_RC_SUBR=	uptimekuma
 
@@ -245,13 +246,14 @@ _fetch-src:
 _npm-populate:
 	(cd ${WRKSRC} && \
 		${SETENV} HOME=${WRKDIR} npm_config_cache=${_NPM_CACHE} \
-		npm ci --legacy-peer-deps --no-audit --no-fund)
+		npm ci --ignore-scripts --legacy-peer-deps --no-audit --no-fund)
 
 _npm-cache:
 	(cd ${WRKDIR} && \
 		${TAR} czf ${_NPM_CACHE_TARBALL} .npm)
 
 _upload-npm-cache:
+	cp -av ${WRKDIR}/${_NPM_CACHE_TARBALL} ${DISTDIR}/${DIST_SUBDIR}
 	rsync -Phv --chmod=F0644 ${WRKDIR}/${_NPM_CACHE_TARBALL} freefall.freebsd.org:public_distfiles/${PORTNAME}/
 
 .include <bsd.port.mk>

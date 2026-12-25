@@ -1,0 +1,499 @@
+--- nova/network/model.py.orig
++++ nova/network/model.py
+@@ -41,6 +41,7 @@
+ VIF_TYPE_VROUTER = 'vrouter'
+ VIF_TYPE_OTHER = 'other'
+ VIF_TYPE_TAP = 'tap'
++VIF_TYPE_BSD_TAP = 'bsd_tap'
+ VIF_TYPE_MACVTAP = 'macvtap'
+ VIF_TYPE_AGILIO_OVS = 'agilio_ovs'
+ VIF_TYPE_BINDING_FAILED = 'binding_failed'
+--- nova/network/os_vif_util.py.orig
++++ nova/network/os_vif_util.py
+@@ -495,6 +495,23 @@
+     return obj
+ 
+ 
++# VIF_TYPE_BSD_TAP = 'bsd_tap'
++def _nova_to_osvif_vif_bsd_tap(vif):
++    # Provided, like the os-vif plugin itself, by networking-5bsd.
++    from networking_5bsd import vif as bsd_vif
++
++    details = vif.get('details') or {}
++    # Unset until the plugin has plugged the port.
++    vif_name = details.get('bsd_devname') or ''
++    plug_gen = details.get('bsd_plug_gen') or 0
++    if bool(vif_name) != bool(plug_gen):
++        raise exception.NovaException(
++            _('Incomplete plug state of 5BSD port %s') % vif['id'])
++    return _get_vif_instance(
++        vif, bsd_vif.VIFBsdTap, plugin='bsd',
++        vif_name=vif_name, plug_gen=plug_gen)
++
++
+ def nova_to_osvif_vif(vif):
+     """Convert a Nova VIF model to an os-vif object
+ 
+@@ -544,6 +561,8 @@
+         vif_obj = _nova_to_osvif_vif_vhostuser(vif)
+     elif vif_type == model.VIF_TYPE_VROUTER:
+         vif_obj = _nova_to_osvif_vif_vrouter(vif)
++    elif vif_type == model.VIF_TYPE_BSD_TAP:
++        vif_obj = _nova_to_osvif_vif_bsd_tap(vif)
+     else:
+         raise exception.NovaException('Unsupported VIF type %s' % vif_type)
+ 
+--- nova/virt/libvirt/config.py.orig
++++ nova/virt/libvirt/config.py
+@@ -4210,16 +4210,21 @@
+ 
+ class LibvirtConfigGuestMetaNovaPort(LibvirtConfigObject):
+ 
+-    def __init__(self, uuid, ips=None):
++    def __init__(self, uuid, ips=None, bsd_devname=None, bsd_plug_gen=None):
+         super(LibvirtConfigGuestMetaNovaPort, self).__init__(
+             root_name="port", ns_prefix="nova", ns_uri=NOVA_NS)
+ 
+         self.uuid = uuid
+         self.ips = ips
++        self.bsd_devname = bsd_devname
++        self.bsd_plug_gen = bsd_plug_gen
+ 
+     def format_dom(self):
+         meta = self._new_node("port")
+         meta.set("uuid", str(self.uuid))
++        if self.bsd_devname is not None:
++            meta.set("bsd-devname", self.bsd_devname)
++            meta.set("bsd-plug-gen", str(self.bsd_plug_gen))
+         for ip in self.ips or []:
+             meta.append(ip.format_dom())
+         return meta
+--- nova/virt/libvirt/driver.py.orig
++++ nova/virt/libvirt/driver.py
+@@ -1662,7 +1662,33 @@
+         """Plug VIFs into networks."""
+         for vif in network_info:
+             self.vif_driver.plug(instance, vif)
++
++    def _restore_bsd_tap_state(self, instance, network_info):
++        """Recover the plug state of 5BSD ports from the defined guest.
+ 
++        Neutron does not know the device and the plug generation that the
++        network fabric returned to plug_vifs(), so a network_info that was
++        refreshed since then lacks them. The guest metadata records them.
++        """
++        if CONF.libvirt.virt_type != 'bhyve':
++            return
++        ports = {vif['id']: vif for vif in network_info
++                 if vif['type'] == network_model.VIF_TYPE_BSD_TAP}
++        if not ports:
++            return
++        try:
++            xml = self._host.get_guest(instance).get_xml_desc()
++        except exception.InstanceNotFound:
++            return
++        for port in etree.fromstring(xml).iterfind(
++                './metadata//{%s}port' % vconfig.NOVA_NS):
++            vif = ports.get(port.get('uuid'))
++            if vif is not None and port.get('bsd-devname'):
++                vif['details'] = dict(
++                    vif.get('details') or {},
++                    bsd_devname=port.get('bsd-devname'),
++                    bsd_plug_gen=int(port.get('bsd-plug-gen')))
++
+     def _unplug_vifs(self, instance, network_info, ignore_errors):
+         """Unplug VIFs from networks."""
+         for vif in network_info:
+@@ -1923,6 +1949,7 @@
+             self._cleanup_vpmems(vpmems)
+ 
+         if destroy_vifs:
++            self._restore_bsd_tap_state(instance, network_info)
+             self._unplug_vifs(instance, network_info, True)
+ 
+         # FIXME(wangpan): if the instance is booted again here, such as the
+@@ -4342,23 +4369,27 @@
+         #             does we need to (re)generate the xml after the images
+         #             are in place.
+ 
+-        xml = self._get_guest_xml(context, instance, network_info, disk_info,
+-                                  instance.image_meta,
+-                                  block_device_info=block_device_info,
+-                                  mdevs=mdevs, accel_info=accel_info,
+-                                  share_info=share_info,
+-                                  old_guest=old_guest)
++        def _prepare_xml():
++            xml = self._get_guest_xml(context, instance, network_info,
++                                      disk_info, instance.image_meta,
++                                      block_device_info=block_device_info,
++                                      mdevs=mdevs, accel_info=accel_info,
++                                      share_info=share_info,
++                                      old_guest=old_guest)
+ 
+-        # NOTE(mdbooth): context.auth_token will not be set when we call
+-        #                _hard_reboot from resume_state_on_host_boot()
+-        if context.auth_token is not None:
+-            # NOTE (rmk): Re-populate any missing backing files.
+-            config = vconfig.LibvirtConfigGuest()
+-            config.parse_str(xml)
+-            backing_disk_info = self._get_instance_disk_info_from_config(
+-                config, block_device_info)
+-            self._create_images_and_backing(context, instance, instance_dir,
+-                                            backing_disk_info)
++            # NOTE(mdbooth): context.auth_token will not be set when we call
++            #                _hard_reboot from resume_state_on_host_boot()
++            if context.auth_token is not None:
++                # NOTE (rmk): Re-populate any missing backing files.
++                config = vconfig.LibvirtConfigGuest()
++                config.parse_str(xml)
++                backing_disk_info = self._get_instance_disk_info_from_config(
++                    config, block_device_info)
++                self._create_images_and_backing(
++                    context, instance, instance_dir, backing_disk_info)
++            return xml
++
++        xml = self._xml_after_plug(network_info, _prepare_xml)
+ 
+         # Initialize all the necessary networking, block devices and
+         # start the instance.
+@@ -4827,6 +4858,8 @@
+         self._create_image(context, instance, disk_info['mapping'],
+                            injection_info=injection_info, suffix='.rescue',
+                            disk_images=rescue_images)
++        # The ports stay plugged while the guest is replaced.
++        self._restore_bsd_tap_state(instance, network_info)
+         # NOTE(efried): The instance should already have a vtpm_secret_uuid
+         # registered if appropriate.
+         xml = self._get_guest_xml(context, instance, network_info, disk_info,
+@@ -5044,10 +5077,11 @@
+                 # we create the domain but the alternative is an ugly mess
+                 self._get_or_create_secret_for_vtpm(context, instance)
+ 
+-        xml = self._get_guest_xml(context, instance, network_info,
+-                                  disk_info, image_meta,
+-                                  block_device_info=block_device_info,
+-                                  mdevs=mdevs, accel_info=accel_info)
++        xml = self._xml_after_plug(network_info, functools.partial(
++            self._get_guest_xml, context, instance, network_info,
++            disk_info, image_meta,
++            block_device_info=block_device_info,
++            mdevs=mdevs, accel_info=accel_info))
+         self._create_guest_with_network(
+             context, xml, instance, network_info, block_device_info,
+             post_xml_callback=gen_confdrive,
+@@ -6484,8 +6518,11 @@
+                 for ip in subnet.get('ips', []):
+                     ips.append(vconfig.LibvirtConfigGuestMetaNovaIp(
+                         ip.get('type'), ip.get('address'), ip.get('version')))
++            details = vif.get('details') or {}
+             ports.append(vconfig.LibvirtConfigGuestMetaNovaPort(
+-                vif.get('id'), ips=ips))
++                vif.get('id'), ips=ips,
++                bsd_devname=details.get('bsd_devname'),
++                bsd_plug_gen=details.get('bsd_plug_gen')))
+ 
+         meta.ports = vconfig.LibvirtConfigGuestMetaNovaPorts(ports)
+ 
+@@ -8635,10 +8672,24 @@
+                 for vif in network_info if vif.get('active', True) is False and
+                 vif['vnic_type'] != network_model.VNIC_TYPE_REMOTE_MANAGED]
+ 
++    @staticmethod
++    def _xml_after_plug(network_info, get_xml):
++        """Get the guest XML now, or a callable if it needs plugged VIFs.
++
++        The network fabric of 5BSD chooses the host device when the port is
++        plugged, so _create_guest_with_network() must render the XML after
++        that.
++        """
++        if (CONF.libvirt.virt_type == 'bhyve' and
++                any(vif['type'] == network_model.VIF_TYPE_BSD_TAP
++                    for vif in network_info or [])):
++            return get_xml
++        return get_xml()
++
+     def _create_guest_with_network(
+         self,
+         context: nova_context.RequestContext,
+-        xml: str,
++        xml: str | Callable[[], str],
+         instance: 'objects.Instance',
+         network_info: network_model.NetworkInfo,
+         block_device_info: dict[str, ty.Any] | None,
+@@ -8653,7 +8704,7 @@
+ 
+         timeout = CONF.vif_plugging_timeout
+         if (
+-            CONF.libvirt.virt_type in ('kvm', 'qemu') and
++            CONF.libvirt.virt_type in ('kvm', 'qemu', 'bhyve') and
+             not vifs_already_plugged and power_on and timeout
+         ):
+             events = (external_events if external_events
+@@ -8661,13 +8712,18 @@
+         else:
+             events = []
+ 
+-        pause = bool(events)
++        # libvirt's bhyve driver can neither start a guest paused nor resume
++        # it. The guest starts running; the fabric passes no traffic before
++        # the port is bound, and a timeout still destroys the guest.
++        pause = bool(events) and CONF.libvirt.virt_type != 'bhyve'
+         try:
+             with self.virtapi.wait_for_instance_event(
+                 instance, events, timeout=timeout,
+                 error_callback=self._neutron_failed_callback,
+             ):
+                 self.plug_vifs(instance, network_info)
++                if callable(xml):
++                    xml = xml()
+                 with self._lxc_disk_handler(
+                     context, instance, instance.image_meta, block_device_info,
+                 ):
+--- nova/virt/libvirt/vif.py.orig
++++ nova/virt/libvirt/vif.py
+@@ -455,6 +455,11 @@
+         dev = vif.vif_name
+         designer.set_vif_host_backend_ethernet_config(conf, dev)
+ 
++    def _set_config_VIFBsdTap(self, instance, vif, conf):
++        designer.set_vif_host_backend_ethernet_config(conf, vif.vif_name)
++        # The network fabric owns the device; libvirt must not create it.
++        conf.managed = 'no'
++
+     def _set_config_VIFBridge(self, instance, vif, conf):
+         conf.net_type = "bridge"
+         conf.source_dev = vif.bridge_name
+@@ -574,6 +579,8 @@
+             self._set_config_VIFOpenVSwitch(instance, vif, conf)
+         elif isinstance(vif, osv_vifs.VIFVHostUser):
+             self._set_config_VIFVHostUser(instance, vif, conf)
++        elif vif.obj_name() == 'VIFBsdTap':
++            self._set_config_VIFBsdTap(instance, vif, conf)
+         elif isinstance(vif, osv_vifs.VIFHostDevice):
+             if vnic_type != network_model.VNIC_TYPE_VDPA:
+                 self._set_config_VIFHostDevice(instance, vif, conf)
+@@ -781,6 +788,13 @@
+         vif_obj = os_vif_util.nova_to_osvif_vif(vif)
+         if vif_obj is not None:
+             self._plug_os_vif(instance, vif_obj)
++            if vif_type == network_model.VIF_TYPE_BSD_TAP:
++                # The fabric chooses the device; the guest XML and the
++                # unplug need it.
++                vif['details'] = dict(
++                    vif.get('details') or {},
++                    bsd_devname=vif_obj.vif_name,
++                    bsd_plug_gen=vif_obj.plug_gen)
+             return
+ 
+         # Legacy non-os-vif codepath
+@@ -899,6 +913,11 @@
+         vif_obj = os_vif_util.nova_to_osvif_vif(vif)
+         if vif_obj is not None:
+             self._unplug_os_vif(instance, vif_obj)
++            if vif_type == network_model.VIF_TYPE_BSD_TAP:
++                details = dict(vif.get('details') or {})
++                details.pop('bsd_devname', None)
++                details.pop('bsd_plug_gen', None)
++                vif['details'] = details
+             return
+ 
+         # Legacy non-os-vif codepath
+--- nova/tests/unit/network/test_os_vif_util.py.orig
++++ nova/tests/unit/network/test_os_vif_util.py
+@@ -431,7 +431,36 @@
+         self.assertRaises(exception.NovaException,
+                           os_vif_util.nova_to_osvif_vif,
+                           vif)
++
++    def _bsd_tap_vif(self, **details):
++        return model.VIF(
++            id='dc065497-3c8d-4f44-8fb4-e1d33c16a536',
++            type=model.VIF_TYPE_BSD_TAP,
++            address='22:52:25:62:e2:aa',
++            network=model.Network(
++                id='b82c1929-051e-481d-8110-4669916c7915',
++                label='Demo Net', subnets=[]),
++            details=details)
+ 
++    def test_nova_to_osvif_vif_bsd_tap(self):
++        actual = os_vif_util.nova_to_osvif_vif(self._bsd_tap_vif(
++            bsd_devname='tapdc0654973c8', bsd_plug_gen=19))
++        self.assertEqual('VIFBsdTap', actual.obj_name())
++        self.assertEqual('bsd', actual.plugin)
++        self.assertEqual('tapdc0654973c8', actual.vif_name)
++        self.assertEqual(19, actual.plug_gen)
++
++    def test_nova_to_osvif_vif_bsd_tap_before_plug(self):
++        actual = os_vif_util.nova_to_osvif_vif(self._bsd_tap_vif())
++        self.assertEqual('', actual.vif_name)
++        self.assertEqual(0, actual.plug_gen)
++
++    def test_nova_to_osvif_vif_bsd_tap_incomplete(self):
++        for details in ({'bsd_devname': 'tap0'}, {'bsd_plug_gen': 19}):
++            self.assertRaises(exception.NovaException,
++                              os_vif_util.nova_to_osvif_vif,
++                              self._bsd_tap_vif(**details))
++
+     def test_nova_to_osvif_vif_agilio_ovs_fallthrough(self):
+         vif = model.VIF(
+             id="dc065497-3c8d-4f44-8fb4-e1d33c16a536",
+--- nova/tests/unit/virt/libvirt/test_config.py.orig
++++ nova/tests/unit/virt/libvirt/test_config.py
+@@ -4276,6 +4276,15 @@
+ 
+ class LibvirtConfigGuestMetadataNovaTest(LibvirtConfigBaseTest):
+ 
++    def test_config_bsd_port_metadata(self):
++        port = config.LibvirtConfigGuestMetaNovaPort(
++            uuids.port, bsd_devname='tapdc0654973c8', bsd_plug_gen=19)
++        self.assertXmlEqual(
++            "<nova:port "
++            "xmlns:nova='http://openstack.org/xmlns/libvirt/nova/1.1' "
++            "uuid='%s' bsd-devname='tapdc0654973c8' bsd-plug-gen='19'/>"
++            % uuids.port, port.to_xml())
++
+     def test_config_metadata_flavor_extra_specs(self):
+         meta = config.LibvirtConfigGuestMetaNovaInstance()
+         meta.package = "2014.2.3"
+--- nova/tests/unit/virt/libvirt/test_vif.py.orig
++++ nova/tests/unit/virt/libvirt/test_vif.py
+@@ -1535,7 +1535,36 @@
+ 
+     def test_osvif_plug_fail(self):
+         self._test_osvif_plug(True)
++
++    def _bsd_tap_vif(self, **details):
++        return network_model.VIF(
++            id="dc065497-3c8d-4f44-8fb4-e1d33c16a536",
++            address="22:52:25:62:e2:aa", network=self.network_ovs,
++            type=network_model.VIF_TYPE_BSD_TAP, details=details)
++
++    @mock.patch.object(os_vif, "plug")
++    def test_plug_bsd_tap_keeps_fabric_state(self, mock_plug):
++        def fabric_plug(vif_obj, instance_info):
++            vif_obj.vif_name = "tap0123456789a"
++            vif_obj.plug_gen = 17
+ 
++        mock_plug.side_effect = fabric_plug
++        info = self._bsd_tap_vif(port_filter=True)
++        vif.LibvirtGenericVIFDriver().plug(self.instance, info)
++        self.assertEqual({"port_filter": True,
++                          "bsd_devname": "tap0123456789a",
++                          "bsd_plug_gen": 17}, info["details"])
++
++    @mock.patch.object(os_vif, "unplug")
++    def test_unplug_bsd_tap_uses_and_clears_fabric_state(self, mock_unplug):
++        info = self._bsd_tap_vif(
++            port_filter=True, bsd_devname="tap0123456789a", bsd_plug_gen=17)
++        vif.LibvirtGenericVIFDriver().unplug(self.instance, info)
++        vif_obj = mock_unplug.call_args.args[0]
++        self.assertEqual("tap0123456789a", vif_obj.vif_name)
++        self.assertEqual(17, vif_obj.plug_gen)
++        self.assertEqual({"port_filter": True}, info["details"])
++
+     @mock.patch("nova.network.os_vif_util.nova_to_osvif_instance")
+     @mock.patch("nova.network.os_vif_util.nova_to_osvif_vif")
+     @mock.patch.object(os_vif, "plug")
+--- nova/tests/unit/virt/libvirt/test_driver.py.orig
++++ nova/tests/unit/virt/libvirt/test_driver.py
+@@ -22261,7 +22261,100 @@
+                               self.context,
+                               'xml',
+                               instance, None, None)
++
++    def _bsd_tap_guest(self):
++        self.flags(virt_type='bhyve', group='libvirt')
++        network_info = network_model.NetworkInfo([network_model.VIF(
++            id=uuids.port, type=network_model.VIF_TYPE_BSD_TAP,
++            active=False)])
++        guest = mock.Mock(spec=libvirt_guest.Guest)
++        guest.get_xml_desc.return_value = '''
++            <domain type='bhyve'><metadata>
++              <nova:instance xmlns:nova="%s"><nova:ports>
++                <nova:port uuid="%s" bsd-devname="tap0" bsd-plug-gen="7"/>
++              </nova:ports></nova:instance>
++            </metadata></domain>''' % (vconfig.NOVA_NS, uuids.port)
++        drvr = libvirt_driver.LibvirtDriver(fake.FakeVirtAPI(), False)
++        return drvr, objects.Instance(**self.test_instance), network_info, \
++            guest
++
++    def test_cleanup_unplugs_bsd_tap_after_network_info_refresh(self):
++        # network_info as Neutron returns it: without the plug state.
++        drvr, instance, network_info, guest = self._bsd_tap_guest()
++        plugged = []
++        with mock.patch.object(drvr._host, 'get_guest', return_value=guest), \
++                mock.patch.object(drvr, '_undefine_domain'), \
++                mock.patch.object(
++                    drvr.vif_driver, 'unplug',
++                    side_effect=lambda inst, vif: plugged.append(
++                        dict(vif['details']))):
++            drvr.cleanup(self.context, instance, network_info,
++                         destroy_disks=False)
++        self.assertEqual([{'bsd_devname': 'tap0', 'bsd_plug_gen': 7}],
++                         plugged)
+ 
++    def test_restore_bsd_tap_state_without_guest(self):
++        drvr, instance, network_info, guest = self._bsd_tap_guest()
++        with mock.patch.object(
++                drvr._host, 'get_guest',
++                side_effect=exception.InstanceNotFound(instance_id='x')):
++            drvr._restore_bsd_tap_state(instance, network_info)
++        self.assertEqual({}, network_info[0]['details'])
++
++    def test_create_guest_with_network_bsd_tap(self):
++        # The XML is rendered after the plug; the guest is not paused.
++        drvr, instance, network_info, guest = self._bsd_tap_guest()
++        calls = []
++
++        def get_xml():
++            calls.append('xml')
++            return 'rendered'
++
++        xml = drvr._xml_after_plug(network_info, get_xml)
++        self.assertEqual([], calls)
++        with mock.patch.object(
++                drvr, 'plug_vifs',
++                side_effect=lambda *a: calls.append('plug')), \
++                mock.patch.object(drvr, '_create_guest',
++                                  return_value=guest) as create, \
++                mock.patch.object(drvr.virtapi,
++                                  'wait_for_instance_event') as wait:
++            drvr._create_guest_with_network(
++                self.context, xml, instance, network_info, None)
++        self.assertEqual(['plug', 'xml'], calls)
++        self.assertEqual('rendered', create.call_args.args[1])
++        self.assertFalse(create.call_args.kwargs['pause'])
++        self.assertEqual([('network-vif-plugged', uuids.port)],
++                         wait.call_args.args[1])
++        guest.resume.assert_not_called()
++
++    def test_xml_after_plug_is_immediate_for_other_vifs(self):
++        drvr = libvirt_driver.LibvirtDriver(fake.FakeVirtAPI(), False)
++        self.assertEqual('xml', drvr._xml_after_plug(
++            network_model.NetworkInfo([network_model.VIF(
++                type=network_model.VIF_TYPE_OVS)]), lambda: 'xml'))
++
++    @mock.patch('nova.virt.libvirt.blockinfo.get_disk_info', new=mock.Mock())
++    @mock.patch('oslo_utils.fileutils.ensure_tree', new=mock.Mock())
++    def test_hard_reboot_bsd_tap_renders_xml_after_replug(self):
++        drvr, instance, network_info, guest = self._bsd_tap_guest()
++        ctxt = context.RequestContext('user', 'project', auth_token=None)
++        with mock.patch.object(drvr, '_get_all_assigned_mediated_devices',
++                               return_value={}), \
++                mock.patch.object(drvr, '_get_existing_guest_config'), \
++                mock.patch.object(drvr, 'destroy'), \
++                mock.patch.object(drvr, '_get_guest_xml',
++                                  return_value='rendered') as get_xml, \
++                mock.patch.object(
++                    drvr, 'get_info',
++                    return_value=hardware.InstanceInfo(
++                        state=power_state.RUNNING)), \
++                mock.patch.object(
++                    drvr, '_create_guest_with_network') as create:
++            drvr._hard_reboot(ctxt, instance, network_info, None)
++            get_xml.assert_not_called()
++            self.assertEqual('rendered', create.call_args.args[1]())
++
+     def test_create_guest_with_network__without_pause(self):
+         self.flags(virt_type='lxc', group='libvirt')
+ 

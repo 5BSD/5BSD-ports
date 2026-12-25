@@ -1,41 +1,52 @@
 #!/bin/sh
-#
+
 # PROVIDE: nova_conductor
-# REQUIRE: LOGIN
+# REQUIRE: LOGIN NETWORKING
 # KEYWORD: shutdown
 #
-# Add the following lines to /etc/rc.conf to run the Nova conductor:
+# Add the following line to /etc/rc.conf to run the Nova conductor:
+# nova_conductor_enable="YES"
 #
-# nova_conductor_enable (bool):	Set to "YES" to enable it.  Default: "NO".
-# nova_conductor_user (str):	Default: "%%USERS%%".
-# nova_conductor_group (str):	Default: "%%GROUPS%%".
+# nova_conductor_user (str):	Default: %%USERS%%
+# nova_conductor_group (str):	Default: %%GROUPS%%
 #
-# nova-conductor reads %%PREFIX%%/etc/nova/nova.conf and logs to its
-# log_dir (the sample sets /var/log/nova).
+# It reads %%PREFIX%%/etc/nova/nova.conf and logs to its log_dir, which the
+# sample sets to /var/log/nova.
 
 . /etc/rc.subr
 
 name=nova_conductor
+desc="OpenStack compute database service"
 rcvar=nova_conductor_enable
 
-load_rc_config $name
+load_rc_config "$name"
 
-: ${nova_conductor_enable:=NO}
-: ${nova_conductor_user:=%%USERS%%}
-: ${nova_conductor_group:=%%GROUPS%%}
+: ${nova_conductor_enable:="NO"}
+: ${nova_conductor_user:="%%USERS%%"}
+: ${nova_conductor_group:="%%GROUPS%%"}
 
-pidfile=/var/run/nova/${name}.pid
-command=/usr/sbin/daemon
-command_args="-P ${pidfile} -f -S -T ${name} %%PREFIX%%/bin/nova-conductor"
+# daemon(8) stays privileged to supervise; it starts the service as the account.
+_nova_conductor_runas=${nova_conductor_user}
+_nova_conductor_group=${nova_conductor_group}
+unset nova_conductor_user nova_conductor_group
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -S -T ${name} -P ${pidfile} -u ${_nova_conductor_runas} \
+	%%PREFIX%%/bin/nova-conductor"
 required_files="%%PREFIX%%/etc/nova/nova.conf"
-start_precmd="nova_conductor_precmd"
-# rc.subr runs the command as ${nova_conductor_user} (su -m), so daemon(8) and its
-# pidfile directory belong to that account; precmd runs as root.
 
-nova_conductor_precmd()
+start_precmd="nova_conductor_prestart"
+
+nova_conductor_prestart()
 {
-	install -d -o ${nova_conductor_user} -g ${nova_conductor_group} -m 0755 /var/run/nova
-	install -d -o ${nova_conductor_user} -g ${nova_conductor_group} -m 0750 /var/log/nova
+	install -d -o "${_nova_conductor_runas}" -g "${_nova_conductor_group}" -m 0750 \
+	    /var/log/nova
+	# daemon(8) reports success even if the service cannot read its
+	# configuration and exits: say so here instead.
+	if ! /usr/bin/su -m "${_nova_conductor_runas}" -c "test -r '%%PREFIX%%/etc/nova/nova.conf'"; then
+		err 1 "${_nova_conductor_runas} cannot read %%PREFIX%%/etc/nova/nova.conf"
+	fi
 }
 
 run_rc_command "$1"

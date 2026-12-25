@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "networking-5bsd"
+version = "1.0.0"
+description = "Neutron and os-vif drivers for the network fabric of 5BSD"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "neutron>=29.0.0",
+    "neutron-lib>=5.0.0",
+    "os-vif>=5.3.0",
+    "oslo.config>=9.3.0",
+    "oslo.log>=4.6.1",
+    "oslo.messaging>=18.3.0",
+    "oslo.service>=4.8.0",
+]
+
+[project.scripts]
+neutron-5bsd-agent = "networking_5bsd.service:main"
+
+[project.entry-points."neutron.ml2.mechanism_drivers"]
+5bsd = "networking_5bsd.mechanism:FiveBSDMechanismDriver"
+
+[project.entry-points."os_vif"]
+bsd = "networking_5bsd.vif:BsdPlugin"
+
+[project.entry-points."oslo.config.opts"]
+"networking-5bsd" = "networking_5bsd.config:list_opts"
+
+[tool.setuptools]
+packages = ["networking_5bsd", "networking_5bsd.tests"]

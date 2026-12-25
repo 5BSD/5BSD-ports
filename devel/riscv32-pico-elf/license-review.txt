@@ -1,0 +1,14 @@
+Pico RISC-V toolchain license review (incomplete)
+
+The draft package combines host programs from GCC, binutils and GDB with
+Newlib/libgloss target libraries. The package's previous staging contained no
+COPYING or license-named files. Staging now copies the source trees' GPLv3
+text, GCC Runtime Library Exception, and Newlib and libgloss notice summaries
+under riscv32-pico-elf/share/licenses.
+
+These files are a starting point, not a complete license inventory. In
+particular, COPYING.NEWLIB says individual source files may carry their own
+notices. Review the actual built host components and target library sources,
+their notices and any other required texts before assigning package license
+metadata or removing the development guard. Verify obligations separately for
+source and binary redistribution. This record does not determine legal terms.

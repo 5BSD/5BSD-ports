@@ -24,6 +24,8 @@ include/td/telegram/AffectedHistory.h
 include/td/telegram/AffiliateType.h
 include/td/telegram/AgeVerificationParameters.h
 include/td/telegram/AgeVerificationParameters.hpp
+include/td/telegram/AiComposeStyle.h
+include/td/telegram/AiComposeStyle.hpp
 include/td/telegram/AiComposeTone.h
 include/td/telegram/AiComposeTone.hpp
 include/td/telegram/AiComposeToneExample.h
@@ -311,6 +313,7 @@ include/td/telegram/OptionManager.h
 include/td/telegram/OrderInfo.h
 include/td/telegram/OrderInfo.hpp
 include/td/telegram/OrderedMessage.h
+include/td/telegram/OrderedTopics.h
 include/td/telegram/Outline.h
 include/td/telegram/PaidReactionType.h
 include/td/telegram/PaidReactionType.hpp
@@ -547,6 +550,7 @@ include/td/telegram/WebPageBlock.h
 include/td/telegram/WebPageId.h
 include/td/telegram/WebPagesManager.h
 include/td/telegram/WelcomeMessageManager.h
+include/td/telegram/WidgetManager.h
 include/td/telegram/files/FileBitmask.h
 include/td/telegram/files/FileData.h
 include/td/telegram/files/FileData.hpp
@@ -619,6 +623,7 @@ include/td/telegram/td_json_client.h
 include/td/telegram/td_log.h
 include/td/telegram/tdjson_export.h
 include/td/tl/TlObject.h
+include/td/utils/Action.h
 include/td/utils/AesCtrByteFlow.h
 include/td/utils/AsyncFileLog.h
 include/td/utils/AtomicRead.h

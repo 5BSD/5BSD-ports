@@ -4,7 +4,7 @@
 This package runs the Neutron API server only: the ML2 plugin with no
 mechanism driver, so networks, subnets and ports are stored and their
 addresses allocated, but ports stay unbound and nothing is plumbed on any
-host.  5BSD has no Neutron agent yet.
+host.
 
 To set up the API server on this host:
 
@@ -12,9 +12,9 @@ To set up the API server on this host:
    service project) and the network service and endpoint.
 2. Create a MySQL or MariaDB database and account for Neutron (it does
    not support SQLite or PostgreSQL).
-3. Copy the samples in %%PREFIX%%/etc/neutron (neutron.conf,
-   api-paste.ini, plugins/ml2/ml2_conf.ini) and set the
-   [keystone_authtoken] credentials and the database connection.
+3. In %%PREFIX%%/etc/neutron/neutron.conf, set the [keystone_authtoken]
+   credentials and the database connection.  The file holds passwords:
+   keep it owned by root:neutron with mode 0640.
 4. As root, create the schema:
      su -m neutron -c 'neutron-db-manage --config-file %%PREFIX%%/etc/neutron/neutron.conf \
        --config-file %%PREFIX%%/etc/neutron/plugins/ml2/ml2_conf.ini upgrade heads'

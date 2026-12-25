@@ -1,0 +1,18 @@
+[
+{ type: install
+  message: <<EOM
+To run the OPA server, put Rego policies and data in %%ETCDIR%%/policies
+and enable it in /etc/rc.conf:
+
+  opa_enable="YES"
+
+It listens on 127.0.0.1:8181 by default (opa_addr) and runs as
+%%OPA_USER%%.  An optional %%ETCDIR%%/config.yaml configures bundles,
+decision logs and services.  See %%PREFIX%%/etc/rc.d/opa for all settings.
+
+The REST API asks for no credentials by default: whoever can reach it, every
+local user included, can read and replace the policies.  See
+https://www.openpolicyagent.org/docs/security before you rely on it.
+EOM
+}
+]

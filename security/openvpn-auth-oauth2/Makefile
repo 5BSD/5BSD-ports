@@ -1,6 +1,6 @@
 PORTNAME=	openvpn-auth-oauth2
 DISTVERSIONPREFIX=	v
-DISTVERSION=	2.3.0
+DISTVERSION=	2.3.4
 PORTREVISION=	1
 CATEGORIES=	security net net-vpn
 

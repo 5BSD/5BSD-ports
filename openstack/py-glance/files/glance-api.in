@@ -1,60 +1,75 @@
 #!/bin/sh
-#
+
 # PROVIDE: glance_api
-# REQUIRE: LOGIN
+# REQUIRE: LOGIN NETWORKING
 # KEYWORD: shutdown
 #
-# Add the following lines to /etc/rc.conf to run the Glance image API:
+# Add the following line to /etc/rc.conf to run the Glance image API:
+# glance_api_enable="YES"
 #
-# glance_api_enable (bool):	Set to "YES" to enable Glance.  Default: "NO".
-# glance_api_bind (str):		Listen address (gunicorn --bind).
-#				Default: "127.0.0.1:9292".
-# glance_api_workers (int):	Gunicorn worker processes.  Default: "1"; the
-#				SQLite sample takes one writer at a time, so
-#				raise it only with a server database.
-# glance_api_user (str):		Default: "%%USERS%%".
-# glance_api_group (str):		Default: "%%GROUPS%%".
-# glance_api_logdir (str):	Default: "/var/log/glance".
-# glance_api_gunicorn_args (str):	More gunicorn arguments.  Default: "".
+# glance_api_bind (str):	Listen address (gunicorn --bind).
+#			Default: 127.0.0.1:9292 (loopback only)
+# glance_api_workers (int):	Gunicorn worker processes.  Default: 1
+#			SQLite takes one writer at a time: raise it only
+#			with a server database.
+# glance_api_timeout (int):	Seconds before gunicorn replaces a worker that
+#			does not answer.  Default: 300
+# glance_api_logdir (path):	Default: /var/log/glance
+# glance_api_gunicorn_args (str):	More gunicorn arguments.  Default: none
+# glance_api_user (str):	Default: %%USERS%%
+# glance_api_group (str):	Default: %%GROUPS%%
 #
-# The API reads %%PREFIX%%/etc/glance/glance-api.conf and
-# glance-api-paste.ini.  The schema is created with glance-manage db_sync
-# before the first start (see pkg-message).
+# It reads %%PREFIX%%/etc/glance/glance-api.conf and glance-api-paste.ini.
+# Create the schema before the first start: pkg-message.
+#
+# The gthread worker answers gunicorn while it stores an image; the default
+# worker would be killed in every upload longer than the timeout.
 
 . /etc/rc.subr
 
 name=glance_api
+desc="OpenStack image API"
 rcvar=glance_api_enable
 
-load_rc_config $name
+load_rc_config "$name"
 
-: ${glance_api_enable:=NO}
-: ${glance_api_bind:=127.0.0.1:9292}
+: ${glance_api_enable:="NO"}
+: ${glance_api_bind:="127.0.0.1:9292"}
 : ${glance_api_workers:=1}
-: ${glance_api_user:=%%USERS%%}
-: ${glance_api_group:=%%GROUPS%%}
-: ${glance_api_logdir:=/var/log/glance}
-: ${glance_api_gunicorn_args:=}
+: ${glance_api_timeout:=300}
+: ${glance_api_logdir:="/var/log/glance"}
+: ${glance_api_gunicorn_args:=""}
+: ${glance_api_user:="%%USERS%%"}
+: ${glance_api_group:="%%GROUPS%%"}
 
-pidfile=/var/run/glance/${name}.pid
-command=/usr/sbin/daemon
-command_args="-P ${pidfile} -f -S -T ${name} \
-    %%PYTHON_CMD%% -m gunicorn --bind ${glance_api_bind} \
-    --workers ${glance_api_workers} \
-    --control-socket /var/run/glance/gunicorn.ctl \
-    --error-logfile ${glance_api_logdir}/gunicorn.log \
-    --access-logfile ${glance_api_logdir}/access.log \
-    ${glance_api_gunicorn_args} glance.wsgi.api:application"
+# daemon(8) stays privileged to supervise; it starts the service as the account.
+_glance_api_runas=${glance_api_user}
+_glance_api_group=${glance_api_group}
+unset glance_api_user glance_api_group
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -S -T ${name} -P ${pidfile} -u ${_glance_api_runas} \
+	%%PYTHON_CMD%% -m gunicorn --bind ${glance_api_bind} \
+	--workers ${glance_api_workers} --timeout ${glance_api_timeout} \
+	--worker-class gthread --threads 1 \
+	--control-socket /var/run/glance/${name}-gunicorn.ctl \
+	--error-logfile ${glance_api_logdir}/gunicorn.log \
+	--access-logfile ${glance_api_logdir}/access.log \
+	${glance_api_gunicorn_args} glance.wsgi.api:application"
 required_files="%%PREFIX%%/etc/glance/glance-api.conf"
-start_precmd="glance_api_precmd"
-# rc.subr runs the command as ${glance_api_user} (su -m), so daemon(8) and its
-# pidfile directory belong to that account; precmd runs as root.
 
-glance_api_precmd()
+start_precmd="glance_api_prestart"
+
+glance_api_prestart()
 {
-	install -d -o ${glance_api_user} -g ${glance_api_group} -m 0755 /var/run/glance
-	install -d -o ${glance_api_user} -g ${glance_api_group} -m 0750 \
-	    ${glance_api_logdir}
+	install -d -o "${_glance_api_runas}" -g "${_glance_api_group}" -m 0750 \
+	    /var/run/glance "${glance_api_logdir}"
+	# daemon(8) reports success even if the service cannot read its
+	# configuration and exits: say so here instead.
+	if ! /usr/bin/su -m "${_glance_api_runas}" -c "test -r '%%PREFIX%%/etc/glance/glance-api.conf'"; then
+		err 1 "${_glance_api_runas} cannot read %%PREFIX%%/etc/glance/glance-api.conf"
+	fi
 }
 
 run_rc_command "$1"

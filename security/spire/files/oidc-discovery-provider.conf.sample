@@ -1,0 +1,52 @@
+# SPIRE OIDC discovery provider configuration for 5BSD.  Started by
+# rc.d/spire_oidc as user "spireoidc".  It publishes the public keys that
+# verify this trust domain's JWT-SVIDs:
+#
+#   <jwt_issuer>/.well-known/openid-configuration	and	<jwks_uri>
+#
+# See /usr/local/share/doc/spire/README.5BSD, "OIDC discovery provider".
+log_level = "INFO"
+
+# The host names that clients use (the Host or X-Forwarded-Host header,
+# without a port).  A discovery request for any other name is refused.
+domains = ["oidc.example.org"]
+
+# The issuer, exactly as in "jwt_issuer" of server.conf: verifiers compare the
+# strings.  Without these two lines the document names whatever host the
+# client asked for.
+jwt_issuer = "https://oidc.example.org"
+jwks_uri = "https://oidc.example.org/keys"
+# For an issuer with a path, such as https://oidc.example.org/tenant-a:
+# server_path_prefix = "/tenant-a"
+
+# Put "use": "sig" on the keys.  Microsoft Entra expects it.
+set_key_use = true
+
+# Listener.  Exactly one of the two:
+#
+# 1. A unix socket for a proxy on this host (Envoy) that holds the public TLS
+#    certificate.  Plain HTTP on a loopback TCP port (insecure_addr) is not a
+#    substitute: any local user could take the port while the provider is down
+#    and answer with keys of its own.
+listen_socket_path = "/var/run/spire/oidc/http.sock"
+#
+# 2. TLS with a certificate from files, read again when they change.  Keep the
+#    key in /usr/local/etc/spire/oidc, owner root, group spireoidc, mode 0640.
+#    Without addr the provider listens on port 443 of every address, which its
+#    user may not open.
+# serving_cert_file {
+#     cert_file_path = "/usr/local/etc/spire/oidc/tls.crt"
+#     key_file_path = "/usr/local/etc/spire/oidc/tls.key"
+#     addr = "127.0.0.1:8443"
+# }
+
+# The source of the keys: the agent's Workload API, which gives this process
+# public keys only.  It needs a registration entry with the selector
+# unix:uid:<uid of spireoidc>.  Do not use server_api: whoever can connect to
+# the server's socket can create entries and mint any identity.
+workload_api {
+    socket_path = "/var/run/spire/agent/public/api.sock"
+    trust_domain = "example.org"
+}
+
+# health_checks {} listens on port 8008 of EVERY address, not on loopback.

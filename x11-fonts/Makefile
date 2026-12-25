@@ -359,7 +359,6 @@
     SUBDIR += oxygen-fonts
     SUBDIR += p5-Font-AFM
     SUBDIR += p5-Font-TTF
-    SUBDIR += p5-Font-TTFMetrics
     SUBDIR += p5-type1inst
     SUBDIR += padauk
     SUBDIR += paratype
@@ -399,6 +398,7 @@
     SUBDIR += py-vfblib
     SUBDIR += raleway
     SUBDIR += roboto-fonts-ttf
+    SUBDIR += rubik
     SUBDIR += selawik
     SUBDIR += sgifonts
     SUBDIR += sharefonts

@@ -1,0 +1,2 @@
+Quart provides an asynchronous Python web framework compatible with Flask's
+API. This version supports Python 3.12 for native port test dependencies.

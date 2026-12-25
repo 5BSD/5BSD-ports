@@ -1,7 +1,6 @@
 PORTNAME=	sudo-rs
 DISTVERSIONPREFIX=	v
-DISTVERSION=	0.2.15
-PORTREVISION=	2
+DISTVERSION=	0.2.16
 CATEGORIES=	security
 
 MAINTAINER=	marc@trifectatech.org
@@ -13,9 +12,12 @@ LICENSE_COMB=	dual
 LICENSE_FILE_APACHE20=	${WRKSRC}/LICENSE-APACHE
 LICENSE_FILE_MIT=	${WRKSRC}/LICENSE-MIT
 
-USES=		cargo
+USES=		cargo cpe
 USE_GITHUB=	yes
 GH_ACCOUNT=	trifectatechfoundation
+
+CPE_VENDOR=	trifectatech
+CPE_PRODUCT=	sudo
 
 FLAVORS=		default coexist
 FLAVOR?=		${FLAVORS:[1]}
@@ -51,6 +53,8 @@ USES+=			gettext
 CARGO_FEATURES+=	gettext
 RUSTFLAGS+=		-L ${LOCALBASE}/lib
 .endif
+
+CARGO_ENV+=	"SUDO_RS_SUDOERS_PATH=${LOCALBASE}/etc"
 
 post-install:
 	${MV} ${STAGEDIR}${PREFIX}/bin/visudo ${STAGEDIR}${PREFIX}/sbin/visudo${RS_SUFFIX}

@@ -1,5 +1,6 @@
 PORTNAME=	gnulib
 PORTVERSION=	20260127
+PORTREVISION=	2
 CATEGORIES=	devel
 
 MAINTAINER=	ports@FreeBSD.org
@@ -53,6 +54,7 @@ do-install:
 		${STAGEDIR}${DOCSDIR}
 	${INSTALL_SCRIPT} ${WRKSRC}/.gnulib-tool.py ${WRKSRC}/gnulib-tool.py \
 		${STAGEDIR}${DATADIR}
+	${INSTALL_DATA} ${WRKSRC}/ChangeLog ${STAGEDIR}${DATADIR}
 .for p in check-module gnulib-tool
 	${INSTALL_SCRIPT} ${WRKSRC}/${p} ${STAGEDIR}${DATADIR}/
 	${LN} -s ../${DATADIR_REL}/${p} ${STAGEDIR}${PREFIX}/bin/
@@ -61,5 +63,13 @@ do-install:
 		tests top | ${TAR} -xof - -C ${STAGEDIR}${DATADIR}
 	${INSTALL_DATA} ${WRKSRC}/doc/gnulib.info ${STAGEDIR}${PREFIX}/${INFO_PATH}
 	${INSTALL_DATA} ${WRKSRC}/doc/gnulib.html ${STAGEDIR}${DOCSDIR}
+
+post-test:
+	${STAGEDIR}${PREFIX}/bin/gnulib-tool --version > ${WRKDIR}/gnulib-version.txt
+	${GREP} -q 'gnulib-tool' ${WRKDIR}/gnulib-version.txt
+	${STAGEDIR}${PREFIX}/bin/gnulib-tool --list > ${WRKDIR}/gnulib-modules.txt
+	${GREP} -qx 'obstack' ${WRKDIR}/gnulib-modules.txt
+	${STAGEDIR}${PREFIX}/bin/gnulib-tool --extract-description obstack > ${WRKDIR}/gnulib-obstack.txt
+	${GREP} -q 'Memory allocation' ${WRKDIR}/gnulib-obstack.txt
 
 .include <bsd.port.mk>

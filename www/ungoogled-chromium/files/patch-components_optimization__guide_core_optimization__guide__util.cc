@@ -1,6 +1,6 @@
---- components/optimization_guide/core/optimization_guide_util.cc.orig	2026-10-31 12:09:36 UTC
+--- components/optimization_guide/core/optimization_guide_util.cc.orig	2026-12-02 00:03:02 UTC
 +++ components/optimization_guide/core/optimization_guide_util.cc
-@@ -38,7 +38,7 @@ optimization_guide::proto::Platform GetPlatform() {
+@@ -36,7 +36,7 @@ optimization_guide::proto::Platform GetPlatform() {
    return optimization_guide::proto::PLATFORM_CHROMEOS;
  #elif BUILDFLAG(IS_ANDROID)
    return optimization_guide::proto::PLATFORM_ANDROID;

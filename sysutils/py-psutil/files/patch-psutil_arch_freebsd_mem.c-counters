@@ -1,0 +1,50 @@
+--- psutil/arch/freebsd/mem.c.before
++++ psutil/arch/freebsd/mem.c
+@@ -13,6 +13,7 @@
+ #include <fcntl.h>
+ 
+ #include "../../arch/all/init.h"
++#include "counter_compat.h"
+ 
+ #ifndef _PATH_DEVNULL
+ #define _PATH_DEVNULL "/dev/null"
+@@ -86,8 +87,7 @@
+     // Return swap memory stats (see 'swapinfo' cmdline tool)
+     kvm_t *kd;
+     struct kvm_swap kvmsw[1];
+-    unsigned int swapin, swapout, nodein, nodeout;
+-    size_t size = sizeof(unsigned int);
++    uint64_t swapin, swapout, nodein, nodeout;
+     long pagesize = psutil_getpagesize();
+ 
+     kd = kvm_open(NULL, _PATH_DEVNULL, NULL, O_RDONLY, "kvm_open failed");
+@@ -104,22 +104,22 @@
+ 
+     kvm_close(kd);
+ 
+-    if (psutil_sysctlbyname("vm.stats.vm.v_swapin", &swapin, size) != 0)
++    if (psutil_counter_by_name("vm.stats.vm.v_swapin", &swapin) != 0)
+         return NULL;
+-    if (psutil_sysctlbyname("vm.stats.vm.v_swapout", &swapout, size) != 0)
++    if (psutil_counter_by_name("vm.stats.vm.v_swapout", &swapout) != 0)
+         return NULL;
+-    if (psutil_sysctlbyname("vm.stats.vm.v_vnodein", &nodein, size) != 0)
++    if (psutil_counter_by_name("vm.stats.vm.v_vnodein", &nodein) != 0)
+         return NULL;
+-    if (psutil_sysctlbyname("vm.stats.vm.v_vnodeout", &nodeout, size) != 0)
++    if (psutil_counter_by_name("vm.stats.vm.v_vnodeout", &nodeout) != 0)
+         return NULL;
+ 
+     return Py_BuildValue(
+-        "(KKKII)",
++        "(KKKKK)",
+         (unsigned long long)kvmsw[0].ksw_total * pagesize,  // total
+         (unsigned long long)kvmsw[0].ksw_used * pagesize,  // used
+         (unsigned long long)kvmsw[0].ksw_total * pagesize -  // free
+             kvmsw[0].ksw_used * pagesize,
+-        swapin + swapout,  // swap in
+-        nodein + nodeout  // swap out
++        (unsigned long long)(swapin + swapout),  // swap in
++        (unsigned long long)(nodein + nodeout)  // swap out
+     );
+ }

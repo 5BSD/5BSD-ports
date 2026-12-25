@@ -1,0 +1,39 @@
+Worker bootstrap: pod-level CPU quota (Kubernetes E5-2)
+=======================================================
+What it is.  A pod's CPU limit (the sum of its containers' limits when every container has one, or
+spec.resources.limits.cpu with pod-level resources) is enforced as a quota on the pod's resource domain,
+above the containers' own quotas.  The effective limit of a container is the least quota on its chain.
+CPU requests are admission-only (no CPU weight on this node).
+
+What a node needs (all three, checked on every kubelet start by libexec/5bsd/kubelet-rdom-labels):
+  1. kernel: kern.rdom.features has bits 0x1 (RDOM_CAP_CPU_BANDWIDTH) and 0x8 (RDOM_CAP_CPU_NESTED), i.e. 0x9
+     (kernel with E2N nested CPU quotas);
+  2. runtime: ocijail built against that kernel's sys/rdom.h; `ocijail features` lists "cpu.nested" and
+     `ocijail rdom check` reports ok=1 (the runtime lists it only on such a kernel);
+  3. CRI-O: the runtime handler's probe shows cpu.quota and cpu.nested (RDOMCaps.CPUNested).
+
+What the bootstrap does.  Nothing to configure: kubelet.in runs `kubelet-rdom-labels --pod-quota`, which prints
+1 only when the checks above hold and the runtime and sysctl agree, else 0, and starts the kubelet through
+`/usr/bin/env KUBELET_FREEBSD_POD_CPU_QUOTA=<0|1>`.  The same check adds the node label
+`5bsd.io/cpu-quota-nested=enforced` (next to 5bsd.io/cpu-quota=enforced and 5bsd.io/cpu-weight=none).  The
+variable is always set explicitly, so an inherited value cannot turn it on.  Do not set it by hand: a kubelet that
+sends a pod quota to a runtime that cannot nest makes every such pod fail at sandbox creation.
+
+Behaviour by node
+  nested node (gate 1):  sandbox carries the declared-all aggregate quota; a mixed pod (some container without a
+                         limit) gets none, so the unlimited sibling is not throttled; pod-level spec.resources
+                         CPU is admitted if the kubelet's PodLevelResources feature gate is on (refused with a
+                         message naming the gate otherwise: the limit would be ignored).
+  other nodes (gate 0):  the E5-1 rule: container quotas only, sandbox neutral; pod-level CPU is refused.
+  both:                  pod overhead CPU and in-place resize stay unsupported; memory limits stay gated.
+A runtime or kernel downgrade between kubelet starts is not seen by a running kubelet; CRI-O then refuses the
+pod quota loudly at RunPodSandbox ("pod without nested CPU quotas") and the pod shows FailedCreatePodSandBox.
+
+Checking a node by hand
+  sysctl kern.rdom.features                       -> 9 or more with bit 8 and bit 1
+  ocijail features | grep cpu.nested
+  libexec/5bsd/kubelet-rdom-labels --pod-quota    -> 1
+  ocijail resources --pod <sandbox-id>            -> cpu.chain (pod last) and cpu.effective (which level binds)
+
+Limits.  At most 4 limited levels on one chain (runtime root, pod, container fit); the cost of nesting under
+load is not measured (needs a quiet bhyve host).

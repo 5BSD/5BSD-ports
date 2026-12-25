@@ -1,7 +1,7 @@
 PORTNAME=	freenginx
 PORTVERSION=	${NGINX_VERSION}
 .include "version.mk"
-PORTREVISION?=	1
+PORTREVISION?=	7
 CATEGORIES=	www
 MASTER_SITES=	https://freenginx.org/download/ \
 		LOCAL/joneum
@@ -279,10 +279,6 @@ pre-everything::
 .endif
 	@${ECHO_MSG}
 
-post-extract-NAXSI-on:
-	@${RMDIR} ${WRKSRC_naxsi}/naxsi_src/libinjection
-	@${LN} -s ${WRKSRC_libinjection} ${WRKSRC_naxsi}/naxsi_src/libinjection
-
 pre-patch-HTTPV3-on:
 	@${MV} ${WRKSRC}/README ${WRKSRC}/README.1st
 
@@ -292,24 +288,30 @@ post-patch:
 		s!%%NGINX_ERRORLOG%%!${NGINX_ERRORLOG}!' \
 		${WRKSRC}/conf/nginx.conf
 
-post-patch-BROTLI-on:
-	@${REINPLACE_CMD} 's!%%PREFIX%%!${LOCALBASE}!g' ${WRKSRC_brotli}/filter/config
-
-post-patch-DRIZZLE-on:
-	@${REINPLACE_CMD} 's!%%PREFIX%%!${LOCALBASE}!g' ${WRKSRC_drizzle}/config
 
 post-patch-FASTDFS-on:
 	@${REINPLACE_CMD} \
 		's!%%PREFIX%%!${PREFIX}!g;s!%%LOCALBASE%%!${LOCALBASE}!g' \
 		${WRKSRC_fastdfs}/src/config
 
-post-patch-HTTP_AUTH_KRB5-on:
+pre-configure-HTTP_AUTH_KRB5-on:
+	@${RM} -rf ${WRKSRC_auth_krb5}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-auth-krb5 ${WRKSRC_auth_krb5}
+	@${CHMOD} -R u+w ${WRKSRC_auth_krb5}
 	@${REINPLACE_CMD} 's!%%GSSAPILIBS%%!${GSSAPILIBS}!g; \
 		s!%%GSSAPIINCDIR%%!${GSSAPIINCDIR}!g; \
 		s!%%GSSAPILIBDIR%%!${GSSAPILIBDIR}!g' ${WRKSRC_auth_krb5}/config
 
-post-patch-HTTP_TARANTOOL-on:
-	@${REINPLACE_CMD} 's!%%PREFIX%%!${LOCALBASE}!g' ${WRKSRC_nginx_tarantool}/config
+pre-configure-HTTP_IP2LOCATION-on:
+	@${RM} -rf ${WRKSRC_ip2location}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-ip2location ${WRKSRC_ip2location}
+	@${CHMOD} -R u+w ${WRKSRC_ip2location}
+
+pre-configure-HTTP_IP2PROXY-on:
+	@${RM} -rf ${WRKSRC_ip2proxy}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-ip2proxy \
+		${WRKSRC_ip2proxy}
+	@${CHMOD} -R u+w ${WRKSRC_ip2proxy}
 
 pre-configure-SMALL_LIGHT-on:
 	( cd ${WRKSRC_small_light} && ./setup )
@@ -324,10 +326,15 @@ pre-configure-ARRAYVAR-on:
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-array-var ${WRKSRC_arrayvar}
 	@${CHMOD} -R u+w ${WRKSRC_arrayvar}
 
-pre-configure-AWS_AUTH-on:
+pre-patch-AWS_AUTH-on:
 	@${RM} -rf ${WRKSRC_aws_auth}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-aws-auth ${WRKSRC_aws_auth}
 	@${CHMOD} -R u+w ${WRKSRC_aws_auth}
+
+pre-configure-BROTLI-on:
+	@${RM} -rf ${WRKSRC_brotli}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-brotli ${WRKSRC_brotli}
+	@${CHMOD} -R u+w ${WRKSRC_brotli}
 
 pre-configure-CACHE_PURGE-on:
 	@${RM} -rf ${WRKSRC_cache_purge}
@@ -344,6 +351,21 @@ pre-configure-DEVEL_KIT-on:
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-ndk ${WRKSRC_devel_kit}
 	@${CHMOD} -R u+w ${WRKSRC_devel_kit}
 
+pre-configure-DRIZZLE-on:
+	@${RM} -rf ${WRKSRC_drizzle}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-drizzle ${WRKSRC_drizzle}
+	@${CHMOD} -R u+w ${WRKSRC_drizzle}
+
+pre-configure-DYNAMIC_UPSTREAM-on:
+	@${RM} -rf ${WRKSRC_dynamic_upstream}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-dynamic-upstream ${WRKSRC_dynamic_upstream}
+	@${CHMOD} -R u+w ${WRKSRC_dynamic_upstream}
+
+pre-configure-ECHO-on:
+	@${RM} -rf ${WRKSRC_echo}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-echo ${WRKSRC_echo}
+	@${CHMOD} -R u+w ${WRKSRC_echo}
+
 pre-configure-FIPS_CHECK-on:
 	@${RM} -rf ${WRKSRC_fipscheck}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-fips-check ${WRKSRC_fipscheck}
@@ -359,10 +381,20 @@ pre-configure-GRIDFS-on:
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-gridfs ${WRKSRC_gridfs}
 	@${CHMOD} -R u+w ${WRKSRC_gridfs}
 
+pre-configure-HEADERS_MORE-on:
+	@${RM} -rf ${WRKSRC_headers_more}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-headers-more ${WRKSRC_headers_more}
+	@${CHMOD} -R u+w ${WRKSRC_headers_more}
+
 pre-configure-HTTP_ACCEPT_LANGUAGE-on:
 	@${RM} -rf ${WRKSRC_accept_language}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-accept-language ${WRKSRC_accept_language}
 	@${CHMOD} -R u+w ${WRKSRC_accept_language}
+
+pre-configure-HTTP_EVAL-on:
+	@${RM} -rf ${WRKSRC_eval}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-eval ${WRKSRC_eval}
+	@${CHMOD} -R u+w ${WRKSRC_eval}
 
 pre-configure-HTTP_FOOTER-on:
 	@${RM} -rf ${WRKSRC_footer}
@@ -374,6 +406,12 @@ pre-configure-HTTP_UPLOAD-on:
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-upload ${WRKSRC_upload}
 	@${CHMOD} -R u+w ${WRKSRC_upload}
 
+pre-configure-HTTP_UPLOAD_PROGRESS-on:
+	@${RM} -rf ${WRKSRC_uploadprogress}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-upload-progress \
+		${WRKSRC_uploadprogress}
+	@${CHMOD} -R u+w ${WRKSRC_uploadprogress}
+
 pre-configure-HTTP_DAV_EXT-on:
 	@${RM} -rf ${WRKSRC_dav_ext}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-dav-ext ${WRKSRC_dav_ext}
@@ -384,10 +422,36 @@ pre-configure-HTTP_AUTH_DIGEST-on:
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-auth-digest ${WRKSRC_auth_digest}
 	@${CHMOD} -R u+w ${WRKSRC_auth_digest}
 
+pre-configure-HTTP_REDIS-on:
+	@${RM} -rf ${WRKSRC_redis}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-redis ${WRKSRC_redis}
+	@${CHMOD} -R u+w ${WRKSRC_redis}
+
+pre-configure-HTTP_UPSTREAM_CHECK-on:
+	@${RM} -rf ${WRKSRC_upstreamcheck}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-upstream-check ${WRKSRC_upstreamcheck}
+	@${CHMOD} -R u+w ${WRKSRC_upstreamcheck}
+
+pre-configure-HTTP_VIDEO_THUMBEXTRACTOR-on:
+	@${RM} -rf ${WRKSRC_vte}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-video-thumbextractor \
+		${WRKSRC_vte}
+	@${CHMOD} -R u+w ${WRKSRC_vte}
+
+pre-configure-HTTP_UPSTREAM_STICKY-on:
+	@${RM} -rf ${WRKSRC_upstreamsticky}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-sticky ${WRKSRC_upstreamsticky}
+	@${CHMOD} -R u+w ${WRKSRC_upstreamsticky}
+
 pre-configure-LINK-on:
 	@${RM} -rf ${WRKSRC_link}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-link ${WRKSRC_link}
 	@${CHMOD} -R u+w ${WRKSRC_link}
+
+pre-configure-HTTP_ZIP-on:
+	@${RM} -rf ${WRKSRC_mod_zip}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-zip ${WRKSRC_mod_zip}
+	@${CHMOD} -R u+w ${WRKSRC_mod_zip}
 
 pre-configure-ICONV-on:
 	@${RM} -rf ${WRKSRC_iconv}
@@ -404,6 +468,24 @@ pre-configure-HTTP_JSON_STATUS-on:
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-json-status \
 		${WRKSRC_json_status}
 	@${CHMOD} -R u+w ${WRKSRC_json_status}
+
+pre-configure-HTTP_MOGILEFS-on:
+	@${RM} -rf ${WRKSRC_mogilefs}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-mogilefs \
+		${WRKSRC_mogilefs}
+	@${CHMOD} -R u+w ${WRKSRC_mogilefs}
+
+pre-configure-HTTP_PUSH-on:
+	@${RM} -rf ${WRKSRC_push}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-nchan \
+		${WRKSRC_push}
+	@${CHMOD} -R u+w ${WRKSRC_push}
+
+pre-configure-HTTP_PUSH_STREAM-on:
+	@${RM} -rf ${WRKSRC_pushstream}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-push-stream \
+		${WRKSRC_pushstream}
+	@${CHMOD} -R u+w ${WRKSRC_pushstream}
 
 pre-configure-MEMC-on:
 	@${RM} -rf ${WRKSRC_memc}
@@ -466,15 +548,41 @@ pre-configure-NJS-on:
 	@${CHMOD} -R u+w ${WRKSRC_njs}
 	@${CHMOD} u+x ${WRKSRC_njs}/configure
 
+pre-configure-OTEL-on:
+	@${RM} -rf ${WRKSRC_otel}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-otel ${WRKSRC_otel}
+	@${CHMOD} -R u+w ${WRKSRC_otel}
+
 pre-configure-POSTGRES-on:
 	@${RM} -rf ${WRKSRC_postgres}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-postgres ${WRKSRC_postgres}
 	@${CHMOD} -R u+w ${WRKSRC_postgres}
 
+pre-configure-RDS_CSV-on:
+	@${RM} -rf ${WRKSRC_rdscsv}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-rds-csv ${WRKSRC_rdscsv}
+	@${CHMOD} -R u+w ${WRKSRC_rdscsv}
+
+pre-configure-RDS_JSON-on:
+	@${RM} -rf ${WRKSRC_rdsjson}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-rds-json ${WRKSRC_rdsjson}
+	@${CHMOD} -R u+w ${WRKSRC_rdsjson}
+
 pre-configure-REDIS2-on:
 	@${RM} -rf ${WRKSRC_redis2}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-redis2 ${WRKSRC_redis2}
 	@${CHMOD} -R u+w ${WRKSRC_redis2}
+
+pre-configure-RTMP-on:
+	@${RM} -rf ${WRKSRC_rtmp}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-rtmp \
+		${WRKSRC_rtmp}
+	@${CHMOD} -R u+w ${WRKSRC_rtmp}
+
+pre-configure-SET_MISC-on:
+	@${RM} -rf ${WRKSRC_setmisc}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-set-misc ${WRKSRC_setmisc}
+	@${CHMOD} -R u+w ${WRKSRC_setmisc}
 
 pre-configure-SFLOW-on:
 	@${RM} -rf ${WRKSRC_sflow}
@@ -483,10 +591,26 @@ pre-configure-SFLOW-on:
 	@${REINPLACE_CMD} 's!"/etc/hsflowd.auto"!"${LOCALBASE}/etc/hsflowd.auto"!' \
 		${WRKSRC_sflow}/src/ngx_http_sflow_config.h
 
+pre-configure-SHIBBOLETH-on:
+	@${RM} -rf ${WRKSRC_shibboleth}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-shibboleth ${WRKSRC_shibboleth}
+	@${CHMOD} -R u+w ${WRKSRC_shibboleth}
+
 pre-configure-SLOWFS_CACHE-on:
 	@${RM} -rf ${WRKSRC_slowfs_cache}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-slowfs-cache ${WRKSRC_slowfs_cache}
 	@${CHMOD} -R u+w ${WRKSRC_slowfs_cache}
+
+pre-configure-SRCACHE-on:
+	@${RM} -rf ${WRKSRC_srcache}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-srcache ${WRKSRC_srcache}
+	@${CHMOD} -R u+w ${WRKSRC_srcache}
+
+pre-configure-NAXSI-on:
+	@${RM} -rf ${WRKSRC_naxsi}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-naxsi \
+		${WRKSRC_naxsi}
+	@${CHMOD} -R u+w ${WRKSRC_naxsi}
 
 pre-configure-PASSENGER-on:
 	@${RM} -rf ${WRKSRC_passenger}
@@ -504,6 +628,12 @@ pre-configure-STS-on:
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-sts ${WRKSRC_sts}
 	@${CHMOD} -R u+w ${WRKSRC_sts}
 
+pre-configure-HTTP_TARANTOOL-on:
+	@${RM} -rf ${WRKSRC_nginx_tarantool}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-tarantool \
+		${WRKSRC_nginx_tarantool}
+	@${CHMOD} -R u+w ${WRKSRC_nginx_tarantool}
+
 pre-configure-SYSLOG5424-on:
 	@${RM} -rf ${WRKSRC_syslog5424}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-syslog5424 ${WRKSRC_syslog5424}
@@ -514,10 +644,20 @@ pre-configure-VOD-on:
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-vod ${WRKSRC_vod}
 	@${CHMOD} -R u+w ${WRKSRC_vod}
 
+pre-configure-VTS-on:
+	@${RM} -rf ${WRKSRC_vts}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-vts ${WRKSRC_vts}
+	@${CHMOD} -R u+w ${WRKSRC_vts}
+
 pre-configure-WEBSOCKIFY-on:
 	@${RM} -rf ${WRKSRC_websockify}
 	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-websockify ${WRKSRC_websockify}
 	@${CHMOD} -R u+w ${WRKSRC_websockify}
+
+pre-configure-XSS-on:
+	@${RM} -rf ${WRKSRC_xss}
+	@${CP} -R ${LOCALBASE}/share/nginx/modules/nginx-module-xss ${WRKSRC_xss}
+	@${CHMOD} -R u+w ${WRKSRC_xss}
 
 pre-configure-ZSTD-on:
 	@${RM} -rf ${WRKSRC_zstd}
@@ -558,7 +698,7 @@ do-install-LINK-on:
 
 do-install-NAXSI-on:
 	${INSTALL_DATA} \
-	${WRKDIR}/naxsi-${NAXSI_NGINX_VER}/naxsi_rules/naxsi_core.rules \
+	${WRKSRC_naxsi}/naxsi_rules/naxsi_core.rules \
 	${STAGEDIR}${ETCDIR}
 .endif
 

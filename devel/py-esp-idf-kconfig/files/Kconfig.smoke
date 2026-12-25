@@ -1,0 +1,7 @@
+mainmenu "ESP-IDF Kconfig smoke test"
+config ENABLE_FEATURE
+    bool "Enable feature"
+    default y
+config BUFFER_SIZE
+    int "Buffer size"
+    default 42 if ENABLE_FEATURE

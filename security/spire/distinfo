@@ -1,0 +1,5 @@
+TIMESTAMP = 1797411916
+SHA256 (go/security_spire/spire-v1.15.4/v1.15.4.mod) = 24cd2a3990f5018f48f1b7ba665ed9fdde990e3439bf3562a90fb4b327bedb57
+SIZE (go/security_spire/spire-v1.15.4/v1.15.4.mod) = 17414
+SHA256 (go/security_spire/spire-v1.15.4/v1.15.4.zip) = 04d682af96258667b430c53a4dba38212e00d195e77d7dfce182294c71e7beeb
+SIZE (go/security_spire/spire-v1.15.4/v1.15.4.zip) = 4850382

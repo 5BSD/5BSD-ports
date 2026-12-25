@@ -1,0 +1,34 @@
+OpenStack on the network fabric of 5BSD
+=======================================
+An ML2 mechanism driver for neutron-server, the agent that applies bindings
+and security groups on a compute host, and the os-vif plugin of nova-compute.
+
+This port is not ready for use and is not connected to the build.  The base
+system has the provider of the fabric (libnetworkcmp's Fabric client) in no
+released source yet; without it the agent does not start, and a plug fails
+with "5BSD network fabric unavailable".
+
+Parts, all off by default
+  openstack/py-networking-5bsd    this port, account neutron5bsd
+  openstack/py-neutron   FABRIC   the server's side: binding generations and
+                                  the RPC methods of the agent
+  openstack/py-nova      FABRIC   the "bsd_tap" VIF type
+  devel/libvirt          FABRIC   passes the port's descriptor to bhyve(8)
+Build all four together.
+
+Limits
+  A security group rule that the fabric cannot express is left out, with a
+  warning in the agent's log.  Rules only allow traffic, so the port gets
+  less than was asked for, never more.  These are rules with an ICMP type or
+  code, a source port, a local address or an address group.  Neutron's own
+  rules for DHCP and IPv6 neighbor discovery are among them.
+  The fabric has no feature bit that promises security groups.  Until it has,
+  only ports with port security disabled are bound.
+  A port whose policy cannot be applied is cut off and reported down; the
+  other ports go on.
+  No migration, DHCP, routing or metadata service.
+
+Tests
+  "make test" in this port, and in openstack/py-neutron and openstack/py-nova
+  with FABRIC on.  They use a fake of the fabric.
+  Result with this version: not run yet.  Nothing has run on a real fabric.

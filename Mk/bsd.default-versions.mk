@@ -95,9 +95,9 @@ KDE_PLASMA_DEFAULT?=	6
 .  else
 KDE_PLASMA_DEFAULT?=	6lts
 .  endif
-# Possible values: 4.8, 4.99
+# Possible values: 4.8, 5.99
 .  if (defined(WANT_LAZARUS_DEVEL) && !empty(WANT_LAZARUS_DEVEL)) || ${ARCH:Maarch64} || ${ARCH:Mpowerpc*}
-LAZARUS_DEFAULT?=	4.99
+LAZARUS_DEFAULT?=	5.99
 .  else
 LAZARUS_DEFAULT?=	4.8
 .  endif
@@ -123,9 +123,9 @@ LUAJIT_DEFAULT?=	luajit-openresty
 .  else
 LUAJIT_DEFAULT?=	luajit
 .  endif
-# Possible values: 5.10, 5.20, 6.8
+# Possible values: 5.20, 6.8
 MONO_DEFAULT?=		5.20
-# Possible values: 8.0, 8.4, 9.7, 26.7, 26.10, 10.11m, 11.4m, 11.8m
+# Possible values: 8.0, 8.4, 9.7, 26.10, 10.11m, 11.4m, 11.8m, 12.3m
 MYSQL_DEFAULT?=		8.4
 # Possible values: ninja, samurai
 NINJA_DEFAULT?=		ninja
@@ -170,7 +170,7 @@ PYTHON2_DEFAULT?=	2.7
 RUBY_DEFAULT?=		3.4
 # Possible values: rust, rust-nightly
 RUST_DEFAULT?=		rust
-# Possible values: 4.16, 4.19, 4.20, 4.22, 4.23
+# Possible values: 4.16, 4.19, 4.20, 4.22, 4.23, 4.24, 4.25
 SAMBA_DEFAULT?=		4.16
 # When updating this, please also update the same list in ssl.mk and the checks
 # for USES=ssl in qa.sh!

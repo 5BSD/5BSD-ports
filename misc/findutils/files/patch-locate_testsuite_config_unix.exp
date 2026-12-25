@@ -1,0 +1,10 @@
+--- locate/testsuite/config/unix.exp.orig
++++ locate/testsuite/config/unix.exp
+@@ -73,6 +73,7 @@
+ }
+ 
+ set env(find) "$FIND"
++set env(frcode) "$FRCODE"
+ 
+ global LOCATEFLAGS
+ if ![info exists LOCATEFLAGS] then {

@@ -3,6 +3,8 @@ PORTVERSION=	1.13.2
 DISTVERSIONPREFIX=	v
 PORTEPOCH=	4
 CATEGORIES=	devel
+MASTER_SITES=	https://github.com/google/googletest/releases/download/v1.16.0/:gtest
+DISTFILES=	googletest-1.16.0.tar.gz:gtest
 
 MAINTAINER=	kde@FreeBSD.org
 COMMENT=	Small build system closest in spirit to Make
@@ -63,6 +65,9 @@ do-install-ZSH-on:
 		${STAGEDIR}${PREFIX}/share/zsh/site-functions/_ninja
 
 do-test: build
-	cd ${WRKSRC} && ./ninja ninja_test && ./ninja_test
+	(cd ${WRKSRC} && ${SETENVI} ${CONFIGURE_ENV} ${NINJA_ENV} \
+	    LDFLAGS="${LDFLAGS} -pthread" ${PYTHON_CMD} configure.py \
+	    --gtest-source-dir=${WRKDIR}/googletest-1.16.0 && \
+	    ./ninja -j${MAKE_JOBS_NUMBER} ninja_test && ./ninja_test)
 
 .include <bsd.port.mk>

@@ -1,6 +1,5 @@
 PORTNAME=	fcitx5-karukan
-DISTVERSION=	g20261003
-PORTREVISION=	2
+DISTVERSION=	g20261206
 CATEGORIES=	japanese textproc
 
 MAINTAINER=	tagattie@FreeBSD.org
@@ -24,7 +23,7 @@ USES=		cargo cmake:noninja gmake kde llvm localbase:ldflags pkgconfig \
 USE_GITHUB=	yes
 GH_ACCOUNT=	togatoga
 GH_PROJECT=	karukan
-GH_TAGNAME=	6062ccfb25b392142610277584389a8efd30a3dd
+GH_TAGNAME=	9e98d966d2481d2aefe9910416ce78778462fca6
 
 USE_KDE=	ecm:build
 

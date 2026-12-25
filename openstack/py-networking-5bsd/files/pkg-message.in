@@ -1,0 +1,18 @@
+[
+{ type: install
+  message: <<EOM
+This package needs a base system with the network fabric provider, and
+openstack/py-neutron, openstack/py-nova and devel/libvirt built with their
+FABRIC option.  See %%DOCSDIR%%/README.5BSD.
+
+On the Neutron server, in plugins/ml2/ml2_conf.ini:
+  [ml2] mechanism_drivers = 5bsd
+and in neutron.conf a transport_url for the message bus.
+
+On each compute host, set the message bus and the physical networks in
+%%PREFIX%%/etc/neutron/5bsd_agent.ini, then:
+  sysrc neutron_5bsd_agent_enable=YES
+  service neutron-5bsd-agent start
+EOM
+}
+]

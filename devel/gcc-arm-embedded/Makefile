@@ -1,6 +1,6 @@
 PORTNAME=	gcc-arm-embedded
 PORTVERSION=	${FULL_VERSION:S/.rel/r/}
-PORTREVISION=	2
+PORTREVISION=	4
 CATEGORIES=	devel
 MASTER_SITES=	https://developer.arm.com/-/media/Files/downloads/gnu/${FULL_VERSION}/srcrel/:src
 DISTFILES=	arm-gnu-toolchain-src-snapshot-${FULL_VERSION}.tar.xz:src
@@ -19,14 +19,19 @@ BUILD_DEPENDS=	bash:shells/bash	\
 		gfind:misc/findutils	\
 		getopt>=0:misc/getopt
 
+LIB_DEPENDS=	libgmp.so:math/gmp \
+		libmpfr.so:math/mpfr \
+		libzstd.so:archivers/zstd
+
 FLAVORS=		default aarch64
 FLAVOR?=		${FLAVORS:[1]}
 
 aarch64_PKGNAMESUFFIX=	-aarch64
 aarch64_PLIST=		${PKGDIR}/pkg-plist.aarch64
 
-USES=		compiler:c++14-lang cpe gmake libtool:keepla makeinfo \
+USES=		compiler:c++14-lang cpe gettext-runtime gmake iconv:wchar_t libtool:keepla makeinfo \
 		shebangfix tar:xz
+BINARY_ALIAS=	make=${GMAKE} getopt=${LOCALBASE}/bin/getopt
 
 USE_GITLAB=	nodefault
 GL_SITE=	https://gitlab.arm.com:tools
@@ -102,7 +107,10 @@ post-extract:
 
 do-build:
 	${GMP_ABI}							\
+	MAKEFLAGS=""						\
+	MAKE="${GMAKE}"						\
 	CC="${CC}"							\
+	PYTHONDONTWRITEBYTECODE=1				\
 	PATH=${WRKSRC}/gnu-devtools-for-arm:${PATH}			\
 	installdir=${WRKDIR}/${DIR_NAME}				\
 	LOCALBASE="${LOCALBASE}"					\
@@ -110,6 +118,7 @@ do-build:
 		 -j ${MAKE_JOBS_NUMBER}					\
 		 --builddir=${WRKDIR}/build				\
 		 --target=${TARGET}					\
+		 --config-flags-binutils=--with-libiconv-prefix=${LOCALBASE} \
 		 --check-gdb						\
 		 --with-language=fortran				\
 		 ${MULTILIB_BUILD_OP}					\
@@ -124,8 +133,30 @@ do-build:
 # and avoid this step, but then `restage` will not work.
 do-install:
 	@cd ${WRKDIR} && ${PAX} -l -r -w ${DIR_NAME} ${STAGEDIR}${PREFIX}
+	@if [ -d ${STAGEDIR}${PREFIX}/${DIR_NAME}/share/gdb/python ]; then \
+		${FIND} ${STAGEDIR}${PREFIX}/${DIR_NAME}/share/gdb/python \
+		    -type d -name __pycache__ -prune -exec ${RM} -r {} +; \
+	fi
 
 post-install-SYMLINK-on:
 	@${LN} -s ${PORTNAME}-${FULL_VERSION} ${STAGEDIR}${PREFIX}/${PORTNAME}${PKGNAMESUFFIX}
+
+# Exercise the Cortex-M33 C/C++ multilib and debugger used by Pico 2.
+.if ${FLAVOR} == default
+do-test:
+	${STAGEDIR}${PREFIX}/${DIR_NAME}/bin/${TARGET}-gcc -mcpu=cortex-m33 -mthumb -c \
+	    ${FILESDIR}/pico2-probe.c -o ${WRKDIR}/pico2-probe.o
+	${STAGEDIR}${PREFIX}/${DIR_NAME}/bin/${TARGET}-g++ -mcpu=cortex-m33 -mthumb -specs=nosys.specs \
+	    ${FILESDIR}/pico2-probe.cc -o ${WRKDIR}/pico2-probe.elf
+	/usr/bin/readelf -h ${WRKDIR}/pico2-probe.o > ${WRKDIR}/pico2-probe-object-header.txt
+	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/pico2-probe-object-header.txt
+	${GREP} -Eq 'Machine:[[:space:]]+ARM' ${WRKDIR}/pico2-probe-object-header.txt
+	/usr/bin/readelf -h ${WRKDIR}/pico2-probe.elf > ${WRKDIR}/pico2-probe-elf-header.txt
+	${GREP} -Eq 'Class:[[:space:]]+ELF32' ${WRKDIR}/pico2-probe-elf-header.txt
+	${GREP} -Eq 'Machine:[[:space:]]+ARM' ${WRKDIR}/pico2-probe-elf-header.txt
+	${STAGEDIR}${PREFIX}/${DIR_NAME}/bin/${TARGET}-gdb -batch -nx \
+	    -ex 'file ${WRKDIR}/pico2-probe.elf' -ex 'info files' > ${WRKDIR}/pico2-probe-gdb.txt
+	${GREP} -q 'file type elf32-littlearm' ${WRKDIR}/pico2-probe-gdb.txt
+.endif
 
 .include <bsd.port.post.mk>

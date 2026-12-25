@@ -1,6 +1,6 @@
 PORTNAME=	libvirt
-DISTVERSION=	12.9.0
-PORTREVISION=	3
+DISTVERSION=	12.10.0
+PORTREVISION=	1
 CATEGORIES=	devel
 MASTER_SITES=	http://libvirt.org/sources/ \
 		ftp://libvirt.org/libvirt/
@@ -24,7 +24,7 @@ OPTIONS_DEFINE=	DOCS NLS NSS QEMU READLINE SASL SLIRP LIBSSH LIBSSH2 ZFS
 OPTIONS_DEFAULT=	READLINE LIBSSH LIBSSH2 ZFS
 OPTIONS_DEFINE_amd64=	XEN
 .if exists(/usr/sbin/bhyve)
-OPTIONS_DEFINE+=	BHYVE
+OPTIONS_DEFINE+=	BHYVE FABRIC
 OPTIONS_DEFAULT+=	BHYVE SLIRP
 .else
 PLIST_SUB+=		BHYVE="@comment "
@@ -33,6 +33,7 @@ MESON_ARGS+=	-Ddriver_bhyve=disabled
 .endif
 QEMU_DESC=	QEMU driver
 BHYVE_DESC=	bhyve driver
+FABRIC_DESC=	5BSD network fabric for bhyve (needs a base with libnetworkcmp)
 XEN_DESC=	Xen support via libxl
 NSS_DESC=	Name Service Switch plugin
 SLIRP_DESC=	SLIRP networking for bhyve driver
@@ -42,7 +43,12 @@ ZFS_DESC=	ZFS storage driver
 
 OPTIONS_SUB=	yes
 
-BHYVE_MESON_ENABLED=	driver_bhyve driver_bhyve_fabric
+BHYVE_MESON_ENABLED=	driver_bhyve
+
+# Not in upstream libvirt: the Fabric client is 5BSD's own interface.
+FABRIC_IMPLIES=		BHYVE
+FABRIC_EXTRA_PATCHES=	${FILESDIR}/extra-patch-5bsd_fabric
+FABRIC_MESON_ON=	-Ddriver_bhyve_fabric=enabled
 
 QEMU_MESON_ENABLED=	driver_qemu
 QEMU_RUN_DEPENDS=	dmidecode:sysutils/dmidecode \
@@ -146,7 +152,7 @@ USE_PERL5=	build
 USE_LDCONFIG=	yes
 INSTALL_TARGET=	install-strip
 TEST_TARGET=	check
-SHLIB_VER=	0.12009.0
+SHLIB_VER=	0.12010.0
 PLIST_SUB+=	SHLIB_VER=${SHLIB_VER}
 PORTDOCS=	*
 BINARY_ALIAS=	python3=${PYTHON_CMD}

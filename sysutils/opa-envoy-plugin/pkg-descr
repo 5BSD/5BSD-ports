@@ -1,0 +1,5 @@
+Open Policy Agent with a gRPC listener for Envoy's external authorization
+filter.  Envoy asks it about each request, and a policy written in Rego
+answers with allow or deny, and optionally with headers or a response body.
+
+The program is a complete OPA server; sysutils/opa is not needed beside it.

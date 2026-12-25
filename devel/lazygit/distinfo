@@ -1,5 +1,5 @@
-TIMESTAMP = 1792392707
-SHA256 (go/devel_lazygit/lazygit-v0.66.2/v0.66.2.mod) = 44ad7944d31ead9d1dcdecc32e9aa91bc04c7176fe3d1f2e3f972726280437ea
-SIZE (go/devel_lazygit/lazygit-v0.66.2/v0.66.2.mod) = 2981
-SHA256 (go/devel_lazygit/lazygit-v0.66.2/v0.66.2.zip) = dbc422dec40d20fea3043c6f312d9901874c83309a1ea019013591e49be41933
-SIZE (go/devel_lazygit/lazygit-v0.66.2/v0.66.2.zip) = 2483473
+TIMESTAMP = 1797216354
+SHA256 (go/devel_lazygit/lazygit-v0.68.0/v0.68.0.mod) = f7bdf6323a8250086489d06ae20c606643f47415314d57ecb8a5e6a7ab5efab6
+SIZE (go/devel_lazygit/lazygit-v0.68.0/v0.68.0.mod) = 3005
+SHA256 (go/devel_lazygit/lazygit-v0.68.0/v0.68.0.zip) = 70c15ee248b3f2e2f6c6ac1b06adb1b74d263168d4059cccffae2932bdd5e13d
+SIZE (go/devel_lazygit/lazygit-v0.68.0/v0.68.0.zip) = 2939289

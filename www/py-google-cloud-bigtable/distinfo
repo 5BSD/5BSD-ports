@@ -1,3 +1,3 @@
-TIMESTAMP = 1791047218
-SHA256 (google_cloud_bigtable-2.48.0.tar.gz) = 659a287c864308a21b49d18457da8bc9ce81e67b0b2cb2fac9ca2a26d118891e
-SIZE (google_cloud_bigtable-2.48.0.tar.gz) = 848482
+TIMESTAMP = 1796886492
+SHA256 (google_cloud_bigtable-2.51.1.tar.gz) = 88c7fd65a222aaa812409a008607906af35d5e52cefe2b15d635d0fca3dee868
+SIZE (google_cloud_bigtable-2.51.1.tar.gz) = 876181

@@ -10,6 +10,7 @@
     SUBDIR += activemq
     SUBDIR += addrwatch
     SUBDIR += afpfs-ng
+    SUBDIR += agent-router
     SUBDIR += aget
     SUBDIR += akhq
     SUBDIR += akonadi-calendar
@@ -40,6 +41,7 @@
     SUBDIR += asterisk-g72x
     SUBDIR += asterisk20
     SUBDIR += asterisk22
+    SUBDIR += asterisk24
     SUBDIR += astron
     SUBDIR += avahi
     SUBDIR += avahi-app
@@ -100,6 +102,7 @@
     SUBDIR += corosync3
     SUBDIR += courier-authlib-ldap
     SUBDIR += courier-sox
+    SUBDIR += cppserver
     SUBDIR += cppzmq
     SUBDIR += croc
     SUBDIR += cryptcat
@@ -152,6 +155,8 @@
     SUBDIR += empty
     SUBDIR += endlessh
     SUBDIR += enet
+    SUBDIR += envoy-gateway
+    SUBDIR += envoy-ratelimit
     SUBDIR += eternalterminal
     SUBDIR += eturnal
     SUBDIR += evans
@@ -377,7 +382,6 @@
     SUBDIR += libarcus
     SUBDIR += libarms
     SUBDIR += libbgpdump
-    SUBDIR += libcapn
     SUBDIR += libcharon
     SUBDIR += libcloudproviders
     SUBDIR += libcmis
@@ -399,7 +403,6 @@
     SUBDIR += libkgapi
     SUBDIR += libksieve
     SUBDIR += liblinphone
-    SUBDIR += libmaia
     SUBDIR += libmateweather
     SUBDIR += libmaxminddb
     SUBDIR += libmdf
@@ -946,6 +949,7 @@
     SUBDIR += packetdrill
     SUBDIR += packter-agent
     SUBDIR += parpd
+    SUBDIR += paseo-relay
     SUBDIR += pathneck
     SUBDIR += pbnc
     SUBDIR += pear-Auth_RADIUS
@@ -1149,6 +1153,7 @@
     SUBDIR += py-python-ipware
     SUBDIR += py-python-keystoneclient
     SUBDIR += py-python-ldap
+    SUBDIR += py-python-manilaclient
     SUBDIR += py-python-neutronclient
     SUBDIR += py-python-novaclient
     SUBDIR += py-python-openstackclient
@@ -1235,7 +1240,6 @@
     SUBDIR += rathole
     SUBDIR += rayfish
     SUBDIR += rclone
-    SUBDIR += rclone-browser
     SUBDIR += rdapper
     SUBDIR += rdesktop
     SUBDIR += rdist6
@@ -1413,6 +1417,7 @@
     SUBDIR += rubygem-nats-pure-gitlab
     SUBDIR += rubygem-net-http2
     SUBDIR += rubygem-net-ldap
+    SUBDIR += rubygem-net-ldap-gitlab
     SUBDIR += rubygem-net-ldap017
     SUBDIR += rubygem-net-netrc
     SUBDIR += rubygem-net-ntp
@@ -1492,9 +1497,9 @@
     SUBDIR += rubygem-spamcheck
     SUBDIR += rubygem-stackdriver-core
     SUBDIR += rubygem-stompserver
-    SUBDIR += rubygem-t
     SUBDIR += rubygem-train
     SUBDIR += rubygem-train-core
+    SUBDIR += rubygem-train-core-gitlab
     SUBDIR += rubygem-train-rest
     SUBDIR += rubygem-train-winrm
     SUBDIR += rubygem-tweetstream
@@ -1509,6 +1514,10 @@
     SUBDIR += rubygem-uri_template
     SUBDIR += rubygem-whois
     SUBDIR += rubygem-x
+    SUBDIR += rubygem-x-core
+    SUBDIR += rubygem-x-resources
+    SUBDIR += rubygem-x-streams
+    SUBDIR += rubygem-x-uploads
     SUBDIR += rubygem-xmlrpc
     SUBDIR += rude
     SUBDIR += rustconn
@@ -1591,6 +1600,7 @@
     SUBDIR += stc
     SUBDIR += stone
     SUBDIR += storj
+    SUBDIR += stu
     SUBDIR += stund
     SUBDIR += subnetcalc
     SUBDIR += suckblow
@@ -1744,6 +1754,7 @@
     SUBDIR += wping
     SUBDIR += wstunnel
     SUBDIR += wutil
+    SUBDIR += x-cli
     SUBDIR += x11vnc
     SUBDIR += x2goclient
     SUBDIR += x2goclient-cli

@@ -1,0 +1,4 @@
+Envoy's global rate-limit service implements the Envoy rate-limit gRPC API
+with Redis-backed accounting. It supports configuration through files or
+xDS and can account for request and response costs, including token usage.
+This port also installs the upstream configuration-checking command.

@@ -1,0 +1,777 @@
+security/spire on 5BSD
+======================
+
+SPIRE 1.15.4 (server, agent and OIDC discovery provider) with the unix
+workload attestor at the security level of upstream SPIRE on Linux ("level 1
+parity", owner decision
+2026-12-20), hardened with 5BSD's own mechanisms where a port can do it
+alone (review spire-port-native-security-review.md, port-only plan steps
+1-8).  No kernel or base change is involved.
+
+Read "What an entry is worth" before registering workloads.
+
+What an entry is worth
+----------------------
+
+- unix:path or unix:sha256 alone can be claimed by ANY user who may
+  execute that binary.  No race is needed: a process P connects to the
+  Workload API, forks a child C (which inherits the connected socket),
+  and execs the registered binary B.  B is not set-id, so execve keeps
+  P's PID, start time, uid and groups, and the agent reads B's path and
+  sha256 for P's PID; C reads B's SVID from the shared socket.  This works
+  the same on upstream SPIRE on Linux.  On 5BSD the agent refuses a caller
+  that execs after the agent accepted its connection (see "Exec and PID
+  reuse"), but an exec between connect(2) and the agent's accept is not
+  seen, so the attack still succeeds when P execs at once.
+- So always pair a path or sha256 selector with a unix:uid (or unix:gid)
+  that only the service uses: such an entry can be claimed only by a
+  process running as that uid, which can read the service's memory and
+  files anyway.  unix:uid N alone can be claimed by any process running as
+  uid N.  A set-uid B changes the uid, so the attack does not cross uids.
+- Any process that inherits or is passed a connected Workload API socket
+  receives the SVIDs issued for the process that connected, as upstream.
+  The agent cannot prevent that: Boundary rights are a property of the
+  client's descriptor (see "Workload clients on 5BSD").
+- A caller in another jail than the agent is refused by default; see
+  "Jails".
+- At most the first 15 supplementary groups are seen (see "Selectors").
+
+Users: never run the agent as spire
+-----------------------------------
+
+The server runs as user spire (809), the agent as user spireagent (810),
+both created by the package; the OIDC discovery provider has a third (see its
+section).  Never run the agent as spire: the agent
+parses gRPC from every local user, and a compromise of the agent as spire
+reads the server's CA and JWT keys in /var/db/spire/server.  rc.d refuses
+spire_agent_user="spire".
+
+server.conf and agent.conf are installed root:spire and root:spireagent, mode
+0640: a database password in connection_string or a join_token must not be
+readable by every local user.  An upgrade does not change the mode of files
+that exist.
+
+The agent needs no privilege on a default 5BSD host:
+
+- LOCAL_PEERCRED on its accepted sockets needs none;
+- sysctl kern.proc.pid.<pid>, KERN_PROC_PATHNAME and kqueue NOTE_EXIT need
+  p_cansee(), which security.bsd.see_other_uids=1 and see_other_gids=1
+  (the defaults) grant; the host sees processes in its jails;
+- unix:sha256 needs to read the binary: world-readable binaries hash, a
+  binary the agent cannot read fails the attestation (closed);
+- public/ and /var/db/spire/agent belong to the agent user.
+
+Run the agent as root (spire_agent_user="root", spire_agent_group="wheel")
+only if it must hash binaries that are not world-readable.  With
+see_other_uids=0 a non-root agent cannot attest other users' processes;
+that fails closed.  The server checks its callers only with
+audit_log_enabled = true (off by default); then, with see_other_uids=0,
+the server, as spire, cannot see root's processes and refuses root's
+spire-server CLI on the admin socket.  Run the CLI as spire in that case,
+or run the server as root.
+
+rc.d hands an earlier root agent's /var/db/spire/agent
+to the agent user at the next start, and only while that directory is
+still root-owned, so no link planted by another user redirects the chown.
+
+Debugging, cores and restart
+----------------------------
+
+- At start (Go init, before main) both binaries call procctl(2)
+  PROC_TRACE_CTL with PROC_TRACE_CTL_DISABLE: ptrace, ktrace, procstat
+  -e/-f/-k, truss and gcore are refused to every user but root (root keeps
+  PRIV_DEBUG_DENIED), and so are new DTrace pid-provider probes and hwpmc
+  (the guest runs checked procstat -e, -f and -k, truss -p and ktrace -p,
+  with controls on an unprotected process; gcore, DTrace pid probes and
+  hwpmc follow from the kernel source and were not run);
+  the kernel refuses every core dump of them (P2_NOTRACE), whatever
+  kern.sugid_coredump or RLIMIT_CORE say.  They also set
+  PROC_NO_NEW_PRIVS_CTL: nothing they exec gains set-id privilege.  A
+  failing procctl stops the program.  This applies to every subcommand,
+  the CLIs included.
+- SPIRE_5BSD_ALLOW_TRACE=1 in the environment skips both calls, for
+  debugging with truss or gcore.  It is read before the calls.  For the
+  rc.d services only root can set it, with
+  spire_agent_env="SPIRE_5BSD_ALLOW_TRACE=1" (or spire_server_env) in
+  rc.conf; a user running a CLI as themselves can set it for that CLI.
+- Neither program ever opts in to a core with PROC_GRANTCORE_CTL: both
+  hold key material.
+- rc.d runs both under "limits -c 0" (spire_*_limits) as well.
+- rc.d starts daemon(8) with -R 5: a daemon that exits is restarted after
+  spire_*_restart_delay seconds (5).  /var/run/spire/spire_*.pid names
+  daemon(8), which rc.subr signals to stop (daemon then stops the SPIRE
+  process and does not restart it); spire_*.child.pid names the SPIRE
+  process.  daemon(8) restarts without a limit: a program that fails at
+  every start (a bad configuration, or procctl refused, for example under
+  an inherited ktrace -i) is restarted every 5 seconds and logs each
+  failure.  Stop the service to end the loop.
+
+Root is not stopped.  Stopping root's ptrace needs a capprotect shield
+applied by the launcher (base work: a daemon(8) --protect option) or the
+exec-only application entry, which waits on base fix B1 (recorded as
+5bsd-issues/2026-12-20-switchboard-aborts-boot-on-invalid-exec-only-app-entry.md).
+
+How the agent identifies a Workload API caller
+----------------------------------------------
+
+Upstream's BSD peer code asks for socket option 0x002 as LOCAL_PEERPID.  On
+FreeBSD and 5BSD that number is LOCAL_CREDS, a boolean, so the earlier port
+could not identify callers.  This port reads LOCAL_PEERCRED instead:
+
+1. When the agent accepts a Workload API connection, getsockopt(SOL_LOCAL,
+   LOCAL_PEERCRED) returns the struct xucred the kernel recorded when the
+   caller connected: cr_uid (effective UID), cr_groups (effective GID first,
+   then supplementary groups, at most XU_NGROUPS = 16 in all) and cr_pid.
+   A version other than XUCRED_VERSION, a group count outside 1..16 or a PID
+   of 0 refuses the connection.  This is the counterpart of SO_PEERCRED on
+   Linux (pkg/common/peertracker/uds_freebsd.go).
+2. The peer tracker registers a kqueue NOTE_EXIT filter for the PID
+   (upstream's BSD tracker) and records from kinfo_proc (sysctl
+   kern.proc.pid) the process's start time, as the Linux tracker records
+   the starttime from /proc/<pid>/stat, and 5BSD's audit token fields
+   ki_uniqueid (a lifetime id never reused while the system runs) and
+   ki_execgen (changed by every execve), and ki_jid.  kinfo_proc is
+   read through cgo with the system's own headers (pkg/common/bsdproc);
+   a kernel that reports no audit token fails every caller (closed).
+3. The unix attestor reads the process for that PID through sysctl
+   kern.proc, once: uid (effective UID), gid (effective GID) and the
+   supplementary groups are of one moment.  With discover_workload_path it
+   also reads the path from KERN_PROC_PATHNAME, and sha256 hashes the file at that path (as upstream does on every non-Linux
+   system).  The path is refused if the process made an exec since
+   attestation started.  Anything that cannot be read fails the
+   attestation.
+4. After attestation, IsAlive (called by the Workload API before answering)
+   refuses the caller if kqueue reported its exit, if the process holding
+   the PID has another lifetime id or start time, made an exec, is in
+   another jail or is a zombie, or if its effective UID or its group list
+   (effective GID first) differ from the LOCAL_PEERCRED record.
+
+Exec and PID reuse
+------------------
+
+Because of step 4, a caller that execs another binary after the agent
+accepted its connection is refused (Unauthenticated, "process executed
+another image after the connection was accepted"), whatever selectors its
+entries use, and a PID reused after the accept is refused exactly
+(ki_uniqueid) instead of by a microsecond start time.
+
+What remains: the kernel records no audit token at connect, so an exec, or
+a PID reuse by a process with the same credentials, between connect(2) and
+the agent's accept is not seen.  A process that connects and execs at once
+can win that window, so the F1 attack above still works.  A naive race
+won 0 of 20 tries in the guest run, but that figure is no bound: the agent
+accepts one connection at a time, and an attacker that first queues many
+connections ahead of its own widens the window (reasoned from the code,
+not shown).  Treat entries with only path or sha256 selectors as claimable
+and pair them with a uid.
+Closing it needs the kernel to record the connector's audit token at
+connect (LOCAL_PEERTOKEN, base item B4).
+
+Jails
+-----
+
+The agent compares each caller's jail (ki_jid, recorded at accept) with
+its own.  A caller in the agent's own jail is attested as usual.  For any
+other caller the unix attestor option jailed_callers decides:
+
+- "refuse" (the default): the request is denied (PermissionDenied).
+  Before port revision 1, uid N inside a jail matched host entries for
+  uid N.
+- "qualify": the caller is attested only with unix:jail:<name>,
+  unix:jail_uid:<name>:<uid> and unix:jail_gid:<name>:<gid>, never with
+  the plain uid, gid, group, path or sha256 selectors that host entries
+  name.  <name> is the jail's name as the agent sees it (jail_get(2);
+  "parent.child" for a nested jail seen from the host).  These selectors
+  are 5BSD-only.
+
+A process can enter a jail but never leave one; a caller that enters a
+jail after the accept is refused.
+
+Deployment patterns:
+
+- One agent per jail (preferred for tenants).  Install the package in the
+  jail (pkg -j <jail> install spire), with its own join token, socket and
+  data directory, and run its agent there as spireagent.  A jailed agent
+  sees only its jail's processes (and its child jails'), so plain uid
+  selectors mean "in this jail".  It needs no root.  Not run in a guest.
+- A host agent with its socket exposed to a jail.  Mount only the public/
+  directory read-only into the jail, never all of /var/run/spire:
+
+    mkdir -p <jailroot>/var/run/spire/agent
+    mount -t nullfs -o ro /var/run/spire/agent/public <jailroot>/var/run/spire/agent
+
+  connect(2) to a socket through a read-only nullfs works.  Use it with
+  jailed_callers = "qualify" and entries with jail selectors; with the
+  default the jail's callers are refused.
+- A jailed server.  The server is a network service whose value is its
+  keys: run it in its own jail (vnet or a dedicated address), with
+  /var/db/spire/server inside the jail, and reach its admin socket with
+  jexec, or by nullfs-exposing its private/ directory to the host CLI.  A
+  compromise of the server process is then contained to the jail; host
+  root can still read the keys.  Not run in a guest.
+
+Only the read-only nullfs pattern was run (guest run SP-G4, E5).
+
+Keys
+----
+
+- The server's KeyManager "memory" (plugin_data {}) keeps no key on disk:
+  every restart makes a new X.509 CA and JWT signing key, and the
+  datastore keeps the earlier bundle entries, so SVIDs signed before the
+  restart stay valid until they expire.  It is upstream and supported, and
+  it is the no-keys-at-rest option; the cost is a CA rotation at each
+  restart.  The sample uses "disk" (/var/db/spire/server/keys.json).
+- Keep "disk" for the agent: with join_token attestation the agent must
+  keep its node SVID key across restarts.
+
+Workload clients on 5BSD (optional)
+-----------------------------------
+
+The agent cannot stop a workload from leaking its own Workload API
+connection to programs it forks or execs, or from passing it on: that is a
+property of the client's descriptor.  A cooperative Go workload can lock
+its own connection with 5BSD Boundary rights, through go-spiffe's gRPC
+dial options:
+
+    /*
+    #include <sys/types.h>
+    #include <sys/capsicum.h>
+    #include <errno.h>
+
+    static int
+    lock_fd(int fd)
+    {
+    	if (cap_xfer_limit(fd, CAP_XFER_NONE) != 0 ||
+    	    cap_clofork_limit(fd, CAP_CLOFORK_LOCKED) != 0 ||
+    	    cap_cloexec_limit(fd, CAP_CLOEXEC_LOCKED) != 0)
+    		return (errno);
+    	return (0);
+    }
+    */
+    import "C"
+
+    const socketPath = "/var/run/spire/agent/public/api.sock"
+
+    func lockedDialer(ctx context.Context, _ string) (net.Conn, error) {
+    	d := net.Dialer{Control: func(_, _ string, rc syscall.RawConn) error {
+    		var e C.int
+    		if err := rc.Control(func(fd uintptr) { e = C.lock_fd(C.int(fd)) }); err != nil {
+    			return err
+    		}
+    		if e != 0 {
+    			return syscall.Errno(e)
+    		}
+    		return nil
+    	}}
+    	return d.DialContext(ctx, "unix", socketPath)
+    }
+
+    client, err := workloadapi.New(ctx,
+    	workloadapi.WithAddr("unix://"+socketPath),
+    	workloadapi.WithDialOptions(grpc.WithContextDialer(lockedDialer)))
+
+The three states are monotonic (the process cannot undo them), allowed in
+capability mode, and shown by procstat -C.  The descriptor then cannot be
+sent with SCM_RIGHTS (ENOTCAPABLE) and is closed in every child at fork
+and at exec.  Limits: this protects a well-behaved workload from its own
+helpers, plugins and shells.  It is no boundary against another process of
+the workload's uid, which connects for itself (the F1 attack above), and
+clients that dial by path without such an option (Envoy, other SDKs) get
+nothing from it.
+
+The agent's own descriptors
+---------------------------
+
+The Workload API listener (and the server's admin listener, only with
+audit_log_enabled = true) has its
+capability rights limited with cap_rights_limit(2) to accept, event, read,
+write, shutdown, getsockopt, setsockopt, getpeername, getsockname and
+fcntl (F_GETFL and F_SETFL only); accepted sockets inherit these rights.
+The listener and every accepted connection are locked against transfer
+and closed at fork and at exec (Boundary rights, as above), so no future
+plugin or code change can inherit or receive them.  Checked: the
+listener's three locked states and no-transfer on an accepted socket.  The
+unit test TestDescriptorStatesLocked also reads the accepted socket's
+close-on-fork and close-on-exec locks (guest run SP-G5).  The agent's
+experimental broker
+endpoint (experimental.broker, off by default) listens without these
+limits and is not qualified on 5BSD.  This is defense in
+depth only: outside capability mode the agent can open the socket path
+again.  Capability mode itself is not possible for either program (SPIRE
+opens files by absolute path, reads kern.proc and dials the server).
+
+OIDC discovery provider
+-----------------------
+
+A JWT-SVID is an ordinary signed JWT.  Another system can verify one if it can
+fetch this trust domain's JWT keys in the way OpenID Connect defines: read
+<issuer>/.well-known/openid-configuration, follow its jwks_uri, and find the
+key named by the token's kid.  oidc-discovery-provider (SPIRE's own program,
+support/oidc-discovery-provider) serves those two documents.  It signs nothing
+and holds no signing key.  It is in this package, not one of its own, because
+it needs an agent on the same machine (below), is built from the same source
+with the same 5BSD code, and must match the server's version.
+
+Set up:
+
+1. server.conf, on every server of the trust domain:
+
+       jwt_issuer = "https://oidc.example.org"
+       jwt_key_type = "rsa-2048"
+
+   jwt_issuer adds the iss claim; without it a JWT-SVID has none and no OIDC
+   verifier accepts it.  jwt_key_type sets the signature: rsa-2048 and
+   rsa-4096 sign RS256, ec-p256 (the default) ES256, ec-p384 ES384.  A server
+   that already has a JWT key keeps using it, of the old type, until the next
+   rotation.  To change it now:
+
+       spire-server localauthority jwt prepare -socketPath ...
+       (wait until every verifier can have fetched the new key)
+       spire-server localauthority jwt activate -authorityID ID -socketPath ...
+
+2. Register the provider with the agent:
+
+       spire-server entry create -socketPath ... \
+           -parentID spiffe://example.org/node \
+           -spiffeID spiffe://example.org/oidc-discovery-provider \
+           -selector unix:uid:$(id -u spireoidc)
+
+3. Edit oidc-discovery-provider.conf, then spire_oidc_enable="YES".
+
+4. Check it as a verifier would, from another machine:
+
+       fetch -o - https://oidc.example.org/.well-known/openid-configuration
+
+Issuer rules.  The iss claim, jwt_issuer in both files, the document's issuer
+and what the verifier was told must be the same string: a trailing slash or
+another case is another issuer.  The document must be found at the issuer plus
+/.well-known/openid-configuration.  Use https, no port, no query; a path is
+allowed (server_path_prefix, see "Many tenants").  AWS says each of these, and
+Entra compares issuer, subject and audience with case and limits each to 600
+characters.  Changing the issuer later breaks every trust configured on it.
+
+Where the keys come from: the agent, not the server.  Upstream can read them
+from the server's API socket (server_api), the agent's Workload API
+(workload_api) or a file.  Whoever connects to the server's socket is its
+administrator: SPIRE's policy lets a local caller create entries, mint X.509
+and JWT SVIDs for any ID, and revoke authorities.  A program that answers the
+internet must not hold that.  Over the Workload API it can get public keys and
+its own SVID, nothing else.  So give that ID no rights anywhere.
+(allow_unauthenticated_verifiers = true in agent.conf would let it do without
+an entry, but opens the bundles to every local user; the entry is narrower.)
+
+Account: spireoidc (418).  It is not spire, which owns the CA and JWT keys, nor
+spireagent, which owns the node's key, and it needs an uid of its own to be
+attested by.  rc.d refuses those two and root.
+
+Hardening: the procctl(2) settings of "Debugging, cores and restart" (the same
+code, pkg/common/bsdharden), limits -c 0 and daemon(8) -R apply unchanged,
+because the process may hold the TLS key of the issuer's name.  The caller
+checks and the listener's descriptor rights (pkg/common/peertracker) do not
+apply: this listener serves public documents to anyone, over HTTP, and the
+program starts no other program and passes no descriptor.
+
+TLS.  Upstream's documentation says it uses ACME by default.  In fact nothing
+is on by default: without a listener in the file it refuses to start, and ACME
+runs only with an acme section whose tos_accepted is true.  ACME always
+listens on port 443 of every address, which spireoidc may not open
+(net.inet.ip.portrange.reservedhigh), and needs the internet.  Use:
+
+- listen_socket_path (the sample): HTTP on a unix socket in
+  /var/run/spire/oidc, for a proxy on the same machine that has the public
+  certificate.  The program makes the socket mode 0777; what matters is that
+  only spireoidc can write the directory.  For Envoy, a TLS listener with
+  your certificate, and a cluster for the provider:
+
+      - name: spire_oidc
+        type: STATIC
+        connect_timeout: 1s
+        load_assignment:
+          cluster_name: spire_oidc
+          endpoints:
+            - lb_endpoints:
+                - endpoint:
+                    address:
+                      pipe: { path: /var/run/spire/oidc/http.sock }
+
+  Route only the two paths to it, and pass Host unchanged.  X-Forwarded-Host
+  overrides Host in the program: have the proxy remove it from requests.
+- serving_cert_file: TLS in the program itself, from files that are read
+  again when they change (file_sync_interval, 1 minute).  TLS 1.2 is the
+  minimum; tls_config can raise it.
+- insecure_addr is plain HTTP.  Do not use it, not even on loopback for a
+  proxy: while the provider is down any local user can open that port and
+  publish keys, and so forge every identity of the trust domain.
+
+The certificate must be one the verifiers trust: for Entra, AWS and Google a
+public CA, not a SPIFFE certificate.  health_checks, off by default, listens
+on port 8008 of every address, although upstream's README says localhost.
+
+Key rotation is automatic.  With the default ca_ttl of 24h a server publishes
+its next JWT key at half the life of the current one (12h), signs with it from
+5/6 (20h), and removes a key 24h after it expired.  A verifier therefore has
+ca_ttl/3 (8h) to learn a key before it is used.  Two exceptions, where a key is
+used at once: a server's first start, and each restart with KeyManager
+"memory".  Use "disk" (or a cloud KMS) with outside verifiers.  A key that
+leaked is removed with localauthority jwt prepare, activate, taint and revoke;
+verifiers refuse it when their cached copy ends, which you do not control.
+
+Several servers and providers behind one issuer
+-----------------------------------------------
+
+All servers of a trust domain share one SQL datastore (PostgreSQL or MySQL;
+SQLite is for one server) and the same jwt_issuer and jwt_key_type.  Each
+server signs with its own JWT key and records its public half in the shared
+bundle, so every agent, and every provider, has the keys of all servers.
+
+- Run a provider on two or more machines, each with its own agent, behind one
+  name: a load balancer in front of the proxies.  They share no state and need
+  no affinity.  Give all of them the same configuration.
+- A new key reaches a provider after the agent's next sync (5s) and the
+  provider's next poll (poll_interval, 10s).  Providers can differ for that
+  long, which is harmless for rotation.
+- A server added to the set signs with its first key at once.  Start it, wait
+  until its key is in every provider's /keys and verifiers can have fetched
+  it, and only then send agents to it.
+- A provider whose agent or server is down keeps serving the keys it has, but
+  forgets them when it restarts, and then answers /keys with an error until
+  the agent answers.  Verifiers use their cached copy meanwhile.
+- Entra keeps the first 100 keys it downloads; AWS refuses more than 100 of
+  one type; an upload to Google takes 8.  Each server has two or three keys in
+  the bundle at a time.
+
+Nested SPIRE servers (UpstreamAuthority "spire") also publish every JWT key to
+the whole trust domain.  Other UpstreamAuthority plugins may not; then keys of
+different server clusters do not reach each other's agents.
+
+Not run in a guest: more than one server or provider behind one name.
+
+Many tenants
+------------
+
+A SPIRE server has one trust domain, one jwt_issuer and one set of JWT keys;
+a provider publishes one trust domain and one issuer.  So a tenant that must
+be separate gets its own server set, datastore, agent, provider and issuer.
+Two tenants on one server differ only in the path of the SPIFFE ID: they share
+the keys, and an outside system that checks only issuer and audience accepts
+either.  This is all configuration; the programs are the same.
+
+- One host name per tenant, https://oidc.tenant-a.example: the clearest, with a
+  certificate, DNS entry and storage of its own.
+- One host name with a path per tenant, https://oidc.example.net/tenant-a:
+
+      jwt_issuer = "https://oidc.example.net/tenant-a"
+      jwks_uri = "https://oidc.example.net/tenant-a/keys"
+      server_path_prefix = "/tenant-a"
+
+  Then whoever controls the proxy or the name controls every tenant's trust.
+
+rc.d runs one agent and one provider per system.  Give each tenant a jail with
+this package in it (see "Jails"), and let the front proxy choose the tenant's
+socket, <jailroot>/var/run/spire/oidc/http.sock, by host name or path.  A path
+of a unix socket is at most 103 bytes.  Removing a tenant: remove the outside
+trust first, then stop its servers, and keep the issuer's name registered: who
+gets that name later can publish keys for it.
+
+An issuer that cannot be public
+-------------------------------
+
+Entra and AWS fetch the two documents from the internet.  The provider need not
+be there: the documents hold only public keys, so they can be static files on
+any web server or storage bucket whose URL is the issuer.  No request from
+outside enters the site.
+
+- In both files set jwt_issuer to the public URL, and jwks_uri to the public
+  URL of the keys.  The provider then writes exactly the documents to publish,
+  whatever its own address is.
+- Serve TLS on loopback with a certificate for "localhost" (a private CA or a
+  self-signed one is enough), and add "localhost" to domains.
+- Run /usr/local/share/examples/spire/oidc-publish.sh from cron(8) every 5
+  minutes, as an account that has the upload credential and nothing else:
+
+      oidc-publish.sh -c /usr/local/etc/spire/oidc/tls.crt \
+          -i https://idp.example.org -u https://localhost:8443 \
+          -d /var/db/oidc-publish /usr/local/etc/oidc-upload.sh
+
+  oidc-upload.sh gets two file names, the document and the keys.  For S3:
+
+      #!/bin/sh -e
+      put() { aws s3 cp --content-type application/json \
+          --cache-control max-age=300 "$1" "s3://BUCKET/$2"; }
+      put "$2" keys
+      put "$1" .well-known/openid-configuration
+
+  Without a command it only keeps the directory up to date: serve that, or
+  copy it with rsync.  It publishes nothing when the provider cannot be
+  reached or proven, and tries a failed upload again; cron mails the error.
+
+How fresh the copy must be: the upload interval plus the verifier's cache must
+stay well under ca_ttl/3 (8h by default).  Watch for the case that it stops:
+after that time new tokens are refused everywhere.  A revoked key stays valid
+outside until the next upload, so run the script by hand after a revocation.
+
+The copy is a root of trust.  Who can write to the bucket, or take over its
+name, can issue every identity of the trust domain to the outside systems.
+Restrict and log writes, and keep it apart from ordinary web content.
+
+SPIRE's server plugins BundlePublisher aws_s3, azure_blob and
+gcp_cloudstorage upload the keys themselves (format = "jwks"), at once when
+they change.  They do not suit Entra: they write no "use", and add the X.509
+authorities to the file.  They also give the server a cloud credential.
+
+Google Cloud needs no public URL: upload the keys to the provider with
+"gcloud iam workload-identity-pools providers update-oidc ... --jwk-json-path
+KEYS" (at most 8 keys), as the command of oidc-publish.sh.  Verifiers inside
+the site, such as Keycloak, can use the provider directly.
+
+Trusting it from other systems
+------------------------------
+
+Give each outside system tokens with an audience of its own.  The workload asks
+for one: "spire-agent api fetch jwt -audience AUD -spiffeID ID -socketPath ...",
+or FetchJWTSVID in a library.
+
+Microsoft Entra: on the app registration (or user-assigned managed identity),
+Certificates & secrets, Federated credentials, "Other issuer":
+
+    issuer      https://oidc.example.org
+    subject     spiffe://example.org/agent/reviewer    (exact, no wildcard)
+    audience    api://AzureADTokenExchange             (the token's aud too)
+
+Entra supports RS256 only, and Microsoft's SPIFFE tutorial says that the keys
+need "use": "sig" (set_key_use = true).  The workload then posts to
+https://login.microsoftonline.com/TENANT/oauth2/v2.0/token with
+grant_type=client_credentials, client_id, scope, client_assertion_type=
+urn:ietf:params:oauth:client-assertion-type:jwt-bearer and the JWT-SVID as
+client_assertion.  An app takes at most 20 such credentials; a new one can take
+minutes to work (AADSTS70021 until then).
+
+Keycloak (26.8, feature "spiffe", a preview): Identity providers, SPIFFE:
+
+    SPIFFE Trust Domain      spiffe://example.org
+    SPIFFE Bundle Endpoint   https://oidc.example.org/keys
+
+and on the client, Client authenticator "Signed JWT - Federated" with that
+provider's alias and the SPIFFE ID as subject.  The workload sends the
+JWT-SVID as client_assertion, with client_assertion_type
+urn:ietf:params:oauth:client-assertion-type:jwt-spiffe and the realm's issuer
+URL as its only audience.  Keep its life at 5 minutes or less.  Keycloak must
+trust the endpoint's certificate.  RS256 is not required.
+
+AWS: an IAM OIDC provider with the issuer URL and your audience, and a role
+whose trust policy checks both <issuer host>:aud and <issuer host>:sub.
+Google Cloud: a workload identity pool provider of type OIDC; map
+google.subject from assertion.sub, and set a condition on it.
+
+Always check the subject.  A trust on issuer and audience alone accepts every
+workload of the trust domain.
+
+None of these four was run against this port.
+
+Carrying an agent session's id
+------------------------------
+
+A session is one run of an agent for one person.  SPIRE has no notion of it,
+but an entry per session gives it an identity that the agent hands out by what
+the kernel reports, not by what the caller says:
+
+- Run the session in a jail of its own named after its id, for example
+  s-7f3a..., with the agent set to jailed_callers = "qualify".  Everything the
+  session forks and execs is in that jail, and cannot leave it.
+- When the session is approved, whatever starts it creates, before the first
+  process runs:
+
+      spire-server entry create ... -parentID spiffe://example.org/node \
+          -spiffeID spiffe://example.org/agent/reviewer/session/s-7f3a... \
+          -selector unix:jail:s-7f3a... \
+          -entryExpiry EPOCH-SECONDS -jwtSVIDIncludeJTI
+
+  and deletes the entry when it ends.  The agent learns of either within
+  seconds (its sync, 5s, and the server's cache, 5s).  Tokens already issued
+  live until exp: 5 minutes by default, less with -jwtSVIDTTL.
+
+The id is then in sub of the JWT-SVID and in the URI name of the X.509 SVID,
+so a gateway sees it in the verified certificate or token.  A path segment may
+hold letters, digits, ".", "-" and "_"; the whole ID at most 2048 bytes.  Use a
+random id: it is a name, not a secret, and never reuse one.  -jwtSVIDIncludeJTI
+adds a unique jti to every token (and turns off the agent's token cache), so
+one token can be followed through logs.
+
+Outside systems that compare the subject exactly (Entra, and a Keycloak
+client) cannot take a subject that changes with each session.  Give the
+session a second entry with the same selector and a fixed ID,
+spiffe://example.org/agent/reviewer, and ask for that ID with -spiffeID when
+the token is for Entra.  Entra then knows the agent, not the session; the link
+between them is the record on 5BSD.  AWS can match a pattern
+(StringLike on sub: spiffe://example.org/agent/reviewer/session/*), and Google
+can map a part of the subject to an attribute.
+
+A claim of its own ("session": "...") needs an external CredentialComposer
+plugin in the server.  The plugin is given only the SPIFFE ID and the claims,
+not the selectors or the caller, so it could derive the claim from the ID and
+nothing more; it cannot change sub.  This port has none.  Do not let the
+workload state its session, for example in an extra audience: the workload
+chooses the audience, so that proves nothing.
+
+Selectors
+---------
+
+unix:uid, unix:user, unix:gid, unix:group, unix:supplementary_gid and
+unix:supplementary_group, and with discover_workload_path = true, unix:path
+and unix:sha256; for callers in other jails with jailed_callers =
+"qualify", only unix:jail, unix:jail_uid and unix:jail_gid.  The
+supplementary selectors list at most the first 15 supplementary groups:
+xucred and kinfo_proc hold 16 groups including the effective GID, and the
+kernel keeps supplementary groups sorted by GID.  An entry naming a later
+group never matches (closed).
+
+The gopsutil library reported the group count as the effective GID on
+FreeBSD (Gids() returned ki_ngroups); the port patches the vendored copy to
+return ki_groups[0], for caller_gid in the server's audit log.  The unix
+attestor reads kinfo_proc itself and does not use the library.
+
+Unsupported or untested on 5BSD:
+
+- HOST_PROC (upstream's /proc redirection for containerized agents) is
+  ignored by the agent's unix attestor: it reads no /proc, only sysctl, in
+  the agent's own jail.  Do not set it for the server: with
+  audit_log_enabled = true the gopsutil library looks for the caller's PID
+  under HOST_PROC if that directory is a mount point, and a caller not found
+  there is refused.
+- The tpm_devid node attestor is built, but has not been tried with a TPM.
+  /dev/tpm0 is readable by root only, and the agent does not run as root.
+- The docker, k8s and systemd workload attestors are built as upstream but
+  read Linux interfaces; they are not qualified on 5BSD, and may need more
+  than the agent's unprivileged user.
+
+Files
+-----
+
+- files/src/...: new FreeBSD sources and their tests: peer credentials
+  and the caller check (pkg/common/peertracker), kinfo_proc
+  and jail names (pkg/common/bsdproc, with bsdproctest helpers for
+  the tests), procctl hardening (pkg/common/bsdharden, called from
+  cmd/spire-agent, cmd/spire-server and support/oidc-discovery-provider),
+  listener rights and descriptor
+  states (peertracker/listener_limit_freebsd.go), the attestor's process
+  info and jail policy.
+- files/src/vendor/...: the FreeBSD stubs of go-tdx-guest and go-sev-guest,
+  as merged by those projects.  Without them tpm_devid does not build.
+- files/patch-*: the small upstream-shaped changes (build tags, the tracker
+  hook, the listener hooks, the attestor's process and platform hooks,
+  jailed_callers, the gopsutil GID fix, the
+  FreeBSD case of the exit-detection test), and the agent's copy of an
+  entry's JTI option (pkg/agent/client/util.go, with a test): upstream drops
+  it there, so the agent answered from its token cache and two requests got
+  the same jti.
+- files/spire_server.in, files/spire_agent.in, files/spire_oidc.in:
+  rc.d scripts (daemon(8) -R,
+  limits -c 0, syslog by default).
+- files/*.conf.sample: join_token node attestation, sqlite datastore, disk
+  key managers, sockets under /var/run/spire, data under /var/db/spire; the
+  provider on a unix socket with the agent as its source.
+- files/oidc-publish.sh: the example that publishes the provider's documents
+  elsewhere.
+
+Qualification
+-------------
+
+Port revision 3 was run on 2026-12-25 in two guests, both VM_CLEAN, with the
+package built by poudriere, on the kernel and host of SP-G5 below:
+
+- files/guest/guest-oidc.sh, 122 PASS and 0 FAIL.  A program that is not part
+  of SPIRE takes the keys from the provider over TLS and checks the tokens
+  with openssl(1).  Covered: the account, the listeners and what the daemon
+  may do; RS256 and the use field; refusals of a wrong host, audience, issuer,
+  key and signature; publishing the documents elsewhere; key rotation and
+  revocation; an agent session with a jti of its own in each token; a second
+  tenant below a path; a killed provider and an agent outage.
+- files/guest/guest-spire.sh, 49 PASS and 0 FAIL: the checks of SP-G5 with the
+  changed caller check, process reading and listener limits; the modes of
+  server.conf and agent.conf; the unit tests of pkg/agent/client.
+
+An earlier run of guest-oidc.sh found two tokens with the same jti; that is
+what the change to pkg/agent/client/util.go corrects.
+
+The runs below are of revisions 2 and 0.
+
+Guest run SP-G5, 2026-12-24, 45 PASS and 0 FAIL, VM_CLEAN: port revision 2
+(ports commit 9d7ff9571c08; the commit that adds this record changes only
+this file), package built by poudriere with go126-1.26.12_1, on a 5BSD
+16.0-CURRENT GENERIC-TEST guest (src ports-kernel/2026-12-24 b608baf1a75 with
+one annotation the build requires), plane on, 4 vCPUs, bhyve on an Intel
+host.  The script is files/guest/guest-spire.sh:
+
+- Unit tests: bsdproc 5, bsdharden 4, peertracker 22 (adds the locked states
+  of an accepted socket and the listener without a descriptor), unix
+  attestor 26; none skipped.
+- Services: the agent is refused the server's uid under another user name;
+  it starts with spire_agent_flags (a join token), runs as spireagent, and
+  after SIGKILL is restarted and serves again.
+- Attestation: uid, and uid with path and sha256, get their SVIDs; another
+  uid and the same uid in another jail get none.
+- Tracing: truss -p, ktrace -p and procstat -e and -k of the agent are
+  refused to the agent's own uid, which can use ktrace and procstat on an
+  ordinary process of its own; root sees the agent.
+- see_other_uids=0: the agent attests nothing.  The server refuses root's
+  CLI only with audit_log_enabled = true, and then still serves spire's.
+
+SP-G5 did not repeat SP-G4's F1 races, core-dump checks,
+jailed_callers = "qualify" against the running agent, or SCM_RIGHTS dialer.
+
+Running it: src's tools/build/fuchsia/vm-provider.sh with EXTRA_SCRIPT set to
+the script and EXTRA_DIR to a directory of its inputs, which its header
+lists.  Use a disposable guest: it adds users, jails and sysctl changes.
+
+Guest run SP-G4, 2026-12-20, 51 PASS and 0 FAIL, VM_CLEAN: a 5BSD
+16.0-CURRENT GENERIC-TEST guest (n288767-d500253a1d8f), plane on, 4 vCPUs
+under QEMU TCG.  The run directory is
+/usr/obj/5BSD-spire-parity-work/runs/SP-G4; results are in
+results/kyua-results/spire/results.txt.  The 27 checks of the parity run
+SP-G2 all pass again (the commit of port revision 0 and earlier records
+said 32; SP-G2 had 27 PASS, 0 FAIL and 4 NOTE), with the agent as spireagent; the new ones:
+
+- Unit tests built on the host from the patched source and run in the
+  guest as root: peertracker 20 passed (adds the audit-token caller check:
+  lifetime id, exec after accept, jail entered after accept; and the
+  listener rights and locked states), unix attestor 26 passed (adds the
+  path refused after an exec, jailed_callers refuse/qualify with a real
+  jail, configuration), bsdproc 5 passed (5BSD kinfo_proc fields, exec
+  changes ki_execgen only, jail names), bsdharden 4 passed (procctl status,
+  the escape hatch).
+- R1: user spireagent (810) created; the agent runs as spireagent under
+  daemon(8) and attests uid, path and sha256 of world-readable binaries;
+  a 0500 binary of another user fails closed; with see_other_uids=0 the
+  agent attests nothing (closed).
+- R2: agent and server report PROC_TRACE_CTL disabled and no_new_privs;
+  procstat -e, procstat -f and truss -p as the agent's own uid are
+  refused, as root they work; coredumpsize is 0; a spire-agent process
+  aborted with GOTRACEBACK=crash, kern.sugid_coredump=1 and an unlimited
+  core size leaves no core, and with SPIRE_5BSD_ALLOW_TRACE=1 the same
+  abort does.
+- Restart: the agent killed with SIGKILL is restarted by daemon(8).
+- F1 (R4): uid 1002 connects, forks and execs a binary registered only
+  by sha256 or only by path, after the agent accepted: refused 5/5; the
+  same with a matching uid entry is refused too; without exec the child
+  gets the parent's SVIDs (control).  Connecting and exec'ing at once (the
+  documented residual) won 0/20 tries in SP-G4 and 1/20 in the earlier run
+  SP-G3.
+- R5: a jailed uid 1001 connects through a read-only nullfs public/ and
+  is refused by default; with jailed_callers = "qualify" it gets only the
+  unix:jail_uid entry, not the host uid entry, and the host uid keeps its
+  own.
+- R-CAP-1/R-BR-2: procstat -f -C shows the listener with limited rights
+  and states "nll"; the README dialer fetches SVIDs over a locked
+  descriptor that SCM_RIGHTS refuses to send (ENOTCAPABLE).
+
+Inputs of SP-G4 that are not part of the package: the guest script
+(/usr/obj/5BSD-spire-parity-work/guest/guest-spire.sh), the svidprobe
+client (probe-src: go-spiffe workloadapi, the F1 probe, the locked dialer),
+and a "go" shim that copies the peertracker test child, built on the host
+from upstream's peertracker_test_child_posix.go.  The guest has no Go
+toolchain.
+
+
+Note for Go programs on 5BSD: x/sys and syscall Getgroups use system call
+79 (FreeBSD 14 compat), which returns ENOSYS on kernels without
+COMPAT_FREEBSD14.  SPIRE does not call it.

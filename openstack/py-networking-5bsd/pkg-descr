@@ -1,3 +1,7 @@
-Native OpenStack Neutron ML2 mechanism driver for the 5BSD network fabric.
-It binds only ports whose live agent advertises the segment and port-security
-features required by the configured network policy.
+Connects OpenStack to the network fabric of 5BSD: an ML2 mechanism driver
+for the Neutron server, the agent that applies port bindings and security
+groups on each host, and the os-vif plugin that nova-compute uses to plug
+the ports of its guests.
+
+The base system must have the provider of the fabric; without it this
+package installs but binds no port.

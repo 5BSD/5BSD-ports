@@ -1,6 +1,7 @@
 PORTNAME=	yggdrasil
 DISTVERSIONPREFIX=	v
 DISTVERSION=	0.5.15
+PORTREVISION=	2
 CATEGORIES=	net
 
 MAINTAINER=	freebsd@neilalexander.dev

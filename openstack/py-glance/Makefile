@@ -1,5 +1,6 @@
 PORTNAME=	glance
 DISTVERSION=	33.0.0
+PORTREVISION=	1
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -77,7 +78,7 @@ GLANCE_ETCDIR=	${PREFIX}/etc/glance
 GLANCE_CONFS=	glance-api.conf glance-cache.conf glance-manage.conf glance-scrubber.conf glance-api-paste.ini
 GLANCE_METADEFS=	cim-processor-allocation-setting-data.json cim-resource-allocation-setting-data.json cim-storage-allocation-setting-data.json cim-virtual-system-setting-data.json compute-aggr-disk-filter.json compute-aggr-iops-filter.json compute-aggr-num-instances.json compute-cpu-pinning.json compute-guest-memory-backing.json compute-guest-shutdown.json compute-host-capabilities.json compute-hypervisor.json compute-instance-data.json compute-libvirt-image.json compute-libvirt.json compute-quota.json compute-randomgen.json compute-vcputopology.json compute-vmware-flavor.json compute-vmware-quota-flavor.json compute-vmware.json compute-vtpm-hw.json compute-vtpm.json compute-watchdog.json compute-xenapi.json glance-common-image-props.json image-signature-verification.json operating-system.json software-databases.json software-runtimes.json software-webservers.json storage-volume-type.json
 .for f in ${GLANCE_CONFS}
-PLIST_FILES+=	"@sample etc/glance/${f}.sample"
+PLIST_FILES+=	"@sample(root,glance,0640) etc/glance/${f}.sample"
 .endfor
 .for f in ${GLANCE_METADEFS}
 PLIST_FILES+=	"@sample etc/glance/metadefs/${f}.sample"

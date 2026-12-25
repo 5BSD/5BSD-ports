@@ -1,5 +1,5 @@
-TIMESTAMP = 1793111024
-SHA256 (BrowserWorks-waterfox-6.7.7_GH0.tar.gz) = fa2ae416803421ad7ed72472ca8e939cb5f941d974d0439528ebd6466c7a668b
-SIZE (BrowserWorks-waterfox-6.7.7_GH0.tar.gz) = 1055066255
-SHA256 (BrowserWorks-l10n-2831b9f_GH0.tar.gz) = c170ff2d929f2da6f336f0fea23d34fc03b9f6c6bf4b4952e988b5b3458c7dc0
-SIZE (BrowserWorks-l10n-2831b9f_GH0.tar.gz) = 93418891
+TIMESTAMP = 1797076471
+SHA256 (BrowserWorks-waterfox-6.7.10_GH0.tar.gz) = e1e7bd831e0316f997afe3d2bdefa5ab257d0f3c1d335343f3fe38e45bcbe561
+SIZE (BrowserWorks-waterfox-6.7.10_GH0.tar.gz) = 1055622425
+SHA256 (BrowserWorks-l10n-8aeab32_GH0.tar.gz) = 61495ab0c938591dafd2af5d3dbb2ead48b58221daf37b92afb69b1661ed74e0
+SIZE (BrowserWorks-l10n-8aeab32_GH0.tar.gz) = 93444015

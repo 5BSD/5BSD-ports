@@ -1,0 +1,20 @@
+# Configuration of neutron-5bsd-agent.  It is separate from neutron.conf: the
+# agent needs the message bus, not the database or the service password.
+#
+# This file holds a password: keep it owned by root:neutron5bsd, mode 0640.
+
+[DEFAULT]
+log_dir = /var/log/neutron-5bsd
+state_path = /var/db/neutron-5bsd
+# RabbitMQ (net/rabbitmq), the same bus as neutron-server.
+transport_url = rabbit://neutron:CHANGE_ME_RABBIT@127.0.0.1:5672/
+# Name of this host in Neutron and Nova.  Default: the hostname.
+#host = compute1
+
+[5BSD]
+# Physical networks of this host, as physnet:interface.  The fabric must
+# offer each of them.
+physical_interface_mappings =
+
+[oslo_concurrency]
+lock_path = /var/db/neutron-5bsd/lock

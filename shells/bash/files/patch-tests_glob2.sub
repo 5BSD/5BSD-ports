@@ -1,0 +1,27 @@
+--- tests/glob2.sub.orig
++++ tests/glob2.sub
+@@ -14,7 +14,8 @@
+ . ./test-glue-functions
+ 
+ # this locale causes problems all over the place
+-if locale -a | grep -i '^zh_TW\.big5' >/dev/null ; then
++zh_tw_big5_locale=$(locale -a | grep -i '^zh_TW\.big5$' | head -n 1)
++if [ -n "$zh_tw_big5_locale" ]; then
+         :
+ else
+         echo "glob2.sub: warning: you do not have the zh_TW.big5 locale installed;" >&2
+@@ -41,7 +42,7 @@
+ [[ $var = $var ]] && echo ok 4
+ [[ $var = $'ab\134' ]] && echo ok 5
+ 
+-LC_ALL=zh_TW.big5
++LC_ALL=${zh_tw_big5_locale:-zh_TW.big5}
+ 
+ read a b c <<< $'\u3b1 b c\n'
+ echo $b
+@@ -62,4 +63,4 @@
+ a=$'\u3b1'
+ [[ $a = $a ]] && echo ok 6
+ 
+-LC_ALL=zh_TW.big5 ${THIS_SH} -c $'[[ \u3b1 = \u3b1 ]]' && echo ok 7
++LC_ALL=${zh_tw_big5_locale:-zh_TW.big5} ${THIS_SH} -c $'[[ \u3b1 = \u3b1 ]]' && echo ok 7

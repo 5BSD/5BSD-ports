@@ -1,4 +1,4 @@
---- components/autofill/core/browser/suggestions/payments/payments_suggestion_generator_util.cc.orig	2026-10-31 12:09:36 UTC
+--- components/autofill/core/browser/suggestions/payments/payments_suggestion_generator_util.cc.orig	2026-12-02 00:03:02 UTC
 +++ components/autofill/core/browser/suggestions/payments/payments_suggestion_generator_util.cc
 @@ -1351,7 +1351,7 @@ Suggestion CreateCreditCardSuggestion(
    }

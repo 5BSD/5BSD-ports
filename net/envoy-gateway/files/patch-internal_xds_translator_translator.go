@@ -1,0 +1,13 @@
+--- internal/xds/translator/translator.go.orig
++++ internal/xds/translator/translator.go
+@@ -204,6 +204,10 @@
+ 	// ServiceURL is the URL of the global
+ 	// rate limit service.
+ 	ServiceURL string
++
++	// Host mode uses its private certificate directory and localhost identity.
++	ClientCACertPath string
++	ServerName       string
+ 
+ 	// Timeout specifies the timeout period for the proxy to access the ratelimit server
+ 	// If not set, timeout is 20000000(20ms).

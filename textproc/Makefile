@@ -186,6 +186,8 @@
     SUBDIR += elasticsearch-plugin-head
     SUBDIR += elasticsearch8
     SUBDIR += elasticsearch94
+    SUBDIR += elasticsearch95
+    SUBDIR += elasticsearch96
     SUBDIR += en-aspell
     SUBDIR += en-hunspell
     SUBDIR += en-mythes
@@ -370,7 +372,7 @@
     SUBDIR += kibana93
     SUBDIR += kibana94
     SUBDIR += kibana95
-    SUBDIR += kiss-templates
+    SUBDIR += kibana96
     SUBDIR += kmfl-european-latin
     SUBDIR += kmfl-khmer
     SUBDIR += kmfl-sil-ezra
@@ -413,7 +415,6 @@
     SUBDIR += libixion
     SUBDIR += libjcat
     SUBDIR += libkmfl
-    SUBDIR += libkolabxml
     SUBDIR += libkomparediff2
     SUBDIR += liblrdf
     SUBDIR += libmrss
@@ -480,6 +481,8 @@
     SUBDIR += lucene9
     SUBDIR += luceneplusplus
     SUBDIR += lv-aspell
+    SUBDIR += lv-hunspell
+    SUBDIR += lv-hyphen
     SUBDIR += makefaq
     SUBDIR += makepatch
     SUBDIR += man2html
@@ -495,6 +498,7 @@
     SUBDIR += mathml-xsd
     SUBDIR += md2roff
     SUBDIR += md4c
+    SUBDIR += md4qt
     SUBDIR += mdbook
     SUBDIR += mdbook-linkcheck
     SUBDIR += mdbook-mermaid
@@ -551,9 +555,6 @@
     SUBDIR += opensearch-dashboards
     SUBDIR += opensearch-dashboards219
     SUBDIR += opensearch13
-    SUBDIR += opensearch210
-    SUBDIR += opensearch213
-    SUBDIR += opensearch216
     SUBDIR += opensearch219
     SUBDIR += opensp
     SUBDIR += openvanilla-framework
@@ -640,6 +641,7 @@
     SUBDIR += p5-JavaScript-Minifier
     SUBDIR += p5-JavaScript-Minifier-XS
     SUBDIR += p5-JavaScript-Packer
+    SUBDIR += p5-Jq
     SUBDIR += p5-KinoSearch1
     SUBDIR += p5-Kwalify
     SUBDIR += p5-LaTeX-Driver
@@ -1554,6 +1556,7 @@
     SUBDIR += py-mdx_wikilink_plus
     SUBDIR += py-meilisearch
     SUBDIR += py-merge3
+    SUBDIR += py-meteorjson
     SUBDIR += py-mf2py
     SUBDIR += py-mike
     SUBDIR += py-misaka
@@ -1574,7 +1577,6 @@
     SUBDIR += py-mkdocs-nature
     SUBDIR += py-mkdocs-redirects
     SUBDIR += py-mkdocs-rss-plugin
-    SUBDIR += py-mkdocs-simple-hooks
     SUBDIR += py-mkdocstrings
     SUBDIR += py-mkdocstrings-crystal
     SUBDIR += py-mkdocstrings-python
@@ -1659,6 +1661,7 @@
     SUBDIR += py-pystemmer
     SUBDIR += py-python-augeas
     SUBDIR += py-python-bidi
+    SUBDIR += py-python-calamine
     SUBDIR += py-python-docs-theme
     SUBDIR += py-python-docx
     SUBDIR += py-python-frontmatter
@@ -1699,6 +1702,7 @@
     SUBDIR += py-rouge-score
     SUBDIR += py-rst2ansi
     SUBDIR += py-rst2html5
+    SUBDIR += py-rtoml
     SUBDIR += py-sacrebleu
     SUBDIR += py-sacremoses
     SUBDIR += py-scour
@@ -1929,6 +1933,7 @@
     SUBDIR += rubygem-asciidoctor-pdf
     SUBDIR += rubygem-asciidoctor-plantuml
     SUBDIR += rubygem-asciidoctor-plantuml00
+    SUBDIR += rubygem-asciidoctor-revealjs
     SUBDIR += rubygem-autoprefixer-rails
     SUBDIR += rubygem-babel-source
     SUBDIR += rubygem-babel-transpiler
@@ -1954,9 +1959,11 @@
     SUBDIR += rubygem-cssmin
     SUBDIR += rubygem-cucumber-gherkin
     SUBDIR += rubygem-cucumber-gherkin39
+    SUBDIR += rubygem-cucumber-gherkin42
     SUBDIR += rubygem-cucumber-html-formatter
     SUBDIR += rubygem-cucumber-html-formatter22
     SUBDIR += rubygem-cucumber-html-formatter23
+    SUBDIR += rubygem-cucumber-html-formatter24
     SUBDIR += rubygem-dartsass
     SUBDIR += rubygem-diff-lcs
     SUBDIR += rubygem-diff_match_patch
@@ -2059,6 +2066,7 @@
     SUBDIR += rubygem-phone
     SUBDIR += rubygem-pretty-xml
     SUBDIR += rubygem-prism
+    SUBDIR += rubygem-prism1
     SUBDIR += rubygem-psych
     SUBDIR += rubygem-psych3
     SUBDIR += rubygem-raabro
@@ -2137,6 +2145,7 @@
     SUBDIR += rubygem-toml
     SUBDIR += rubygem-tomlrb
     SUBDIR += rubygem-tomlrb1
+    SUBDIR += rubygem-tomlrb2
     SUBDIR += rubygem-truncato
     SUBDIR += rubygem-twitter-text
     SUBDIR += rubygem-twitter-text1

@@ -34,7 +34,6 @@
     SUBDIR += chez-scheme
     SUBDIR += chibi-scheme
     SUBDIR += chicken
-    SUBDIR += cim
     SUBDIR += cjs
     SUBDIR += cling
     SUBDIR += clips
@@ -152,10 +151,10 @@
     SUBDIR += hs-koka
     SUBDIR += hs-unlambda
     SUBDIR += huc
+    SUBDIR += idris2
     SUBDIR += inko
+    SUBDIR += intel-compute-runtime
     SUBDIR += intercal
-    SUBDIR += io
-    SUBDIR += io-devel
     SUBDIR += itcl
     SUBDIR += itcl4
     SUBDIR += janet
@@ -203,7 +202,6 @@
     SUBDIR += mojo
     SUBDIR += mono
     SUBDIR += mono-basic
-    SUBDIR += mono5.10
     SUBDIR += mono5.20
     SUBDIR += mono6.8
     SUBDIR += mosh
@@ -277,7 +275,6 @@
     SUBDIR += pfe
     SUBDIR += pharo
     SUBDIR += php-mode.el
-    SUBDIR += php80-legacy
     SUBDIR += php82
     SUBDIR += php82-extensions
     SUBDIR += php83
@@ -385,15 +382,16 @@
     SUBDIR += tauthon
     SUBDIR += tcbasic
     SUBDIR += tcc
+    SUBDIR += tcl
     SUBDIR += tcl-manual
     SUBDIR += tcl-wrapper
     SUBDIR += tcl86
-    SUBDIR += tcl
     SUBDIR += tclX
     SUBDIR += tolua
     SUBDIR += tolua++
     SUBDIR += trealla-prolog
     SUBDIR += tuareg-mode.el
+    SUBDIR += typescript-devel
     SUBDIR += typescript-go
     SUBDIR += typstyle
     SUBDIR += ucc
@@ -409,7 +407,7 @@
     SUBDIR += ypsilon
     SUBDIR += zephir
     SUBDIR += zig
-    SUBDIR += zig014
     SUBDIR += zig015
+    SUBDIR += zig016
 
 .include <bsd.port.subdir.mk>

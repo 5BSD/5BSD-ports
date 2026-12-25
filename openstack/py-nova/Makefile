@@ -1,6 +1,6 @@
 PORTNAME=	nova
 DISTVERSION=	34.1.0
-PORTREVISION=	7
+PORTREVISION=	8
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -8,13 +8,6 @@ PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack compute service
 WWW=		https://docs.openstack.org/nova/latest/
-
-# The control plane (nova-api, nova-conductor, nova-scheduler) is qualified
-# in README.5BSD, guest run OS-V11. The `bsd_tap` model/conversion and bhyve
-# plug-event wait are implemented, but the native plugin and broker are not
-# packaged and nova-compute is not qualified: OS-C5 reached server creation and its
-# nova-api worker timed out before compute inventory or scheduling checks.
-# See 5BSD-NOVA-BHYVE.md; do not claim VM boot or migration support from OS-C5.
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
@@ -86,22 +79,35 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}cotyledon>=2.2.0:openstack/py-cotyledon@${PY
 		${PYTHON_PKGNAMEPREFIX}pyyaml>=5.1:devel/py-pyyaml@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}gunicorn>=26.2.0:www/py-gunicorn@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}pymysql>=0.8.0:databases/py-pymysql@${PY_FLAVOR}
-
-# Missing direct dependencies: none mapped by name
+TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}ddt>=0:devel/py-ddt@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}fixtures>=0:devel/py-fixtures@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}oslotest>=0:devel/py-oslotest@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}osprofiler>=0:devel/py-osprofiler@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}requests-mock>=0:www/py-requests-mock@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}testresources>=0:devel/py-testresources@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}testscenarios>=0:devel/py-testscenarios@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}testtools>=0:devel/py-testtools@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}wsgi-intercept>=0:devel/py-wsgi-intercept@${PY_FLAVOR}
 
 USES=		python:3.11+
 USE_PYTHON=	autoplist concurrent pep517
 NO_ARCH=	yes
 
-# nova-compute uses libvirt's bhyve driver through the Python binding and
-# qemu-img for image inspection and conversion; turn LIBVIRT off for a
-# control-plane-only host.
-OPTIONS_DEFINE=		LIBVIRT
+# nova-compute uses libvirt's bhyve driver through the Python binding,
+# qemu-img to inspect and convert images and mkisofs for config drives; turn
+# LIBVIRT off for a host that runs only the control plane.
+OPTIONS_DEFINE=		DOCS FABRIC LIBVIRT
 OPTIONS_DEFAULT=	LIBVIRT
 LIBVIRT_DESC=		nova-compute with libvirt's bhyve driver
+FABRIC_DESC=		Ports on the network fabric of 5BSD
 LIBVIRT_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}libvirt>=0:devel/py-libvirt@${PY_FLAVOR} \
-			libvirt>=12.9.0_3:devel/libvirt \
+			libvirt>=12.10.0_1:devel/libvirt \
+			mkisofs:sysutils/cdrtools \
 			qemu-img:emulators/qemu@tools
+# Not in upstream Nova: the VIF type of networking-5bsd.
+FABRIC_IMPLIES=		LIBVIRT
+FABRIC_EXTRA_PATCHES=	${FILESDIR}/extra-patch-fabric
+FABRIC_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}networking-5bsd>=1.0.0_2:openstack/py-networking-5bsd@${PY_FLAVOR}
 
 # Use the private build backend; the system setuptools remains unchanged.
 OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
@@ -109,13 +115,14 @@ MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
 
 CONFLICTS_INSTALL=	py??-nova-*
 NOVA_ETCDIR=	${PREFIX}/etc/nova
-PLIST_FILES=	"@sample etc/nova/nova.conf.sample" \
+PLIST_FILES=	"@sample(root,nova,0640) etc/nova/nova.conf.sample" \
 		"@sample etc/nova/api-paste.ini.sample" \
 		"@dir(nova,nova,0750) /var/db/nova" \
 		"@dir(nova,nova,0750) /var/db/nova/lock" \
 		"@dir(nova,nova,0755) /var/db/nova/instances" \
 		"@dir(nova,nova,0750) /var/log/nova"
 SUB_FILES=	nova.conf.sample pkg-message
+PORTDOCS=	README.5BSD
 SUB_LIST=	PYTHON_CMD=${PYTHON_CMD} USERS=${USERS} GROUPS=${GROUPS}
 USE_RC_SUBR=	nova-api nova-compute nova-conductor nova-scheduler
 USERS=		nova
@@ -125,13 +132,33 @@ post-patch:
 	@${REINPLACE_CMD} "s|'OS_NOVA_CONFIG_DIR', '/etc/nova'|'OS_NOVA_CONFIG_DIR', '${NOVA_ETCDIR}'|" \
 		${WRKSRC}/nova/api/openstack/wsgi_app.py
 
+post-install-DOCS-on:
+	@${MKDIR} ${STAGEDIR}${DOCSDIR}
+	${INSTALL_DATA} ${.CURDIR}/README.5BSD ${STAGEDIR}${DOCSDIR}
+
 post-install:
 	${MKDIR} ${STAGEDIR}${NOVA_ETCDIR} ${STAGEDIR}/var/db/nova/lock ${STAGEDIR}/var/db/nova/instances ${STAGEDIR}/var/log/nova
 	${INSTALL_DATA} ${WRKDIR}/nova.conf.sample ${STAGEDIR}${NOVA_ETCDIR}/nova.conf.sample
 	${INSTALL_DATA} ${WRKSRC}/etc/nova/api-paste.ini ${STAGEDIR}${NOVA_ETCDIR}/api-paste.ini.sample
 
-# Examples must never overwrite an administrator's configuration.
+# Samples must never overwrite an administrator's configuration.
 post-stage:
-	@${PYTHON_CMD} ${.CURDIR}/../tests/check-config-stage.py nova ${STAGEDIR}${PREFIX} ${STAGEDIR}${PYTHON_SITELIBDIR}
+	@if ${FIND} ${STAGEDIR}${NOVA_ETCDIR} -type f ! -name '*.sample' | ${GREP} .; then \
+		${ECHO_MSG} "the files above are not installed as samples"; ${FALSE}; \
+	fi
+
+# The tests of the changes in files/; the whole suite takes hours.
+do-test:
+	@cd ${WRKDIR} && ${SETENV} HOME=${WRKDIR} PYTHONPATH=${STAGEDIR}${PYTHON_SITELIBDIR} \
+		${PYTHON_CMD} -m unittest -k bhyve -k bsd -k procfs -k xml_after_plug \
+		-k before_device_or_network -k while_the_guest_still_runs \
+		-k existing -k without_managed_save \
+		nova.tests.unit.network.test_os_vif_util \
+		nova.tests.unit.virt.libvirt.test_blockinfo \
+		nova.tests.unit.virt.libvirt.test_config \
+		nova.tests.unit.virt.libvirt.test_driver \
+		nova.tests.unit.virt.libvirt.test_guest \
+		nova.tests.unit.virt.libvirt.test_host \
+		nova.tests.unit.virt.libvirt.test_vif
 
 .include <bsd.port.mk>

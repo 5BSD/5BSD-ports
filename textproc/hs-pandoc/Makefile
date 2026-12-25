@@ -1,5 +1,6 @@
 PORTNAME=	pandoc
-DISTVERSION=	3.13
+DISTVERSION=	3.14
+PORTREVISION=	1
 CATEGORIES=	textproc haskell
 
 MAINTAINER=	haskell@FreeBSD.org
@@ -7,7 +8,7 @@ COMMENT=	Conversion between markup formats
 WWW=		https://pandoc.org/ \
 		https://hackage.haskell.org/package/pandoc
 
-LICENSE=	GPLv2+
+LICENSE=	GPL-2.0-or-later
 LICENSE_FILE=	${WRKSRC}/COPYING.md
 
 USES=		cabal cpe

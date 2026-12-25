@@ -1,5 +1,5 @@
-TIMESTAMP = 1793344217
-SHA256 (go/sysutils_opa/opa-v1.22.0/v1.22.0.mod) = 38e3c2ba97215a1f28cc67933c52c376d3deabe8a13bda3b7f20d98c36907f2f
-SIZE (go/sysutils_opa/opa-v1.22.0/v1.22.0.mod) = 5311
-SHA256 (go/sysutils_opa/opa-v1.22.0/v1.22.0.zip) = f4f07577a663aa7f24959aa215d3cb5e99b3e9bb2be2ff26a5cfe7a38c802007
-SIZE (go/sysutils_opa/opa-v1.22.0/v1.22.0.zip) = 45649280
+TIMESTAMP = 1797646000
+SHA256 (go/sysutils_opa/opa-v1.23.3/v1.23.3.mod) = c21d1a62c48db0c61d557d3be9905782ef974895f560c66fd213712fad03f82c
+SIZE (go/sysutils_opa/opa-v1.23.3/v1.23.3.mod) = 5319
+SHA256 (go/sysutils_opa/opa-v1.23.3/v1.23.3.zip) = 7dacde30dd11f97c8d4da6d1bfaa607c821cb1f1babb5d1e49627af9da8f1720
+SIZE (go/sysutils_opa/opa-v1.23.3/v1.23.3.zip) = 46088468

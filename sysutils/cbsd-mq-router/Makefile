@@ -1,6 +1,6 @@
 PORTNAME=	cbsd-mq-router
 PORTVERSION=	0.2
-PORTREVISION=	48
+PORTREVISION=	50
 CATEGORIES=	sysutils
 
 MAINTAINER=	olevole@olevole.ru

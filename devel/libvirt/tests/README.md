@@ -1,9 +1,9 @@
 # FreeBSD libvirt memory-stat regression
 
-After applying the devel/libvirt port patches to libvirt 12.9.0, run on a
+After `make patch`, run on a
 FreeBSD/5BSD host with Python 3 and the system C compiler:
 
-    PYTHON=/usr/local/bin/python3.12 ./check-memstats.sh /path/to/patched/libvirt-12.9.0
+    PYTHON=/usr/local/bin/python3.12 ./check-memstats.sh /path/to/patched/libvirt
 
 The harness extracts `virHostMemGetStatsFreeBSD` from that source, compiles it
 with minimal libvirt API shims, and tests actual host sysctls alongside injected

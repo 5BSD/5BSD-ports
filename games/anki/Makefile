@@ -1,5 +1,5 @@
 PORTNAME=	anki
-DISTVERSION=	26.09.4
+DISTVERSION=	26.11
 # Don't forget to update ${_MY_BUILDHASH} if DISTVERSION changes
 CATEGORIES=	games education python
 
@@ -39,13 +39,14 @@ RUN_DEPENDS=	lame:audio/lame \
 		${PYTHON_PKGNAMEPREFIX}waitress>=2.0.0:www/py-waitress@${PY_FLAVOR}
 
 # USES=ssl is required for the compilation of the Rust code
-USES=		cargo desktop-file-utils ninja nodejs:build npm:yarn4 pyqt:6 \
+USES=		cargo cpe desktop-file-utils ninja nodejs:build npm:yarn4 pyqt:6 \
 	        python shebangfix ssl
 USE_GITHUB=	yes
+CPE_VENDOR=	ankitects
 GH_ACCOUNT=	ankitects
 # Translation files
-GH_TUPLE=	ankitects:anki-core-i18n:4992570:ftlrslib \
-		ankitects:anki-desktop-ftl:8a58eb9:ftlextra
+GH_TUPLE=	ankitects:anki-core-i18n:63a316b:ftlrslib \
+		ankitects:anki-desktop-ftl:5f3558d:ftlextra
 
 USE_PYQT=	pyqt6 sip:build webengine
 
@@ -58,6 +59,8 @@ CARGO_INSTALL=	no
 
 CARGO_TARGET_DIR=	${WRKSRC}/out/rust
 
+NPM_PREFETCH_ARCHS=	amd64 aarch64 powerpc64le
+
 # Variables used by the "runner" build system
 MAKE_ENV+=	NODE_BINARY=${LOCALBASE}/bin/node \
 		NODE_OPTIONS=--max-old-space-size=1024 \
@@ -69,6 +72,7 @@ MAKE_ENV+=	NODE_BINARY=${LOCALBASE}/bin/node \
 		UV_NO_BUILD_ISOLATION=1 \
 		UV_OFFLINE=1 \
 		out=${WRKSRC}/out
+
 # If RELEASE is unset the "runner" build system omits the
 # "--release" flag for cargo(1).
 .if !defined(WITH_DEBUG)
@@ -110,8 +114,9 @@ EXTRACT_ONLY=	${_DISTFILES:Nesbuild-wasm-*:Nwasm-node-*}
 .endif
 
 .if ${ARCH} == powerpc64le
-# Resolve the platform-specific node modules for amd64, as the prefetched
-# archive in distinfo was created there.  They are not used.
+# Resolve the platform-specific node modules for amd64 (they are not used),
+# so that the archive is identical to the amd64 one.  To update distinfo,
+# copy the amd64 archive to the powerpc64le name before running makesum.
 NPM_CACHE_SETUP_CMD=	${SH} -c "${NPM_CMDNAME} config set enableGlobalCache false; \
 			${NPM_CMDNAME} config set cacheFolder \"./${NPM_MODULE_CACHE}\"; \
 			${NPM_CMDNAME} config set supportedArchitectures.cpu --json '[\"x64\"]'"
@@ -120,7 +125,7 @@ NPM_CACHE_SETUP_CMD=	${SH} -c "${NPM_CMDNAME} config set enableGlobalCache false
 # Should contain the most recent commit that reflects ${DISTVERSION} and must
 # be exactly 8 digits otherwise the check for newer versions won't work as
 # expected.
-_MY_BUILDHASH=	c06370ff
+_MY_BUILDHASH=	3bd44804
 # Remove ${CARGO_BUILD_TARGET} from ${CARGO_ENV} to avoid problems with
 # hardcoded paths as the "runner" build system expects its components
 # in ${WRKSRC}/out/rust/debug

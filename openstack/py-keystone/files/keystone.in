@@ -1,63 +1,71 @@
 #!/bin/sh
-#
+
 # PROVIDE: keystone
-# REQUIRE: LOGIN
+# REQUIRE: LOGIN NETWORKING
 # KEYWORD: shutdown
 #
-# Add the following lines to /etc/rc.conf to run the Keystone API:
+# Add the following line to /etc/rc.conf to run the Keystone identity API:
+# keystone_enable="YES"
 #
-# keystone_enable (bool):	Set to "YES" to enable Keystone.  Default: "NO".
-# keystone_bind (str):		Listen address (gunicorn --bind).
-#				Default: "127.0.0.1:5000".
-# keystone_timeout (int):	Gunicorn worker timeout in seconds. Default: "300".
-# keystone_workers (int):	Gunicorn worker processes.  Default: "1"; the
-#				SQLite sample takes one writer at a time, so
-#				raise it only with a server database.
-# keystone_user (str):		Default: "%%USERS%%".
-# keystone_group (str):		Default: "%%GROUPS%%".
-# keystone_logdir (str):	Default: "/var/log/keystone".
-# keystone_gunicorn_args (str):	More gunicorn arguments.  Default: "".
+# keystone_bind (str):	Listen address (gunicorn --bind).
+#			Default: 127.0.0.1:5000 (loopback only)
+# keystone_workers (int):	Gunicorn worker processes.  Default: 1
+#			SQLite takes one writer at a time: raise it only
+#			with a server database.
+# keystone_timeout (int):	Seconds before gunicorn replaces a worker that
+#			does not answer.  Default: 300
+# keystone_logdir (path):	Default: /var/log/keystone
+# keystone_gunicorn_args (str):	More gunicorn arguments.  Default: none
+# keystone_user (str):	Default: %%USERS%%
+# keystone_group (str):	Default: %%GROUPS%%
 #
-# The API reads %%PREFIX%%/etc/keystone/keystone.conf.  The database, the
-# key repositories and the bootstrap identity are set up with
-# keystone-manage before the first start (see pkg-message).
+# It reads %%PREFIX%%/etc/keystone/keystone.conf.  Set up the database, the key
+# repositories and the first administrator before the first start: pkg-message.
 
 . /etc/rc.subr
 
 name=keystone
+desc="OpenStack identity API"
 rcvar=keystone_enable
 
-load_rc_config $name
+load_rc_config "$name"
 
-: ${keystone_enable:=NO}
-: ${keystone_bind:=127.0.0.1:5000}
+: ${keystone_enable:="NO"}
+: ${keystone_bind:="127.0.0.1:5000"}
 : ${keystone_workers:=1}
 : ${keystone_timeout:=300}
-: ${keystone_user:=%%USERS%%}
-: ${keystone_group:=%%GROUPS%%}
-: ${keystone_logdir:=/var/log/keystone}
-: ${keystone_gunicorn_args:=}
+: ${keystone_logdir:="/var/log/keystone"}
+: ${keystone_gunicorn_args:=""}
+: ${keystone_user:="%%USERS%%"}
+: ${keystone_group:="%%GROUPS%%"}
 
-pidfile=/var/run/keystone/${name}.pid
-command=/usr/sbin/daemon
-command_args="-P ${pidfile} -f -S -T ${name} \
-    %%PYTHON_CMD%% -m gunicorn --bind ${keystone_bind} \
-    --workers ${keystone_workers} \
-    --timeout ${keystone_timeout} \
-    --control-socket /var/run/keystone/gunicorn.ctl \
-    --error-logfile ${keystone_logdir}/gunicorn.log \
-    --access-logfile ${keystone_logdir}/access.log \
-    ${keystone_gunicorn_args} keystone.wsgi.api:application"
+# daemon(8) stays privileged to supervise; it starts the service as the account.
+_keystone_runas=${keystone_user}
+_keystone_group=${keystone_group}
+unset keystone_user keystone_group
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -S -T ${name} -P ${pidfile} -u ${_keystone_runas} \
+	%%PYTHON_CMD%% -m gunicorn --bind ${keystone_bind} \
+	--workers ${keystone_workers} --timeout ${keystone_timeout} \
+	--control-socket /var/run/keystone/${name}-gunicorn.ctl \
+	--error-logfile ${keystone_logdir}/gunicorn.log \
+	--access-logfile ${keystone_logdir}/access.log \
+	${keystone_gunicorn_args} keystone.wsgi.api:application"
 required_files="%%PREFIX%%/etc/keystone/keystone.conf"
-start_precmd="keystone_precmd"
-# rc.subr runs the command as ${keystone_user} (su -m), so daemon(8) and its
-# pidfile directory belong to that account; precmd runs as root.
 
-keystone_precmd()
+start_precmd="keystone_prestart"
+
+keystone_prestart()
 {
-	install -d -o ${keystone_user} -g ${keystone_group} -m 0755 /var/run/keystone
-	install -d -o ${keystone_user} -g ${keystone_group} -m 0750 \
-	    ${keystone_logdir}
+	install -d -o "${_keystone_runas}" -g "${_keystone_group}" -m 0750 \
+	    /var/run/keystone "${keystone_logdir}"
+	# daemon(8) reports success even if the service cannot read its
+	# configuration and exits: say so here instead.
+	if ! /usr/bin/su -m "${_keystone_runas}" -c "test -r '%%PREFIX%%/etc/keystone/keystone.conf'"; then
+		err 1 "${_keystone_runas} cannot read %%PREFIX%%/etc/keystone/keystone.conf"
+	fi
 }
 
 run_rc_command "$1"

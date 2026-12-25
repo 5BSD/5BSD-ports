@@ -1,6 +1,6 @@
---- chrome/browser/media_galleries/media_file_system_registry.cc.orig	2026-10-31 12:09:36 UTC
+--- chrome/browser/media_galleries/media_file_system_registry.cc.orig	2026-11-30 23:13:45 UTC
 +++ chrome/browser/media_galleries/media_file_system_registry.cc
-@@ -573,7 +573,12 @@ class MediaFileSystemRegistry::MediaFileSystemContextI
+@@ -579,7 +579,12 @@ MediaFileSystemRegistry::MediaFileSystemRegistry()
  // Constructor in 'private' section because depends on private class definition.
  MediaFileSystemRegistry::MediaFileSystemRegistry()
      : file_system_context_(new MediaFileSystemContextImpl) {

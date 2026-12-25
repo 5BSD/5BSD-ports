@@ -1,0 +1,14 @@
+--- tests/unicode1.sub.orig
++++ tests/unicode1.sub
+@@ -118,8 +118,9 @@
+ )
+ 
+ # this locale causes problems all over the place
+-if locale -a | grep -i '^zh_TW\.big5' >/dev/null ; then
+-	TestCodePage zh_TW.BIG5 zh_TW_BIG5
++zh_tw_big5_locale=$(locale -a | grep -i '^zh_TW\.big5$' | head -n 1)
++if [ -n "$zh_tw_big5_locale" ]; then
++	TestCodePage "$zh_tw_big5_locale" zh_TW_BIG5
+ else
+ 	localewarn zh_TW.BIG5
+ fi

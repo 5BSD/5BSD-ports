@@ -1,6 +1,6 @@
 PORTNAME=	neutron
 DISTVERSION=	29.0.0
-PORTREVISION=	2
+PORTREVISION=	3
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -9,9 +9,8 @@ MAINTAINER=	ports@5bsd.org
 COMMENT=	OpenStack networking service
 WWW=		https://docs.openstack.org/neutron/latest/
 
-# Qualified as an API server only (ML2 without a mechanism driver; see
-# pkg-message and openstack/README.5BSD).  The agents in this package are
-# Linux-oriented and are not supported on 5BSD.
+# Only neutron-server is supported.  The agents in this package are made for
+# Linux.
 
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
@@ -87,9 +86,21 @@ NO_ARCH=	yes
 OPENSTACK_BUILD_SITE?=	${LOCALBASE}/share/openstack-build/${PYTHON_VER}/lib/python${PYTHON_VER}/site-packages
 MAKE_ENV+=	PYTHONPATH=${OPENSTACK_BUILD_SITE}
 
+OPTIONS_DEFINE=	FABRIC
+FABRIC_DESC=	Port binding for the network fabric of 5BSD
+# Not in upstream Neutron: the server's part of networking-5bsd.
+FABRIC_EXTRA_PATCHES=	${FILESDIR}/extra-patch-fabric
+FABRIC_TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}ddt>=0:devel/py-ddt@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}fixtures>=0:devel/py-fixtures@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}oslotest>=0:devel/py-oslotest@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}testresources>=0:devel/py-testresources@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}testscenarios>=0:devel/py-testscenarios@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}testtools>=0:devel/py-testtools@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}webtest>=0:www/py-webtest@${PY_FLAVOR}
+
 CONFLICTS_INSTALL=	py??-neutron-*
 NEUTRON_ETCDIR=	${PREFIX}/etc/neutron
-PLIST_FILES=	"@sample etc/neutron/neutron.conf.sample" \
+PLIST_FILES=	"@sample(root,neutron,0640) etc/neutron/neutron.conf.sample" \
 		"@sample etc/neutron/api-paste.ini.sample" \
 		"@sample etc/neutron/plugins/ml2/ml2_conf.ini.sample" \
 		"@dir(neutron,neutron,0750) /var/db/neutron" \
@@ -112,8 +123,19 @@ post-install:
 	${INSTALL_DATA} ${WRKSRC}/etc/neutron/api-paste.ini ${STAGEDIR}${NEUTRON_ETCDIR}/api-paste.ini.sample
 	${INSTALL_DATA} ${FILESDIR}/ml2_conf.ini.sample ${STAGEDIR}${NEUTRON_ETCDIR}/plugins/ml2/ml2_conf.ini.sample
 
-# Examples must never overwrite an administrator's configuration.
+# Samples must never overwrite an administrator's configuration.
 post-stage:
-	@${PYTHON_CMD} ${.CURDIR}/../tests/check-config-stage.py neutron ${STAGEDIR}${PREFIX} ${STAGEDIR}${PYTHON_SITELIBDIR}
+	@if ${FIND} ${STAGEDIR}${NEUTRON_ETCDIR} -type f ! -name '*.sample' | ${GREP} .; then \
+		${ECHO_MSG} "the files above are not installed as samples"; ${FALSE}; \
+	fi
+
+# The tests of the FABRIC option's change.
+do-test-FABRIC-on:
+	@cd ${WRKDIR} && ${SETENV} HOME=${WRKDIR} PYTHONPATH=${STAGEDIR}${PYTHON_SITELIBDIR} \
+		${PYTHON_CMD} -m unittest -k fabric -k 5bsd -k fenced \
+		-k update_port_status_if_revision \
+		neutron.tests.unit.agent.test_rpc \
+		neutron.tests.unit.plugins.ml2.test_plugin \
+		neutron.tests.unit.plugins.ml2.test_rpc
 
 .include <bsd.port.mk>

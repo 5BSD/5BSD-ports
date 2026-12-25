@@ -1,0 +1,54 @@
+--- psutil/arch/freebsd/cpu.c.before
++++ psutil/arch/freebsd/cpu.c
+@@ -21,6 +21,7 @@
+ #include <devstat.h>
+ 
+ #include "../../arch/all/init.h"
++#include "counter_compat.h"
+ 
+ 
+ PyObject *
+@@ -110,31 +111,26 @@
+ 
+ PyObject *
+ psutil_cpu_stats(PyObject *self, PyObject *args) {
+-    unsigned int v_soft;
+-    unsigned int v_intr;
+-    unsigned int v_syscall;
+-    unsigned int v_trap;
+-    unsigned int v_swtch;
+-    size_t size = sizeof(v_soft);
++    uint64_t v_soft, v_intr, v_syscall, v_trap, v_swtch;
+ 
+-    if (psutil_sysctlbyname("vm.stats.sys.v_soft", &v_soft, size) != 0)
++    if (psutil_counter_by_name("vm.stats.sys.v_soft", &v_soft) != 0)
+         return NULL;
+-    if (psutil_sysctlbyname("vm.stats.sys.v_intr", &v_intr, size) != 0)
++    if (psutil_counter_by_name("vm.stats.sys.v_intr", &v_intr) != 0)
+         return NULL;
+-    if (psutil_sysctlbyname("vm.stats.sys.v_syscall", &v_syscall, size) != 0)
++    if (psutil_counter_by_name("vm.stats.sys.v_syscall", &v_syscall) != 0)
+         return NULL;
+-    if (psutil_sysctlbyname("vm.stats.sys.v_trap", &v_trap, size) != 0)
++    if (psutil_counter_by_name("vm.stats.sys.v_trap", &v_trap) != 0)
+         return NULL;
+-    if (psutil_sysctlbyname("vm.stats.sys.v_swtch", &v_swtch, size) != 0)
++    if (psutil_counter_by_name("vm.stats.sys.v_swtch", &v_swtch) != 0)
+         return NULL;
+ 
+     return Py_BuildValue(
+-        "IIIII",
+-        v_swtch,  // ctx switches
+-        v_intr,  // interrupts
+-        v_soft,  // software interrupts
+-        v_syscall,  // syscalls
+-        v_trap  // traps
++        "KKKKK",
++        (unsigned long long)v_swtch,  // ctx switches
++        (unsigned long long)v_intr,  // interrupts
++        (unsigned long long)v_soft,  // software interrupts
++        (unsigned long long)v_syscall,  // syscalls
++        (unsigned long long)v_trap  // traps
+     );
+ }
+ 

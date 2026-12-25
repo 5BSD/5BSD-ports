@@ -1,5 +1,6 @@
 PORTNAME=	openstack-placement
 DISTVERSION=	16.0.0
+PORTREVISION=	1
 DISTNAME=	openstack_placement-${DISTVERSION}
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
@@ -44,7 +45,7 @@ NO_ARCH=	yes
 CONFLICTS_INSTALL=	py??-openstack-placement-*
 
 PLACEMENT_ETCDIR=	${PREFIX}/etc/placement
-PLIST_FILES=	"@sample etc/placement/placement.conf.sample" \
+PLIST_FILES=	"@sample(root,placement,0640) etc/placement/placement.conf.sample" \
 		"@dir(placement,placement,0750) /var/db/placement" \
 		"@dir(placement,placement,0750) /var/log/placement"
 SUB_FILES=	placement.conf.sample pkg-message

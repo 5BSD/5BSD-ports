@@ -1,5 +1,5 @@
-TIMESTAMP = 1793815492
-SHA256 (go/sysutils_opentofu/opentofu-v1.13.5/v1.13.5.mod) = 9e8610aaccda13a0323db53ebd0695c0e131e7e1b52d8bd917a48bce38c1316c
-SIZE (go/sysutils_opentofu/opentofu-v1.13.5/v1.13.5.mod) = 15023
-SHA256 (go/sysutils_opentofu/opentofu-v1.13.5/v1.13.5.zip) = 72159c56065594605bfd913766092369df295a1af2fe28f0ac81bc76cabf44cc
-SIZE (go/sysutils_opentofu/opentofu-v1.13.5/v1.13.5.zip) = 8114348
+TIMESTAMP = 1796295086
+SHA256 (go/sysutils_opentofu/opentofu-v1.13.11/v1.13.11.mod) = 13621d5678c783f891ac12c74de8d118e934ce845a7bb2ef5ce81f8ebcbd86ac
+SIZE (go/sysutils_opentofu/opentofu-v1.13.11/v1.13.11.mod) = 15023
+SHA256 (go/sysutils_opentofu/opentofu-v1.13.11/v1.13.11.zip) = 9de6d7ed83ddf08d9b478690ae27ff171c7609ec201218c1c0a1d599ffe152b6
+SIZE (go/sysutils_opentofu/opentofu-v1.13.11/v1.13.11.zip) = 8134500

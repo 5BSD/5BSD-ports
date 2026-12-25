@@ -6,7 +6,7 @@
  	}
 +	if runtime.GOOS == "freebsd" {
 +		resources := req.GetConfig().GetLinux().GetResources()
-+		if err := validatePlatformResourceCreate(resources); err != nil {
++		if err := validatePlatformResourceCreateWith(resources, s.rdomCaps(ctx, req.GetPodSandboxId())); err != nil {
 +			return nil, err
 +		}
 +		if len(resources.GetHugepageLimits()) != 0 {

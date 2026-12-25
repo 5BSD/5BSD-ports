@@ -1,6 +1,6 @@
 PORTNAME=	keystone
 DISTVERSION=	30.0.0
-PORTREVISION=	2
+PORTREVISION=	3
 CATEGORIES=	openstack python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
@@ -57,7 +57,7 @@ NO_ARCH=	yes
 
 KEYSTONE_ETCDIR=	${PREFIX}/etc/keystone
 PLIST_FILES=	"@sample etc/keystone/sso_callback_template.html.sample" \
-		"@sample etc/keystone/keystone.conf.sample" \
+		"@sample(root,keystone,0640) etc/keystone/keystone.conf.sample" \
 		"@dir(keystone,keystone,0750) /var/db/keystone" \
 		"@dir(keystone,keystone,0750) /var/log/keystone"
 CONFLICTS_INSTALL=	py??-keystone-*
@@ -67,7 +67,9 @@ USE_RC_SUBR=	keystone
 USERS=		keystone
 GROUPS=		keystone
 
-OPTIONS_DEFINE=	LDAP
+PORTDOCS=	README.5BSD
+
+OPTIONS_DEFINE=	DOCS LDAP
 LDAP_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}python-ldap>=3.0.0:net/py-python-ldap@${PY_FLAVOR} \
 			${PYTHON_PKGNAMEPREFIX}ldappool>=2.3.1:net/py-ldappool@${PY_FLAVOR}
 
@@ -84,6 +86,10 @@ post-patch:
 		${WRKSRC}/keystone/conf/saml.py \
 		${WRKSRC}/keystone/conf/credential.py \
 		${WRKSRC}/keystone/conf/constants.py
+
+post-install-DOCS-on:
+	@${MKDIR} ${STAGEDIR}${DOCSDIR}
+	${INSTALL_DATA} ${.CURDIR}/README.5BSD ${STAGEDIR}${DOCSDIR}
 
 post-install:
 	${MKDIR} ${STAGEDIR}${KEYSTONE_ETCDIR} ${STAGEDIR}/var/db/keystone \

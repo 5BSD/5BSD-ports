@@ -1,13 +1,13 @@
 PORTNAME=	pyyaml
-DISTVERSION=	6.0.3
-PORTREVISION=	1
+PORTVERSION=	6.0.4
 CATEGORIES=	devel python
 MASTER_SITES=	PYPI
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 
 MAINTAINER=	python@FreeBSD.org
-COMMENT=	Python YAML parser
-WWW=		https://pyyaml.org/
+COMMENT=	YAML parser and emitter for Python
+WWW=		https://pyyaml.org/ \
+		https://github.com/yaml/pyyaml
 
 LICENSE=	MIT
 LICENSE_FILE=	${WRKSRC}/LICENSE
@@ -17,6 +17,9 @@ BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}setuptools>=0:devel/py-setuptools@${PY_FLA
 
 USES=		cpe localbase python
 USE_PYTHON=	autoplist concurrent cython pep517 pytest
+
+TEST_ENV=	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1 \
+		PYTHONPATH=${STAGEDIR}${PYTHON_SITELIBDIR}
 
 OPTIONS_DEFINE=	LIBYAML EXAMPLES
 OPTIONS_DEFAULT=LIBYAML
@@ -29,10 +32,16 @@ LIBYAML_LIB_DEPENDS=	libyaml.so:textproc/libyaml
 .if ${PORT_OPTIONS:MLIBYAML}
 PEP517_BUILD_CONFIG_SETTING=	--config-json '{"pyyaml_build_config": "{\"include_dirs\": [\"${LOCALBASE}/include\"], \"library_dirs\": [\"${LOCALBASE}/lib\"]}"}'
 MAKE_ENV+=	PYYAML_FORCE_LIBYAML=1
+TEST_ENV+=	PYYAML_FORCE_LIBYAML=1
 .else
 MAKE_ENV+=	PYYAML_FORCE_LIBYAML=0
+TEST_ENV+=	PYYAML_FORCE_LIBYAML=0
+TEST_ARGS+=	--ignore=${WRKSRC}/tests/test_libyaml_recursion_control.py
 NO_ARCH=	yes
 .endif
+
+do-test:
+	cd ${WRKDIR} && ${SETENV} ${TEST_ENV} ${PYTHON_CMD} -m pytest -q -c /dev/null ${TEST_ARGS:NDESTDIR=*} ${WRKSRC}/tests
 
 post-install-EXAMPLES-on:
 	cd ${WRKSRC}/examples && ${COPYTREE_SHARE} . ${STAGEDIR}${EXAMPLESDIR}/

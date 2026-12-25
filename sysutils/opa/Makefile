@@ -1,6 +1,7 @@
 PORTNAME=	opa
 DISTVERSIONPREFIX=	v
-DISTVERSION=	1.22.0
+DISTVERSION=	1.23.3
+PORTREVISION=	1
 CATEGORIES=	sysutils
 
 MAINTAINER=	yuri@FreeBSD.org
@@ -11,12 +12,23 @@ WWW=		https://www.openpolicyagent.org/ \
 LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
-USES=		go:modules
+USES=		cpe go:modules
+CPE_VENDOR=	openpolicyagent
+CPE_PRODUCT=	open_policy_agent
+USE_RC_SUBR=	opa
 
 GO_MODULE=	github.com/open-policy-agent/opa
-# Test expects a Go runtime metric that is not present in this Go version/build
-GO_TESTFLAGS+=	-skip TestJSONSerialization
+
+USERS=		opa
+GROUPS=		opa
+
+SUB_FILES=	pkg-message
+SUB_LIST=	OPA_USER=${USERS}
 
 PLIST_FILES=	bin/${PORTNAME}
+PLIST_DIRS=	${ETCDIR_REL}/policies ${ETCDIR_REL}
+
+post-install:
+	@${MKDIR} ${STAGEDIR}${ETCDIR}/policies
 
 .include <bsd.port.mk>

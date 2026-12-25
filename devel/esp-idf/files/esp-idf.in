@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run the packaged ESP-IDF with the matching ports Python dependencies.
+IDF_PATH='%%PREFIX%%/share/esp-idf'
+ESP_IDF_VERSION='%%IDF_SERIES%%'
+IDF_PYTHON_ENV_PATH='%%PREFIX%%/share/esp-idf-python'
+IDF_TOOLS_PATH=${IDF_TOOLS_PATH:-'%%PREFIX%%/share/esp-idf-tools'}
+ESP_ROM_ELF_DIR=${ESP_ROM_ELF_DIR:-'%%PREFIX%%/share/esp-rom-elfs/'}
+ESP_ROM_ELF_DIR="${ESP_ROM_ELF_DIR%/}/"
+OPENOCD_SCRIPTS=${OPENOCD_SCRIPTS:-'%%PREFIX%%/esp-openocd/share/openocd/scripts'}
+PYTHONPATH="${IDF_PYTHON_ENV_PATH}/lib/python%%PYTHON_VER%%/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+PATH="%%PREFIX%%/esp-openocd/bin:%%PREFIX%%/riscv32-esp-elf-idf61/bin:$PATH"
+export IDF_PATH ESP_IDF_VERSION IDF_PYTHON_ENV_PATH IDF_TOOLS_PATH ESP_ROM_ELF_DIR OPENOCD_SCRIPTS PYTHONPATH PATH
+exec "${IDF_PYTHON_ENV_PATH}/bin/python" "${IDF_PATH}/tools/idf.py" "$@"

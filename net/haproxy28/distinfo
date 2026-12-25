@@ -1,3 +1,3 @@
-TIMESTAMP = 1792005151
-SHA256 (haproxy-2.8.31.tar.gz) = 8f2dd09cfdfe42bdc982c8615e7acb858e1815b10f296dfe5560e7f314dc6c80
-SIZE (haproxy-2.8.31.tar.gz) = 4477713
+TIMESTAMP = 1797067575
+SHA256 (haproxy-2.8.33.tar.gz) = bb968c3b241692c448672d4c90bddb1e759cdeaf0d4eab1178c734b162fd5f48
+SIZE (haproxy-2.8.33.tar.gz) = 4506925

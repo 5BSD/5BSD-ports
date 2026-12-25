@@ -18,6 +18,7 @@
     SUBDIR += bpl+
     SUBDIR += chirp
     SUBDIR += conserver-com
+    SUBDIR += cp210x-cfg
     SUBDIR += cqrlog
     SUBDIR += cubicsdr
     SUBDIR += cutecom
@@ -26,6 +27,7 @@
     SUBDIR += cyclonedds
     SUBDIR += dcf77pi
     SUBDIR += deforaos-phone
+    SUBDIR += dfu-buddy
     SUBDIR += dfu-programmer
     SUBDIR += dfu-util
     SUBDIR += digiham

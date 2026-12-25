@@ -1,0 +1,2 @@
+Pure Python Reed-Solomon encoder and decoder. This legacy major version is
+needed by software that has not yet adopted reedsolo 2.

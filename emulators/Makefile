@@ -12,6 +12,7 @@
     SUBDIR += atari800
     SUBDIR += azahar
     SUBDIR += bfe
+    SUBDIR += bobbin
     SUBDIR += bochs
     SUBDIR += bsvc
     SUBDIR += cannonball
@@ -69,6 +70,7 @@
     SUBDIR += libretro-bsnes
     SUBDIR += libretro-flycast
     SUBDIR += libretro-kronos
+    SUBDIR += libretro-np2kai
     SUBDIR += libretro-pcsx2
     SUBDIR += libretro-ppsspp
     SUBDIR += libretro-reicast
@@ -101,6 +103,7 @@
     SUBDIR += mupen64plus-video-glide64mk2
     SUBDIR += mupen64plus-video-rice
     SUBDIR += mupen64plus-video-z64
+    SUBDIR += mutsu
     SUBDIR += nemu
     SUBDIR += nestopia
     SUBDIR += o2em
@@ -135,6 +138,7 @@
     SUBDIR += rvvm
     SUBDIR += rvvm-devel
     SUBDIR += sameboy
+    SUBDIR += shadps4
     SUBDIR += simh
     SUBDIR += simh-hp2100
     SUBDIR += simh-hp3000
@@ -151,6 +155,7 @@
     SUBDIR += tme
     SUBDIR += tnylpo
     SUBDIR += tpm-emulator
+    SUBDIR += tsugaru
     SUBDIR += uae
     SUBDIR += ucon64
     SUBDIR += uconvert
@@ -177,6 +182,7 @@
     SUBDIR += virtualbox-ose-kmod-legacy
     SUBDIR += virtualbox-ose-legacy
     SUBDIR += visualboyadvance-m
+    SUBDIR += vita3k
     SUBDIR += vmips
     SUBDIR += vmsbackup
     SUBDIR += vmw
@@ -198,6 +204,7 @@
     SUBDIR += xemu
     SUBDIR += xen-kernel
     SUBDIR += xhomer
+    SUBDIR += xroar
     SUBDIR += xsystem35
     SUBDIR += xzx
     SUBDIR += yaze-ag

@@ -1,0 +1,8 @@
+OpenFGA is an authorization server that answers questions such as "may this
+user, or this agent acting for that user, read this document?".  Permissions
+are written as a model of types and relationships, in the style of Google's
+Zanzibar, and evaluated over HTTP or gRPC.
+
+Relationships are stored in PostgreSQL, MySQL or SQLite, or in memory.
+
+OpenFGA is an incubating project of the Cloud Native Computing Foundation.

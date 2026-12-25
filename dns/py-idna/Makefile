@@ -1,5 +1,5 @@
 PORTNAME=	idna
-PORTVERSION=	3.20
+PORTVERSION=	3.21
 CATEGORIES=	dns python
 MASTER_SITES=	PYPI \
 		https://github.com/kjd/idna/releases/download/v${PORTVERSION}/
@@ -13,9 +13,13 @@ LICENSE=	BSD3CLAUSE
 LICENSE_FILE=	${WRKSRC}/LICENSE.md
 
 BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}flit-core>=3.11<5:devel/py-flit-core@${PY_FLAVOR}
+TEST_DEPENDS=	${PYTHON_PKGNAMEPREFIX}hypothesis>=6.141.1:devel/py-hypothesis@${PY_FLAVOR}
 
-USES=		python
+USES=		cpe python
 USE_PYTHON=	autoplist concurrent pep517 unittest
+
+CPE_VENDOR=	kjd
+CPE_PRODUCT=	internationalized_domain_names_in_applications
 
 NO_ARCH=	yes
 
