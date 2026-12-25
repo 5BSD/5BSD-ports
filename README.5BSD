@@ -20,6 +20,120 @@ advances latest. Hardware staging belongs under /usr/obj, not a second
 configured hardware update repository or a home-directory repository.
 
 
+Ports 5BSD maintains that FreeBSD does not have (48, 2026-12-24)
+----------------------------------------------------------------
+Compared with FreeBSD ports 7ac8cdb2051b (2026-12-14), the last upstream commit
+merged here. A port is listed because this tree carries it, not because it is
+qualified: [BROKEN] ports are unfinished and refuse to build, and the README.5BSD or
+pkg-message of a port gives its limits. Port Makefiles hold the versions.
+
+  Identity, policy and agents
+    security/openfga                     Relationship-based authorization server (Google Zanzibar style)
+    security/spire                       SPIFFE Runtime Environment identity server and agent
+
+  Kubernetes and containers
+    sysutils/cri-o                       Experimental FreeBSD Kubernetes CRI runtime using ocijail
+    sysutils/cri-tools                   CLI and validation tools for the Kubernetes container runtime interface
+    sysutils/csi-driver-host-path        Kubernetes CSI sample filesystem host-path driver
+    sysutils/csi-external-provisioner    Upstream Kubernetes CSI dynamic volume provisioner
+    sysutils/csi-node-driver-registrar   Kubernetes CSI node registration service
+    sysutils/k8s-agnhost                 Native Kubernetes test fixture binaries
+    sysutils/kube-proxy                  Experimental FreeBSD Kubernetes kube-proxy for 5BSD qualification
+    sysutils/kubeadm                     Experimental FreeBSD Kubernetes kubeadm for 5BSD qualification
+    sysutils/kubelet                     Experimental FreeBSD Kubernetes kubelet for 5BSD qualification
+    sysutils/kubernetes-control-plane    Experimental native Kubernetes control-plane components for 5BSD
+    sysutils/kubernetes-pause            Static native Kubernetes pod sandbox process for 5BSD
+
+  5BSD applications and toolkit
+    sysutils/5bsd-imager                 Native 5BSD USB image writer with read-back verification
+    sysutils/5bsd-instruments            5BSD system instruments and BSDTrace recording GUI
+    x11-toolkits/flutter-engine          Native 5BSD Flutter GTK rendering engine
+
+  Languages
+    lang/mojo                            [BROKEN] Native Mojo compiler and language tools for 5BSD
+
+  Raspberry Pi Pico
+    devel/pico-sdk                       [BROKEN] Raspberry Pi Pico C/C++ SDK
+    devel/pico-sdk-suite                 [BROKEN] Raspberry Pi Pico SDK with native host tools
+    devel/picotool                       [BROKEN] Pico firmware and device management tool
+    devel/pioasm                         [BROKEN] PIO assembler for Raspberry Pi Pico microcontrollers
+    devel/riscv32-pico-elf               [BROKEN] Experimental native Pico 2 RISC-V cross toolchain
+
+  Espressif (ESP-IDF)
+    devel/esp-idf                        [BROKEN] Espressif IoT Development Framework
+    devel/esp-rom-elfs                   [BROKEN] RISC-V ROM symbols for Espressif debugging
+    devel/esp-toolchain-master           [BROKEN] Espressif ESP32 toolchain
+    devel/openocd-esp32                  [BROKEN] Espressif OpenOCD with native USB JTAG support
+    devel/py-click-esp-idf               Private Click for ESP-IDF Python tooling
+    devel/py-esp-coredump                Core dump processing for Espressif microcontrollers
+    devel/py-esp-idf-diag                Diagnostics for Espressif IoT Development Framework
+    devel/py-esp-idf-kconfig             Kconfig tooling for Espressif IoT Development Framework
+    devel/py-esp-idf-monitor             Serial monitor for Espressif IoT Development Framework
+    devel/py-esp-idf-nvs-partition-gen   ESP-IDF non-volatile storage partition image generator
+    devel/py-esp-idf-panic-decoder       Panic output decoder for Espressif IoT Development Framework
+    devel/py-esp-idf-sbom                SPDX SBOM generator for ESP-IDF projects
+    devel/py-esp-idf-size                Firmware size analysis for Espressif IoT Development Framework
+    devel/py-esp-pylib                   Shared Python utilities for Espressif tools
+    devel/py-freertos-gdb                FreeRTOS object inspection helpers for GDB
+    devel/py-idf-component-manager       Component manager for Espressif IoT Development Framework
+    devel/py-idf-drivers-gdb             GDB commands for inspecting ESP-IDF drivers
+    devel/py-pyclang                     Clang-tidy runner for Espressif projects
+    devel/py-pyparsing-esp-idf           Private pyparsing for ESP-IDF Python tooling
+    devel/py-reedsolo1                   Reed-Solomon codec compatible with Espressif esptool 5
+    devel/py-setuptools-esp-idf          Private setuptools for ESP-IDF Python tooling
+    devel/riscv32-esp-elf                [BROKEN] Espressif ESP32 toolchain for RISC-V-based MCUs
+    devel/riscv32-esp-elf-gdb            [BROKEN] Espressif GDB for RISC-V microcontrollers
+    security/py-cryptography-esp-idf     Private cryptography for ESP-IDF Python tooling
+
+  Python support
+    www/py-quart-trio012                 Python 3.12-compatible Trio support for Quart
+    www/py-quart022                      Python 3.12-compatible Quart for native port testing
+
+Add a port here in the commit that adds it, and remove it when FreeBSD takes
+it over. Print the current list with:
+
+  U=$(git merge-base freebsd/main HEAD)
+  l() { git ls-tree -r --name-only $1 | awk -F/ 'NF==3&&$3=="Makefile"&&$1!~/^(Mk|Tools|Templates)$/{print $1"/"$2}' | sort; }
+  l $U >/tmp/upstream; l HEAD | comm -13 /tmp/upstream -
+
+FreeBSD ports that carry a 5BSD change (118, 2026-12-24)
+--------------------------------------------------------
+FreeBSD or the upstream project maintains these; 5BSD keeps only its change.
+
+  archivers/zstd comms/iwmbt-firmware comms/py-esptool comms/py-pyserial
+  comms/rtlbt-firmware devel/bazel9 devel/bison devel/etcd36
+  devel/gcc-arm-embedded devel/glib20 devel/gnulib
+  devel/gobject-introspection devel/libffi devel/libuv devel/ninja
+  devel/p5-Locale-gettext devel/py-build devel/py-flit-core
+  devel/py-installer devel/py-jsonschema-rs devel/py-packaging
+  devel/py-pdm-backend devel/py-platformdirs devel/py-ply
+  devel/py-pydantic-core devel/py-pydantic-settings devel/py-pydantic2
+  devel/py-pyproject-hooks devel/py-pyproject-metadata devel/py-python-sbom
+  devel/py-pyyaml devel/py-setuptools devel/py-typing-inspection
+  devel/py-websockets devel/py-xmltodict dns/coredns dns/dnscrypt-proxy2
+  dns/py-idna emulators/qemu emulators/virtualbox-ose-legacy
+  filesystems/fusefs-libs filesystems/fusefs-libs3 filesystems/squashfuse
+  graphics/drm-612-kmod java/openjdk21 lang/dart lang/go lang/go126
+  lang/go127 lang/perl5.42 lang/python312 lang/tcl86 mail/spamd
+  misc/findutils misc/ggml misc/llama-cpp net-mgmt/chillispot
+  net-mgmt/collectd5 net-mgmt/coovachilli net-mgmt/ipacctd
+  net-mgmt/nagios-pf-plugin net-mgmt/ng_ipacct net-mgmt/p0f
+  net/containernetworking-plugins net/libdnet net/libpfctl net/librespeed-go
+  net/miniupnpd net/mpd5 net/proxy-suite net/py-uritools net/py-urllib3
+  net/relayd net/tcpmssd net/throttled net/ts-warp ports-mgmt/pkg
+  ports-mgmt/poudriere print/pnm2ppa security/bruteblock security/fwknop
+  security/knock security/ossec-hids security/ossec-hids-local
+  security/ossec-hids-local-config security/py-fail2ban security/sshguard
+  security/sslsplit security/suricata security/vuxml security/wazuh-agent
+  security/wazuh-manager shells/bash sysutils/conmon sysutils/k9s
+  sysutils/kubectl sysutils/minikube sysutils/mountsmb2 sysutils/ocijail
+  sysutils/opa sysutils/pflogx sysutils/pfstat sysutils/pftop
+  sysutils/podman sysutils/py-psutil sysutils/symon
+  textproc/py-charset-normalizer textproc/py-markdown-it-py
+  textproc/py-mdit-py-plugins textproc/py-packageurl-python
+  textproc/py-pygments textproc/py-textual www/libnghttp2 www/opencloud
+  www/py-quart www/py-quart-trio www/squid www/transproxy
+
 What 5BSD maintains beyond upstream FreeBSD
 -----------------------------------------
 SPIRE: security/spire (SPIRE 1.15.4 server and agent) has the unix workload
@@ -36,18 +150,11 @@ Upstream is the "freebsd" remote (https://git.freebsd.org/ports.git); later
 syncs merge freebsd/main, without rewriting history. Run
 Tools/scripts/5bsd-pf-check.sh after each merge. This is an inventory of the
 checkout, not a claim that every listed project is packaged or tested. Most
-of this tree remains upstream FreeBSD ports. The custom port origins are:
-
-  x11-toolkits/flutter-engine   0.1.0   Native Flutter GTK engine and tooling
-  sysutils/5bsd-instruments     0.3.9   Native Flutter instrumentation app
-  sysutils/5bsd-imager          0.2.0   Native Flutter image-writing app
-
-These ports name kory@5bsd.org as maintainer. The Flutter engine and its
+of this tree remains upstream FreeBSD ports; the 5BSD ports are listed above.
+The Flutter engine and its
 applications are amd64-only. Imager's application source lives under
 sysutils/5bsd-imager/files/app in this checkout. Category registrations,
 toolkit smoke tooling and this documentation are also local maintenance.
-Package versions here are an audit snapshot; port Makefiles remain
-authoritative.
 
 5BSD stays downstream of FreeBSD ports: take FreeBSD's port unless a 5BSD
 change is needed, and carry only that change. List the current delta with:
