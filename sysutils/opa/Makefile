@@ -17,10 +17,6 @@ CPE_PRODUCT=	open_policy_agent
 USE_RC_SUBR=	opa
 
 GO_MODULE=	github.com/open-policy-agent/opa
-# TestJSONSerialization compares the Prometheus Go collector's metrics with a
-# fixed list; the set depends on the Go release (go.mod declares go 1.26.0,
-# the port builds with GO_DEFAULT).  To be confirmed in a guest run.
-GO_TESTFLAGS+=	-skip TestJSONSerialization
 
 USERS=		opa
 GROUPS=		opa
