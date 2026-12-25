@@ -47,7 +47,10 @@ start_precmd=spire_agent_precmd
 # spire-agent as the user, so rc.subr itself must not switch users.
 _runas=${spire_agent_user}
 _rungroup=${spire_agent_group}
-unset spire_agent_user spire_agent_group
+# rc.subr gives ${name}_flags to ${command}, which is daemon(8) here: keep them
+# for the SPIRE program, at the end of command_args.
+_options=${flags:-${spire_agent_flags}}
+unset spire_agent_user spire_agent_group spire_agent_flags flags
 
 if [ -n "${spire_agent_logfile}" ]; then
 	_output="-o ${spire_agent_logfile}"
@@ -60,7 +63,7 @@ _limitcmd=
 if [ -n "${spire_agent_limits}" ]; then
 	_limitcmd="/usr/bin/limits ${spire_agent_limits}"
 fi
-command_args="-f -R ${spire_agent_restart_delay} -u ${_runas} -P ${pidfile} -p /var/run/spire/${name}.child.pid ${_output} ${_limitcmd} %%PREFIX%%/bin/spire-agent run -config ${spire_agent_config} ${spire_agent_flags}"
+command_args="-f -R ${spire_agent_restart_delay} -u ${_runas} -P ${pidfile} -p /var/run/spire/${name}.child.pid ${_output} ${_limitcmd} %%PREFIX%%/bin/spire-agent run -config ${spire_agent_config} ${_options}"
 
 spire_agent_precmd()
 {
