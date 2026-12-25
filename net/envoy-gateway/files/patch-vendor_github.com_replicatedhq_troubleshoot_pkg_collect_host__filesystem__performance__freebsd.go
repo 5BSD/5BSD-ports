@@ -1,4 +1,4 @@
---- /dev/null
+--- vendor/github.com/replicatedhq/troubleshoot/pkg/collect/host_filesystem_performance_freebsd.go.orig
 +++ vendor/github.com/replicatedhq/troubleshoot/pkg/collect/host_filesystem_performance_freebsd.go
 @@ -0,0 +1,10 @@
 +package collect

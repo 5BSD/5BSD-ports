@@ -1,6 +1,6 @@
 --- vendor/github.com/envoyproxy/gateway/internal/xds/translator/translator.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/xds/translator/translator.go
-@@ -201,6 +201,10 @@
+@@ -204,6 +204,10 @@
  	// ServiceURL is the URL of the global
  	// rate limit service.
  	ServiceURL string

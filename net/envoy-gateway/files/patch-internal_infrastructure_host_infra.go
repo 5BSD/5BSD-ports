@@ -30,7 +30,7 @@
  	infra := &Infra{
  		Paths:             paths,
  		Logger:            logger,
-@@ -108,14 +117,15 @@
+@@ -108,14 +117,17 @@
  		Stderr:            cfg.Stderr,
  		envoyRunner:       func_e.Run,
  		errors:            errors,
@@ -41,32 +41,35 @@
  
  // createSdsConfig creates the needing SDS config under certain directory.
  func createSdsConfig(dir string) error {
--	if err := file.Write(common.GetSdsCAConfigMapData(
++	// Certificates generated for host mode name the server localhost. Those made
++	// for Kubernetes, which may be provisioned here too, name it envoy-gateway.
+ 	if err := file.Write(common.GetSdsCAConfigMapData(
 -		filepath.Join(dir, XdsTLSCaFilename)),
-+	if err := file.Write(common.GetSdsCAConfigMapDataForServer(
 +		filepath.Join(dir, XdsTLSCaFilename), "localhost"),
  		filepath.Join(dir, common.SdsCAFilename)); err != nil {
  		return err
  	}
-@@ -149,7 +159,16 @@
+@@ -149,7 +161,18 @@
  	}
  
  	if !missing {
 -		// All files exist, nothing to do
-+		// All files exist and are kept.  A directory or a file that an
-+		// earlier version left open to other users is closed to them.
++		// All files exist and are kept. Close what an earlier version left open
++		// to other users. Certificates may also be provisioned by other means,
++		// for example as symbolic links or files of another owner; their modes
++		// are not ours to change and do not stop the proxy from using them.
 +		if err := file.RestrictPrivate(certPath); err != nil {
-+			return fmt.Errorf("failed to restrict cert directory: %w", err)
++			cfg.Logger.Error(err, "failed to restrict access to the certificate directory", "path", certPath)
 +		}
 +		for _, filename := range certFiles {
 +			if err := file.RestrictPrivate(filepath.Join(certPath, filename)); err != nil {
-+				return fmt.Errorf("failed to restrict %s: %w", filename, err)
++				cfg.Logger.Error(err, "failed to restrict access to a certificate file", "name", filename)
 +			}
 +		}
  		return nil
  	}
  
-@@ -159,8 +178,9 @@
+@@ -159,8 +182,9 @@
  		return fmt.Errorf("failed to generate certificates: %w", err)
  	}
  
@@ -78,7 +81,7 @@
  		return fmt.Errorf("failed to create cert directory: %w", err)
  	}
  
-@@ -172,7 +192,7 @@
+@@ -172,7 +196,7 @@
  	}
  
  	for filename, content := range certMap {

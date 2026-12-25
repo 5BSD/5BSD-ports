@@ -1,4 +1,4 @@
---- /dev/null
+--- internal/infrastructure/runner/ratelimit_failure_test.go.orig
 +++ internal/infrastructure/runner/ratelimit_failure_test.go
 @@ -0,0 +1,110 @@
 +// Copyright Envoy Gateway Authors

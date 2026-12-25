@@ -1,6 +1,6 @@
---- /dev/null
+--- vendor/github.com/envoyproxy/gateway/internal/infrastructure/host/ratelimit_child_freebsd_test.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/infrastructure/host/ratelimit_child_freebsd_test.go
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,429 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
 +// The full text of the Apache license is available in the LICENSE file at
@@ -36,6 +36,8 @@
 +	"testing"
 +	"time"
 +	"unsafe"
++
++	"github.com/stretchr/testify/require"
 +
 +	egv1a1 "github.com/envoyproxy/gateway/api/v1alpha1"
 +	"github.com/envoyproxy/gateway/internal/envoygateway/config"
@@ -189,21 +191,13 @@
 +// given mode and returns the lifeline the child reads.
 +func rateLimitTestDir(t *testing.T, dir, mode string) *os.File {
 +	t.Helper()
-+	if err := os.MkdirAll(dir, 0o750); err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, os.MkdirAll(dir, 0o750))
 +	fifo := filepath.Join(dir, rateLimitTestLifeline)
-+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-+		t.Fatalf("mkfifo %s: %v", fifo, err)
-+	}
-+	if err := os.WriteFile(filepath.Join(dir, rateLimitTestMode), []byte(mode), 0o600); err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
++	require.NoError(t, os.WriteFile(filepath.Join(dir, rateLimitTestMode), []byte(mode), 0o600))
 +	// Reading and writing: the open does not wait for the child.
 +	lifeline, err := os.OpenFile(fifo, os.O_RDWR, 0)
-+	if err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, err)
 +	t.Cleanup(func() { _ = lifeline.Close() })
 +	return lifeline
 +}
@@ -215,26 +209,20 @@
 +func rateLimitTestOutput(t *testing.T, ctx context.Context) (output, child *os.File) {
 +	t.Helper()
 +	output, child, err := os.Pipe()
-+	if err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, err)
 +	t.Cleanup(func() {
 +		_ = child.Close()
 +		_ = output.Close()
 +	})
 +	deadline, _ := ctx.Deadline()
-+	if err := output.SetReadDeadline(deadline); err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, output.SetReadDeadline(deadline))
 +	return output, child
 +}
 +
 +func readRateLimitChildReport(t *testing.T, output *os.File) rateLimitChildReport {
 +	t.Helper()
 +	var report rateLimitChildReport
-+	if err := json.NewDecoder(output).Decode(&report); err != nil {
-+		t.Fatalf("the rate-limit test child sent no report: %v", err)
-+	}
++	require.NoError(t, json.NewDecoder(output).Decode(&report))
 +	return report
 +}
 +
@@ -242,9 +230,8 @@
 +// pipe has exited.
 +func awaitRateLimitChildrenGone(t *testing.T, output *os.File) {
 +	t.Helper()
-+	if _, err := io.Copy(io.Discard, output); err != nil {
-+		t.Fatalf("the rate-limit service still runs: %v", err)
-+	}
++	_, err := io.Copy(io.Discard, output)
++	require.NoError(t, err, "the rate-limit service still runs")
 +}
 +
 +// rateLimitTestService is a host manager whose rate-limit service is a test
@@ -272,9 +259,7 @@
 +	output, child := rateLimitTestOutput(t, ctx)
 +	manager.Stdout, manager.Stderr = child, os.Stderr
 +	exe, err := os.Executable()
-+	if err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, err)
 +	rateLimitTestBinary(t, exe)
 +	// The environment the test program was started with passes no setting
 +	// to the service; a test names the variables it wants passed.
@@ -282,9 +267,7 @@
 +		name, _, _ := strings.Cut(variable, "=")
 +		if strings.HasPrefix(name, rateLimitPassThroughPrefix) {
 +			t.Setenv(name, "") // restores the variable when the test ends
-+			if err := os.Unsetenv(name); err != nil {
-+				t.Fatal(err)
-+			}
++			require.NoError(t, os.Unsetenv(name))
 +		}
 +	}
 +	t.Cleanup(func() {
@@ -303,12 +286,8 @@
 +func (s *rateLimitTestService) start(t *testing.T) rateLimitChildReport {
 +	t.Helper()
 +	err := s.manager.CreateOrUpdateRateLimitInfra(context.Background())
-+	if closeErr := s.child.Close(); closeErr != nil {
-+		t.Fatal(closeErr)
-+	}
-+	if err != nil {
-+		t.Fatalf("start the rate-limit test child: %v", err)
-+	}
++	require.NoError(t, s.child.Close())
++	require.NoError(t, err)
 +	return readRateLimitChildReport(t, s.output)
 +}
 +
@@ -329,9 +308,7 @@
 +	if !slices.Equal(report.Environ, want) {
 +		t.Errorf("service environment:\n got %q\nwant %q", report.Environ, want)
 +	}
-+	if err := service.manager.stopRateLimit(); err != nil {
-+		t.Fatalf("orderly stop: %v", err)
-+	}
++	require.NoError(t, service.manager.stopRateLimit())
 +	awaitRateLimitChildrenGone(t, service.output)
 +}
 +
@@ -339,13 +316,8 @@
 +func TestHostRateLimitChildParentDeathSignal(t *testing.T) {
 +	service := newRateLimitTestService(t, rateLimitChildStops, 0)
 +	report := service.start(t)
-+	if report.ParentPID != os.Getpid() {
-+		t.Fatalf("the service's parent is %d, this test is %d", report.ParentPID, os.Getpid())
-+	}
-+	if report.ParentDeathSignal != int(syscall.SIGKILL) {
-+		t.Fatalf("the service gets signal %d when its controller exits, want SIGKILL (%d)",
-+			report.ParentDeathSignal, int(syscall.SIGKILL))
-+	}
++	require.Equal(t, os.Getpid(), report.ParentPID)
++	require.Equal(t, int(syscall.SIGKILL), report.ParentDeathSignal)
 +}
 +
 +// A controller that is killed, and so stops nothing, does not leave the
@@ -360,17 +332,13 @@
 +	rateLimitTestDir(t, controllerDir, rateLimitChildController)
 +	output, child := rateLimitTestOutput(t, ctx)
 +	exe, err := os.Executable()
-+	if err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, err)
 +	controller := exec.Command(exe)
 +	controller.Dir = controllerDir
 +	controller.Env = []string{}
 +	controller.Stdout, controller.Stderr = child, os.Stderr
 +	controller.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-+	if err := controller.Start(); err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, controller.Start())
 +	reaped := false
 +	t.Cleanup(func() {
 +		if !reaped {
@@ -378,26 +346,24 @@
 +			_ = controller.Wait()
 +		}
 +	})
-+	if err := child.Close(); err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, child.Close())
 +	report := readRateLimitChildReport(t, output)
-+	if report.ParentPID != controller.Process.Pid {
-+		t.Fatalf("the service's parent is %d, the controller is %d", report.ParentPID, controller.Process.Pid)
-+	}
-+	if err := controller.Process.Kill(); err != nil {
-+		t.Fatal(err)
-+	}
++	require.Equal(t, controller.Process.Pid, report.ParentPID)
++	require.NoError(t, controller.Process.Kill())
 +	err = controller.Wait()
 +	reaped = true
 +	var exitErr *exec.ExitError
-+	if !errors.As(err, &exitErr) {
-+		t.Fatalf("the controller was not killed: %v", err)
-+	}
-+	if status, ok := exitErr.Sys().(syscall.WaitStatus); !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
-+		t.Fatalf("the controller was not killed: %v", err)
-+	}
++	require.ErrorAs(t, err, &exitErr)
++	requireKilled(t, exitErr)
 +	awaitRateLimitChildrenGone(t, output)
++}
++
++func requireKilled(t *testing.T, err *exec.ExitError) {
++	t.Helper()
++	status, ok := err.Sys().(syscall.WaitStatus)
++	require.True(t, ok)
++	require.True(t, status.Signaled(), err.Error())
++	require.Equal(t, syscall.SIGKILL, status.Signal())
 +}
 +
 +// A service that does not stop on request is killed when the stop grace is
@@ -414,15 +380,9 @@
 +	go func() { stopErr = service.manager.stopRateLimit(); close(stopped) }()
 +	lifecycleWait(t, service.ctx, stopped)
 +	var exitErr *exec.ExitError
-+	if !errors.As(stopErr, &exitErr) {
-+		t.Fatalf("stop of a service that ignores the request: got %v", stopErr)
-+	}
-+	if status, ok := exitErr.Sys().(syscall.WaitStatus); !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
-+		t.Fatalf("the service was not killed: %v", stopErr)
-+	}
-+	if !strings.HasPrefix(stopErr.Error(), "stop host rate-limit service: ") {
-+		t.Fatalf("the stop error does not say what failed: %v", stopErr)
-+	}
++	require.ErrorAs(t, stopErr, &exitErr)
++	requireKilled(t, exitErr)
++	require.ErrorContains(t, stopErr, "stop host rate-limit service: ")
 +	awaitRateLimitChildrenGone(t, service.output)
 +}
 +
@@ -455,29 +415,18 @@
 +					break
 +				}
 +			}
-+			if runnerErr == nil {
-+				t.Fatal("the service exited and no runner error was stored before the test deadline")
-+			}
-+			if runnerErr.Error() != exit.want {
-+				t.Fatalf("runner error:\n got %s\nwant %s", runnerErr, exit.want)
-+			}
-+			var exitErr *exec.ExitError
-+			if failed := errors.As(runnerErr, &exitErr); failed != (exit.status != 0) {
-+				t.Fatalf("runner error %v: carries an exit error: %t", runnerErr, failed)
-+			} else if failed && exitErr.ExitCode() != exit.status {
-+				t.Fatalf("exit status %d, want %d", exitErr.ExitCode(), exit.status)
-+			}
++			require.EqualError(t, runnerErr, exit.want)
 +			// The stop joins the exited service and reports a failed exit.
 +			err := service.manager.stopRateLimit()
-+			if exit.status == 0 && err != nil {
-+				t.Fatalf("stop after a clean exit: %v", err)
++			if exit.status == 0 {
++				require.NoError(t, err)
++			} else {
++				var exitErr *exec.ExitError
++				require.ErrorAs(t, runnerErr, &exitErr)
++				require.Equal(t, exit.status, exitErr.ExitCode())
++				require.ErrorAs(t, err, &exitErr)
 +			}
-+			if exit.status != 0 && !errors.As(err, &exitErr) {
-+				t.Fatalf("stop after a failed exit lost the failure: %v", err)
-+			}
-+			if service.manager.rateLimitProcess != nil {
-+				t.Fatal("the stop retained the exited service")
-+			}
++			require.Nil(t, service.manager.rateLimitProcess)
 +		})
 +	}
 +}

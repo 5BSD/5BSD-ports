@@ -1,4 +1,4 @@
---- /dev/null
+--- vendor/github.com/envoyproxy/gateway/cmd/envoy-gateway/root/runner_exit.go.orig
 +++ vendor/github.com/envoyproxy/gateway/cmd/envoy-gateway/root/runner_exit.go
 @@ -0,0 +1,63 @@
 +// Copyright Envoy Gateway Authors

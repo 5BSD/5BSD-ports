@@ -30,7 +30,19 @@
  
 -	adminLis, err := listen(ctx, "admin server", "tcp", fmt.Sprintf(":%d", flags.adminPort))
 +	adminLis, err := listen(ctx, "admin server", "tcp",
-+		net.JoinHostPort(flags.adminAddress, strconv.Itoa(flags.adminPort)))
++		adminListenAddress(flags.adminAddress, flags.adminPort))
  	if err != nil {
  		return err
  	}
+@@ -501,6 +505,11 @@
+ 	return lis, nil
+ }
+ 
++// adminListenAddress returns the TCP address of the admin server.
++func adminListenAddress(address string, port int) string {
++	return net.JoinHostPort(address, strconv.Itoa(port))
++}
++
+ // listenAddress returns the network and address for the given address flag.
+ func listenAddress(addrFlag string) (string, string) {
+ 	if after, ok := strings.CutPrefix(addrFlag, "unix://"); ok {

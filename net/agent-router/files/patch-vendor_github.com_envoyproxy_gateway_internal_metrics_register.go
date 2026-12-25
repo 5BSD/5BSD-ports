@@ -1,6 +1,6 @@
 --- vendor/github.com/envoyproxy/gateway/internal/metrics/register.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/metrics/register.go
-@@ -106,7 +106,11 @@
+@@ -107,7 +107,11 @@
  
  func (r *Runner) newOptions() (registerOptions, error) {
  	newOpts := registerOptions{}
