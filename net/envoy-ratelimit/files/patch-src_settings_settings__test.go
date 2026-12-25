@@ -1,6 +1,6 @@
---- src/settings/settings_test.go.orig
+--- src/settings/settings_test.go.orig	1979-11-30 00:00:00 UTC
 +++ src/settings/settings_test.go
-@@ -175,3 +175,20 @@
+@@ -175,3 +175,20 @@ func TestWeekRateLimitResetDay_InvalidPanics(t *testing.T) {
  
  	assert.Panics(t, func() { NewSettings() })
  }
