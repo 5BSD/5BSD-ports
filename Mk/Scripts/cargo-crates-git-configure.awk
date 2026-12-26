@@ -62,7 +62,66 @@ function get_source_dir(crate_source, crate_name,		git_info, path, in_package, p
 	return path
 }
 
-function find_replaced_crates(input, output,		in_patch_crates_io, line, cols) {
+# Scan one line of TOML.  Returns the change in the depth of [ and {, and
+# sets toml_bare to the line without its strings and comment.  A multi-line
+# string goes on to the next line through toml_str.
+function toml_scan(line,		i, n, c, depth) {
+	toml_bare = ""
+	depth = 0
+	n = length(line)
+	for (i = 1; i <= n; i++) {
+		c = substr(line, i, 1)
+		if (toml_str != "") {
+			if (c == "\\" && substr(toml_str, 1, 1) == "\"") {
+				i++
+			} else if (substr(line, i, length(toml_str)) == toml_str) {
+				i += length(toml_str) - 1
+				toml_str = ""
+			}
+			continue
+		}
+		if (c == "#") {
+			break
+		} else if (c == "\"" || c == "'") {
+			toml_str = substr(line, i, 3) == c c c ? c c c : c
+			i += length(toml_str) - 1
+			toml_bare = toml_bare c c
+			continue
+		} else if (c == "[" || c == "{") {
+			depth++
+		} else if (c == "]" || c == "}") {
+			depth--
+		}
+		toml_bare = toml_bare c
+	}
+	# A single-line string cannot go on past the end of its line.
+	if (length(toml_str) == 1) {
+		toml_str = ""
+	}
+	return depth
+}
+
+# Print one entry of [patch.crates-io], commented out in whole if it is a git
+# dependency.
+function flush_entry(output,		i, name, git) {
+	git = entry_bare ~ /[{,][ \t]*git[ \t]*=/
+	if (git) {
+		name = entry[1]
+		sub(/^[ \t]+/, "", name)
+		if (name ~ /^["']/) {
+			name = substr(name, 2, index(substr(name, 2), substr(name, 1, 1)) - 1)
+		} else {
+			sub(/[ \t]*=.*/, "", name)
+		}
+		replaced_crates[name] = 1
+	}
+	for (i = 1; i <= entry_len; i++) {
+		print (git ? "# " : "") entry[i] >output
+	}
+	entry_len = 0
+}
+
+function find_replaced_crates(input, output,		in_patch_crates_io, line, depth) {
 	delete replaced_crates
 # When Cargo.toml has constructs like this (e.g., www/miniserve, x11/wezterm )
 # [patch.crates-io]
@@ -70,21 +129,46 @@ function find_replaced_crates(input, output,		in_patch_crates_io, line, cols) {
 # cargo fails to find the replacements we setup.  Check for this
 # and replace with our own [patch.crates-io] section.
 # Note that we need to filter out the original patch section.
+# An entry may go on over several lines (an array or a table that is
+# still open), so the whole of it is commented out.
 	in_patch_crates_io = 0
+	entry_len = 0
+	toml_str = ""
 	while (getline line <input) {
-		if (in_patch_crates_io) {
-			if (line ~ /[ \t]*git[ \t]*=/ && line !~ /^[ \t]*#/) {
-				split(line, cols)
-				replaced_crates[cols[1]] = 1
-				print "# " line >output
-				continue
+		if (entry_len > 0) {
+			entry[++entry_len] = line
+			depth += toml_scan(line)
+			entry_bare = entry_bare " " toml_bare
+			if (depth <= 0 && toml_str == "") {
+				flush_entry(output)
 			}
-		} else if (line ~ /^[ \t]*\[[ \t]*patch\.crates-io[ \t]*\][ \t]*$/) {
+			continue
+		}
+		if (toml_str != "") {
+			# Inside a multi-line string
+			toml_scan(line)
+			print line >output
+			continue
+		}
+		if (line ~ /^[ \t]*\[[ \t]*patch\.crates-io[ \t]*\][ \t]*(#.*)?$/) {
 			in_patch_crates_io = 1
 		} else if (line ~ /^[ \t]*\[/) {
 			in_patch_crates_io = 0
+		} else if (in_patch_crates_io && line ~ /^[ \t]*[^# \t]/) {
+			entry_len = 1
+			entry[1] = line
+			depth = toml_scan(line)
+			entry_bare = toml_bare
+			if (depth <= 0 && toml_str == "") {
+				flush_entry(output)
+			}
+			continue
 		}
+		toml_scan(line)
 		print line >output
+	}
+	if (entry_len > 0) {
+		flush_entry(output)
 	}
 	close(input)
 	close(output)
