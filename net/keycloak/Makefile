@@ -1,6 +1,5 @@
 PORTNAME=	keycloak
-DISTVERSION=	26.8.2
-PORTREVISION=	2
+DISTVERSION=	26.8.4
 CATEGORIES=	net java
 MASTER_SITES=	https://github.com/${PORTNAME}/${PORTNAME}/releases/download/${DISTVERSION}/
 
@@ -33,7 +32,7 @@ RUN_DIR?=	${VAR_DIR}/run/${PORTNAME}
 NO_ARCH=	yes
 NO_BUILD=	yes
 
-SUB_FILES=	pkg-message
+SUB_FILES=	newsyslog.conf pkg-message
 SUB_LIST=	JAVA=${JAVA} \
 		JAVA_HOME=${JAVA_HOME} \
 		LOG_DIR=${LOG_DIR} \
@@ -72,6 +71,11 @@ do-install:
 	${MV} ${WRKSRC}/${f} ${WRKSRC}/${f}.sample
 .endfor
 	(cd ${WRKSRC} && ${COPYTREE_SHARE} "conf lib providers themes" ${STAGEDIR}${JAVASHAREDIR}/${PORTNAME})
+
+	# Rotation of the log
+	@${MKDIR} ${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d
+	${INSTALL_DATA} ${WRKDIR}/newsyslog.conf \
+		${STAGEDIR}${PREFIX}/etc/newsyslog.conf.d/${PORTNAME}.conf.sample
 
 	# Create links for kc* binaries
 	${RLN} ${STAGEDIR}${JAVASHAREDIR}/${PORTNAME}/bin/kcadm.sh ${STAGEDIR}${PREFIX}/bin/kcadm

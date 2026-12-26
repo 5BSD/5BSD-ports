@@ -3,7 +3,7 @@
 # $FreeBSD$
 #
 # PROVIDE: %%PORTNAME%%
-# REQUIRE: NETWORKING SERVERS
+# REQUIRE: LOGIN postgresql mysql
 # KEYWORD: shutdown
 #
 # Add these following line to /etc/rc.conf.local or /etc/rc.conf
@@ -19,6 +19,7 @@
 #				lines for the server's environment.  sh(1) reads
 #				it, so quote the values.  The place for
 #				KC_DB_PASSWORD or KC_BOOTSTRAP_ADMIN_PASSWORD.
+#				The server does not start if the file is missing.
 #				Never put a secret in %%PORTNAME%%_flags.
 # %%PORTNAME%%_flags (string):	Additional flags for the startup script.
 #				Default: start
@@ -43,16 +44,26 @@ load_rc_config $name
 
 pidfile=%%RUN_DIR%%/%%PORTNAME%%.pid
 command=/usr/sbin/daemon
-command_args="-u ${%%PORTNAME%%_user} -M 0640 -o %%LOG_DIR%%/%%PORTNAME%%.out -t %%PORTNAME%% -R 60 -P ${pidfile}"
+command_args="-u ${%%PORTNAME%%_user} -H -M 0640 -o %%LOG_DIR%%/%%PORTNAME%%.out -t %%PORTNAME%% -R 60 -P ${pidfile}"
 
 start_cmd="%%PORTNAME%%_start"
 stop_cmd="%%PORTNAME%%_stop"
 build_cmd="%%PORTNAME%%_build"
 
+# rc.subr has read this file already, or skipped it in silence.
+%%PORTNAME%%_check_env_file()
+{
+	if [ -n "${%%PORTNAME%%_env_file}" ] &&
+	    [ ! -r "${%%PORTNAME%%_env_file}" ]; then
+		err 1 "cannot read %%PORTNAME%%_env_file: ${%%PORTNAME%%_env_file}"
+	fi
+}
+
 %%PORTNAME%%_start()
 {
 	local f
 
+	%%PORTNAME%%_check_env_file
 	# daemon(8) writes the log and the pid file, as root.
 	install -d -o root -g ${%%PORTNAME%%_group} -m 750 %%LOG_DIR%%
 	install -d -o root -g wheel -m 755 %%RUN_DIR%%
@@ -73,26 +84,23 @@ build_cmd="%%PORTNAME%%_build"
 
 %%PORTNAME%%_stop()
 {
-    local pid_daemon
-    local pid_child
+	local pid
 
-    echo "Stopping %%PORTNAME%%."
-
-    pid_daemon=$(check_pidfile ${pidfile} ${command})
-    if [ ! -z "${pid_daemon}" ]; then
-        kill -TERM ${pid_daemon}
-    fi
-
-    pid_child=$(pgrep -U ${%%PORTNAME%%_user} -f %%JAVASHAREDIR%%/%%PORTNAME%%/)
-    if [ ! -z "${pid_child}" ]; then
-        kill -TERM ${pid_child}
-    fi
-
-    wait_for_pids ${pid_daemon} ${pid_child}
+	# daemon(8) passes the signal to kc.sh, which passes it to the server
+	# and waits for it.  Nothing else is signalled.
+	pid=$(check_pidfile ${pidfile} ${command})
+	if [ -z "${pid}" ]; then
+		echo "%%PORTNAME%% is not running."
+		return 1
+	fi
+	echo "Stopping %%PORTNAME%%."
+	kill -TERM ${pid}
+	wait_for_pids ${pid}
 }
 
 %%PORTNAME%%_build()
 {
+    %%PORTNAME%%_check_env_file
     su -m ${%%PORTNAME%%_user} -c "%%JAVASHAREDIR%%/%%PORTNAME%%/bin/kc.sh build"
 }
 

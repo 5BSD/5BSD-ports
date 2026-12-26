@@ -5,6 +5,27 @@ they are unavoidable.
 You should get into the habit of checking this file for changes each time
 you update your ports collection, before attempting any port upgrades.
 
+20261226:
+  AFFECTS: users of net/keycloak
+  AUTHOR: kory@5bsd.org
+
+  Keycloak has been updated to 26.8.4.  26.8.3 and 26.8.4 fix many security
+  problems, and some of the fixes refuse what earlier versions accepted.
+  Back up the database and read upstream's list of changes first:
+
+    https://www.keycloak.org/docs/latest/upgrading/
+
+  "service keycloak start" and "service keycloak build" now fail if the file
+  named in keycloak_env_file cannot be read.  Before, it was ignored.
+
+  newsyslog(8) now rotates /var/log/keycloak/keycloak.out at 10 MB and keeps
+  7 old files; change that in
+  /usr/local/etc/newsyslog.conf.d/keycloak.conf.  Remove an entry of your own
+  for this file.  Restart the service once, also if only the package was
+  replaced: a server started before the update goes on writing to the old
+  file.
+
+
 20261208:
   AFFECTS: users of www/remark42
   AUTHOR: delphij@FreeBSD.org

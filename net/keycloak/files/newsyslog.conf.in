@@ -1,0 +1,3 @@
+# Rotation of Keycloak's log, see newsyslog.conf(5).  At the signal daemon(8)
+# opens the new file; the server is not touched.
+%%LOG_DIR%%/%%PORTNAME%%.out	root:%%GROUP%%	640  7	10000	*	J	%%RUN_DIR%%/%%PORTNAME%%.pid	1

@@ -5,7 +5,7 @@
 # $D (default /root/vm-extra.d) holds pkg-static, helpers kcflow.py, kcsetup.py
 # and spiffe_standin.py, and the .pkg files of keycloak,
 # postgresql18-server, spire and everything they depend on.
-# The guest needs python3.12, 4 GB of memory and 4 GB of free disk.
+# The guest needs python3.12, 8 GB of memory and 8 GB of free disk.
 #
 # A running agent has two SPIFFE IDs, both held by the session's
 # proxy account and never by the agent's own:
@@ -106,7 +106,14 @@ health-enabled=true
 features=spiffe,token-exchange-delegation,parameterized-scopes
 K
 (umask 077; printf 'KC_BOOTSTRAP_ADMIN_USERNAME=bootstrap\nKC_BOOTSTRAP_ADMIN_PASSWORD=%s\n' $ADMINPW > /root/keycloak.env)
-sysrc keycloak_enable=YES keycloak_env_file=/root/keycloak.env >/dev/null
+# start_refused TEXT COMMAND...: the command fails and says TEXT.
+start_refused() { r=$1; shift; "$@" > $W/refused 2>&1; e=$?; cat $W/refused; [ $e != 0 ] && grep -qF -- "$r" $W/refused; }
+sysrc keycloak_enable=YES keycloak_env_file=/root/keycloak.evn >/dev/null
+for c in start build; do
+	yes $c-refuses-missing-env-file start_refused 'cannot read keycloak_env_file: /root/keycloak.evn' service keycloak $c
+done
+no refused-is-not-running pgrep -u keycloak .
+sysrc keycloak_env_file=/root/keycloak.env >/dev/null
 ready() { flow get https://localhost:9000/health/ready; }
 S=$(date +%s)
 need keycloak-starts service keycloak start
@@ -122,6 +129,12 @@ no no-secret-in-arguments secret_in_ps
 yes log-directory sh -c "[ \"\$(stat -f '%Su %Sg %Lp' /var/log/keycloak)\" = 'root keycloak 750' ]"
 yes run-directory sh -c "[ \"\$(stat -f '%Su %Sg %Lp' /var/run/keycloak)\" = 'root wheel 755' ]"
 no log-private su -m nobody -c 'cat /var/log/keycloak/keycloak.out'
+# The order at boot.  MySQL is not installed: a script that only provides the name stands in for it, last in the list.
+mkdir $W/rc.d; printf '#!/bin/sh\n# PROVIDE: mysql\n# REQUIRE: LOGIN\n' > $W/rc.d/mysql-server
+rcorder /etc/rc.d/* /usr/local/etc/rc.d/* $W/rc.d/mysql-server 2>/dev/null > $W/order
+after() { awk -v d="/$1\$" '$0 ~ d {p=NR} /\/keycloak$/ {k=NR} END {print "line", p, "and keycloak", k; exit !(p && k > p)}' $W/order; }
+yes starts-after-postgresql after postgresql
+yes starts-after-mysql after mysql-server
 
 echo "== SPIFFE issuers"
 SAPI=/var/run/spire/server/private/api.sock AAPI=/var/run/spire/agent/public/api.sock PIDS=
@@ -179,11 +192,11 @@ identity() {
 	id $2 >/dev/null 2>&1 || pw useradd $2 -d /nonexistent -s /bin/sh || return 1
 	entry $(id_url $1 $3) $2 $4
 }
-fetch() { su -m $1 -c "spire-agent api fetch jwt -socketPath $AAPI -audience $2 -spiffeID $3"; }
+fetch_svid() { su -m $1 -c "spire-agent api fetch jwt -socketPath $AAPI -audience $2 -spiffeID $3"; }
 svid() {
 	rm -f $6
 	if [ $(src $1) = standin ]; then python3.12 -I $D/spiffe_standin.py mint $W/$1.spiffe.key $(id_url $1 $3) $4 $5 > $6
-	else until_ok 30 fetch $2 $4 $(id_url $1 $3) && grep -oE 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' $W/u | head -1 > $6; fi
+	else until_ok 30 fetch_svid $2 $4 $(id_url $1 $3) && grep -oE 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' $W/u | head -1 > $6; fi
 	[ -s $6 ] && chmod 600 $6
 }
 
@@ -284,7 +297,7 @@ yes session-identity-refused refused '^4[0-9][0-9]' actor tenant-a $(agent s1) $
 yes fixed-identity-accepted actor tenant-a s1
 if [ $SPIFFE_A = spire ]; then
 	pw useradd agentown -d /nonexistent -s /bin/sh
-	denied() { fetch $1 $(iss tenant-a) $(id_url tenant-a agent/helper) >$W/den 2>&1 && return 1; cat $W/den; grep -qi 'no identity issued' $W/den; }
+	denied() { fetch_svid $1 $(iss tenant-a) $(id_url tenant-a agent/helper) >$W/den 2>&1 && return 1; cat $W/den; grep -qi 'no identity issued' $W/den; }
 	yes agents-own-account-gets-no-identity denied agentown
 	yes other-agents-proxy-gets-no-helper-identity denied px-o1
 else echo "NOTE who may hold an identity is not tested with the STAND-IN: it attests nobody"; fi
@@ -341,6 +354,26 @@ yes bob-refresh-keeps-permission flow refresh tenant-a launcher $W/bob --may-act
 yes bob-leaves kc delete users/$BOB/groups/$GROUP -r tenant-a
 yes bob-refresh-loses-permission flow refresh tenant-a launcher $W/bob --may-act no
 yes bob-exchange-refused-again act_for tenant-a s1 bob "$E4"
+
+echo "== rotation of the log"
+L=/var/log/keycloak/keycloak.out NC=/usr/local/etc/newsyslog.conf.d/keycloak.conf
+yes rotation-installed cmp $NC.sample $NC
+yes rotation-is-in-the-system-configuration sh -c "newsyslog -nv | grep -F $L"
+procs() { cat /var/run/keycloak/keycloak.pid; pgrep -U keycloak -x java; }
+# A refused sign-in leaves a line in the log.
+logline() { refused 'sign-in refused' login tenant-a launcher alice $W/x --password-file $W/pw.bad; }
+lines() { grep -c LOGIN_ERROR $1; }
+yes log-gets-lines-before logline
+yes log-has-lines-before until_ok 10 grep -q LOGIN_ERROR $L
+procs > $W/procs; I=$(stat -f %i $L)
+yes rotates newsyslog -F -f $NC
+yes rotated-file-kept sh -c "ls -l $L.0*"
+yes new-log-file sh -c "[ \$(stat -f %i $L) != $I ]"
+yes new-log-is-private sh -c "[ \"\$(stat -f '%Su %Sg %Lp' $L)\" = 'root keycloak 640' ]"
+no new-log-has-no-old-lines grep LOGIN_ERROR $L
+yes log-gets-lines-after logline
+yes new-log-has-new-lines until_ok 10 grep -q LOGIN_ERROR $L
+procs > $W/procs2; yes rotation-restarts-nothing cmp $W/procs $W/procs2
 
 echo "== another tenant"
 need b-agent new_agent tenant-b helper
@@ -446,7 +479,47 @@ yes operator-login env KC_CLI_PASSWORD=$(cat $W/pw.operator) kcadm config creden
 yes bootstrap-deleted kc delete users/$(uid_of master bootstrap) -r master
 no bootstrap-gone env KC_CLI_PASSWORD=$ADMINPW kcadm config credentials --server $KC_BASE --realm master --user bootstrap --config $W/kcadm2.config
 sysrc -x keycloak_env_file >/dev/null; rm /root/keycloak.env
-service keycloak stop >/dev/null 2>&1
-no stopped pgrep -U keycloak -x java
+
+echo "== start and stop, on the host and in a jail"
+# The jail has the system's programs, and Keycloak's files and settings of its own.
+R=/kcjail; mkdir $R; JK=$R$KH
+for d in bin sbin lib libexec usr; do mkdir $R/$d; mount -t nullfs -o ro /$d $R/$d || fail "jail-mount-$d"; done
+mkdir -p $R/dev $R/tmp $R/root $R/var/run $R/var/log $R/var/db $W/kcj; chmod 1777 $R/tmp
+cp -Rp /etc $R/etc; cp -Rp $KH/ $W/kcj/; mount -t nullfs $W/kcj $JK || fail jail-mount-keycloak
+cp $C.sample $JK/conf/keycloak.conf; chown keycloak:keycloak $JK/conf/keycloak.conf
+sysrc -R $R -x postgresql_enable >/dev/null 2>&1
+sysrc -R $R keycloak_enable=YES keycloak_flags="start-dev --http-port=8180 --http-management-port=9100" >/dev/null
+need jail-created jail -c name=kcjail path=$R host.hostname=kcjail ip4=inherit ip6=inherit mount.devfs persist
+JP="fetch -qo /dev/null http://127.0.0.1:8180/realms/master"
+need jail-keycloak-starts jexec kcjail service keycloak start
+yes jail-keycloak-ready until_ok 420 $JP || { tail -40 $R/var/log/keycloak/keycloak.out | cut -c1-400 | sed 's/^/    /'; finish; }
+hostjava() { pgrep -j none -U keycloak -x java; }
+jailjava() { pgrep -j kcjail -U keycloak -x java; }
+JH=$(hostjava) JJ=$(jailjava); echo "    java on the host: $JH, in the jail: $JJ"
+yes one-server-in-each-place sh -c "[ $(echo $JH | wc -w) = 1 ] && [ $(echo $JJ | wc -w) = 1 ]"
+# Another command of the same account that has Keycloak's path among its arguments, as "service keycloak build" has.
+(cd / && exec su -m keycloak -c "exec sh -c 'sleep 900; :' $KH/bin/other") >/dev/null 2>&1 &
+other() { pgrep -j none -U keycloak -f 'sleep 900; :'; }
+need other-command until_ok 10 other
+yes host-supervisor-runs pgrep -j none -f 'daemon: keycloak'
+yes host-stops service keycloak stop
+no host-server-gone hostjava
+no host-supervisor-gone pgrep -j none -f 'daemon: keycloak'
+yes jail-server-untouched sh -c "[ '$(jailjava)' = '$JJ' ]"
+yes jail-server-answers $JP
+yes other-command-untouched other
+no host-stop-again-says-so service keycloak stop
+yes jail-server-still-untouched sh -c "[ '$(jailjava)' = '$JJ' ]"
+need host-starts-again service keycloak start
+need host-ready-again until_ok 420 ready
+JH=$(hostjava)
+yes jail-stops jexec kcjail service keycloak stop
+no jail-server-gone jailjava
+yes host-server-untouched sh -c "[ '$(hostjava)' = '$JH' ]"
+yes host-server-answers ready
+yes host-stops-at-last service keycloak stop
+no stopped hostjava
+for p in $(other); do kill $p; done
+jail -r kcjail; umount $R/dev 2>/dev/null; umount $JK; for d in bin sbin lib libexec usr; do umount $R/$d; done
 kill $PIDS 2>/dev/null
 finish
