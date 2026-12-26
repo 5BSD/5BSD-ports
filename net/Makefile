@@ -11,6 +11,7 @@
     SUBDIR += addrwatch
     SUBDIR += afpfs-ng
     SUBDIR += agent-router
+    SUBDIR += agentgateway
     SUBDIR += aget
     SUBDIR += akhq
     SUBDIR += akonadi-calendar

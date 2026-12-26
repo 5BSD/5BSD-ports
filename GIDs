@@ -360,7 +360,7 @@ agent_router:*:415:
 opa:*:416:
 openfga:*:417:
 spireoidc:*:418:
-# free: 419
+agentgateway:*:419:
 oxidized:*:420:
 # free: 421
 igmpproxy:*:422:

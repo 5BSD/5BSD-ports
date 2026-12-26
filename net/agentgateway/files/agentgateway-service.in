@@ -1,0 +1,42 @@
+#!/bin/sh
+#
+# Started by the agentgateway rc.d script as the service account, not as root.
+# usage: agentgateway-service run|validate configuration environment [option ...]
+
+set -eu
+mode=$1 config=$2 environment=$3
+shift 3
+
+umask 077
+export HOME=/var/db/agentgateway
+cd "$HOME"
+
+if [ -e "$environment" ]; then
+	set -a
+	. "$environment"
+	set +a
+fi
+
+# Without a key the gateway does not encrypt MCP session IDs.  It could write
+# one into its configuration file, which this account may only read.
+if [ -z "${SESSION_KEY:-}" ]; then
+	if [ ! -s session.key ]; then
+		/usr/bin/openssl rand -hex 32 > session.key.new
+		mv session.key.new session.key
+	fi
+	SESSION_KEY=$(cat session.key)
+	export SESSION_KEY
+fi
+
+case $mode in
+run)
+	exec %%PREFIX%%/bin/agentgateway --file "$config" "$@"
+	;;
+validate)
+	exec %%PREFIX%%/bin/agentgateway --file "$config" --validate-only
+	;;
+*)
+	echo "usage: ${0##*/} run|validate configuration environment" >&2
+	exit 64
+	;;
+esac

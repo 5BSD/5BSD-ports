@@ -1,0 +1,109 @@
+--- Cargo.toml.orig
++++ Cargo.toml
+@@ -207,7 +207,7 @@
+ sha1 = "0.11"
+ sha2 = "0.11"
+ shellexpand = "3.1"
+-socket2 = "0.6"
++socket2 = { version = "0.6", features = ["all"] }
+ spiffe = { version = "0.19", default-features = false, features = ["workload-api", "x509-source", "x509", "transport-grpc", "tracing"] }
+ split-iter = "0.1"
+ sse-stream = "0.3"
+--- crates/agentgateway/src/proxy/gateway.rs.orig
++++ crates/agentgateway/src/proxy/gateway.rs
+@@ -223,7 +223,7 @@
+ 				},
+ 				BindListeners::PerCore(listeners) => {
+ 					let (stop, stop_rx) = watch::channel(());
+-					for (core_id, listener) in listeners {
++					for (core_id, listeners) in listeners {
+ 						let subdrain = subdrain.clone();
+ 						let pi = self.pi.clone();
+ 						let config_rx = config_rx.clone();
+@@ -238,10 +238,13 @@
+ 								.build()
+ 								.unwrap()
+ 								.block_on(async {
++									let binds = listeners.into_iter().map(|listener| {
++										Self::run_bind(pi.clone(), subdrain.clone(), config_rx.clone(), listener)
++											.in_current_span()
++									});
+ 									tokio::select! {
+ 										_ = stop_rx.changed() => {},
+-										_ = Self::run_bind(pi, subdrain, config_rx, listener)
+-											.in_current_span() => {},
++										_ = future::join_all(binds) => {},
+ 									}
+ 								})
+ 						});
+--- crates/agentgateway/src/store/binds.rs.orig
++++ crates/agentgateway/src/store/binds.rs
+@@ -1,6 +1,6 @@
+ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+ use std::hash::Hash;
+-use std::net::TcpListener as StdTcpListener;
++use std::net::{Ipv4Addr, TcpListener as StdTcpListener};
+ use std::sync::Arc;
+ 
+ use ::http::HeaderValue;
+@@ -142,7 +142,7 @@
+ #[derive(Debug)]
+ pub enum BindListeners {
+ 	Single(StdTcpListener),
+-	PerCore(HashMap<core_affinity::CoreId, StdTcpListener>),
++	PerCore(HashMap<core_affinity::CoreId, Vec<StdTcpListener>>),
+ }
+ 
+ impl BindListeners {
+@@ -151,6 +151,7 @@
+ 			Self::Single(l) => l.local_addr().ok().map(|a| a.port()),
+ 			Self::PerCore(m) => m
+ 				.values()
++				.flatten()
+ 				.next()
+ 				.and_then(|l| l.local_addr().ok())
+ 				.map(|a| a.port()),
+@@ -631,17 +632,25 @@
+ 	fn bind_listener_per_core(
+ 		core_ids: &[core_affinity::CoreId],
+ 		address: std::net::SocketAddr,
+-	) -> anyhow::Result<HashMap<core_affinity::CoreId, StdTcpListener>> {
+-		let domain = if address.is_ipv4() {
+-			socket2::Domain::IPV4
+-		} else {
+-			socket2::Domain::IPV6
+-		};
+-		let mut listeners = HashMap::with_capacity(core_ids.len());
+-		for &core_id in core_ids {
++	) -> anyhow::Result<HashMap<core_affinity::CoreId, Vec<StdTcpListener>>> {
++		let mut addresses = vec![address];
++		// FreeBSD spreads connections only over sockets that serve a single address family.
++		let split = dual_stack::needs_request(address);
++		if split {
++			addresses.push((Ipv4Addr::UNSPECIFIED, address.port()).into());
++		}
++		let mut listeners: HashMap<_, Vec<_>> = HashMap::with_capacity(core_ids.len());
++		for (&core_id, &address) in core_ids.iter().cartesian_product(&addresses) {
++			let domain = socket2::Domain::for_address(address);
+ 			let socket = socket2::Socket::new(domain, socket2::Type::STREAM, None)
+ 				.with_context(|| format!("create listener for {address} on core {}", core_id.id))?;
+-			#[cfg(target_family = "unix")]
++			if split && address.is_ipv6() {
++				socket.set_only_v6(true)?;
++			}
++			// SO_REUSEPORT shares the port on FreeBSD, but does not spread connections.
++			#[cfg(target_os = "freebsd")]
++			socket.set_reuse_port_lb(true)?;
++			#[cfg(all(target_family = "unix", not(target_os = "freebsd")))]
+ 			socket.set_reuse_port(true)?;
+ 			socket
+ 				.bind(&address.into())
+@@ -653,7 +662,7 @@
+ 			listener
+ 				.set_nonblocking(true)
+ 				.with_context(|| format!("set nonblocking on {address} on core {}", core_id.id))?;
+-			listeners.insert(core_id, listener);
++			listeners.entry(core_id).or_default().push(listener);
+ 		}
+ 		Ok(listeners)
+ 	}

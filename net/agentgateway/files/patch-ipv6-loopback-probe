@@ -1,0 +1,48 @@
+--- crates/agentgateway/src/config.rs.orig
++++ crates/agentgateway/src/config.rs
+@@ -98,10 +98,7 @@
+ 		.unwrap_or(true);
+ 	let ipv6_localhost_enabled = if ipv6_enabled {
+ 		// IPv6 may be generally enabled, but not on localhost. In that case, we do not want to bind on IPv6.
+-		crate::ipv6_enabled_on_localhost().unwrap_or_else(|e| {
+-			warn!(err=?e, "failed to determine if IPv6 was disabled; continuing anyways, but this may fail");
+-			true
+-		})
++		crate::ipv6_enabled_on_localhost()
+ 	} else {
+ 		false
+ 	};
+--- crates/agentgateway/src/lib.rs.orig
++++ crates/agentgateway/src/lib.rs
+@@ -2,8 +2,6 @@
+ 
+ use std::collections::HashMap;
+ use std::fmt::{Debug, Display};
+-use std::fs::File;
+-use std::io::Read;
+ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+ use std::path::PathBuf;
+ use std::sync::{Arc, RwLock};
+@@ -1123,19 +1121,11 @@
+ 			x => x,
+ 		}
+ 	}
+-}
+-
+-const IPV6_DISABLED_LO: &str = "/proc/sys/net/ipv6/conf/lo/disable_ipv6";
+-
+-fn read_sysctl(key: &str) -> io::Result<String> {
+-	let mut file = File::open(key)?;
+-	let mut data = String::new();
+-	file.read_to_string(&mut data)?;
+-	Ok(data.trim().to_string())
+ }
+ 
+-pub fn ipv6_enabled_on_localhost() -> io::Result<bool> {
+-	read_sysctl(IPV6_DISABLED_LO).map(|s| s != "1")
++/// Whether a socket can be bound to the IPv6 loopback address.
++pub fn ipv6_enabled_on_localhost() -> bool {
++	std::net::UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
+ }
+ 
+ #[derive(serde::Serialize, Clone, Debug)]

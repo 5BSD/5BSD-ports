@@ -1,0 +1,97 @@
+--- crates/agentgateway/src/management/hyper_helpers.rs.orig
++++ crates/agentgateway/src/management/hyper_helpers.rs
+@@ -22,6 +22,7 @@
+ use tokio::net::UnixListener;
+ use tracing::info;
+ 
++use crate::transport::dual_stack;
+ use crate::transport::stream::Socket;
+ use crate::types::frontend;
+ 
+@@ -148,7 +149,13 @@
+ 			},
+ 			addrs => {
+ 				for addr in addrs.into_iter() {
+-					binds.push(Listener::Tcp(TcpListener::bind(&addr).await?))
++					let listener = if dual_stack::needs_request(addr) {
++						// The backlog that tokio's bind uses.
++						TcpListener::from_std(dual_stack::bind(addr, 1024)?)?
++					} else {
++						TcpListener::bind(&addr).await?
++					};
++					binds.push(Listener::Tcp(listener))
+ 				}
+ 			},
+ 		}
+--- crates/agentgateway/src/store/binds.rs.orig
++++ crates/agentgateway/src/store/binds.rs
+@@ -25,6 +25,7 @@
+ use crate::proxy::dtrace;
+ use crate::proxy::httpproxy::PolicyClient;
+ use crate::store::{BackendPolicy, HasExpressions, PolicyExpressions, RequestPolicy};
++use crate::transport::dual_stack;
+ use crate::types::agent::{
+ 	A2aPolicy, Backend, BackendKey, BackendTargetRef, BackendTrafficPolicy, BackendWithPolicies,
+ 	Bind, BindKey, BindSnapshot, FrontendPolicy, JwtAuthentication, Listener, ListenerKey,
+@@ -614,8 +615,13 @@
+ 
+ impl Store {
+ 	fn bind_listener_single(address: std::net::SocketAddr) -> anyhow::Result<StdTcpListener> {
+-		let listener =
+-			StdTcpListener::bind(address).with_context(|| format!("bind listener for {address}"))?;
++		let listener = if dual_stack::needs_request(address) {
++			// The backlog that std's bind uses.
++			dual_stack::bind(address, 128)
++		} else {
++			StdTcpListener::bind(address)
++		}
++		.with_context(|| format!("bind listener for {address}"))?;
+ 		listener
+ 			.set_nonblocking(true)
+ 			.with_context(|| format!("set nonblocking on {address}"))?;
+--- /dev/null
++++ crates/agentgateway/src/transport/dual_stack.rs
+@@ -0,0 +1,36 @@
++//! Listeners on the IPv6 wildcard address are meant to serve IPv4 as well. Linux does that by
++//! default. FreeBSD has to be asked for it, before the socket is bound.
++
++use std::io;
++use std::net::{SocketAddr, TcpListener};
++
++/// Whether a listener on `address` serves IPv4 only on request.
++pub fn needs_request(address: SocketAddr) -> bool {
++	cfg!(target_os = "freebsd") && address.is_ipv6() && address.ip().is_unspecified()
++}
++
++/// Binds a nonblocking listener to an IPv6 wildcard address that also serves IPv4.
++pub fn bind(address: SocketAddr, backlog: i32) -> io::Result<TcpListener> {
++	let socket = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, None)?;
++	socket.set_reuse_address(true)?;
++	socket.set_only_v6(false)?;
++	socket.bind(&address.into())?;
++	socket.listen(backlog)?;
++	socket.set_nonblocking(true)?;
++	Ok(socket.into())
++}
++
++#[cfg(test)]
++mod tests {
++	use std::net::{Ipv4Addr, Ipv6Addr, TcpStream};
++
++	use super::*;
++
++	#[test]
++	fn wildcard_serves_both_families() {
++		let listener = bind((Ipv6Addr::UNSPECIFIED, 0).into(), 128).unwrap();
++		let port = listener.local_addr().unwrap().port();
++		TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
++		TcpStream::connect((Ipv6Addr::LOCALHOST, port)).unwrap();
++	}
++}
+--- crates/agentgateway/src/transport/mod.rs.orig
++++ crates/agentgateway/src/transport/mod.rs
+@@ -1,3 +1,4 @@
++pub mod dual_stack;
+ pub mod hbone;
+ mod rewind;
+ pub mod stream;

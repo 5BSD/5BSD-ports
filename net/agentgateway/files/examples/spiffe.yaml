@@ -1,0 +1,40 @@
+# Identities from SPIRE (security/spire): mutual TLS for clients and for the
+# service behind the gateway, without certificate files.
+#
+# Not run on 5BSD yet.
+#
+# The SPIRE agent of security/spire gives this gateway an identity after:
+#
+#   spire-server entry create -parentID spiffe://example.org/<agent> \
+#       -spiffeID spiffe://example.org/agentgateway -selector unix:user:agentgateway
+#
+# Only identities of the gateway's own trust domain are accepted.
+config:
+  spiffe:
+    endpoint: unix:///var/run/spire/agent/public/api.sock
+  storage:
+    mode: readOnly
+
+gateways:
+  default:
+    bindAddress: 127.0.0.1
+    port: 3443
+    tls:
+      spiffe: {}
+
+routes:
+- name: orders
+  matches:
+  - path:
+      pathPrefix: /orders
+  policies:
+    # Any certificate of the trust domain passes the TLS handshake.
+    authorization:
+      rules:
+      - allow: source.spiffeId == "spiffe://example.org/agent"
+    backendTLS:
+      spiffe: {}
+      subjectAltNames:
+      - spiffe://example.org/orders
+  backends:
+  - host: 127.0.0.1:8443

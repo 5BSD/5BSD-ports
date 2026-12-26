@@ -1,0 +1,10 @@
+# Shell assignments for the service: secrets the configuration names, and the
+# variables of agentgateway itself. Read by the service account, never by root.
+#
+# OPENAI_API_KEY=''
+# RUST_LOG='info'
+#
+# Protects MCP session IDs: 64 hexadecimal digits from "openssl rand -hex 32".
+# When unset, a key is generated once and kept in the service's directory.
+# Gateways that share clients need the same key.
+# SESSION_KEY=''

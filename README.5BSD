@@ -20,7 +20,7 @@ advances latest. Hardware staging belongs under /usr/obj, not a second
 configured hardware update repository or a home-directory repository.
 
 
-Ports 5BSD maintains that FreeBSD does not have (53, 2026-12-25)
+Ports 5BSD maintains that FreeBSD does not have (54, 2026-12-26)
 ----------------------------------------------------------------
 Compared with FreeBSD ports 7ac8cdb2051b (2026-12-14), the last upstream commit
 merged here. A port is listed because this tree carries it, not because it is
@@ -29,6 +29,7 @@ pkg-message of a port gives its limits. Port Makefiles hold the versions.
 
   Identity, policy and agents
     net/agent-router                     Agent Router: AI and MCP gateway on Envoy
+    net/agentgateway                     Gateway for MCP, agent-to-agent and language model traffic
     net/envoy-gateway                    Control plane that configures Envoy from Gateway API resources
     net/envoy-ratelimit                  Generic rate limit service for Envoy
     security/openfga                     Relationship-based authorization server (Google Zanzibar style)

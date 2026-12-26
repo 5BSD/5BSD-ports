@@ -1,0 +1,129 @@
+agentgateway on 5BSD
+====================
+
+This port builds the gateway of agentgateway 1.8.1 for use with a
+configuration file. Upstream's Kubernetes controller and its agctl command
+are not included.
+
+Files
+-----
+    /usr/local/etc/agentgateway/config.yaml   configuration
+    /usr/local/etc/agentgateway/environment   secrets and variables (shell)
+    /var/db/agentgateway                      state of the service, mode 0700
+    /usr/local/share/examples/agentgateway    SPIRE, OPA, OpenFGA, tracing
+
+Both configuration files are root:agentgateway, mode 0640. The service runs
+as agentgateway and can read them but not change them. Relative paths in the
+configuration start at /var/db/agentgateway.
+
+The gateway replaces $NAME and ${NAME} anywhere in config.yaml, comments
+included, with variables from "environment". An unset one is an error; write
+$$ for a plain dollar sign. That file is read by the service account, never
+by root, and its values do not appear in the process arguments.
+
+Listeners
+---------
+    Address                      Listener                    Changed by
+    127.0.0.1:3000               gateway of the sample       gateways.<name>.bindAddress, port
+    /var/db/agentgateway/admin.sock  admin of the sample     config.adminAddr, ADMIN_ADDR
+    127.0.0.1:15020, [::1]:15020 metrics (/metrics)          config.statsAddr, STATS_ADDR
+    127.0.0.1:15021, [::1]:15021 readiness (/healthz/ready)  config.readinessAddr, READINESS_ADDR
+
+Without adminAddr the admin interface is on 127.0.0.1:15000 and [::1]:15000.
+Upstream opens 15020 and 15021 on every address; this port does not. "off"
+closes one of the last three, and unix:/path moves it to a socket.
+
+In a jail without its own loopback address the kernel uses the jail's address
+for a listener on 127.0.0.1 or ::1. Use unix:/path there for what should stay
+local.
+
+A gateway without bindAddress listens on every address, IPv4 and IPv6. So do
+the older settings "binds", "mcp.port" and "llm.port", which have no address
+to set: use "gateways" instead. In a host or jail without IPv6 give each
+gateway an IPv4 bindAddress, or set config.enableIpv6 to false.
+
+The admin interface has no authentication. Whoever reaches it can stop the
+gateway, change its log level and read its configuration. The sample's socket
+is in a directory that only the service's account and root can enter:
+
+    curl --unix-socket /var/db/agentgateway/admin.sock http://localhost/config_dump
+
+Before listening beyond loopback
+--------------------------------
+- Set "mode: strict" in jwtAuth. Upstream's default, "optional", rejects a
+  bad token but lets a request without any token through.
+- Give "audiences" in jwtAuth; without them the audience is not checked.
+- Use tls in the gateway: tokens would otherwise cross the network in clear.
+- An mcpAuthorization rule that names a tool allows only what the rules name.
+  A refused tool is missing from tools/list, and calling it is an error.
+
+Service
+-------
+    service agentgateway configtest    check the configuration
+    service agentgateway start
+
+The same check runs before every start and restart: a broken configuration
+does not start, and does not stop a running gateway. The check fetches key
+sets that the configuration names by URL.
+
+There is nothing to run after an edit: the gateway watches config.yaml and
+the files it names. When the new content is wrong, it logs the error, keeps
+the previous configuration and sets the metric config_synchronized to 0. The
+"config" section and "environment" are read only at start.
+
+MCP session IDs are encrypted with SESSION_KEY from "environment", or with a
+key generated once in /var/db/agentgateway/session.key. A key given as
+config.session.key has no effect with this service. With the same key,
+sessions survive a restart.
+
+A target with "stdio" runs its command as the agentgateway account.
+
+The web interface
+-----------------
+The admin interface serves a small status page and the HTTP API. Upstream's
+full web interface is not included: building it runs programs that npm
+distributes prebuilt. The sample's "storage.mode: readOnly" keeps everybody
+who reaches the admin address from changing the configuration.
+
+What differs on 5BSD
+--------------------
+- Listeners on every address accept IPv4 as well as IPv6.
+- THREADING_MODE=thread_per_core uses SO_REUSEPORT_LB, which spreads
+  connections over the threads. The kernel does that only for sockets of one
+  address family, so a gateway on every address has two sockets per thread,
+  one for IPv4 and one for IPv6, and needs both families in this mode.
+- IPv6 on loopback is detected by binding a socket, not by reading /proc.
+- Missing, as on every system but Linux: the "oneshot" command, the CPU and
+  heap profiles and task list below /debug, and the cgroup and process
+  metrics.
+- The allocator is libc's, not upstream's bundled copies.
+
+Bundled code
+------------
+SQLite and zstd are the packages. Cryptography is AWS-LC, built from the
+source in its Rust crate: the crate accepts only the exact version it was
+generated for, and security/aws-lc cannot be installed beside OpenSSL.
+
+Connecting other ports
+----------------------
+The files in the examples directory are configurations for these. Their
+syntax matches upstream's schema; they have not been run on 5BSD yet.
+
+security/spire      spiffe.yaml. The gateway gets its certificate from the
+                    SPIRE agent's socket and renews it by itself. Rules see
+                    a client's identity as source.spiffeId.
+sysutils/opa-envoy-plugin
+                    opa.yaml. Each request is decided by a Rego policy over
+                    Envoy's external authorization protocol (gRPC).
+security/openfga    openfga.yaml. Each tool call is an AuthZEN evaluation:
+                    may this user call this tool?
+net/otelcol-contrib tracing.yaml. Traces over OTLP/gRPC to port 4317.
+
+Status
+------
+Tested on 5BSD amd64 in a bhyve guest with the built package: 132 checks
+passed and none failed. They cover installation and the service account,
+the sample configuration, routing, limits and reloads (also in changed
+order), JWT, the environment file, TLS, the SQLite request log, listening
+on every address, child processes and stopping. Only amd64 is meant to be
+tested.

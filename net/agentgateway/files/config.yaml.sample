@@ -1,0 +1,58 @@
+# agentgateway configuration. All settings: https://agentgateway.dev/docs/
+#
+# The gateway reloads this file when it changes. The "config" section is read
+# only at start. A dollar sign followed by a name, even in a comment, is
+# replaced with that variable from the "environment" file; write two dollar
+# signs for a plain one. Keep secrets there, not here.
+
+config:
+  # The admin interface may not rewrite this file.
+  storage:
+    mode: readOnly
+  # The admin interface has no authentication. This socket is in a directory
+  # that only the service's account can enter. Without the setting it is
+  # localhost:15000.
+  adminAddr: unix:/var/db/agentgateway/admin.sock
+  # The defaults of this port. "off" closes a listener.
+  # statsAddr: localhost:15020
+  # readinessAddr: localhost:15021
+
+gateways:
+  default:
+    # Without bindAddress the gateway listens on every address.
+    bindAddress: 127.0.0.1
+    port: 3000
+
+# Clients connect to http://127.0.0.1:3000/mcp
+mcp:
+  # Refuse web pages that reach this address through a changed DNS name.
+  # Turn it off when clients use another name than localhost.
+  dnsRebindingProtection: true
+  # Who may connect, and who may use which tool. "mode: strict" matters: the
+  # default also accepts requests without a token.
+  # policies:
+  #   jwtAuth:
+  #     mode: strict
+  #     issuer: https://issuer.example.com
+  #     audiences: [mcp.example.com]
+  #     jwks:
+  #       file: /usr/local/etc/agentgateway/jwks.json
+  #   mcpAuthorization:
+  #     rules:
+  #     - 'mcp.tool.name == "echo"'
+  #     - 'jwt.sub == "admin"'
+  targets:
+  - name: example
+    mcp:
+      host: http://127.0.0.1:3001/mcp
+
+# Clients connect to http://127.0.0.1:3000/v1/chat/completions
+# llm:
+#   models:
+#   - name: local
+#     provider:
+#       custom:
+#         formats:
+#         - type: completions
+#     params:
+#       baseUrl: http://127.0.0.1:8080/v1

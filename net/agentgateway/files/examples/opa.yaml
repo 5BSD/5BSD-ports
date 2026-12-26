@@ -1,0 +1,36 @@
+# Decisions by Open Policy Agent (sysutils/opa-envoy-plugin), which speaks
+# Envoy's external authorization protocol on 127.0.0.1:9191.
+#
+# Not run on 5BSD yet.
+#
+# A policy for /usr/local/etc/opa-envoy-plugin/policies/agentgateway.rego:
+#
+#   package envoy.authz
+#   default allow := false
+#   allow if {
+#       input.attributes.request.http.method == "GET"
+#       input.attributes.request.http.headers["x-team"] == "blue"
+#   }
+config:
+  storage:
+    mode: readOnly
+
+gateways:
+  default:
+    bindAddress: 127.0.0.1
+    port: 3000
+
+routes:
+- name: app
+  policies:
+    extAuthz:
+      host: 127.0.0.1:9191
+      protocol:
+        grpc: {}
+      # Refuse requests while OPA is down or fails.
+      failureMode: deny
+      # Lets a policy read a JSON body as input.parsed_body.
+      includeRequestBody:
+        maxRequestBytes: 65536
+  backends:
+  - host: 127.0.0.1:8080

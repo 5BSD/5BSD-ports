@@ -1,0 +1,24 @@
+# Traces to an OpenTelemetry collector (net/otelcol-contrib) over OTLP/gRPC.
+#
+# Not run on 5BSD yet.
+config:
+  storage:
+    mode: readOnly
+
+frontendPolicies:
+  tracing:
+    host: 127.0.0.1:4317
+    protocol: grpc
+    # A share from 0 to 1, or true for every request without a sampled parent.
+    randomSampling: 0.1
+
+gateways:
+  default:
+    bindAddress: 127.0.0.1
+    port: 3000
+
+mcp:
+  targets:
+  - name: tools
+    mcp:
+      host: http://127.0.0.1:3001/mcp

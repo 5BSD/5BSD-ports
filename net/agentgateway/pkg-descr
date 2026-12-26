@@ -1,0 +1,8 @@
+agentgateway is a proxy for the traffic of AI agents. It puts several MCP
+servers behind one address, forwards agent-to-agent and ordinary HTTP
+traffic, and offers one OpenAI-compatible interface to many language model
+providers. Requests can be authenticated with JWT, API keys or mutual TLS,
+authorized with CEL rules down to a single tool or by an external service,
+rate limited by request or by token, and traced with OpenTelemetry.
+
+The configuration is one file, which the gateway reloads when it changes.

@@ -1,0 +1,57 @@
+# Decisions by OpenFGA (security/openfga) for each MCP tool call, through the
+# OpenID AuthZEN interface.
+#
+# Not run on 5BSD yet.
+#
+# AuthZEN is experimental in OpenFGA 1.23. Turn it on in its config.yaml:
+#
+#   experimentals: [authzen]
+#
+# The store's model needs a type "tool" with the relation "can_call", and a
+# tuple such as user:alice can_call tool:echo for each permission. Set
+# OPENFGA_STORE, the store's ID, in the gateway's "environment" file.
+config:
+  storage:
+    mode: readOnly
+
+gateways:
+  default:
+    bindAddress: 127.0.0.1
+    port: 3000
+
+mcp:
+  policies:
+    jwtAuth:
+      mode: strict
+      issuer: https://issuer.example.com
+      audiences: [mcp.example.com]
+      jwks:
+        file: /usr/local/etc/agentgateway/jwks.json
+    extAuthz:
+      conditional:
+      # mcp.tool exists only in a tools/call request.
+      - condition: has(mcp.tool)
+        host: 127.0.0.1:8090
+        failureMode: deny
+        protocol:
+          http:
+            path: '"/stores/$OPENFGA_STORE/access/v1/evaluation"'
+            addRequestHeaders:
+              content-type: '"application/json"'
+              ":method": '"POST"'
+            body: |
+              {
+                "subject": {"type": "user", "id": jwt.sub},
+                "resource": {"type": "tool", "id": mcp.tool.name},
+                "action": {"name": "can_call"}
+              }
+            # The answer is status 200 either way; the decision is in the body.
+            metadata:
+              decision: json(response.body).decision
+    authorization:
+      rules:
+      - require: '!has(mcp.tool) || extauthz.decision == true'
+  targets:
+  - name: tools
+    mcp:
+      host: http://127.0.0.1:3001/mcp

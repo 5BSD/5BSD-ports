@@ -1,0 +1,31 @@
+--- crates/agentgateway/src/config.rs.orig
++++ crates/agentgateway/src/config.rs
+@@ -102,11 +102,6 @@
+ 	} else {
+ 		false
+ 	};
+-	let bind_wildcard = if ipv6_enabled {
+-		IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+-	} else {
+-		IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+-	};
+ 	let local_config = parse::<PathBuf>("LOCAL_XDS_PATH")?
+ 		.or(raw.local_xds_path)
+ 		.map(ConfigSource::File)
+@@ -400,14 +395,14 @@
+ 		.map(|addr| Address::new(ipv6_localhost_enabled, &addr))
+ 		.transpose()
+ 		.ctx("invalid STATS_ADDR/config.statsAddr")?
+-		.unwrap_or(Address::SocketAddr(SocketAddr::new(bind_wildcard, 15020)));
++		.unwrap_or(Address::Localhost(ipv6_localhost_enabled, 15020));
+ 	// Parse readiness_addr from environment variable or config file
+ 	let readiness_addr = parse::<String>("READINESS_ADDR")?
+ 		.or(raw.readiness_addr)
+ 		.map(|addr| Address::new(ipv6_localhost_enabled, &addr))
+ 		.transpose()
+ 		.ctx("invalid READINESS_ADDR/config.readinessAddr")?
+-		.unwrap_or(Address::SocketAddr(SocketAddr::new(bind_wildcard, 15021)));
++		.unwrap_or(Address::Localhost(ipv6_localhost_enabled, 15021));
+ 
+ 	let threading_mode = if parse::<String>("THREADING_MODE")?.as_deref() == Some("thread_per_core") {
+ 		ThreadingMode::ThreadPerCore

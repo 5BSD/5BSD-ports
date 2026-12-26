@@ -1,0 +1,71 @@
+#!/bin/sh
+
+# PROVIDE: agentgateway
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Add the following line to /etc/rc.conf to run agentgateway:
+# agentgateway_enable="YES"
+#
+# agentgateway_config (path): Configuration file.
+#			Default: %%ETCDIR%%/config.yaml
+# agentgateway_env_file (path): Shell assignments for the service, such as
+#			the secrets the configuration names.  Read by the
+#			service account, not by root.  May be absent.
+#			Default: %%ETCDIR%%/environment
+# agentgateway_flags (str): Additional command-line options.
+# agentgateway_user (user): Account the gateway runs as.
+#			Default: %%AGENTGATEWAY_USER%%
+#
+# The configuration is checked before a start or restart; when the check
+# fails the service is not started, and a running one is not stopped.
+# "service agentgateway configtest" runs the same check on its own.
+#
+# There is no reload command: the gateway watches its configuration file.
+
+. /etc/rc.subr
+
+name=agentgateway
+rcvar=agentgateway_enable
+desc="Gateway for MCP, agent-to-agent and language model traffic"
+
+load_rc_config "$name"
+
+: ${agentgateway_enable:="NO"}
+: ${agentgateway_config:="%%ETCDIR%%/config.yaml"}
+: ${agentgateway_env_file:="%%ETCDIR%%/environment"}
+: ${agentgateway_flags:=""}
+: ${agentgateway_user:="%%AGENTGATEWAY_USER%%"}
+
+# daemon(8) stays privileged to supervise; it starts the gateway as the
+# account.  The flags are the gateway's, not daemon's, and rc.subr would read
+# the environment file as root.
+_agentgateway_runas=${agentgateway_user}
+_agentgateway_environment=${agentgateway_env_file}
+_agentgateway_options=${flags:-${agentgateway_flags}}
+unset agentgateway_user agentgateway_env_file agentgateway_flags flags
+
+pidfile="/var/run/${name}.pid"
+required_files="${agentgateway_config}"
+command="/usr/sbin/daemon"
+command_args="-S -T ${name} -P ${pidfile} -u ${_agentgateway_runas} \
+	%%PREFIX%%/libexec/agentgateway-service run ${agentgateway_config} \
+	${_agentgateway_environment} ${_agentgateway_options}"
+extra_commands="configtest"
+configtest_cmd="${name}_configtest"
+start_precmd="${name}_configtest"
+restart_precmd="${name}_configtest"
+
+agentgateway_configtest()
+{
+	local group
+
+	group=$(id -gn "${_agentgateway_runas}") || return 1
+	install -d -o "${_agentgateway_runas}" -g "${group}" -m 0700 \
+	    /var/db/agentgateway || return 1
+	/usr/bin/su -m "${_agentgateway_runas}" -c \
+	    "exec %%PREFIX%%/libexec/agentgateway-service validate \
+	    '${agentgateway_config}' '${_agentgateway_environment}'"
+}
+
+run_rc_command "$1"

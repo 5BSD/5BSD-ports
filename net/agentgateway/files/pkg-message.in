@@ -1,0 +1,22 @@
+[
+{ type: install
+  message: <<EOM
+The sample configuration listens on 127.0.0.1:3000 and forwards /mcp to an
+MCP server on 127.0.0.1:3001. Edit %%ETCDIR%%/config.yaml, then:
+
+  sysrc agentgateway_enable=YES
+  service agentgateway configtest
+  service agentgateway start
+
+Two upstream defaults to know before listening beyond loopback:
+
+- A gateway without "bindAddress" listens on every address.
+- "jwtAuth" without "mode: strict" lets requests without a token through.
+
+The admin interface has no authentication: whoever reaches it can stop the
+gateway and read its settings. The sample puts it on a socket that only the
+service's account can reach; without "adminAddr" it is localhost:15000. The
+README.5BSD file in %%DOCSDIR%% lists the listeners and how to change them.
+EOM
+}
+]
