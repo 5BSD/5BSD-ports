@@ -1,6 +1,6 @@
 PORTNAME=	dwave-networkx # dwave-networkx is being deprecated in favor of dwave-graphs, but it is still used by some packages
 DISTVERSION=	0.8.19
-PORTREVISION=	2
+PORTREVISION=	3
 CATEGORIES=	science python # quantum-computing
 PKGNAMEPREFIX=	${PYTHON_PKGNAMEPREFIX}
 DISTNAME=	${PORTNAME:S/-/_/}-${DISTVERSION}
@@ -13,6 +13,7 @@ LICENSE=	APACHE20
 LICENSE_FILE=	${WRKSRC}/LICENSE.txt
 
 PY_DEPENDS=	${PYTHON_PKGNAMEPREFIX}dimod>=0.12.5:science/py-dimod@${PY_FLAVOR} \
+		${PYTHON_PKGNAMEPREFIX}matplotlib>0:math/py-matplotlib@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}networkx>=2.4:math/py-networkx@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}numpy>=1.17.3:math/py-numpy@${PY_FLAVOR}
 BUILD_DEPENDS=	${PY_DEPENDS}

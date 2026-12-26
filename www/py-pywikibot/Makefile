@@ -33,7 +33,8 @@ HTML_DESC=			Support for HTML/XML Parser for Python
 
 EVENTSTREAMS_RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}requests-sse>=0.5.2:www/py-requests-sse@${PY_FLAVOR}
 ISBN_RUN_DEPENDS=		${PYTHON_PKGNAMEPREFIX}stdnum>=2.2:devel/py-stdnum@${PY_FLAVOR}
-PYDOT_RUN_DEPENDS=		${PYTHON_PKGNAMEPREFIX}pydot>=4.0.1:graphics/py-pydot@${PY_FLAVOR}
+PYDOT_RUN_DEPENDS=		${PYTHON_PKGNAMEPREFIX}pydot>=4.0.1:graphics/py-pydot@${PY_FLAVOR} \
+				dot:graphics/graphviz
 GOOGLE_RUN_DEPENDS=		${PYTHON_PKGNAMEPREFIX}googlesearch-python>=1.3.0:www/py-googlesearch-python@${PY_FLAVOR}
 IRC_RUN_DEPENDS=		${PYTHON_PKGNAMEPREFIX}irc>0:irc/py-irc@${PY_FLAVOR}
 PILLOW_RUN_DEPENDS=		${PY_PILLOW}

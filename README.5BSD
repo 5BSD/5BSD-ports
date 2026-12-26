@@ -115,46 +115,50 @@ it over. Print the current list with:
   l() { git ls-tree -r --name-only $1 | awk -F/ 'NF==3&&$3=="Makefile"&&$1!~/^(Mk|Tools|Templates)$/{print $1"/"$2}' | sort; }
   l $U >/tmp/upstream; l HEAD | comm -13 /tmp/upstream -
 
-FreeBSD ports that carry a 5BSD change (134, 2026-12-25)
+FreeBSD ports that carry a 5BSD change (150, 2026-12-25)
 --------------------------------------------------------
 FreeBSD or the upstream project maintains these; 5BSD keeps only its change.
 
-  archivers/zstd comms/iwmbt-firmware comms/py-esptool comms/py-pyserial
-  comms/rtlbt-firmware devel/bazel9 devel/bison devel/etcd36
+  archivers/zstd biology/py-goatools comms/iwmbt-firmware comms/py-esptool
+  comms/py-pyserial comms/rtlbt-firmware devel/bazel9 devel/bison devel/etcd36
   devel/gcc-arm-embedded devel/glib20 devel/gnulib devel/gobject-introspection
   devel/libffi devel/libuv devel/libvirt devel/ninja devel/p5-Locale-gettext
-  devel/py-build devel/py-flit-core devel/py-installer devel/py-jsonschema-rs
-  devel/py-oslo.messaging devel/py-oslo.rootwrap devel/py-ovs
-  devel/py-packaging devel/py-pathspec devel/py-pdm-backend
+  devel/py-build devel/py-cfn-lint devel/py-flit-core devel/py-installer
+  devel/py-jsonschema-rs devel/py-oslo.messaging devel/py-oslo.rootwrap
+  devel/py-ovs devel/py-packaging devel/py-pathspec devel/py-pdm-backend
   devel/py-platformdirs devel/py-ply devel/py-pydantic-core
   devel/py-pydantic-settings devel/py-pydantic2 devel/py-pyproject-hooks
-  devel/py-pyproject-metadata devel/py-python-sbom devel/py-pyyaml
-  devel/py-setproctitle devel/py-setuptools devel/py-taskflow
+  devel/py-pyproject-metadata devel/py-pyquil devel/py-python-sbom
+  devel/py-pyyaml devel/py-setproctitle devel/py-setuptools devel/py-taskflow
   devel/py-typing-inspection devel/py-websockets devel/py-websockify
-  devel/py-xmltodict dns/coredns dns/dnscrypt-proxy2
-  dns/py-idna emulators/qemu emulators/virtualbox-ose-legacy
-  filesystems/fusefs-libs filesystems/fusefs-libs3 filesystems/squashfuse
-  graphics/drm-612-kmod graphics/py-pydot java/openjdk21 java/openjdk25
+  devel/py-xmltodict dns/coredns dns/dnscrypt-proxy2 dns/py-idna emulators/qemu
+  emulators/virtualbox-ose-legacy filesystems/fusefs-libs
+  filesystems/fusefs-libs3 filesystems/squashfuse graphics/drm-612-kmod
+  graphics/py-mapclassify graphics/py-osmnx graphics/py-pydot
+  graphics/py-scikit-image graphics/py-trimesh java/openjdk21 java/openjdk25
   lang/dart lang/go lang/go126 lang/go127 lang/perl5.42 lang/python312
-  lang/tcl86 mail/spamd math/py-networkx misc/findutils misc/ggml
-  misc/llama-cpp net-mgmt/chillispot net-mgmt/collectd5 net-mgmt/coovachilli
-  net-mgmt/ipacctd net-mgmt/nagios-pf-plugin net-mgmt/ng_ipacct net-mgmt/p0f
-  net/containernetworking-plugins net/keycloak net/libdnet net/libpfctl
-  net/librespeed-go net/miniupnpd net/mpd5 net/openvswitch net/proxy-suite
-  net/py-uritools net/py-urllib3 net/relayd net/ryu net/tcpmssd net/throttled
-  net/ts-warp ports-mgmt/pkg ports-mgmt/poudriere print/pnm2ppa
-  security/bruteblock security/fwknop security/knock security/ossec-hids
-  security/ossec-hids-local security/ossec-hids-local-config
-  security/py-fail2ban security/sshguard security/sslsplit security/suricata
-  security/vuxml security/wazuh-agent security/wazuh-manager shells/bash
-  sysutils/conmon sysutils/k9s sysutils/kubectl sysutils/minikube
-  sysutils/mountsmb2 sysutils/ocijail sysutils/opa sysutils/pflogx
-  sysutils/pfstat sysutils/pftop sysutils/podman sysutils/py-psutil
-  sysutils/symon textproc/py-charset-normalizer textproc/py-markdown-it-py
+  lang/tcl86 mail/spamd math/py-networkx misc/caffe misc/findutils misc/ggml
+  misc/llama-cpp misc/py-pytorch net-mgmt/chillispot net-mgmt/collectd5
+  net-mgmt/coovachilli net-mgmt/ipacctd net-mgmt/nagios-pf-plugin
+  net-mgmt/ng_ipacct net-mgmt/p0f net/containernetworking-plugins net/keycloak
+  net/libdnet net/libpfctl net/librespeed-go net/miniupnpd net/mpd5
+  net/openvswitch net/proxy-suite net/py-uritools net/py-urllib3 net/relayd
+  net/ryu net/tcpmssd net/throttled net/ts-warp ports-mgmt/pkg
+  ports-mgmt/poudriere print/pnm2ppa science/py-dwave-graphs
+  science/py-dwave-networkx science/py-pygmo2 science/py-pymatgen-core
+  security/bruteblock security/caldera security/fwknop security/knock
+  security/ossec-hids security/ossec-hids-local
+  security/ossec-hids-local-config security/py-angr security/py-fail2ban
+  security/sshguard security/sslsplit security/suricata security/vuxml
+  security/wazuh-agent security/wazuh-manager shells/bash sysutils/conmon
+  sysutils/k9s sysutils/kubectl sysutils/minikube sysutils/mountsmb2
+  sysutils/ocijail sysutils/opa sysutils/pflogx sysutils/pfstat sysutils/pftop
+  sysutils/podman sysutils/py-psutil sysutils/symon
+  textproc/py-charset-normalizer textproc/py-markdown-it-py
   textproc/py-mdit-py-plugins textproc/py-packageurl-python
   textproc/py-pygments textproc/py-textual www/envoy www/libnghttp2
-  www/opencloud www/py-pecan www/py-quart www/py-quart-trio www/squid
-  www/transproxy
+  www/opencloud www/py-pecan www/py-pywikibot www/py-quart www/py-quart-trio
+  www/squid www/transproxy
 
 What 5BSD maintains beyond upstream FreeBSD
 -----------------------------------------
