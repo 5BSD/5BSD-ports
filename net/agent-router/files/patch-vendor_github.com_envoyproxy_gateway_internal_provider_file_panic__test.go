@@ -1,4 +1,4 @@
---- /dev/null
+--- vendor/github.com/envoyproxy/gateway/internal/provider/file/panic_test.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/provider/file/panic_test.go
 @@ -0,0 +1,70 @@
 +// Copyright Envoy Gateway Authors
@@ -68,6 +68,6 @@
 +	case got := <-left:
 +		require.Equal(t, "store failed", got)
 +	case <-time.After(20 * time.Second):
-+		t.Fatal("Start is still waiting after a panic")
++		require.FailNow(t, "Start is still waiting after a panic")
 +	}
 +}

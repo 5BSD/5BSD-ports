@@ -1,4 +1,4 @@
---- /dev/null
+--- vendor/github.com/envoyproxy/gateway/internal/infrastructure/runner/ratelimit_failure_test.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/infrastructure/runner/ratelimit_failure_test.go
 @@ -0,0 +1,110 @@
 +// Copyright Envoy Gateway Authors

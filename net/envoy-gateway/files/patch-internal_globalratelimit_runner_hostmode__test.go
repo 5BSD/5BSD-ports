@@ -1,4 +1,4 @@
---- /dev/null
+--- internal/globalratelimit/runner/hostmode_test.go.orig
 +++ internal/globalratelimit/runner/hostmode_test.go
 @@ -0,0 +1,61 @@
 +// Copyright Envoy Gateway Authors
@@ -53,7 +53,7 @@
 +	require.Equal(t, net.JoinHostPort(config.HostLoopbackAddress, "28001"), r.listenAddress())
 +}
 +
-+// Kubernetes mode keeps the upstream address and port.
++// Kubernetes mode keeps its address and port.
 +func TestKubernetesConfigServerListenAddress(t *testing.T) {
 +	cfg, err := config.New(io.Discard, io.Discard)
 +	require.NoError(t, err)

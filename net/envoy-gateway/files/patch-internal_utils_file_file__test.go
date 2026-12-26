@@ -92,7 +92,7 @@
 +
 +// The re-mode of an existing path never follows a symbolic link: whoever can
 +// write the link's directory would otherwise choose the file whose mode
-+// changes (review 2 N-L11).
++// changes.
 +func TestPrivateModesRefuseSymlinks(t *testing.T) {
 +	dir := t.TempDir()
 +	target := filepath.Join(dir, "target")

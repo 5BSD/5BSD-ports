@@ -1,8 +1,9 @@
 admin:
   address:
-    socket_address:
-      address: 127.0.0.1
-      port_value: 9901
+    # Only root and the service account can enter this directory; the rc.d
+    # script creates it.
+    pipe:
+      path: /var/run/envoy/admin/admin.sock
 
 static_resources:
   listeners:

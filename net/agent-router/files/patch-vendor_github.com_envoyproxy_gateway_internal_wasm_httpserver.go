@@ -1,39 +1,42 @@
 --- vendor/github.com/envoyproxy/gateway/internal/wasm/httpserver.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/wasm/httpserver.go
-@@ -12,7 +12,9 @@
- 	"encoding/base64"
- 	"errors"
- 	"fmt"
-+	"net"
- 	"net/http"
-+	"strconv"
- 	"strings"
- 	"sync"
- 	"time"
-@@ -38,6 +40,9 @@
+@@ -35,14 +35,22 @@
+ 	// Salt is used as a hash salt to generate an unguessable path for the Wasm module.
+ 	Salt []byte
+ 	// TLSConfig is the TLS configuration for the HTTP server.
+-	TLSConfig                   *tls.Config
++	TLSConfig *tls.Config
++	// ListenAddr is the address the HTTP server listens on. Defaults to ":18002".
++	ListenAddr                  string
  	MaxFailedAttempts           int
  	FailedAttemptsResetInterval time.Duration
  	FailedAttemptResetDelay     time.Duration
-+	// BindAddress is the address the HTTP server listens on; empty selects
-+	// every address.
-+	BindAddress string
  }
++
++// LoopbackListenAddr serves only clients on the same host.
++var LoopbackListenAddr = fmt.Sprintf("127.0.0.1:%d", serverPort)
  
  // setDefault sets the default values for the server options if they are not set.
-@@ -112,13 +117,14 @@
+ func (o *ServerOptions) setDefault() {
++	if o.ListenAddr == "" {
++		o.ListenAddr = fmt.Sprintf(":%d", serverPort)
++	}
+ 	if o.MaxFailedAttempts == 0 {
+ 		o.MaxFailedAttempts = defaultMaxFailedAttempts
+ 	}
+@@ -118,13 +126,13 @@
  }
  
  func (s *HTTPServer) Start(ctx context.Context) {
 -	s.logger.Info(fmt.Sprintf("Listening on :%d", serverPort))
-+	addr := net.JoinHostPort(s.BindAddress, strconv.Itoa(serverPort))
-+	s.logger.Info("Listening on " + addr)
++	s.logger.Info(fmt.Sprintf("Listening on %s", s.ListenAddr))
  
  	handler := http.NewServeMux()
  	handler.Handle("/", s)
  
  	s.server = &http.Server{
 -		Addr:              fmt.Sprintf(":%d", serverPort),
-+		Addr:              addr,
++		Addr:              s.ListenAddr,
  		Handler:           handler,
  		TLSConfig:         s.TLSConfig,
  		ReadHeaderTimeout: 15 * time.Second,

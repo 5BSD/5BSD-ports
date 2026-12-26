@@ -1,6 +1,6 @@
 --- internal/provider/kubernetes/controller_offline.go.orig
 +++ internal/provider/kubernetes/controller_offline.go
-@@ -8,22 +8,31 @@
+@@ -8,12 +8,17 @@
  import (
  	"context"
  	"fmt"
@@ -11,20 +11,14 @@
 +	corev1 "k8s.io/api/core/v1"
  	discoveryv1 "k8s.io/api/discovery/v1"
  	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-+	"k8s.io/apimachinery/pkg/runtime"
  	"k8s.io/apimachinery/pkg/runtime/schema"
-+	"k8s.io/apimachinery/pkg/util/managedfields"
++	"k8s.io/apimachinery/pkg/runtime/serializer"
  	"k8s.io/apimachinery/pkg/util/sets"
-+	clientgoapplyconfigurations "k8s.io/client-go/applyconfigurations"
-+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
++	clienttesting "k8s.io/client-go/testing"
  	"sigs.k8s.io/controller-runtime/pkg/client"
  	"sigs.k8s.io/controller-runtime/pkg/client/fake"
  	"sigs.k8s.io/controller-runtime/pkg/reconcile"
- 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
- 	gwapiv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
-+	"sigs.k8s.io/structured-merge-diff/v6/typed"
- 
- 	egv1a1 "github.com/envoyproxy/gateway/api/v1alpha1"
+@@ -24,6 +29,7 @@
  	"github.com/envoyproxy/gateway/internal/crypto"
  	"github.com/envoyproxy/gateway/internal/envoygateway"
  	"github.com/envoyproxy/gateway/internal/envoygateway/config"
@@ -32,7 +26,7 @@
  	"github.com/envoyproxy/gateway/internal/message"
  )
  
-@@ -87,6 +96,9 @@
+@@ -87,6 +93,9 @@
  		return nil, fmt.Errorf("failed to generate certificates: %w", err)
  	}
  	secrets := CertsToSecret(cfg.ControllerNamespace, certs)
@@ -42,43 +36,18 @@
  	for i := range secrets {
  		if err := cli.Create(ctx, &secrets[i]); err != nil {
  			return nil, fmt.Errorf("failed to seed secret %s: %w", secrets[i].Name, err)
-@@ -161,6 +173,23 @@
- 	return err
- }
- 
-+// unstructuredTypeConverter gives the converter it wraps the unstructured form
-+// of an object.  The deduced converter walks Go values by reflection and panics
-+// on uint64, which the Envoy Gateway API uses (a rate limit's fixed cost, for
-+// one).  The unstructured form holds int64, and a value that does not fit is
-+// reported as an error.
-+type unstructuredTypeConverter struct {
-+	managedfields.TypeConverter
-+}
-+
-+func (c unstructuredTypeConverter) ObjectToTyped(obj runtime.Object, opts ...typed.ValidationOptions) (*typed.TypedValue, error) {
-+	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
-+	if err != nil {
-+		return nil, err
-+	}
-+	return c.TypeConverter.ObjectToTyped(&unstructured.Unstructured{Object: content}, opts...)
-+}
-+
- // newOfflineGatewayAPIClient returns an in-memory Kubernetes client that
- // understands Envoy-Gateway, Gateway-API resources and any extension-server
- // policy kinds supplied by an extension.
-@@ -180,6 +209,11 @@
+@@ -180,6 +189,10 @@
  
  	builder := fake.NewClientBuilder().
  		WithScheme(scheme).
-+		// The client's own defaults, with the second one wrapped.
-+		WithTypeConverters(
-+			clientgoapplyconfigurations.NewTypeConverter(clientgoscheme.Scheme),
-+			unstructuredTypeConverter{managedfields.NewDeducedTypeConverter()},
-+		).
++		// Use a plain object tracker. The default field-managed tracker runs every
++		// object through a deduced type converter, which panics on uint64 fields
++		// (e.g. ConsistentHash.TableSize). Server-side apply isn't used offline.
++		WithObjectTracker(clienttesting.NewObjectTracker(scheme, serializer.NewCodecFactory(scheme).UniversalDecoder())).
  		WithIndex(&gwapiv1.Gateway{}, classGatewayIndex, gatewayIndexFunc).
  		WithIndex(&gwapiv1.Gateway{}, secretGatewayIndex, secretGatewayIndexFunc).
  		WithIndex(&gwapiv1.ListenerSet{}, gatewayListenerSetIndex, gatewayListenerSetIndexFunc).
-@@ -231,3 +265,32 @@
+@@ -231,3 +244,32 @@
  		WithIndex(&gwapiv1b1.ReferenceGrant{}, refGrantFromNamespaceToKindIndex, getReferenceGrantIndexerFunc).
  		Build()
  }

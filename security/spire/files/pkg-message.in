@@ -74,7 +74,7 @@ selectors.  See %%DOCSDIR%%/README.5BSD.
 EOM
 }
 { type: upgrade
-  maximum_version: "1.15.4_2"
+  maximum_version: "1.15.4_3"
   message: <<EOM
 New server.conf and agent.conf files are readable only by root and the
 daemon's group: server.conf can hold a database password, agent.conf a join

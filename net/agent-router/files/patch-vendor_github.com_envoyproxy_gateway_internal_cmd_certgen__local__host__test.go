@@ -1,6 +1,6 @@
---- /dev/null
+--- vendor/github.com/envoyproxy/gateway/internal/cmd/certgen_local_host_test.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/cmd/certgen_local_host_test.go
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,71 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
 +// The full text of the Apache license is available in the LICENSE file at
@@ -17,30 +17,22 @@
 +	"path/filepath"
 +	"syscall"
 +	"testing"
++
++	"github.com/stretchr/testify/require"
 +)
 +
 +func TestLocalCertgenHostIdentity(t *testing.T) {
 +	root := t.TempDir()
-+	if err := certGen(context.Background(), io.Discard, true, root); err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, certGen(context.Background(), io.Discard, true, root))
 +	for _, name := range []string{"envoy-gateway", "envoy", "envoy-rate-limit"} {
 +		t.Run(name, func(t *testing.T) {
 +			data, err := os.ReadFile(filepath.Join(root, "certs", name, "tls.crt"))
-+			if err != nil {
-+				t.Fatal(err)
-+			}
++			require.NoError(t, err)
 +			block, _ := pem.Decode(data)
-+			if block == nil || block.Type != "CERTIFICATE" {
-+				t.Fatal("missing certificate PEM")
-+			}
++			require.NotNil(t, block)
 +			cert, err := x509.ParseCertificate(block.Bytes)
-+			if err != nil {
-+				t.Fatal(err)
-+			}
-+			if err := cert.VerifyHostname("localhost"); err != nil {
-+				t.Fatalf("local certificate cannot authenticate localhost: %v", err)
-+			}
++			require.NoError(t, err)
++			require.NoError(t, cert.VerifyHostname("localhost"))
 +		})
 +	}
 +}
@@ -54,9 +46,7 @@
 +	old := syscall.Umask(0o022)
 +	t.Cleanup(func() { syscall.Umask(old) })
 +	root := t.TempDir()
-+	if err := certGen(context.Background(), io.Discard, true, root); err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, certGen(context.Background(), io.Discard, true, root))
 +	files := map[string][]string{
 +		"envoy-gateway":    {"ca.crt", "tls.crt", "tls.key"},
 +		"envoy":            {"ca.crt", "tls.crt", "tls.key"},
@@ -66,24 +56,16 @@
 +	requireMode := func(t *testing.T, path string, want os.FileMode) {
 +		t.Helper()
 +		info, err := os.Stat(path)
-+		if err != nil {
-+			t.Fatal(err)
-+		}
-+		if got := info.Mode().Perm(); got != want {
-+			t.Fatalf("%s has mode %04o, want %04o", path, got, want)
-+		}
++		require.NoError(t, err)
++		require.Equal(t, want, info.Mode().Perm(), path)
 +	}
 +	requireMode(t, filepath.Join(root, "certs"), 0o700)
 +	for dir, names := range files {
 +		t.Run(dir, func(t *testing.T) {
 +			requireMode(t, filepath.Join(root, "certs", dir), 0o700)
 +			entries, err := os.ReadDir(filepath.Join(root, "certs", dir))
-+			if err != nil {
-+				t.Fatal(err)
-+			}
-+			if len(entries) != len(names) {
-+				t.Fatalf("%s holds %d entries, want %d", dir, len(entries), len(names))
-+			}
++			require.NoError(t, err)
++			require.Len(t, entries, len(names))
 +			for _, name := range names {
 +				requireMode(t, filepath.Join(root, "certs", dir, name), 0o600)
 +			}

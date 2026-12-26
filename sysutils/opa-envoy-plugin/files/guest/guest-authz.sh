@@ -54,6 +54,10 @@ print(s + '''    - name: opa
               - endpoint: {address: {socket_address: {address: 127.0.0.1, port_value: 9191}}}
 ''')
 P
+# back NAME COMMAND CHECK...: kill the server; daemon(8) must bring another one that passes CHECK.
+back() { n=$1 c=$2; shift 2; p=$(pgrep -f "^$c" | head -1); [ -n "$p" ] && kill -9 $p; until_ok 30 "$@" && q=$(pgrep -f "^$c" | head -1) && [ -n "$p" ] && [ -n "$q" ] && [ "$p" != "$q" ] && pass "$n" || fail "$n ($p -> $q)"; }
+# After "service stop", no longer than the restart delay may bring it back.
+stays_gone() { sleep 7; ! pgrep -f "^$1" >/dev/null; }
 yes envoy-starts service envoy onestart
 yes refused-without-opa until_ok 20 req 403 $U/public
 yes opa-starts service opa_envoy onestart
@@ -80,7 +84,9 @@ if grep -qE '/secret' $W/backend.log; then fail refused-never-reached-backend; e
 yes account runs_as /usr/local/bin/opa-envoy-plugin opa
 yes loopback loop 9191 8182
 l=$(sockstat -46l -q -U opa 2>/dev/null; sockstat -46l -q | awk '$1 == "opa"'); if echo "$l" | grep -vE '127\.0\.0\.1:|^$' | grep -q .; then fail "only-loopback: $l"; else pass only-loopback; fi
+back killed-comes-back '/usr/local/bin/opa-envoy-plugin run' req 200 $U/public
 yes opa-stops service opa_envoy onestop
+yes stays-stopped stays_gone '/usr/local/bin/opa-envoy-plugin run'
 yes fails-closed req 403 $U/public
 yes recovers-start service opa_envoy onestart
 yes recovers until_ok 30 req 200 $U/public

@@ -1,6 +1,6 @@
---- /dev/null
+--- vendor/github.com/envoyproxy/gateway/internal/infrastructure/host/ratelimit_lifecycle_test.go.orig
 +++ vendor/github.com/envoyproxy/gateway/internal/infrastructure/host/ratelimit_lifecycle_test.go
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,374 @@
 +// Copyright Envoy Gateway Authors
 +// SPDX-License-Identifier: Apache-2.0
 +// The full text of the Apache license is available in the LICENSE file at
@@ -19,6 +19,8 @@
 +	"strings"
 +	"sync/atomic"
 +	"testing"
++
++	"github.com/stretchr/testify/require"
 +
 +	egv1a1 "github.com/envoyproxy/gateway/api/v1alpha1"
 +	"github.com/envoyproxy/gateway/internal/envoygateway/config"
@@ -55,13 +57,9 @@
 +func rateLimitTestCredentials(t *testing.T, manager *Infra) {
 +	t.Helper()
 +	certDir := manager.Paths.CertDir("envoy-rate-limit")
-+	if err := os.MkdirAll(certDir, 0o700); err != nil {
-+		t.Fatal(err)
-+	}
++	require.NoError(t, os.MkdirAll(certDir, 0o700))
 +	for _, name := range []string{"tls.crt", "tls.key", "ca.crt"} {
-+		if err := os.WriteFile(filepath.Join(certDir, name), []byte("fixture"), 0o600); err != nil {
-+			t.Fatal(err)
-+		}
++		require.NoError(t, os.WriteFile(filepath.Join(certDir, name), []byte("fixture"), 0o600))
 +	}
 +}
 +
@@ -78,9 +76,7 @@
 +func lifecycleDeadline(t *testing.T) context.Context {
 +	t.Helper()
 +	deadline, ok := t.Deadline()
-+	if !ok {
-+		t.Fatal("run lifecycle tests with -test.timeout from the guest budget")
-+	}
++	require.True(t, ok, "this test needs a -timeout")
 +	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 +	t.Cleanup(cancel)
 +	return ctx
@@ -91,7 +87,7 @@
 +	select {
 +	case <-event:
 +	case <-ctx.Done():
-+		t.Fatal("lifecycle event did not arrive before test deadline")
++		require.FailNow(t, "lifecycle event did not arrive before test deadline")
 +	}
 +}
 +
@@ -99,12 +95,8 @@
 +	ctx, cancel := context.WithCancel(context.Background())
 +	cancel()
 +	manager := &Infra{}
-+	if err := manager.CreateOrUpdateRateLimitInfra(ctx); !errors.Is(err, context.Canceled) {
-+		t.Fatalf("cancelled creation: got %v", err)
-+	}
-+	if manager.rateLimitProcess != nil {
-+		t.Fatal("cancelled creation installed a child")
-+	}
++	require.ErrorIs(t, manager.CreateOrUpdateRateLimitInfra(ctx), context.Canceled)
++	require.Nil(t, manager.rateLimitProcess)
 +}
 +
 +func TestHostRateLimitCloseAfterProxyExit(t *testing.T) {
@@ -132,22 +124,16 @@
 +	lifecycleWait(t, ctx, proxyCancelled)
 +	select {
 +	case <-rlsCancelled:
-+		t.Fatal("RLS stopped before proxy exit")
++		require.FailNow(t, "RLS stopped before proxy exit")
 +	default:
 +	}
 +	proxyExit <- struct{}{}
 +	released = true
 +	lifecycleWait(t, ctx, closed)
-+	if closeErr != nil {
-+		t.Fatalf("Close: %v", closeErr)
-+	}
++	require.NoError(t, closeErr)
 +	lifecycleWait(t, ctx, rlsCancelled)
-+	if manager.rateLimitProcess != nil {
-+		t.Fatal("Close retained RLS ownership")
-+	}
-+	if err := manager.Close(); err != nil {
-+		t.Fatalf("second Close: %v", err)
-+	}
++	require.Nil(t, manager.rateLimitProcess)
++	require.NoError(t, manager.Close())
 +}
 +
 +func TestHostRateLimitDeleteJoinsChild(t *testing.T) {
@@ -169,18 +155,14 @@
 +	lifecycleWait(t, ctx, cancelled)
 +	select {
 +	case <-returned:
-+		t.Fatal("Delete returned before child exit")
++		require.FailNow(t, "Delete returned before child exit")
 +	default:
 +	}
 +	close(exited)
 +	released = true
 +	lifecycleWait(t, ctx, returned)
-+	if deleteErr != nil {
-+		t.Fatalf("Delete: %v", deleteErr)
-+	}
-+	if manager.rateLimitProcess != nil {
-+		t.Fatal("Delete retained child ownership")
-+	}
++	require.NoError(t, deleteErr)
++	require.Nil(t, manager.rateLimitProcess)
 +}
 +
 +// Observe cancellation wiring synchronously, without a scheduling-delay assertion.
@@ -203,18 +185,10 @@
 +	rateLimitTestBinary(t, filepath.Join(root, "missing-rate-limit-executable"))
 +	parent := &observedRunnerContext{Context: context.Background(), done: make(chan struct{})}
 +	err := manager.CreateOrUpdateRateLimitInfra(parent)
-+	if !errors.Is(err, os.ErrNotExist) {
-+		t.Fatalf("expected executable-start failure, got %v", err)
-+	}
-+	if !strings.HasPrefix(err.Error(), "start host rate-limit service: ") {
-+		t.Fatalf("start failure does not say what failed: %v", err)
-+	}
-+	if parent.observed.Load() {
-+		t.Fatal("managed RLS lifetime observed runner cancellation")
-+	}
-+	if manager.rateLimitProcess != nil {
-+		t.Fatal("failed start retained a managed child")
-+	}
++	require.ErrorIs(t, err, os.ErrNotExist)
++	require.ErrorContains(t, err, "start host rate-limit service: ")
++	require.False(t, parent.observed.Load(), "managed RLS lifetime observed runner cancellation")
++	require.Nil(t, manager.rateLimitProcess)
 +}
 +
 +// A service that exited is not started again: creation reports it, and it
@@ -223,14 +197,10 @@
 +	manager := rateLimitTestInfra(t.TempDir())
 +	done := make(chan struct{})
 +	manager.rateLimitProcess = &rateLimitProcess{cancel: func() {}, done: done}
-+	if err := manager.CreateOrUpdateRateLimitInfra(context.Background()); err != nil {
-+		t.Fatalf("creation with a running service: %v", err)
-+	}
++	require.NoError(t, manager.CreateOrUpdateRateLimitInfra(context.Background()))
 +	close(done)
-+	err := manager.CreateOrUpdateRateLimitInfra(context.Background())
-+	if err == nil || err.Error() != "managed rate-limit service has exited" {
-+		t.Fatalf("creation after the service exited: got %v", err)
-+	}
++	require.EqualError(t, manager.CreateOrUpdateRateLimitInfra(context.Background()),
++		"managed rate-limit service has exited")
 +}
 +
 +func TestHostRateLimitStopReportsFailure(t *testing.T) {
@@ -247,12 +217,8 @@
 +			} else {
 +				err = manager.DeleteRateLimitInfra(context.Background())
 +			}
-+			if !errors.Is(err, failure) {
-+				t.Fatalf("shutdown error lost: %v", err)
-+			}
-+			if manager.rateLimitProcess != nil {
-+				t.Fatal("reaped child retained")
-+			}
++			require.ErrorIs(t, err, failure)
++			require.Nil(t, manager.rateLimitProcess)
 +		})
 +	}
 +}
@@ -260,19 +226,11 @@
 +func TestHostRateLimitWaitErrors(t *testing.T) {
 +	failure := errors.New("child wait failed")
 +	for _, stopping := range []bool{false, true} {
-+		if got := rateLimitWaitError(failure, stopping); !errors.Is(got, failure) {
-+			t.Fatalf("lost wait error: %v", got)
-+		}
-+		if got := rateLimitWaitError(exec.ErrWaitDelay, stopping); !errors.Is(got, exec.ErrWaitDelay) {
-+			t.Fatalf("lost forced wait completion: %v", got)
-+		}
++		require.ErrorIs(t, rateLimitWaitError(failure, stopping), failure)
++		require.ErrorIs(t, rateLimitWaitError(exec.ErrWaitDelay, stopping), exec.ErrWaitDelay)
 +	}
-+	if got := rateLimitWaitError(context.Canceled, true); got != nil {
-+		t.Fatalf("normal cancellation: %v", got)
-+	}
-+	if got := rateLimitWaitError(context.Canceled, false); !errors.Is(got, context.Canceled) {
-+		t.Fatalf("unexpected cancellation lost: %v", got)
-+	}
++	require.NoError(t, rateLimitWaitError(context.Canceled, true))
++	require.ErrorIs(t, rateLimitWaitError(context.Canceled, false), context.Canceled)
 +}
 +
 +// rateLimitTestSettings are host settings with ports no default uses, so a
@@ -303,6 +261,7 @@
 +		"REDIS_URL=" + rateLimitTestRedisURL,
 +		"REDIS_TLS=true",
 +		"DEBUG_ENABLED=false",
++		"FORCE_START_WITHOUT_INITIAL_CONFIG=true",
 +		"BACKEND_TYPE=redis",
 +		"REDIS_TYPE=SINGLE",
 +		"USE_PROMETHEUS=false",
@@ -358,35 +317,24 @@
 +			"ENVOY_RATELIMIT_LOG_LEVEL=debug",
 +			"ENVOY_RATELIMIT_EMPTY=",
 +		})
-+		if err != nil {
-+			t.Fatal(err)
-+		}
++		require.NoError(t, err)
 +		want := append(slices.Clone(managed),
 +			"EMPTY=", "LOG_LEVEL=debug", "REDIS_AUTH_FILE=/usr/local/etc/redis.auth")
-+		if !slices.Equal(got, want) {
-+			t.Fatalf("environment:\n got %q\nwant %q", got, want)
-+		}
++		require.Equal(t, want, got)
 +	})
 +
 +	t.Run("nothing passes from an environment without the prefix", func(t *testing.T) {
 +		got, err := rateLimitEnvironment(managed, []string{"HOME=/root", "REDIS_AUTH=parent-secret"})
-+		if err != nil {
-+			t.Fatal(err)
-+		}
-+		if !slices.Equal(got, managed) {
-+			t.Fatalf("environment: got %q, want %q", got, managed)
-+		}
++		require.NoError(t, err)
++		require.Equal(t, managed, got)
 +	})
 +
 +	t.Run("the result does not share the managed settings", func(t *testing.T) {
 +		spare := make([]string, len(managed), len(managed)+1)
 +		copy(spare, managed)
-+		if _, err := rateLimitEnvironment(spare, []string{"ENVOY_RATELIMIT_LOG_LEVEL=debug"}); err != nil {
-+			t.Fatal(err)
-+		}
-+		if written := spare[:cap(spare)][len(spare)]; written != "" {
-+			t.Fatalf("a pass-through setting was written into the caller's slice: %q", written)
-+		}
++		_, err := rateLimitEnvironment(spare, []string{"ENVOY_RATELIMIT_LOG_LEVEL=debug"})
++		require.NoError(t, err)
++		require.Empty(t, spare[:cap(spare)][len(spare)], "a pass-through setting was written into the caller's slice")
 +	})
 +
 +	for _, refusal := range []struct {
@@ -409,19 +357,14 @@
 +		},
 +	} {
 +		t.Run(refusal.name, func(t *testing.T) {
-+			got, err := rateLimitEnvironment(managed, []string{refusal.variable})
-+			if err == nil {
-+				t.Fatalf("accepted %s: %q", refusal.variable, got)
-+			}
-+			if err.Error() != refusal.want {
-+				t.Fatalf("refusal:\n got %s\nwant %s", err, refusal.want)
-+			}
++			_, err := rateLimitEnvironment(managed, []string{refusal.variable})
++			require.EqualError(t, err, refusal.want)
 +		})
 +	}
 +}
 +
 +// A pass-through cannot select another backend or Redis topology, or open the
-+// Prometheus listener: the controller decides those settings (review 2 N-L5).
++// Prometheus listener: the controller decides those settings.
 +func TestHostRateLimitEnvironmentBackendDecided(t *testing.T) {
 +	managed := rateLimitManagedEnvironment(rateLimitTestSettings(), "/data/ratelimit",
 +		"/config/certs/envoy-rate-limit", rateLimitTestRedisURL, false)

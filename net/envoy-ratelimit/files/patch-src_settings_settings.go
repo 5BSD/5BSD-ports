@@ -1,6 +1,6 @@
---- src/settings/settings.go.orig
+--- src/settings/settings.go.orig	1979-11-30 00:00:00 UTC
 +++ src/settings/settings.go
-@@ -20,6 +20,10 @@
+@@ -20,6 +20,10 @@ type Settings struct {
  	Port      int    `envconfig:"PORT" default:"8080"`
  	DebugHost string `envconfig:"DEBUG_HOST" default:"0.0.0.0"`
  	DebugPort int    `envconfig:"DEBUG_PORT" default:"6070"`

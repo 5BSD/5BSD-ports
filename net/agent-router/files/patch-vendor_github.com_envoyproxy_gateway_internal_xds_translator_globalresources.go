@@ -8,7 +8,7 @@
  	resourcev3 "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
  	"github.com/envoyproxy/go-control-plane/pkg/wellknown"
  	proto "google.golang.org/protobuf/proto"
-@@ -182,7 +183,14 @@
+@@ -183,7 +184,14 @@
  	// The rate limit service is a gRPC service. Health check connections are created outside
  	// the connection pool, so they don't get h2 from the HTTP/2 protocol options and fall back
  	// to the ALPN of the TLS context instead. Without it, a gRPC health check fails.
@@ -24,7 +24,7 @@
  	if err != nil {
  		return err
  	}
-@@ -202,6 +210,10 @@
+@@ -203,6 +211,10 @@
  
  // buildEnvoyClientTLSSocket builds the TLS socket for Envoy to connect to the control plane components.
  func buildEnvoyClientTLSSocket(envoyClientCertificate *ir.TLSCertificate, alpnProtocols ...string) (*corev3.TransportSocket, error) {
@@ -35,7 +35,7 @@
  	tlsCtx := &tlsv3.UpstreamTlsContext{
  		CommonTlsContext: &tlsv3.CommonTlsContext{
  			AlpnProtocols: alpnProtocols,
-@@ -211,7 +223,7 @@
+@@ -212,7 +224,7 @@
  			ValidationContextType: &tlsv3.CommonTlsContext_ValidationContext{
  				ValidationContext: &tlsv3.CertificateValidationContext{
  					TrustedCa: &corev3.DataSource{
@@ -44,7 +44,7 @@
  					},
  				},
  			},
-@@ -224,6 +236,13 @@
+@@ -225,6 +237,13 @@
  		},
  	}
  
