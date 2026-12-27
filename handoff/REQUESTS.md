@@ -37,3 +37,22 @@ The committed parts are in the snapshot branch `ports-kernel/2026-12-24`
   Zen 4+ hosts, needed for the Envoy clean build there).
 - OpenStack broker/VIF base slices (NS2..NS6, NB0-NB2, SB1, BV1) on
   `openstack/fabric-provider`.
+
+## Requests from the kernel machine to the ports machine
+
+## K1 (2026-12-27) publish 5BSD's pkg, with its epoch, in the 5BSD-ports catalogue
+Port: ports-mgmt/pkg (`fix/pkg-port-epoch` 9d9fc93a3ab, based on main
+13fcbbe3c7e; pkg is base tooling, so the kernel machine made the port change)
+Need: merge `fix/pkg-port-epoch` into main, and build and publish
+`pkg-2.9.4,1` in every 5BSD-ports catalogue (today's catalogue at
+/usr/5bsd-packages/ports has no pkg at all; install media add pkg by hand to
+the 5BSD-base media generation). Why: 5BSD's pkg keeps its database at schema
+1000, which a stock FreeBSD pkg cannot open, and pkg's self-upgrade picks the
+newest pkg in any enabled repository regardless of priority, so an enabled
+FreeBSD-ports replaced 5BSD's pkg and broke every pkg command on the owner's
+laptop (issue 2026-12-27-pkg-base-vs-freebsd-ports-pkg-db-version). Keep
+PORTEPOCH on every later pkg update (2.10 and on), and when merging an upstream
+pkg that adds a schema migration (43 and later) renumber 5BSD's migration so
+both apply.
+Blocks: installed systems receiving pkg updates from a 5BSD repository.
+Status: open
