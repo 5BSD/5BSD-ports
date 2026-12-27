@@ -1,5 +1,12 @@
 PORTNAME=	pkg
 DISTVERSION=	2.9.4
+# 5BSD: the epoch makes this pkg compare newer than any FreeBSD pkg.  This
+# pkg keeps its database at schema 1000 (files/patch-libpkg_pkgdb.c), which
+# a stock pkg refuses to open, and pkg's self-upgrade check
+# (new_pkg_version) takes the highest version in any enabled repository,
+# ignoring priority: without the epoch a newer FreeBSD-ports pkg replaces
+# this one and every pkg command then fails.  Never remove the epoch.
+PORTEPOCH=	1
 _PKG_VERSION=	${DISTVERSION}
 CATEGORIES=	ports-mgmt
 
