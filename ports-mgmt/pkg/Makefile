@@ -5,7 +5,8 @@ DISTVERSION=	2.9.4
 # a stock pkg refuses to open, and pkg's self-upgrade check
 # (new_pkg_version) takes the highest version in any enabled repository,
 # ignoring priority: without the epoch a newer FreeBSD-ports pkg replaces
-# this one and every pkg command then fails.  Never remove the epoch.
+# this one and every pkg command then fails.  Never remove the epoch, and if
+# FreeBSD ever sets a PORTEPOCH on ports-mgmt/pkg, raise ours above it.
 PORTEPOCH=	1
 _PKG_VERSION=	${DISTVERSION}
 CATEGORIES=	ports-mgmt
