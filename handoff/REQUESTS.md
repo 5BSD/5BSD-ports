@@ -40,8 +40,8 @@ The committed parts are in the snapshot branch `ports-kernel/2026-12-24`
 
 ## Requests from the kernel machine to the ports machine
 
-## K1 (2026-12-27) publish 5BSD's pkg, with its epoch, in the 5BSD-ports catalogue
-Port: ports-mgmt/pkg (`fix/pkg-port-epoch` 9d9fc93a3ab, based on main
+### K1 (2026-12-27) publish 5BSD's pkg, with its epoch, in the 5BSD-ports catalogue
+Port: ports-mgmt/pkg (`fix/pkg-port-epoch`, tip after review 1 lows, based on main
 13fcbbe3c7e; pkg is base tooling, so the kernel machine made the port change)
 Need: merge `fix/pkg-port-epoch` into main, and build and publish
 `pkg-2.9.4,1` in every 5BSD-ports catalogue (today's catalogue at
@@ -51,7 +51,8 @@ the 5BSD-base media generation). Why: 5BSD's pkg keeps its database at schema
 newest pkg in any enabled repository regardless of priority, so an enabled
 FreeBSD-ports replaced 5BSD's pkg and broke every pkg command on the owner's
 laptop (issue 2026-12-27-pkg-base-vs-freebsd-ports-pkg-db-version). Keep
-PORTEPOCH on every later pkg update (2.10 and on), and when merging an upstream
+PORTEPOCH on every later pkg update (2.10 and on); if FreeBSD ever sets a
+PORTEPOCH on ports-mgmt/pkg, raise ours above it. When merging an upstream
 pkg that adds a schema migration (43 and later) renumber 5BSD's migration so
 both apply.
 Blocks: installed systems receiving pkg updates from a 5BSD repository.
