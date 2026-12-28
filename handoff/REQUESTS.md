@@ -71,7 +71,15 @@ Keep on every later pkg update: PORTEPOCH (raise it above any FreeBSD
 epoch), and `pre-patch` check-schema-aligned.sh (no patch may change the
 database schema, its migrations, the bundled SQLite build or a catalogue
 schema). Upstream schema migrations (43 and later) now apply unchanged; no
-renumbering. Drop pkgdb_downgrade_5bsd with the next upstream pkg release.
+renumbering. Carry pkgdb_downgrade_5bsd (files/patch-libpkg_pkgdb.c) forward
+on every pkg update: a machine installed before 2026-12-28 is still at schema
+1000, and if it skipped 2.9.4_1,1, a later 5BSD pkg without the conversion
+would itself refuse its database ("database version 1000 is newer than and
+incompatible"), the laptop failure again. The conversion costs nothing at run
+time. This replaces the earlier "drop it at the next upstream pkg release"
+(coordinator decision 2026-12-28 after review 1 M2; the owner is being told).
+Do not drop it without an explicit owner decision that states this
+consequence.
 Blocks: installed systems whose database is at schema 1000 (every machine
 installed from a stick before 2026-12-28).
 Status: open
