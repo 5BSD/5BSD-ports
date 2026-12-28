@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:55:28 -0600
+Subject: [PATCH] Don't let two creates use the same place in a parent jail
+
+create raises children.max of the parent jail if it is reached. When two
+containers of a pod were created at the same time, both could raise it by
+one from the same value, and the second jail_set failed. Hold a lock on
+the state database from reading the limit until the jail is there.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/create.cpp | 12 +++++++
+ test/run_test.py   | 78 ++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 90 insertions(+)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index 094cf55..cdc9710 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -476,7 +476,18 @@ void create::run() {
+ 
+         // Create the jail for our container. If we have a parent, attach
+         // to that first.
++        unique_fd parent_lock;
+         if (parent_jail) {
++            // Containers of a pod have the same parent and can be created at
++            // the same time. Nobody else may use up the place that we make
++            // before we have created our jail.
++            parent_lock.reset(::open(app_.get_state_db().c_str(),
++                                     O_RDONLY | O_DIRECTORY | O_CLOEXEC));
++            if (!parent_lock || ::flock(parent_lock.get(), LOCK_EX) < 0) {
++                throw std::system_error{errno,
++                                        std::system_category(),
++                                        "locking the state database"};
++            }
+             auto pj = jail::find(*parent_jail);
+             auto current_child_count = pj.get<uint32_t>("children.cur");
+             auto max_child_count = pj.get<uint32_t>("children.max");
+@@ -493,6 +504,7 @@ void create::run() {
+         }
+ 
+         created_jail = jail::create(jconf);
++        parent_lock.reset();
+         state["jid"] = created_jail->jid();
+         state.save();
+ 
+diff --git test/run_test.py test/run_test.py
+index 796fd9a..e068a9b 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -1,6 +1,7 @@
+ #! /usr/bin/env python
+ 
+ import array
++import fcntl
+ import io
+ import json
+ import os
+@@ -492,6 +493,83 @@ class test_run(unittest.TestCase):
+         finally:
+             shutil.rmtree(state_dir)
+ 
++    def test_concurrent_create_with_parent(self):
++        parent = self.container_id + "_parent"
++        subprocess.run(
++            args=["jail", "-c", f"name={parent}", "persist", "path=/",
++                  "enforce_statfs=1", "allow.raw_sockets", "allow.chflags"],
++            stdout=subprocess.DEVNULL, check=True)
++        ids = [f"{self.container_id}_{n}" for n in range(8)]
++        try:
++            _, c = self.rescue_root()
++            c["annotations"] = {"org.freebsd.parentJail": parent}
++            with tempfile.TemporaryDirectory() as bundle_dir:
++                with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                    json.dump(c, f)
++                # Not a pipe, which the containers would keep open
++                log = open(os.path.join(bundle_dir, "log"), "w+")
++                self.addCleanup(log.close)
++                for _ in range(5):
++                    procs = [
++                        subprocess.Popen(
++                            args=[cmd, "create", "--bundle", bundle_dir, id],
++                            stdin=subprocess.DEVNULL,
++                            stdout=subprocess.DEVNULL,
++                            stderr=log)
++                        for id in ids]
++                    res = [proc.wait() for proc in procs]
++                    log.seek(0)
++                    self.assertEqual(res, [0] * len(ids), log.read())
++                    for id in ids:
++                        subprocess.run(args=[cmd, "delete", id], check=True)
++        finally:
++            for id in ids:
++                subprocess.run(args=[cmd, "delete", "--force", id])
++            subprocess.run(args=["jail", "-r", parent])
++
++    def test_create_with_parent_waits(self):
++        # Of the containers of a parent jail one at a time reads children.max
++        # and creates its jail, under a lock on the state database
++        parent = self.container_id + "_parent"
++        subprocess.run(
++            args=["jail", "-c", f"name={parent}", "persist", "path=/",
++                  "enforce_statfs=1", "allow.raw_sockets", "allow.chflags"],
++            stdout=subprocess.DEVNULL, check=True)
++        root = tempfile.TemporaryDirectory()
++        self.addCleanup(root.cleanup)
++        oci = [cmd, "--root", root.name]
++        try:
++            _, c = self.rescue_root()
++            c["annotations"] = {"org.freebsd.parentJail": parent}
++            with tempfile.TemporaryDirectory() as bundle_dir:
++                with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                    json.dump(c, f)
++                fd = os.open(root.name, os.O_RDONLY | os.O_DIRECTORY)
++                fcntl.flock(fd, fcntl.LOCK_EX)
++                proc = subprocess.Popen(
++                    args=oci + [
++                        "create", "--bundle", bundle_dir, self.container_id],
++                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
++                try:
++                    # Long enough to finish if it did not wait
++                    time.sleep(1)
++                    ret = subprocess.run(
++                        args=oci + ["state", self.container_id],
++                        capture_output=True, check=True)
++                    self.assertIsNone(proc.poll())
++                    self.assertEqual(
++                        json.loads(ret.stdout)["status"], "creating")
++                finally:
++                    os.close(fd)
++                    status = proc.wait()
++                self.assertEqual(status, 0)
++        finally:
++            # Before tearDown, which waits for the container's process
++            subprocess.run(
++                args=oci + ["delete", "--force", self.container_id],
++                capture_output=True)
++            subprocess.run(args=["jail", "-r", parent])
++
+     def test_other_directory(self):
+         # Something which isn't a state is not touched
+         with tempfile.TemporaryDirectory() as root:

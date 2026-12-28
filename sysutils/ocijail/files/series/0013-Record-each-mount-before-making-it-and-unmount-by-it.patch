@@ -1,0 +1,872 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:26:04 -0600
+Subject: [PATCH] Record each mount before making it and unmount by its id
+
+A create which was killed while it mounted the volumes left mounts which
+the state did not have, so delete did not unmount them. Whoever removed
+the container's root next deleted the files of the volumes. delete also
+unmounted whatever it found on the paths from the config, which may be
+something else, or nothing if the container had moved a directory.
+
+Add an entry to the state before each mount and complete it with the file
+system id of the new mount. Undo the entries in reverse order by id. For
+an entry without one, compare what is there now to what was there before.
+In a jail, where ids are not visible, use the path. This also takes care
+of the read-only alias of the root and of a mount whose devfs rule or
+copy-up fails, and rolling back a failed create is now the same as
+deleting it.
+
+Refuse to delete a container if something else is mounted on top of its
+mounts or was mounted in its root since, and keep the state until that is
+gone.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/create.cpp |  34 +---
+ ocijail/delete.cpp |  22 +--
+ ocijail/mount.cpp  | 391 +++++++++++++++++++++++++++++++++++----------
+ ocijail/mount.h    |  31 ++--
+ test/run_test.py   | 189 ++++++++++++++++++++--
+ 5 files changed, 505 insertions(+), 162 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index 5b590eb..763027c 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -415,32 +415,23 @@ void create::run() {
+     // Create the state here in case we have a readonly root. We save it as
+     // we go, so that if create is killed, delete can clean up after it.
+     auto lk = state.create();
+-    state["root_readonly"] = false;
+-    state["volumes_mounted"] = false;
++    begin_mounts(state);
+     state.save();
+ 
+     // Undo whatever create has done if it fails.
+     std::optional<jail> created_jail;
+-    bool volumes_mounted = false;
+-    bool readonly_root_mounted = false;
+     auto cleanup = [&] {
+         if (created_jail) {
+             created_jail->remove();
+         }
+-        if (volumes_mounted) {
+-            unmount_volumes(app_, state, root_path, config_mounts);
+-        }
+-        if (readonly_root_mounted) {
+-            unmount_root(app_, root_path);
+-        }
++        unmount_all(app_, state);
+         state.remove_all();
+     };
+ 
+     int create_sock[2];
+     auto start_wait = state.get_state_dir() / "start_wait";
+     try {
+-        // Mount filesystems if requested and record unmount actions in the
+-        // state.
++        // Mount filesystems if requested.
+         //
+         // If rootfs needs to be remounted read-only, we make two passes. The
+         // first prepares mount points and the second completes the mounts in
+@@ -449,28 +440,11 @@ void create::run() {
+             if (config_mounts.is_array()) {
+                 mount_volumes(app_, state, root_path, true, config_mounts);
+             }
+-            fs::create_directory(readonly_root_path);
+-            std::vector<std::tuple<std::string, std::string>> mount_opts;
+-            mount_opts.emplace_back("fstype", "nullfs");
+-            mount_opts.emplace_back("fspath", readonly_root_path);
+-            mount_opts.emplace_back("target", root_path);
+-            if (do_mount(mount_opts, MNT_RDONLY) < 0) {
+-                throw std::system_error(
+-                    errno,
+-                    std::system_category(),
+-                    "mounting " + readonly_root_path.native());
+-            }
++            mount_readonly_root(state, root_path, readonly_root_path);
+             root_path = readonly_root_path;
+-            readonly_root_mounted = true;
+-            state["root_readonly"] = true;
+-            state["readonly_root_path"] = readonly_root_path;
+-            state.save();
+         }
+         if (config_mounts.is_array()) {
+             mount_volumes(app_, state, root_path, false, config_mounts);
+-            volumes_mounted = true;
+-            state["volumes_mounted"] = true;
+-            state.save();
+         }
+ 
+         // Create the jail for our container. If we have a parent, attach
+diff --git ocijail/delete.cpp ocijail/delete.cpp
+index 29c29e0..af3f345 100644
+--- ocijail/delete.cpp
++++ ocijail/delete.cpp
+@@ -75,27 +75,7 @@ void delete_::run() {
+         j.remove();
+     }
+ 
+-    bool root_readonly = false;
+-    if (state.contains("root_readonly")) {
+-        root_readonly = state["root_readonly"];
+-    }
+-    fs::path root_path = state["root_path"];
+-    if (root_readonly) {
+-        root_path = fs::path{state["readonly_root_path"]};
+-    }
+-    // State saved by older versions doesn't record whether the volumes were
+-    // mounted, but they always were.
+-    bool volumes_mounted = true;
+-    if (state.contains("volumes_mounted")) {
+-        volumes_mounted = state["volumes_mounted"];
+-    }
+-    if (volumes_mounted && state["config"].contains("mounts") &&
+-        !state["config"]["mounts"].is_null()) {
+-        unmount_volumes(app_, state, root_path, state["config"]["mounts"]);
+-    }
+-    if (root_readonly) {
+-        unmount_root(app_, root_path);
+-    }
++    unmount_all(app_, state);
+ 
+     hook::run_hooks(app_, state["config"]["hooks"], "poststop", state);
+ 
+diff --git ocijail/mount.cpp ocijail/mount.cpp
+index 38548d9..f167d07 100644
+--- ocijail/mount.cpp
++++ ocijail/mount.cpp
+@@ -7,6 +7,7 @@
+ #include <sys/stat.h>
+ #include <sys/uio.h>
+ #include <sys/wait.h>
++#include <fstream>
+ #include <iostream>
+ #include <optional>
+ 
+@@ -293,7 +294,7 @@ static fs::path decode_path(const std::string& s) {
+     return res;
+ }
+ 
+-int do_mount(
++static int do_mount(
+     const std::vector<std::tuple<std::string, std::string>>& mount_opts,
+     int mount_flags) {
+     std::vector<iovec> iov;
+@@ -389,6 +390,62 @@ static void remove_mount_points(main_app& app, runtime_state& state) {
+     created = json::array();
+ }
+ 
++// Describe the mount which an object is on. In a jail the kernel does not tell
++// the ids of mounts and has zeros instead.
++static json describe_mount(const struct statfs& mount) {
++    return {{"on", encode_path(mount.f_mntonname)},
++            {"fsid", {mount.f_fsid.val[0], mount.f_fsid.val[1]}}};
++}
++
++static json describe_mount(int fd) {
++    struct statfs mount;
++    if (::fstatfs(fd, &mount) < 0) {
++        throw std::system_error{errno, std::system_category(), "fstatfs"};
++    }
++    return describe_mount(mount);
++}
++
++static bool is_id_hidden(const json& mount) {
++    return mount["fsid"] == json{0, 0};
++}
++
++// Mount a file system on "loc", where the option "fspath" has to be either
++// loc.name or, for a directory, ".". Returns an error number.
++//
++// The mount is added to the state before it is made and completed with the id
++// of the new mount afterwards, so that it can be undone if we die at any point.
++static int mount_at(
++    runtime_state& state,
++    const fs::path& root_path,
++    rootfs::location& loc,
++    const std::vector<std::tuple<std::string, std::string>>& mount_opts,
++    int mount_flags) {
++    auto below = describe_mount(loc.object.get());
++    auto& mounted = state["mounted"];
++    mounted.push_back({{"root", root_path},
++                       {"path", encode_path(loc.path)},
++                       {"below", below}});
++    state.save();
++    {
++        scoped_chdir dir{loc.is_directory() ? loc.object.get()
++                                            : loc.dir.get()};
++        if (do_mount(mount_opts, mount_flags) < 0) {
++            int error = errno;
++            mounted.erase(mounted.size() - 1);
++            return error;
++        }
++    }
++    loc.reopen();
++    auto mount = describe_mount(loc.object.get());
++    if (mount == below && !is_id_hidden(mount)) {
++        throw std::runtime_error(loc.path.native() +
++                                 " was replaced while mounting on it");
++    }
++    mounted.back()["mount"] = mount;
++    state.save();
++    return 0;
++}
++
+ // If prepare_only is true, validate the mount and create the mount point if
+ // necessary but don't actually mount. This is used to support read-only roots
+ // where we need to prepare mount points in the read-write rootfs before we make
+@@ -461,14 +518,7 @@ static void mount_volume(main_app& app,
+         std::get<0>(entry)->before_mount(loc.object.get(), std::get<1>(entry));
+     }
+ 
+-    int error = 0;
+-    {
+-        scoped_chdir dir{is_file_mount ? loc.dir.get() : loc.object.get()};
+-        if (do_mount(mount_opts, mount_flags) < 0) {
+-            error = errno;
+-        }
+-    }
+-    if (error) {
++    if (int error = mount_at(state, root_path, loc, mount_opts, mount_flags)) {
+         std::stringstream ss;
+         ss << mount;
+         if (error == ENOENT && !source.empty() && !fs::exists(source)) {
+@@ -481,45 +531,131 @@ static void mount_volume(main_app& app,
+             error, std::system_category(), "mounting " + ss.str());
+     }
+ 
+-    loc.reopen();
+     for (auto& entry : pseudo_opts) {
+         std::get<0>(entry)->after_mount(loc.object.get(), std::get<1>(entry));
+     }
+ }
+ 
+-static void unmount_volume(main_app& app,
+-                           const fs::path& root_path,
+-                           const json& mount) {
+-    auto destination = mount["destination"].get<std::string>();
+-    auto loc = rootfs{root_path}.resolve(destination);
+-    if (loc.object) {
+-        // Something is mounted here if this is not the file system which the
+-        // directory is on. The kernel can't find the path of a file, so unmount
+-        // by the id. In a jail it doesn't tell that and has zeros instead.
+-        struct statfs mount, parent;
+-        if (::fstatfs(loc.object.get(), &mount) < 0 ||
+-            ::fstatfs(loc.dir.get(), &parent) < 0) {
+-            throw std::system_error{errno, std::system_category(), "fstatfs"};
+-        }
+-        auto [id0, id1] = mount.f_fsid.val;
+-        int res;
+-        if (id0 == 0 && id1 == 0) {
+-            bool is_dir = loc.is_directory();
+-            scoped_chdir dir{is_dir ? loc.object.get() : loc.dir.get()};
+-            res = ::unmount(is_dir ? "." : loc.name.c_str(), MNT_FORCE);
+-        } else if (id0 == parent.f_fsid.val[0] && id1 == parent.f_fsid.val[1]) {
+-            res = -1;
+-            errno = EINVAL;
+-        } else {
+-            auto id = "FSID:" + std::to_string(id0) + ":" + std::to_string(id1);
+-            res = ::unmount(id.c_str(), MNT_FORCE | MNT_BYFSID);
++void mount_volumes(main_app& app,
++                   runtime_state& state,
++                   const fs::path& root_path,
++                   bool prepare_only,
++                   const json& mounts) {
++    for (auto& mount : mounts) {
++        mount_volume(app, state, root_path, prepare_only, mount);
++    }
++}
++
++void mount_readonly_root(runtime_state& state,
++                         const fs::path& root_path,
++                         const fs::path& alias_path) {
++    fs::create_directory(alias_path);
++    auto loc = rootfs{alias_path.parent_path()}.resolve(alias_path.filename());
++    std::vector<std::tuple<std::string, std::string>> mount_opts;
++    mount_opts.emplace_back("fstype", "nullfs");
++    mount_opts.emplace_back("fspath", ".");
++    mount_opts.emplace_back("target", fs::absolute(root_path));
++    if (int error = mount_at(
++            state, alias_path.parent_path(), loc, mount_opts, MNT_RDONLY)) {
++        throw std::system_error(
++            error, std::system_category(), "mounting " + alias_path.native());
++    }
++}
++
++static std::vector<struct statfs> get_mount_table() {
++    struct statfs* mounts;
++    int count = ::getmntinfo(&mounts, MNT_NOWAIT);
++    if (count == 0) {
++        throw std::system_error{
++            errno, std::system_category(), "reading the mount table"};
++    }
++    return {mounts, mounts + count};
++}
++
++static bool is_below(std::string_view path, std::string_view dir) {
++    if (dir.ends_with('/')) {
++        dir.remove_suffix(1);
++    }
++    return path.size() > dir.size() && path.starts_with(dir) &&
++           path[dir.size()] == '/';
++}
++
++static void unmount_by_id(const struct statfs& mount) {
++    auto id = "FSID:" + std::to_string(mount.f_fsid.val[0]) + ":" +
++              std::to_string(mount.f_fsid.val[1]);
++    if (::unmount(id.c_str(), MNT_FORCE | MNT_BYFSID) < 0 && errno != ENOENT) {
++        throw std::system_error{errno,
++                                std::system_category(),
++                                "unmounting "s + mount.f_mntonname};
++    }
++}
++
++// Undo a mount which was recorded by mount_at.
++static void undo_mount(main_app& app, const json& entry) {
++    auto root_path = entry["root"].get<std::string>();
++    auto path = decode_path(entry["path"]);
++    std::optional<rootfs::location> loc;
++    auto resolve = [&] {
++        if (fs::exists(root_path)) {
++            loc = rootfs{root_path}.resolve(path);
++        }
++        return loc && loc->object;
++    };
++
++    json mount;
++    if (entry.contains("mount")) {
++        mount = entry["mount"];
++    } else {
++        // Whoever made this mount was interrupted. Find out if it got there.
++        if (!resolve()) {
++            return;
++        }
++        mount = describe_mount(loc->object.get());
++        if (mount == entry["below"]) {
++            return;
++        }
++    }
++
++    if (!is_id_hidden(mount)) {
++        // The id is the only thing which the container can't change. Ids are
++        // used again some time after an unmount, so compare the name too.
++        auto table = get_mount_table();
++        auto it = std::find_if(table.begin(), table.end(), [&](auto& m) {
++            return describe_mount(m) == mount;
++        });
++        if (it == table.end()) {
++            return;
+         }
+-        if (res == 0) {
++        // Our own later mounts are already undone. If there is another one on
++        // top, MNT_FORCE would leave it behind where no path leads to.
++        std::string mounted_on = it->f_mntonname;
++        for (auto top = it + 1; top != table.end(); ++top) {
++            if (top->f_mntonname == mounted_on ||
++                is_below(top->f_mntonname, mounted_on)) {
++                throw std::runtime_error(
++                    "not unmounting " + mounted_on + ": " +
++                    top->f_mntfromname + " is mounted on " +
++                    top->f_mntonname + " and is not part of this container");
++            }
++        }
++        unmount_by_id(*it);
++        return;
++    }
++
++    // In a jail there is only the path.
++    if (!resolve()) {
++        return;
++    }
++    if (describe_mount(loc->object.get()) == mount) {
++        bool is_dir = loc->is_directory();
++        scoped_chdir dir{is_dir ? loc->object.get() : loc->dir.get()};
++        if (::unmount(is_dir ? "." : loc->name.c_str(), MNT_FORCE) == 0) {
+             return;
+         }
+         if (errno != EINVAL) {
+-            throw std::system_error{
+-                errno, std::system_category(), "unmounting " + destination};
++            throw std::system_error{errno,
++                                    std::system_category(),
++                                    "unmounting " + path.native()};
+         }
+     }
+     // Normally this just means that the mount is already gone, but it also
+@@ -531,80 +667,163 @@ static void unmount_volume(main_app& app,
+     //
+     // We cannot tell the two apart here, so carry on with the teardown but
+     // leave a trace, because in the second case we have just leaked a mount.
+-    app.log() << "unmounting " << destination
++    app.log() << "unmounting " << path
+               << ": not a known mount point; if a mount is still present here "
+                  "it has been leaked";
+ }
+ 
+-void mount_volumes(main_app& app,
+-                   runtime_state& state,
+-                   const fs::path& root_path,
+-                   bool prepare_only,
+-                   const json& mounts) {
+-    std::size_t mounted = 0;
++// Describe everything which is mounted below the container's root. That is
++// not useful if it is also the root of the host.
++static json mounts_below_root(const runtime_state& state) {
++    auto res = json::array();
++    std::error_code ec;
++    auto root = fs::canonical(state["root_path"].get<std::string>(), ec);
++    if (!ec && root != "/") {
++        for (const auto& m : get_mount_table()) {
++            if (is_below(m.f_mntonname, root.native())) {
++                res.push_back(describe_mount(m));
++            }
++        }
++    }
++    return res;
++}
++
++void begin_mounts(runtime_state& state) {
++    state["mounted"] = json::array();
++    state["mounts_before"] = mounts_below_root(state);
++}
+ 
+-    try {
+-        for (auto& mount : mounts) {
+-            mount_volume(app, state, root_path, prepare_only, mount);
+-            mounted++;
++// State saved by older versions does not have the mounts, only the config
++// which they were made from. Look for them in the mount table.
++static void find_mounts(auto& state) {
++    auto& mounted = state["mounted"] = json::array();
++    auto add = [&](const fs::path& root, const struct statfs& m) {
++        fs::path path{m.f_mntonname};
++        mounted.push_back({{"root", root},
++                           {"path", encode_path(path.lexically_relative(root))},
++                           {"mount", describe_mount(m)}});
++    };
++
++    fs::path root_path{state["root_path"].template get<std::string>()};
++    auto table = get_mount_table();
++    if (state.contains("readonly_root_path")) {
++        root_path =
++            state["readonly_root_path"].template get<std::string>();
++    }
++    std::error_code ec;
++    if (auto path = fs::canonical(root_path, ec); !ec) {
++        root_path = path;
++    }
++    if (state.contains("readonly_root_path")) {
++        for (const auto& m : table) {
++            if (root_path == m.f_mntonname) {
++                add(root_path.parent_path(), m);
++            }
++        }
++    }
++    std::vector<bool> found(table.size());
++    for (const auto& mount : state["config"]["mounts"]) {
++        std::string type = mount.contains("type") ? mount["type"] : "nullfs";
++        if (type == "bind") {
++            type = "nullfs";
+         }
+-    } catch (const std::exception& e) {
+-        // Attempt to clean up whatever we managed to mount
++        for (auto i = table.size(); i > 0; i--) {
++            const auto& m = table[i - 1];
++            // If the root is that of the host, others have mounts there too.
++            if (!found[i - 1] && type == m.f_fstypename &&
++                (type != "nullfs" || mount["source"] == m.f_mntfromname) &&
++                (root_path == "/" ? mount["destination"] == m.f_mntonname
++                                  : is_below(m.f_mntonname,
++                                             root_path.native()))) {
++                found[i - 1] = true;
++                break;
++            }
++        }
++    }
++    for (std::size_t i = 0; i < table.size(); i++) {
++        if (found[i]) {
++            add(root_path, table[i]);
++        }
++    }
++}
++
++// Containers can share a root directory. Get what the others have mounted.
++static std::vector<json> get_other_mounts(main_app& app,
++                                          const runtime_state& state) {
++    std::vector<json> res;
++    for (const auto& dir : fs::directory_iterator{app.get_state_db()}) {
++        if (dir.path().filename() == state.get_state_dir().filename()) {
++            continue;
++        }
++        std::ifstream f{dir.path() / "state.json"};
+         try {
+-            unmount_volumes(app, state, root_path, mounts, mounted);
+-        } catch (...) {
++            auto other = json::parse(f);
++            if (!other.contains("mounted")) {
++                find_mounts(other);
++            }
++            for (const auto& entry : other["mounted"]) {
++                res.push_back(entry);
++            }
++        } catch (const json::exception&) {
++            // There is none, or it is not finished
+         }
+-        throw;
+     }
++    return res;
+ }
+ 
+-void unmount_volumes(main_app& app,
+-                     runtime_state& state,
+-                     const fs::path& root_path,
+-                     const json& mounts,
+-                     std::optional<std::size_t> mounted) {
+-    // Only the first "mounted" entries were actually mounted. The default is
+-    // the whole list, which is what delete wants.
+-    auto count = mounted.value_or(mounts.size());
+-
+-    // Remember the first exception (if any) but try to unmount
+-    // everything.
+-    //
++static bool is_mount_of(const json& entry, const json& mount) {
++    if (entry.contains("mount")) {
++        return entry["mount"] == mount;
++    }
++    // It has just been made
++    std::error_code ec;
++    auto root = fs::canonical(entry["root"].get<std::string>(), ec);
++    return !ec &&
++           root / decode_path(entry["path"]) == decode_path(mount["on"]);
++}
++
++void unmount_all(main_app& app, runtime_state& state) {
++    if (!state.contains("mounted")) {
++        find_mounts(state);
++    }
++
+     // Unmount in reverse order. Mounts can be nested - podman mounts fdescfs
+     // on /dev/fd inside the devfs it mounted on /dev - and a mount must come
+-    // down before the one it sits inside. Unmounting the outer one first does
+-    // not fail: MNT_FORCE tears it down anyway and strands the inner mount on
+-    // a covered vnode whose filesystem is gone, after which it has no path in
+-    // any namespace and only "umount -f <fsid>" from the host can remove it.
++    // down before the one it sits inside.
++    //
++    // Remember the first exception (if any) but try to unmount everything.
++    auto& mounted = state["mounted"];
+     std::exception_ptr eptr{nullptr};
+-    for (std::size_t i = count; i > 0; i--) {
++    for (auto i = mounted.size(); i > 0; i--) {
+         try {
+-            unmount_volume(app, root_path, mounts[i - 1]);
++            undo_mount(app, mounted[i - 1]);
++            mounted.erase(i - 1);
+         } catch (const std::exception&) {
+             if (!eptr) {
+                 eptr = std::current_exception();
+             }
+         }
+     }
+-    remove_mount_points(app, state);
+     if (eptr) {
+         std::rethrow_exception(eptr);
+     }
+-}
+ 
+-void unmount_root(main_app& app, const fs::path& root_path) {
+-    if (::unmount(root_path.c_str(), MNT_FORCE) < 0) {
+-        // As with volumes, EINVAL means that there is no mount registered on
+-        // this path, normally because it is already gone. Carry on so that
+-        // the container can still be deleted.
+-        if (errno == EINVAL) {
+-            app.log() << "unmounting " << root_path
+-                      << ": not a known mount point";
+-            return;
++    // Whoever owns the root removes it next, which would reach the files of
++    // anything still mounted there, for example by the container itself.
++    const auto& before = state["mounts_before"];
++    auto others = get_other_mounts(app, state);
++    for (const auto& mount : mounts_below_root(state)) {
++        if (std::find(before.begin(), before.end(), mount) == before.end() &&
++            std::none_of(others.begin(), others.end(), [&](auto& entry) {
++                return is_mount_of(entry, mount);
++            })) {
++            throw std::runtime_error(
++                "there is still a mount on " +
++                decode_path(mount["on"]).native() +
++                ", which has to be unmounted before the container is deleted");
+         }
+-        throw std::system_error{
+-            errno, std::system_category(), "unmounting " + root_path.native()};
+     }
++    remove_mount_points(app, state);
+ }
+ 
+ }  // namespace ocijail
+diff --git ocijail/mount.h ocijail/mount.h
+index ccade31..53bcaab 100644
+--- ocijail/mount.h
++++ ocijail/mount.h
+@@ -1,7 +1,6 @@
+ #pragma once
+ 
+ #include <filesystem>
+-#include <optional>
+ 
+ #include "nlohmann/json.hpp"
+ 
+@@ -9,26 +8,26 @@ namespace ocijail {
+ 
+ class runtime_state;
+ 
+-int do_mount(
+-    const std::vector<std::tuple<std::string, std::string>>& mount_opts,
+-    int mount_flags);
++// Prepare the state for recording mounts. Call this before the first one.
++void begin_mounts(runtime_state& state);
+ 
++// Mount the volumes in the container's root. If "prepare_only" is set, only
++// create the mount points. What was done is recorded in the state, also if this
++// throws an error.
+ void mount_volumes(main_app& app,
+                    runtime_state& state,
+                    const std::filesystem::path& root_path,
+-                   bool root_read_only,
++                   bool prepare_only,
+                    const nlohmann::json& mounts);
+ 
+-// Unmount the volumes described by "mounts", in reverse order. If "mounted"
+-// is given, only the first "mounted" entries are considered - used to roll
+-// back a partially completed mount_volumes.
+-void unmount_volumes(main_app& app,
+-                     runtime_state& state,
+-                     const std::filesystem::path& root_path,
+-                     const nlohmann::json& mounts,
+-                     std::optional<std::size_t> mounted = std::nullopt);
+-
+-// Unmount the read-only alias of the container root at "root_path".
+-void unmount_root(main_app& app, const std::filesystem::path& root_path);
++// Mount a read-only alias of the container's root at "alias_path".
++void mount_readonly_root(runtime_state& state,
++                         const std::filesystem::path& root_path,
++                         const std::filesystem::path& alias_path);
++
++// Undo everything which the state says was mounted or created for a mount.
++// Throws an error if a mount is left in the container's root, in which case
++// the state has to be kept so that this can be repeated.
++void unmount_all(main_app& app, runtime_state& state);
+ 
+ }  // namespace ocijail
+diff --git test/run_test.py test/run_test.py
+index 4ceeaaf..8f2d307 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -155,6 +155,44 @@ class test_run(unittest.TestCase):
+                 print(f"{self.id()}: exit status {status >> 8}, stderr: {err}")
+             return status >> 8, out, err
+ 
++    def create_with_config(self, c):
++        "Create a container without output, which stays until the test is over"
++        bundle_dir = tempfile.TemporaryDirectory()
++        self.addCleanup(bundle_dir.cleanup)
++        with open(os.path.join(bundle_dir.name, "config.json"), "w") as f:
++            json.dump(c, f)
++        pid, stdout, stderr = self.create(bundle_dir.name)
++        stdout.close()
++        stderr.close()
++        return pid
++
++    def edit_state(self, change):
++        path = os.path.join("/var/run/ocijail", self.container_id, "state.json")
++        with open(path) as f:
++            state = json.load(f)
++        change(state)
++        with open(path, "w") as f:
++            json.dump(state, f)
++
++    def rescue_root(self):
++        "Make a root directory with /rescue in it"
++        root_dir = tempfile.TemporaryDirectory()
++        self.addCleanup(root_dir.cleanup)
++        copy_rescue(os.path.join(root_dir.name, "rescue"))
++        c = self.config()
++        c["root"]["path"] = root_dir.name
++        c["process"]["env"] = ["PATH=/rescue"]
++        c["process"]["args"] = ["sleep", "60"]
++        return root_dir.name, c
++
++    def mounts_below(self, path):
++        "List what is mounted below a directory, relative to it"
++        path = os.path.realpath(path) + "/"
++        out = subprocess.run(
++            args=["mount", "-p"], capture_output=True, check=True).stdout
++        mounts = [line.split()[1] for line in out.decode("utf-8").splitlines()]
++        return [m[len(path):] for m in mounts if m.startswith(path)]
++
+     def test_exit_code(self):
+         c = self.config()
+         c["process"]["args"] = ["sh", "-c", "exit 42"]
+@@ -686,18 +724,151 @@ class test_run(unittest.TestCase):
+             ]
+             ret, _, err = self.run_with_config(c)
+             self.assertEqual(ret, 0, err)
+-            subprocess.run(args=[cmd, "delete", self.container_id])
++            self.delete()
+             for name in ["file", "dir/sub/file", "dir/empty"]:
+                 self.assertTrue(
+                     os.path.exists(os.path.join(other_dir, name)), name)
+-            # Mounts below a directory which was moved are taken care of
+-            # by whoever removes the root
+-            mounts = subprocess.run(
+-                args=["mount", "-v"], capture_output=True, text=True).stdout
+-            for line in mounts.splitlines():
+-                if f" on {os.path.realpath(root_dir)}/" in line:
+-                    id = line.partition("fsid ")[2].split(",")[0].strip(" )")
+-                    subprocess.run(args=["umount", "-f", id], check=True)
++            # The mounts are ours wherever they are now
++            self.assertEqual(self.mounts_below(root_dir), [])
++
++    def test_failed_mount(self):
++        # If a step after the mount itself fails, it is unmounted as well
++        root_dir, c = self.rescue_root()
++        c["mounts"] = [
++            {"type": "tmpfs", "destination": "/tmp"},
++            {
++                "type": "devfs",
++                "destination": "/dev",
++                "options": ["rule=nonsense"],
++            },
++        ]
++        ret, _, _ = self.run_with_config(c, expected_ret=1)
++        self.assertEqual(ret, 1)
++        self.assertEqual(self.mounts_below(root_dir), [])
++        self.assertEqual(os.listdir(root_dir), ["rescue"])
++
++    def interrupted_create(self, c):
++        # Make the state look as if create was killed when it had made all
++        # the mounts, but the last one is recorded only as planned.
++        pid = self.create_with_config(c)
++        subprocess.run(args=["jail", "-r", self.container_id], check=True)
++        os.waitpid(pid, os.WEXITED)
++        def change(state):
++            for key in ["jid", "pid"]:
++                del state[key]
++            state["status"] = "creating"
++            del state["mounted"][-1]["mount"]
++        self.edit_state(change)
++
++    def test_interrupted_mount(self):
++        for readonly in [False, True]:
++            with self.subTest(readonly=readonly):
++                root_dir, c = self.rescue_root()
++                c["root"]["readonly"] = readonly
++                c["mounts"] = [
++                    {"type": "tmpfs", "destination": "/a"},
++                    {"type": "tmpfs", "destination": "/a/b"},
++                ]
++                self.interrupted_create(c)
++                self.delete()
++                self.assertEqual(self.mounts_below(root_dir), [])
++                self.assertEqual(os.listdir(root_dir), ["rescue"])
++                state_dir = os.path.join("/var/run/ocijail", self.container_id)
++                self.assertEqual(self.mounts_below(state_dir), [])
++                self.assertFalse(os.path.exists(state_dir))
++
++    def test_planned_mount(self):
++        # What was mounted before on the same path is not ours
++        root_dir, c = self.rescue_root()
++        c["mounts"] = [{"type": "tmpfs", "destination": "/a"}]
++        path = os.path.join(root_dir, "a")
++        os.mkdir(path)
++        subprocess.run(args=["mount", "-t", "tmpfs", "tmpfs", path], check=True)
++        try:
++            self.interrupted_create(c)
++            subprocess.run(args=["umount", path], check=True)
++            self.delete()
++            self.assertEqual(self.mounts_below(root_dir), ["a"])
++        finally:
++            subprocess.run(args=["umount", path])
++
++    def test_other_mount_in_root(self):
++        # A mount which is not from the config, for instance one made by the
++        # container, makes delete fail until it is gone
++        for other in ["a", "a/b", "c"]:
++            with self.subTest(other=other):
++                root_dir, c = self.rescue_root()
++                c["mounts"] = [{"type": "tmpfs", "destination": "/a"}]
++                pid = self.create_with_config(c)
++                path = os.path.join(root_dir, other)
++                os.makedirs(path, exist_ok=True)
++                subprocess.run(
++                    args=["mount", "-t", "tmpfs", "tmpfs", path], check=True)
++                ret = subprocess.run(
++                    args=[cmd, "delete", self.container_id],
++                    capture_output=True)
++                self.assertNotEqual(ret.returncode, 0)
++                self.assertIn(path, ret.stderr.decode("utf-8"))
++                self.assertIn(other, self.mounts_below(root_dir))
++                subprocess.run(args=["umount", path], check=True)
++                self.delete()
++                self.assertEqual(self.mounts_below(root_dir), [])
++
++    def test_shared_root(self):
++        # The mounts of another container with the same root don't matter
++        root_dir, c = self.rescue_root()
++        c["mounts"] = [{"type": "tmpfs", "destination": "/first"}]
++        self.create_with_config(c)
++        first = self.container_id
++        self.container_id += "_2"
++        try:
++            c["mounts"] = [{"type": "tmpfs", "destination": "/second"}]
++            self.create_with_config(c)
++            second, self.container_id = self.container_id, first
++            self.delete()
++            self.container_id = second
++            self.assertEqual(self.mounts_below(root_dir), ["second"])
++            self.delete()
++            self.assertEqual(os.listdir(root_dir), ["rescue"])
++        finally:
++            self.delete(False)
++            self.container_id = first
++
++    def test_state_of_older_version(self):
++        for readonly in [False, True]:
++            with self.subTest(readonly=readonly), \
++                 tempfile.TemporaryDirectory() as source_dir:
++                root_dir, c = self.rescue_root()
++                c["root"]["readonly"] = readonly
++                c["mounts"] = [
++                    {"type": "tmpfs", "destination": "/a/b"},
++                    {"type": "tmpfs", "destination": "/a/b/c"},
++                    {
++                        "type": "nullfs",
++                        "source": source_dir,
++                        "destination": "/d",
++                    },
++                ]
++                self.create_with_config(c)
++                def change(state):
++                    del state["mounted"]
++                    del state["mounts_before"]
++                    del state["created"]
++                    state["file_mount_supported"] = True
++                    state["root_readonly"] = readonly
++                    if readonly:
++                        state["readonly_root_path"] = os.path.join(
++                            "/var/run/ocijail", self.container_id,
++                            "readonly_root")
++                    state["remove_on_unmount"] = [
++                        os.path.join(root_dir, p)
++                        for p in ["a/b", "a", "d"] +
++                        # Without a root of its own, this was in the tmpfs
++                        (["a/b/c"] if readonly else [])]
++                self.edit_state(change)
++                self.delete()
++                self.assertEqual(self.mounts_below(root_dir), [])
++                self.assertEqual(os.listdir(root_dir), ["rescue"])
+ 
+     def test_mount_points_removed(self):
+         # Mount points which create made are removed with the container, also

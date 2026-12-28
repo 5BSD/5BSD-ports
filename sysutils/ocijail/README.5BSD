@@ -1,0 +1,111 @@
+sysutils/ocijail on 5BSD
+========================
+
+ocijail runs OCI containers as jails, for Podman, Buildah and CRI-O.  This is
+upstream's main branch at d7a2e71d1dea with our changes, since the open pull
+requests there have no answer.  We maintain the changes ourselves: report
+problems of this port to its maintainer and not to upstream.
+
+What works
+----------
+
+- create, start, kill, delete, exec, state, list, features and update.
+- kill --all signals what is in the jail of the container, but not the
+  containers in child jails.  Podman always asks for this.
+- All hooks, with their timeouts.  A hook which fails makes create or start
+  fail, except for poststart and poststop.
+- process.rlimits, with 2^64-1 for "no limit" as Linux programs write it,
+  process.noNewPrivileges and the user.  Capabilities are ignored.
+- Volumes of files and directories, also below a devfs like the kubelet's
+  /dev/termination-log.  Read-only root directories.
+- linux.resources:
+
+    cpu.cpus              the cpuset of the jail
+    cpu.quota, period     the resource domain of the container, rdom(4)
+    memory.limit          the resource domain, if the kernel offers this and
+                          there is no swap space
+    memory.swap           covered by memory.limit if it is not below that
+    pids.limit            maxproc, rctl(8)
+
+  All of them can be changed with "ocijail update".  On a kernel without
+  resource domains, or without those in <sys/rdom.h> when ocijail is built,
+  rctl has the CPU and memory limits, which is less exact.
+
+- If ocijail is killed at any time, "ocijail delete" undoes what it did.
+- States of the previous version of this port and of upstream can be read.
+
+What is refused
+---------------
+
+- Any other limit in linux.resources, such as hugepageLimits or rdma, and the
+  ones above if the system can't enforce them.  With --limit-policy=warn they
+  are only logged, which is upstream's default.  Podman can do this with
+  "podman --runtime-flag limit-policy=warn".
+- Values which are not limits (cpu.shares, memory.reservation, devices and so
+  on) are ignored and logged.
+- Container ids which are not made of letters, digits, and "_+-.".
+- Limits in process.rlimits which are above what the system allows.
+
+Resource domains
+----------------
+
+Each container has a domain below the one of its state database (--root), a
+container of a pod below the one of the sandbox.  "ocijail resources ID" shows
+the limits and the usage, "ocijail rdom check" what the kernel can enforce, and
+"ocijail rdom sweep" removes the domains of containers whose state was lost,
+also if the whole directory of --root is gone.  The domain of a state database
+is there as long as it has containers.
+CRI-O uses all of these, and reads rdom-final.json and "oom" in the bundle when
+a container has stopped.
+
+Our changes
+-----------
+
+files/series has one patch per change, in order.  Each one compiles and passes
+the tests on its own, and none but the last is about 5BSD.  The commit
+messages say what is wrong without it and which pull request it is from.  The
+last one, 0090, has the calls to the resource domains, which are the plain
+source files in files/rdom.
+
+The patches are the commits of a git branch, "5bsd" below.  To change one of
+them, or for another version of upstream:
+
+  git clone https://github.com/dfr/ocijail && cd ocijail
+  git checkout -b 5bsd d7a2e71d1dea
+  git am -p0 $PORT/files/series/*
+  cp $PORT/files/rdom/*.cpp $PORT/files/rdom/*.h ocijail/
+  mv ocijail/rdom_limits_test.cpp test/; cp $PORT/files/rdom/rdom_test.py test/
+  git add -A && git commit --amend --no-edit
+
+  ... git rebase -i, or git rebase NEW_VERSION ...
+
+  RDOM="ocijail/rdom* ocijail/resources_rdom* test/rdom*"
+  rm $PORT/files/series/*
+  git format-patch --no-prefix --zero-commit --no-signature -N \
+      -o $PORT/files/series d7a2e71d1dea..5bsd~1
+  git format-patch --no-prefix --zero-commit --no-signature -N \
+      --start-number 90 -o $PORT/files/series -1 5bsd -- \
+      $(for f in $RDOM; do echo ":!$f"; done)
+  cp ocijail/rdom* ocijail/resources_rdom* test/rdom* $PORT/files/rdom/
+
+How it is tested
+----------------
+
+"make test" runs upstream's tests of the command line and the config, and with
+OCIJAIL_TEST_ROOT=yes also those which run containers.  These need root and a
+machine that does not matter.
+
+files/guest/guest-ocijail.sh is for a disposable guest without a network.  It
+runs all of the tests with the package, and with the binary of the previous
+version if there is one, and shows what is different.
+
+Memory limits were not tested with a kernel, since none offers them yet; the
+tests for them are skipped there.
+
+Last run (2026-12-28, on a 5BSD 16-CURRENT guest): the package passed the
+guest test, 17 of 17 steps, with upstream's create, exec, run and rdom tests
+(138 tests in all) and nothing left behind.  Each patch of files/series was
+also built and tested on its own: all of its tests pass, and the tests that a
+patch adds fail without it.  The exceptions are 0001 and 0004, which change
+only the tests, and 0010, whose test passes on any kernel with nullfs file
+mounts, as its commit message explains.

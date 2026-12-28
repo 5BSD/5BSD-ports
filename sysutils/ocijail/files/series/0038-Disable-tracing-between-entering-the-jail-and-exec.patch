@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:16:45 -0600
+Subject: [PATCH] Disable tracing between entering the jail and exec
+
+After it has entered the jail, a process of create or exec is still
+ocijail and has descriptors and memory which belong to the host.
+Tracing is possible again when it has executed the program of the
+container.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/jail.cpp | 22 ++++++++++++++++------
+ test/run_test.py | 12 ++++++++++++
+ 2 files changed, 28 insertions(+), 6 deletions(-)
+
+diff --git ocijail/jail.cpp ocijail/jail.cpp
+index fb5faa0..c48cbe9 100644
+--- ocijail/jail.cpp
++++ ocijail/jail.cpp
+@@ -72,6 +72,22 @@ jail jail::find(const std::string& name) {
+ }
+ 
+ void jail::attach() {
++    // Until we execute something else, this process is not a part of the
++    // container and nobody there should look into it. If somebody traces us
++    // already, that was from outside.
++    int arg;
++    if (::procctl(P_PID, ::getpid(), PROC_TRACE_STATUS, &arg) < 0) {
++        throw std::system_error{errno, std::system_category(), "procctl"};
++    }
++    // This ends with the next exec. If tracing is disabled already, our caller
++    // wants that to stay so, also for the container.
++    if (arg != -1) {
++        arg = PROC_TRACE_CTL_DISABLE;
++        if (::procctl(P_PID, ::getpid(), PROC_TRACE_CTL, &arg) < 0 &&
++            errno != EBUSY) {
++            throw std::system_error{errno, std::system_category(), "procctl"};
++        }
++    }
+     if (jail_attach(jid_) < 0) {
+         throw std::system_error{
+             errno, std::system_category(), "error calling jail_attach"};
+@@ -91,12 +107,6 @@ void jail::run(const std::function<void()>& f) {
+     if (pid == 0) {
+         int error = 0;
+         try {
+-            // Root in the jail could look into this process
+-            int arg = PROC_TRACE_CTL_DISABLE;
+-            if (::procctl(P_PID, ::getpid(), PROC_TRACE_CTL, &arg) < 0) {
+-                throw std::system_error{
+-                    errno, std::system_category(), "procctl"};
+-            }
+             attach();
+             f();
+         } catch (const std::system_error& e) {
+diff --git test/run_test.py test/run_test.py
+index 629512c..8b197a1 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -1073,6 +1073,18 @@ class test_run(unittest.TestCase):
+         self.start()
+         self.assertEqual(command(), b"sleep")
+ 
++    def test_no_tracing_before_exec(self):
++        _, c = self.rescue_root()
++        pid = self.create_with_config(c)
++        def tracing():
++            ret = subprocess.run(
++                args=["proccontrol", "-q", "-m", "trace", "-p", str(pid)],
++                capture_output=True, check=True)
++            return ret.stdout.decode("utf-8")
++        self.assertIn("disabled", tracing())
++        self.start()
++        self.assertIn("enabled", tracing())
++
+     def test_failing_start_container(self):
+         # If the program can't be started, start says so
+         for hook, args in [("exit 3", ["sleep", "1"]), ("exit 0", ["/bad"])]:

@@ -1,132 +1,81 @@
 PORTNAME=	ocijail
 DISTVERSION=	0.6.1.20261016
-PORTREVISION=	29
+PORTREVISION=	33
 CATEGORIES=	sysutils
 
-MAINTAINER=	dfr@FreeBSD.org
+MAINTAINER=	kory@5bsd.org
 COMMENT=	Experimental, proof-of-concept OCI-compatible runtime for jails
 WWW=		https://github.com/dfr/ocijail
 
 LICENSE=	BSD2CLAUSE
 LICENSE_FILE=	${WRKSRC}/LICENSE
 
-USES=		compiler:c++20-lang
+USES=		compiler:c++20-lang python:test
+
 USE_GITHUB=	yes
 GH_ACCOUNT=	dfr
 GH_TAGNAME=	d7a2e71d1dea1c22559a97dbb873c523b4431407
 
-# Build the upstream runtime plus local resource extensions. Its two header
-# dependencies are bundled in the pinned source, so no private Bazel cache
-# archive or network access during compilation is required.
+# One patch per change, see README.5BSD.  Their numbers are the order.
+SERIES=		${FILESDIR}/series
+EXTRA_PATCHES=	${:!/bin/ls ${SERIES}!:S,^,${SERIES}/,}
+
+# Upstream builds with Bazel, which needs a JDK for these few files and wants
+# to download its rules.  The two libraries are in the distfile.
 BUILD_WRKSRC=	${WRKSRC}/ocijail
 MAKEFILE=	${FILESDIR}/Makefile.native
-CXXFLAGS+=	-std=c++20 -I${WRKSRC} \
+ALL_TARGET=	ocijail
+CXXFLAGS+=	-I${WRKSRC} \
 		-I${WRKDIR}/headers/CLI11-2.3.2/include \
 		-I${WRKDIR}/headers/include
+# A limit which can't be enforced is an error unless --limit-policy=warn is
+# given.  Upstream's default is a warning.
+CXXFLAGS+=	-DOCIJAIL_LIMIT_POLICY=REFUSE
 
-# The resource-domain header.  sys/rdom.h is installed by the world, and the
-# ocijail build must use the one matching the kernel it runs on: the port
-# builder passes the staged world include root here (build-ocijail-package.py
-# --rdom-include-root) and refuses a stale header; an unset root means the
-# installed system header.  The hash of the header actually used is recorded in
-# ${WRKDIR}/rdom-header.sha256 for the candidate record.
+PLIST_FILES=	bin/ocijail
+
+# Where the sys/rdom.h of the kernel to run on is, if not in the system's
+# headers.  Without this file ocijail has no resource domains.
 RDOM_INCLUDE_ROOT?=
 .if !empty(RDOM_INCLUDE_ROOT)
 CXXFLAGS+=	-I${RDOM_INCLUDE_ROOT}
+MAKE_ARGS+=	RDOM_INCLUDE_DIR=${RDOM_INCLUDE_ROOT}
 .endif
-# Mutation-check builds only (design 6): the tests of enforcement must FAIL on a
-# binary built with OCIJAIL_TEST_SKIP_RDOM_POLICY.  A build-time define and
-# nothing else: no runtime switch exists, and a binary carrying the define's
-# string fails the shipped-binary scan.
-OCIJAIL_TEST_CXXFLAGS?=
-CXXFLAGS+=	${OCIJAIL_TEST_CXXFLAGS}
-MAKE_ARGS+=	CXX="${CXX}" CXXFLAGS="${CXXFLAGS}" LDFLAGS="${LDFLAGS}"
-PLIST_FILES=	bin/ocijail
 
 post-extract:
-	${MKDIR} ${WRKDIR}/headers
-	${TAR} -xf ${WRKSRC}/distfiles/v2.3.2.zip -C ${WRKDIR}/headers
-	${TAR} -xf ${WRKSRC}/distfiles/include.zip -C ${WRKDIR}/headers
+	@${MKDIR} ${WRKDIR}/headers
+	@${TAR} -xf ${WRKSRC}/distfiles/v2.3.2.zip -C ${WRKDIR}/headers
+	@${TAR} -xf ${WRKSRC}/distfiles/include.zip -C ${WRKDIR}/headers
 
 post-patch:
-	${INSTALL_DATA} ${FILESDIR}/rdom/rdom_client.h ${FILESDIR}/rdom/rdom_client.cpp \
-		${FILESDIR}/rdom/rdom_runtime.h ${FILESDIR}/rdom/rdom_runtime.cpp \
-		${FILESDIR}/rdom/rdom_cmd.h ${FILESDIR}/rdom/rdom_cmd.cpp \
-		${FILESDIR}/rdom/rdom_cpu.h \
-		${FILESDIR}/rdom/rdom_apply.h ${FILESDIR}/rdom/rdom_apply.cpp \
-		${WRKSRC}/ocijail/
-.if !empty(RDOM_INCLUDE_ROOT)
-	/sbin/sha256 -q ${RDOM_INCLUDE_ROOT}/sys/rdom.h > ${WRKDIR}/rdom-header.sha256
-.endif
-
-do-test:
-	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/rlimits-infinity.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-rlimits-infinity
-	${WRKDIR}/test-rlimits-infinity
-	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/rlimits.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-rlimits
-	${WRKDIR}/test-rlimits
-	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
-		${FILESDIR}/tests/rlimits-process.cpp ${WRKSRC}/ocijail/process.cpp \
-		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-rlimits-process
-	${WRKDIR}/test-rlimits-process
-	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
-		${FILESDIR}/tests/rlimits-exec.cpp ${WRKSRC}/ocijail/process.cpp \
-		${LDFLAGS} -Wl,--gc-sections,--wrap=setgroups,--wrap=setgid,--wrap=setuid \
-		-o ${WRKDIR}/test-rlimits-exec
-	${WRKDIR}/test-rlimits-exec
-	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
-		${FILESDIR}/tests/rlimits-pty.cpp ${WRKSRC}/ocijail/process.cpp \
-		${LDFLAGS} -Wl,--gc-sections,--wrap=setgroups,--wrap=setgid,--wrap=setuid \
-		-lutil -o ${WRKDIR}/test-rlimits-pty
-	${WRKDIR}/test-rlimits-pty
-	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
-		${FILESDIR}/tests/process-env.cpp ${WRKSRC}/ocijail/process.cpp \
-		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-process-env
-	${WRKDIR}/test-process-env
-	${CXX} ${CXXFLAGS} -ffunction-sections -fdata-sections \
-		${FILESDIR}/tests/process-strings.cpp ${WRKSRC}/ocijail/process.cpp \
-		${LDFLAGS} -Wl,--gc-sections -o ${WRKDIR}/test-process-strings
-	${WRKDIR}/test-process-strings
-	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/start-token.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-start-token
-	${WRKDIR}/test-start-token
-	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/start-fifo.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-start-fifo
-	${WRKDIR}/test-start-fifo
-	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/exec-fds.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-exec-fds
-	${WRKDIR}/test-exec-fds
-	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/exec-fds-failures.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-exec-fds-failures
-	${WRKDIR}/test-exec-fds-failures
-
-	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/wait-devfs.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-wait-devfs
-	${WRKDIR}/test-wait-devfs
-	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/wait-devfs-inject.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-wait-devfs-inject
-	${WRKDIR}/test-wait-devfs-inject
-
-	${CXX} ${CXXFLAGS} ${FILESDIR}/tests/tmpcopyup-directory.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-tmpcopyup-directory
-	${WRKDIR}/test-tmpcopyup-directory
-
-	${CXX} ${CXXFLAGS} -Wall -Wextra -I${FILESDIR}/tests \
-		${FILESDIR}/tests/rdom-client.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-rdom-client
-	${WRKDIR}/test-rdom-client
-	${CXX} ${CXXFLAGS} -Wall -Wextra -I${FILESDIR}/tests \
-		${FILESDIR}/tests/rdom-runtime.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
-		${WRKSRC}/ocijail/rdom_runtime.cpp ${LDFLAGS} -o ${WRKDIR}/test-rdom-runtime
-	${WRKDIR}/test-rdom-runtime
-	${CXX} ${CXXFLAGS} -Wall -Wextra -I${FILESDIR}/tests \
-		${FILESDIR}/tests/rdom-apply.cpp ${WRKSRC}/ocijail/rdom_client.cpp \
-		${WRKSRC}/ocijail/rdom_runtime.cpp ${WRKSRC}/ocijail/rdom_apply.cpp \
-		${LDFLAGS} -o ${WRKDIR}/test-rdom-apply
-	${WRKDIR}/test-rdom-apply
+	@${CP} ${FILESDIR}/rdom/*.cpp ${FILESDIR}/rdom/*.h ${WRKSRC}/ocijail
+	@${MV} ${WRKSRC}/ocijail/rdom_limits_test.cpp ${WRKSRC}/test
+	@${CP} ${FILESDIR}/rdom/rdom_test.py ${WRKSRC}/test
 
 do-install:
 	${INSTALL_PROGRAM} ${BUILD_WRKSRC}/ocijail ${STAGEDIR}${PREFIX}/bin
+
+# Upstream's tests.  Those which run containers need root and leave the machine
+# alone only if nothing goes wrong, so they are not run unless asked for with
+# OCIJAIL_TEST_ROOT, as the guest test does.
+TEST_PROGRAMS=	create_test exec_test
+.if defined(OCIJAIL_TEST_ROOT)
+TEST_PROGRAMS+=	run_test rdom_test
+.endif
+
+do-test:
+	${CC} ${CFLAGS} -o ${WRKDIR}/with_subreaper ${WRKSRC}/test/with_subreaper.c
+	cd ${WRKSRC} && ${CXX} -std=c++20 ${CXXFLAGS} -o ${WRKDIR}/process_info_test \
+		test/process_info_test.cpp ocijail/process_info.cpp
+	${WRKDIR}/process_info_test
+.if exists(${RDOM_INCLUDE_ROOT:U/usr/include:S,^$,/usr/include,}/sys/rdom.h)
+	cd ${WRKSRC} && ${CXX} -std=c++20 ${CXXFLAGS} -ffunction-sections -fdata-sections \
+		-Wl,--gc-sections -o ${WRKDIR}/rdom_limits_test \
+		test/rdom_limits_test.cpp ocijail/resources.cpp -lutil -lmd
+	${WRKDIR}/rdom_limits_test
+.endif
+.for t in ${TEST_PROGRAMS}
+	cd ${WRKSRC} && ${WRKDIR}/with_subreaper ${PYTHON_CMD} test/${t}.py -v
+.endfor
 
 .include <bsd.port.mk>

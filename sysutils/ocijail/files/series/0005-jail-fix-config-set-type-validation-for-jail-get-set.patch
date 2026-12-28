@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: PePe Amengual <2208324+jamengual@users.noreply.github.com>
+Date: Fri, 13 Nov 2026 22:01:20 -0700
+Subject: [PATCH] jail: fix config::set type validation for jail::get/set
+ callers
+
+config::set asserted types that only match the create path. jail::get()
+and jail::set() on an existing jail pass:
+  - "jid" as the object's int jid_ (asserted uint32_t)
+  - "allow.*" as uint32_t via get<bool> (asserted monostate)
+  - "children.cur"/"children.max" as uint32_t (fell through to the
+    std::string assertion)
+In any build without NDEBUG this aborted every container with a parent
+jail (org.freebsd.parentJail, i.e. every CRI-O pod container), e.g.
+'Assertion failed: (std::holds_alternative<uint32_t>(val))'. Release
+builds strip asserts and get_iovec already handles these types, so the
+bug was latent.
+
+This is upstream pull request #39 as proposed.
+---
+ ocijail/jail.cpp | 14 ++++++++++++--
+ test/run_test.py | 22 ++++++++++++++++++++++
+ 2 files changed, 34 insertions(+), 2 deletions(-)
+
+diff --git ocijail/jail.cpp ocijail/jail.cpp
+index 09a042f..0560d78 100644
+--- ocijail/jail.cpp
++++ ocijail/jail.cpp
+@@ -14,7 +14,14 @@ namespace ocijail {
+ 
+ void jail::config::set(const std::string& key, const value& val) {
+     // Validate parameter types
+-    if (key == "jid" || key == "devfs_ruleset" || key == "enforce_statfs") {
++    if (key == "jid") {
++        // jail ids are ints (jail_get(2)/jail_set(2)); jail::get/set pass
++        // the object's int jid_, which tripped the uint32_t assertion in
++        // builds without NDEBUG for every container with a parent jail.
++        assert(std::holds_alternative<int32_t>(val) ||
++               std::holds_alternative<uint32_t>(val));
++    } else if (key == "devfs_ruleset" || key == "enforce_statfs" ||
++               key == "children.cur" || key == "children.max") {
+         assert(std::holds_alternative<uint32_t>(val));
+     } else if (key == "ip4" || key == "ip6" || key == "sysvmsg" ||
+                key == "sysvsem" || key == "sysvshm") {
+@@ -25,7 +32,10 @@ void jail::config::set(const std::string& key, const value& val) {
+         assert(std::holds_alternative<ns>(val) &&
+                std::get<ns>(val) != DISABLED);
+     } else if (key == "persist" || key.starts_with("allow.")) {
+-        assert(std::holds_alternative<std::monostate>(val));
++        // monostate when creating ("set this flag"); uint32_t when read or
++        // updated through jail::get<bool>/jail::set on an existing jail.
++        assert(std::holds_alternative<std::monostate>(val) ||
++               std::holds_alternative<uint32_t>(val));
+     } else {
+         assert(std::holds_alternative<std::string>(val));
+     }
+diff --git test/run_test.py test/run_test.py
+index 0eb2591..e285937 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -161,6 +161,28 @@ class test_run(unittest.TestCase):
+         ret, _, _ = self.run_with_config(c)
+         self.assertEqual(ret, 42)
+ 
++    def test_parent_jail(self):
++        # Containers created inside a parent jail (as CRI-O does for every
++        # pod container via org.freebsd.parentJail) read and update the
++        # parent's parameters with jail::get/jail::set.
++        # The parent must allow what ocijail sets on its children
++        # (enforce_statfs=1, allow.raw_sockets), as a pod sandbox jail
++        # created by ocijail does.
++        parent = f"{self.container_id}_parent"
++        subprocess.run(["jail", "-c", f"name={parent}", "path=/", "persist",
++                        "enforce_statfs=1", "allow.raw_sockets",
++                        "allow.chflags"],
++                       check=True)
++        try:
++            c = self.config()
++            c["annotations"] = {"org.freebsd.parentJail": parent}
++            c["process"]["args"] = ["sh", "-c", "exit 42"]
++            ret, _, _ = self.run_with_config(c)
++            self.assertEqual(ret, 42)
++        finally:
++            self.delete(False)
++            subprocess.run(["jail", "-r", parent])
++
+     def test_stdout(self):
+         c = self.config()
+         c["process"]["args"] = ["echo", "Hello", "World"]

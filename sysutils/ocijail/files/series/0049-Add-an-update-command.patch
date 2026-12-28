@@ -1,0 +1,451 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:47:52 -0600
+Subject: [PATCH] Add an update command
+
+This changes the limits of a container which is created or running, from
+linux.resources in a file or on stdin like runc and crun do it. It is what
+podman update and the kubelet, through CRI-O, need. Limits which are not
+mentioned stay as they are. Either all changes are made or none.
+
+The config in the state is changed too, so that it always has the limits which
+the container has now.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/BUILD         |  2 ++
+ ocijail/create.cpp    |  5 +--
+ ocijail/main.cpp      |  2 ++
+ ocijail/rctl.cpp      | 63 ++++++++++++++++++++++++----------
+ ocijail/resources.cpp | 30 ++++++++++++++++
+ ocijail/resources.h   | 12 +++++++
+ ocijail/update.cpp    | 80 +++++++++++++++++++++++++++++++++++++++++++
+ ocijail/update.h      | 19 ++++++++++
+ test/run_test.py      | 64 ++++++++++++++++++++++++++++++++++
+ 9 files changed, 255 insertions(+), 22 deletions(-)
+ create mode 100644 ocijail/update.cpp
+ create mode 100644 ocijail/update.h
+
+diff --git ocijail/BUILD ocijail/BUILD
+index 19758d7..2c28401 100644
+--- ocijail/BUILD
++++ ocijail/BUILD
+@@ -48,6 +48,8 @@ cc_binary(
+         "state.h",
+         "tty.cpp",
+         "tty.h",
++        "update.cpp",
++        "update.h",
+     ],
+     deps = [
+         "@cliutils_cli11//:cli11",
+diff --git ocijail/create.cpp ocijail/create.cpp
+index ff63274..6205346 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -245,10 +245,7 @@ void create::run() {
+     }
+ 
+     // Limits, which we may not be able to enforce
+-    resource_request resources;
+-    if (config.contains("linux") && config["linux"].contains("resources")) {
+-        resources = parse_resources(config["linux"]["resources"]);
+-    }
++    auto resources = parse_resources(config_resources(config));
+     auto controller = resource_controller::make();
+     check_unsupported(app_, *controller, resources);
+ 
+diff --git ocijail/main.cpp ocijail/main.cpp
+index cfaeb3b..ae27471 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -17,6 +17,7 @@
+ #include "ocijail/main.h"
+ #include "ocijail/start.h"
+ #include "ocijail/state.h"
++#include "ocijail/update.h"
+ 
+ using namespace ocijail;
+ using nlohmann::json;
+@@ -44,6 +45,7 @@ int main(int argc, char** argv) {
+     start::init(app);
+     delete_::init(app);
+     exec::init(app);
++    update::init(app);
+     kill::init(app);
+     state::init(app);
+     list::init(app);
+diff --git ocijail/rctl.cpp ocijail/rctl.cpp
+index cfe620f..7be94f7 100644
+--- ocijail/rctl.cpp
++++ ocijail/rctl.cpp
+@@ -2,7 +2,7 @@
+ #include <sys/rctl.h>
+ #include <algorithm>
+ #include <cerrno>
+-#include <map>
++#include <set>
+ #include <system_error>
+ 
+ #include "ocijail/resources.h"
+@@ -33,13 +33,16 @@ class rctl_controller : public resource_controller {
+     void prepare(runtime_state& state,
+                  const resource_request& request,
+                  jail::config& jconf) override;
++    void update(runtime_state& state,
++                jail& j,
++                const resource_request& request) override;
+     void release(runtime_state& state) override;
+ 
+    private:
+     bool available_;
+ };
+ 
+-using rules = std::map<std::string, std::string>;
++using rules = std::set<std::string>;
+ 
+ }  // namespace
+ 
+@@ -78,13 +81,12 @@ std::vector<std::string> rctl_controller::unsupported(
+     return res;
+ }
+ 
+-// By what they limit, so that there is only one of a kind.
+ static rules make_rules(const std::string& jail_name,
+                         const resource_request& request) {
+     rules res;
+     auto add = [&](const std::string& what, uint64_t amount) {
+-        res[what] =
+-            "jail:" + jail_name + ":" + what + "=" + std::to_string(amount);
++        res.insert("jail:" + jail_name + ":" + what + "=" +
++                   std::to_string(amount));
+     };
+     if (is_limit(request.memory_limit)) {
+         add("memoryuse:sigkill", *request.memory_limit);
+@@ -117,31 +119,56 @@ static void remove_rule(const std::string& rule) {
+     }
+ }
+ 
++static rules get_rules(runtime_state& state) {
++    return state.contains("rctl_rules") ? state["rctl_rules"].get<rules>()
++                                        : rules{};
++}
++
++// Rules don't go away with the jail, so the state has to know all of them,
++// whenever we die.
++static void change_rules(runtime_state& state, const rules& new_rules) {
++    auto old_rules = get_rules(state);
++    if (old_rules.empty() && new_rules.empty()) {
++        return;
++    }
++    auto all_rules = old_rules;
++    all_rules.insert(new_rules.begin(), new_rules.end());
++    state["rctl_rules"] = all_rules;
++    state.save();
++    for (const auto& rule : new_rules) {
++        add_rule(rule);
++    }
++    for (const auto& rule : old_rules) {
++        if (!new_rules.count(rule)) {
++            remove_rule(rule);
++        }
++    }
++    state["rctl_rules"] = new_rules;
++    state.save();
++}
++
+ void rctl_controller::prepare(runtime_state& state,
+                               const resource_request& request,
+                               jail::config& jconf) {
+     if (!available_) {
+         return;
+     }
+-    auto rules =
+-        make_rules(std::get<std::string>(jconf.at("name")), request);
+-    if (rules.empty()) {
++    change_rules(
++        state, make_rules(std::get<std::string>(jconf.at("name")), request));
++}
++
++void rctl_controller::update(runtime_state& state,
++                             jail& j,
++                             const resource_request& request) {
++    if (!available_) {
+         return;
+     }
+-    // Rules don't go away with the jail
+-    state["rctl_rules"] = rules;
+-    state.save();
+-    for (const auto& [what, rule] : rules) {
+-        add_rule(rule);
+-    }
++    change_rules(state, make_rules(j.get<std::string>("name"), request));
+ }
+ 
+ void rctl_controller::release(runtime_state& state) {
+-    if (!state.contains("rctl_rules")) {
+-        return;
+-    }
+     // Only ours, there can be others in rctl.conf(5)
+-    for (const auto& [what, rule] : state["rctl_rules"].get<rules>()) {
++    for (const auto& rule : get_rules(state)) {
+         remove_rule(rule);
+     }
+ }
+diff --git ocijail/resources.cpp ocijail/resources.cpp
+index c9b4cdc..3b1c7be 100644
+--- ocijail/resources.cpp
++++ ocijail/resources.cpp
+@@ -130,6 +130,36 @@ resource_request parse_resources(const json& resources) {
+     return request;
+ }
+ 
++json config_resources(const json& config) {
++    if (config.contains("linux") && config["linux"].is_object() &&
++        config["linux"].contains("resources")) {
++        return config["linux"]["resources"];
++    }
++    return nullptr;
++}
++
++void merge_resources(json& config, const json& resources) {
++    // If it is not null here, it is an object
++    if (resources.is_null()) {
++        return;
++    }
++    auto& res = config["linux"]["resources"];
++    for (const auto& [section, value] : resources.items()) {
++        if (!value.is_object()) {
++            if (!asks_for_nothing(value)) {
++                res[section] = value;
++            }
++            continue;
++        }
++        for (const auto& [key, field] : value.items()) {
++            // This takes a limit away
++            if (field == -1 || !asks_for_nothing(field)) {
++                res[section][key] = field;
++            }
++        }
++    }
++}
++
+ void set_cpus(jail& j, const resource_request& request) {
+     // This moves all processes of the jail, or none if it fails
+     if (request.cpus && ::cpuset_setaffinity(CPU_LEVEL_WHICH,
+diff --git ocijail/resources.h ocijail/resources.h
+index bf6dcf7..ae7e815 100644
+--- ocijail/resources.h
++++ ocijail/resources.h
+@@ -45,6 +45,12 @@ inline constexpr int64_t default_cpu_period = 100000;
+ // Throws an error if this is malformed.
+ resource_request parse_resources(const nlohmann::json& resources);
+ 
++// The linux.resources in the config of a container, or null
++nlohmann::json config_resources(const nlohmann::json& config);
++
++// Put those values of "resources" into the config which ask for something.
++void merge_resources(nlohmann::json& config, const nlohmann::json& resources);
++
+ // Which CPUs a jail can use. This needs no resource_controller.
+ void set_cpus(jail& j, const resource_request& request);
+ 
+@@ -66,6 +72,12 @@ class resource_controller {
+                          const resource_request& request,
+                          jail::config& jconf) = 0;
+ 
++    // Change the limits of a container to these, which includes those which
++    // stay as they are. This can be called again if it fails, or to go back.
++    virtual void update(runtime_state& state,
++                        jail& j,
++                        const resource_request& request) = 0;
++
+     // Undo what prepare did when the jail has gone away, even if prepare did
+     // not get to its end.
+     virtual void release(runtime_state& state) = 0;
+diff --git ocijail/update.cpp ocijail/update.cpp
+new file mode 100644
+index 0000000..afddfe6
+--- /dev/null
++++ ocijail/update.cpp
+@@ -0,0 +1,80 @@
++#include <fstream>
++#include <iostream>
++
++#include "nlohmann/json.hpp"
++
++#include "resources.h"
++#include "update.h"
++
++using nlohmann::json;
++
++namespace ocijail {
++
++void update::init(main_app& app) {
++    static update instance{app};
++}
++
++update::update(main_app& app) : app_(app) {
++    auto sub =
++        app.add_subcommand("update", "Change the limits of a container");
++    sub->add_option("container-id", id_, "Unique identifier for the container")
++        ->required();
++    sub->add_option("--resources,-r",
++                    resources_,
++                    "File with the limits, in the format of linux.resources in "
++                    "the config, or - for stdin");
++    sub->final_callback([this] { run(); });
++}
++
++void update::run() {
++    json resources;
++    if (resources_ == "-") {
++        std::cin >> resources;
++    } else {
++        std::ifstream f{resources_};
++        if (!f) {
++            throw std::system_error{
++                errno, std::system_category(), "opening " + resources_};
++        }
++        f >> resources;
++    }
++    parse_resources(resources);
++
++    auto state = app_.get_runtime_state(id_);
++    auto lk = state.lock();
++    state.load();
++    state.check_status();
++    auto j = state.find_jail();
++    if (!j || (state["status"] != "created" && state["status"] != "running")) {
++        throw std::runtime_error("update: container " + id_ +
++                                 " is not running");
++    }
++
++    // The config in the state always has the limits which are in force. They
++    // are written first: if we die, the next update can finish it.
++    auto old_config = state["config"];
++    auto old_limits = parse_resources(config_resources(old_config));
++    merge_resources(state["config"], resources);
++    auto new_limits = parse_resources(config_resources(state["config"]));
++
++    auto controller = resource_controller::make();
++    check_unsupported(app_, *controller, new_limits);
++    state.save();
++    try {
++        controller->update(state, *j, new_limits);
++        set_cpus(*j, new_limits);
++    } catch (const std::exception& e) {
++        // All or nothing. The CPUs are set last, and only if that is possible.
++        state["config"] = old_config;
++        try {
++            controller->update(state, *j, old_limits);
++        } catch (const std::exception& undo) {
++            app_.log_warn() << "warning: could not restore the limits of "
++                            << id_ << ": " << undo.what();
++        }
++        state.save();
++        throw;
++    }
++}
++
++}  // namespace ocijail
+diff --git ocijail/update.h ocijail/update.h
+new file mode 100644
+index 0000000..d97db4b
+--- /dev/null
++++ ocijail/update.h
+@@ -0,0 +1,19 @@
++#pragma once
++
++#include "ocijail/main.h"
++
++namespace ocijail {
++
++struct update {
++    static void init(main_app& app);
++
++   private:
++    update(main_app& app);
++    void run();
++
++    main_app& app_;
++    std::string id_;
++    std::string resources_{"-"};
++};
++
++}  // namespace ocijail
+diff --git test/run_test.py test/run_test.py
+index 23ee515..9394a98 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -327,6 +327,70 @@ class test_run(unittest.TestCase):
+         self.assertEqual(ret, 1)
+         self.assertEqual(rctl_rules(f"jail:{self.container_id}"), [])
+ 
++    def update(self, resources, *args):
++        return subprocess.run(
++            args=[cmd, *args, "update", "--resources", "-", self.container_id],
++            input=json.dumps(resources), text=True, stderr=subprocess.PIPE)
++
++    @unittest.skipUnless(racct_enabled(), "needs kern.racct.enable=1")
++    @unittest.skipUnless(os.cpu_count() > 1, "needs more than one CPU")
++    def test_update(self):
++        c = self.config()
++        c["process"]["args"] = ["sleep", "30"]
++        c["linux"] = {"resources": {
++            "memory": {"limit": 64 << 20},
++            "cpu": {"quota": 50000, "period": 100000, "cpus": "0-1"},
++        }}
++        subject = f"jail:{self.container_id}"
++        def check(cpus, *rules):
++            self.assertEqual(self.cpus(), cpus)
++            self.assertEqual(rctl_rules(subject),
++                             sorted(f"{subject}:{rule}" for rule in rules))
++        self.create_with_config(c)
++        # What is not mentioned stays, and zero is the same as nothing
++        res = self.update({
++            "pids": {"limit": 100}, "cpu": {"cpus": "", "quota": 0}})
++        self.assertEqual(res.returncode, 0)
++        check({0, 1}, "maxproc:deny=100", "memoryuse:sigkill=67108864",
++              "pcpu:deny=50")
++        self.start()
++        res = self.update({
++            "memory": {"limit": 128 << 20}, "cpu": {"period": 50000}})
++        self.assertEqual(res.returncode, 0)
++        check({0, 1}, "maxproc:deny=100", "memoryuse:sigkill=134217728",
++              "pcpu:deny=100")
++        res = self.update({
++            "memory": {"limit": -1}, "pids": {"limit": -1},
++            "cpu": {"cpus": "1"}})
++        self.assertEqual(res.returncode, 0)
++        check({1}, "pcpu:deny=100")
++        # All or nothing
++        res = self.update({
++            "pids": {"limit": 5}, "cpu": {"cpus": str(os.cpu_count())}})
++        self.assertEqual(res.returncode, 1)
++        check({1}, "pcpu:deny=100")
++        res = self.update(
++            {"pids": {"limit": 5}, "rdma": {"mlx5_1": {"hcaHandles": 3}}},
++            "--limit-policy=refuse")
++        self.assertEqual(res.returncode, 1)
++        self.assertIn("rdma", res.stderr)
++        check({1}, "pcpu:deny=100")
++        # The failed ones left nothing behind
++        self.assertEqual(self.update({"pids": {"limit": 7}}).returncode, 0)
++        check({1}, "maxproc:deny=7", "pcpu:deny=100")
++        subprocess.run(args=[cmd, "kill", self.container_id, "KILL"], check=True)
++
++    def test_update_not_running(self):
++        res = self.update({})
++        self.assertEqual(res.returncode, 1)
++        c = self.config()
++        c["process"]["args"] = ["true"]
++        pid = self.create_with_config(c)
++        self.start()
++        os.waitpid(pid, 0)
++        self.assertEqual(self.update({}).returncode, 1)
++        self.delete()
++
+     @unittest.skipUnless(racct_enabled(), "needs kern.racct.enable=1")
+     def test_resources_memory_kill(self):
+         # A container whose resident memory exceeds memory.limit is killed

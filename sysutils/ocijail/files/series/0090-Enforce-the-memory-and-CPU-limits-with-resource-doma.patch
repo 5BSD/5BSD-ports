@@ -1,0 +1,240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:58:48 -0600
+Subject: [PATCH] Enforce the memory and CPU limits with resource domains
+
+5BSD has resource domains, rdom(4), to which a jail can be bound. Their CPU
+quota is exact and they count memory when it is used, so that a process which
+gets above the limit is told at once. If the kernel can do this, each container
+has a domain of its own, and that of a container in the jail of another one is
+below the domain of the other. All further limits are still up to rctl(8).
+
+The limits are read back after they were set. The domain is recorded in the
+state before it is made and retired by delete. New commands are
+
+  resources    show the limits and the usage of a container
+  rdom check   show which limits the system can enforce
+  rdom sweep   remove the domains of containers whose state was lost
+
+When a container is stopped, the state command leaves what happened to it in
+rdom-final.json in the bundle, with whether it ran out of memory and whether
+somebody asked it to stop.
+
+This is only compiled with -DHAVE_RDOM, and needs rdom.cpp, resources_rdom.cpp,
+rdom_commands.cpp and -lmd. It is not in BUILD, since FreeBSD has no
+<sys/rdom.h>.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/delete.cpp    |  4 +++-
+ ocijail/features.cpp  |  3 +++
+ ocijail/jail.cpp      |  2 ++
+ ocijail/kill.cpp      |  6 ++++++
+ ocijail/main.cpp      |  6 ++++++
+ ocijail/main.h        |  2 +-
+ ocijail/resources.cpp |  8 ++++++++
+ ocijail/resources.h   | 11 +++++++++++
+ ocijail/state.cpp     |  9 +++++++++
+ test/run_test.py      |  4 ++++
+ 10 files changed, 53 insertions(+), 2 deletions(-)
+
+diff --git ocijail/delete.cpp ocijail/delete.cpp
+index ca437b3..40e71f6 100644
+--- ocijail/delete.cpp
++++ ocijail/delete.cpp
+@@ -69,7 +69,9 @@ void delete_::run() {
+     if (auto j = state.find_jail()) {
+         j->remove();
+     }
+-    resource_controller::make()->release(state);
++    auto controller = resource_controller::make();
++    controller->stopped(state);
++    controller->release(state);
+ 
+     unmount_all(app_, state);
+ 
+diff --git ocijail/features.cpp ocijail/features.cpp
+index b0332b0..9509697 100644
+--- ocijail/features.cpp
++++ ocijail/features.cpp
+@@ -4,6 +4,7 @@
+ #include "nlohmann/json.hpp"
+ 
+ #include "features.h"
++#include "resources.h"
+ 
+ namespace fs = std::filesystem;
+ 
+@@ -80,6 +81,8 @@ void features::run() {
+         features["mountOptions"].push_back(opt);
+     }
+ 
++    resource_controller::make()->features(features);
++
+     std::cout << features;
+ }
+ 
+diff --git ocijail/jail.cpp ocijail/jail.cpp
+index c48cbe9..1cdc708 100644
+--- ocijail/jail.cpp
++++ ocijail/jail.cpp
+@@ -28,6 +28,8 @@ void jail::config::set(const std::string& key, const value& val) {
+     } else if (key == "devfs_ruleset" || key == "enforce_statfs" ||
+                key == "children.cur" || key == "children.max") {
+         assert(std::holds_alternative<uint32_t>(val));
++    } else if (key == "rdom_fd") {
++        assert(std::holds_alternative<int32_t>(val));
+     } else if (key == "ip4" || key == "ip6" || key == "sysvmsg" ||
+                key == "sysvsem" || key == "sysvshm") {
+         assert(std::holds_alternative<ns>(val));
+diff --git ocijail/kill.cpp ocijail/kill.cpp
+index cb1e802..e6115d7 100644
+--- ocijail/kill.cpp
++++ ocijail/kill.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "kill.h"
+ #include "process_info.h"
++#include "resources.h"
+ 
+ namespace fs = std::filesystem;
+ 
+@@ -103,6 +104,11 @@ void kill::run() {
+     auto state = app_.get_runtime_state(id_);
+     state.load_unlocked();
+ 
++    if (signum != 0 && (!pid_ || *pid_ == state["pid"]) &&
++        state["status"] == "running") {
++        resource_controller::make()->stopping(state, signum);
++    }
++
+     if (all_) {
+         // Processes can outlive the container process, so this works in any
+         // state as long as there is a jail.
+diff --git ocijail/main.cpp ocijail/main.cpp
+index ae27471..47065ce 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -14,6 +14,9 @@
+ #include "ocijail/features.h"
+ #include "ocijail/kill.h"
+ #include "ocijail/list.h"
++#ifdef HAVE_RDOM
++#include "ocijail/resources_rdom.h"
++#endif
+ #include "ocijail/main.h"
+ #include "ocijail/start.h"
+ #include "ocijail/state.h"
+@@ -50,6 +53,9 @@ int main(int argc, char** argv) {
+     state::init(app);
+     list::init(app);
+     features::init(app);
++#ifdef HAVE_RDOM
++    init_rdom_commands(app);
++#endif
+ 
+     try {
+         app.parse(argc, argv);
+diff --git ocijail/main.h ocijail/main.h
+index ab586f4..2710a1d 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -77,7 +77,7 @@ class runtime_state {
+     // container. Throws an error if the id is not valid.
+     runtime_state(const std::filesystem::path& state_db, std::string_view id);
+ 
+-    bool contains(auto&& key) { return state_.contains(key); }
++    bool contains(auto&& key) const { return state_.contains(key); }
+     auto& operator[](auto&& key) { return state_[key]; }
+     const auto& operator[](auto&& key) const { return state_[key]; }
+     static bool is_valid_id(std::string_view id);
+diff --git ocijail/resources.cpp ocijail/resources.cpp
+index 3b1c7be..52db68c 100644
+--- ocijail/resources.cpp
++++ ocijail/resources.cpp
+@@ -8,6 +8,9 @@
+ #include <string>
+ 
+ #include "ocijail/resources.h"
++#ifdef HAVE_RDOM
++#include "ocijail/resources_rdom.h"
++#endif
+ 
+ using nlohmann::json;
+ 
+@@ -173,6 +176,11 @@ void set_cpus(jail& j, const resource_request& request) {
+ }
+ 
+ std::unique_ptr<resource_controller> resource_controller::make() {
++#ifdef HAVE_RDOM
++    if (auto controller = make_rdom_controller()) {
++        return controller;
++    }
++#endif
+     return make_rctl_controller();
+ }
+ 
+diff --git ocijail/resources.h ocijail/resources.h
+index ae7e815..b94edb9 100644
+--- ocijail/resources.h
++++ ocijail/resources.h
+@@ -81,6 +81,17 @@ class resource_controller {
+     // Undo what prepare did when the jail has gone away, even if prepare did
+     // not get to its end.
+     virtual void release(runtime_state& state) = 0;
++
++    // Somebody is about to end the container with this signal. The state is
++    // not locked.
++    virtual void stopping(runtime_state& state, int signum) {}
++
++    // The container is stopped. The state may not be locked, and this can be
++    // called more than once.
++    virtual void stopped(runtime_state& state) {}
++
++    // Add to the output of the features command
++    virtual void features(nlohmann::json& features) {}
+ };
+ 
+ // This works on every FreeBSD, but there may be no resource accounting.
+diff --git ocijail/state.cpp ocijail/state.cpp
+index 61cad22..8039912 100644
+--- ocijail/state.cpp
++++ ocijail/state.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "nlohmann/json.hpp"
+ 
++#include "resources.h"
+ #include "state.h"
+ 
+ namespace fs = std::filesystem;
+@@ -27,6 +28,14 @@ void state::run() {
+     auto state = app_.get_runtime_state(id_);
+     state.load_unlocked();
+ 
++    if (state["status"] == "stopped") {
++        try {
++            resource_controller::make()->stopped(state);
++        } catch (const std::exception& e) {
++            app_.log_error(e);
++        }
++    }
++
+     std::cout << state.report();
+ }
+ 
+diff --git test/run_test.py test/run_test.py
+index e89d270..45a1d44 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -41,6 +41,10 @@ def copy_rescue(path):
+     shutil.copytree("/rescue", path, copy_function=copy)
+ 
+ def racct_enabled():
++    # With resource domains, rctl has only some of the limits, see rdom_test
++    out = subprocess.run([cmd, "features"], capture_output=True, text=True)
++    if "io.5bsd.resources.rdom" in out.stdout:
++        return False
+     try:
+         out = subprocess.run(["sysctl", "-n", "kern.racct.enable"],
+                              capture_output=True, text=True)

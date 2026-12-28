@@ -1,0 +1,328 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: grepjava <grepjava@gmail.com>
+Date: Mon, 26 Oct 2026 06:34:02 +0800
+Subject: [PATCH] Record that a container is being created.
+
+The state was only saved once the container process had been forked,
+and with a status of created from the start. If create failed before
+then, for instance because the jail could not be created, it left its
+mounts in place, including the read-only alias of the root inside the
+state directory, and since there was no saved state, a later delete
+just removed the state directory, recursing into those mounts.
+
+Save the state with a status of creating as soon as it exists, and as
+create mounts the volumes and creates the jail, and clean up properly
+if create fails before forking the container process. create holds the
+state lock until the container is created, so a container which is
+still creating when the lock is free belongs to a create which died;
+report it as stopped so that delete cleans up after it.
+
+This is upstream pull request #38, using the unmount_root of #28.
+---
+ ocijail/create.cpp | 158 +++++++++++++++++++++++++++------------------
+ ocijail/delete.cpp |  15 ++++-
+ ocijail/main.cpp   |   6 ++
+ test/run_test.py   |  43 ++++++++++++
+ 4 files changed, 156 insertions(+), 66 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index e041229..5b590eb 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -407,80 +407,119 @@ void create::run() {
+     state["root_path"] = root_path;
+     state["bundle"] = bundle_path_;
+     state["config"] = config;
+-    state["status"] = "created";
++    state["status"] = "creating";
+     if (parent_jail) {
+         state["parent_jail"] = *parent_jail;
+     }
+ 
+-    // Create the state here in case we have a readonly root
++    // Create the state here in case we have a readonly root. We save it as
++    // we go, so that if create is killed, delete can clean up after it.
+     auto lk = state.create();
+-
+-    // Mount filesystems if requested and record unmount actions in the
+-    // state.
+-    //
+-    // If rootfs needs to be remounted read-only, we make two passes. The first
+-    // prepares mount points and the second completes the mounts in our
+-    // read-only alias.
+     state["root_readonly"] = false;
+-    if (root_readonly) {
++    state["volumes_mounted"] = false;
++    state.save();
++
++    // Undo whatever create has done if it fails.
++    std::optional<jail> created_jail;
++    bool volumes_mounted = false;
++    bool readonly_root_mounted = false;
++    auto cleanup = [&] {
++        if (created_jail) {
++            created_jail->remove();
++        }
++        if (volumes_mounted) {
++            unmount_volumes(app_, state, root_path, config_mounts);
++        }
++        if (readonly_root_mounted) {
++            unmount_root(app_, root_path);
++        }
++        state.remove_all();
++    };
++
++    int create_sock[2];
++    auto start_wait = state.get_state_dir() / "start_wait";
++    try {
++        // Mount filesystems if requested and record unmount actions in the
++        // state.
++        //
++        // If rootfs needs to be remounted read-only, we make two passes. The
++        // first prepares mount points and the second completes the mounts in
++        // our read-only alias.
++        if (root_readonly) {
++            if (config_mounts.is_array()) {
++                mount_volumes(app_, state, root_path, true, config_mounts);
++            }
++            fs::create_directory(readonly_root_path);
++            std::vector<std::tuple<std::string, std::string>> mount_opts;
++            mount_opts.emplace_back("fstype", "nullfs");
++            mount_opts.emplace_back("fspath", readonly_root_path);
++            mount_opts.emplace_back("target", root_path);
++            if (do_mount(mount_opts, MNT_RDONLY) < 0) {
++                throw std::system_error(
++                    errno,
++                    std::system_category(),
++                    "mounting " + readonly_root_path.native());
++            }
++            root_path = readonly_root_path;
++            readonly_root_mounted = true;
++            state["root_readonly"] = true;
++            state["readonly_root_path"] = readonly_root_path;
++            state.save();
++        }
+         if (config_mounts.is_array()) {
+-            mount_volumes(app_, state, root_path, true, config_mounts);
+-        }
+-        fs::create_directory(readonly_root_path);
+-        std::vector<std::tuple<std::string, std::string>> mount_opts;
+-        mount_opts.emplace_back("fstype", "nullfs");
+-        mount_opts.emplace_back("fspath", readonly_root_path);
+-        mount_opts.emplace_back("target", root_path);
+-        if (do_mount(mount_opts, MNT_RDONLY) < 0) {
+-            throw std::system_error(errno,
+-                                    std::system_category(),
+-                                    "mounting " + readonly_root_path.native());
++            mount_volumes(app_, state, root_path, false, config_mounts);
++            volumes_mounted = true;
++            state["volumes_mounted"] = true;
++            state.save();
+         }
+-        root_path = readonly_root_path;
+-        state["root_readonly"] = true;
+-        state["readonly_root_path"] = readonly_root_path;
+-    }
+-    if (config_mounts.is_array()) {
+-        mount_volumes(app_, state, root_path, false, config_mounts);
+-    }
+ 
+-    // Create the jail for our container. If we have a parent, attach
+-    // to that first.
+-    if (parent_jail) {
+-        auto pj = jail::find(*parent_jail);
+-        auto current_child_count = pj.get<uint32_t>("children.cur");
+-        auto max_child_count = pj.get<uint32_t>("children.max");
+-        if (current_child_count >= max_child_count) {
+-            pj.set("children.max", current_child_count + 1);
++        // Create the jail for our container. If we have a parent, attach
++        // to that first.
++        if (parent_jail) {
++            auto pj = jail::find(*parent_jail);
++            auto current_child_count = pj.get<uint32_t>("children.cur");
++            auto max_child_count = pj.get<uint32_t>("children.max");
++            if (current_child_count >= max_child_count) {
++                pj.set("children.max", current_child_count + 1);
++            }
+         }
+-    }
+ 
+-    // Create a socket pair for coordinating create activities with
+-    // our child process.
+-    int create_sock[2];
+-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, create_sock) < 0) {
+-        throw std::system_error{
+-            errno, std::system_category(), "error creating socket pair"};
+-    }
++        // Create a socket pair for coordinating create activities with
++        // our child process.
++        if (::socketpair(AF_UNIX, SOCK_STREAM, 0, create_sock) < 0) {
++            throw std::system_error{
++                errno, std::system_category(), "error creating socket pair"};
++        }
+ 
+-    auto j = jail::create(jconf);
++        created_jail = jail::create(jconf);
++        state["jid"] = created_jail->jid();
++        state.save();
+ 
+-    // We record the container state including the bundle config. We
+-    // need to create the start fifo before forking - this will be
+-    // used to pause the container until start is called.
+-    auto start_wait = state.get_state_dir() / "start_wait";
+-    if (mkfifo(start_wait.c_str(), 0600) < 0) {
+-        throw std::system_error{
+-            errno, std::system_category(), "error creating start fifo"};
++        // We record the container state including the bundle config. We
++        // need to create the start fifo before forking - this will be
++        // used to pause the container until start is called.
++        if (mkfifo(start_wait.c_str(), 0600) < 0) {
++            throw std::system_error{
++                errno, std::system_category(), "error creating start fifo"};
++        }
++    } catch (const std::exception&) {
++        try {
++            cleanup();
++        } catch (const std::exception& e) {
++            app_.log_error(e);
++        }
++        throw;
+     }
++    auto j = *created_jail;
+ 
++    // The new status is saved once the container process exists.
++    state["status"] = "created";
+     auto pid = ::fork();
+     if (pid) {
+         // Parent process - write to pid file if requested
+         if (pid_file_) {
+             std::ofstream{*pid_file_} << pid;
+         }
+-        state["jid"] = j.jid();
+         state["pid"] = pid;
+         state.save();
+ 
+@@ -506,16 +545,9 @@ void create::run() {
+                 errno, std::system_category(), "read from create socket"};
+         }
+         if (status != 0) {
+-            // If the create failed, we need to clean up: unmount the volumes and
+-            // delete the state.
+-            j.remove();
+-            if (config_mounts.is_array()) {
+-                unmount_volumes(app_, state, root_path, config_mounts);
+-            }
+-            if (root_readonly) {
+-                unmount_root(app_, root_path);
+-            }
+-            state.remove_all();
++            // If the create failed, we need to clean up: unmount the volumes
++            // and delete the state.
++            cleanup();
+         }
+         ::exit(status);
+     } else {
+diff --git ocijail/delete.cpp ocijail/delete.cpp
+index f7d4bce..29c29e0 100644
+--- ocijail/delete.cpp
++++ ocijail/delete.cpp
+@@ -69,8 +69,11 @@ void delete_::run() {
+         throw std::runtime_error(ss.str());
+     }
+ 
+-    auto j = jail::find(int(state["jid"]));
+-    j.remove();
++    // A create which died may not have got as far as creating the jail.
++    if (state.contains("jid")) {
++        auto j = jail::find(int(state["jid"]));
++        j.remove();
++    }
+ 
+     bool root_readonly = false;
+     if (state.contains("root_readonly")) {
+@@ -80,7 +83,13 @@ void delete_::run() {
+     if (root_readonly) {
+         root_path = fs::path{state["readonly_root_path"]};
+     }
+-    if (state["config"].contains("mounts") &&
++    // State saved by older versions doesn't record whether the volumes were
++    // mounted, but they always were.
++    bool volumes_mounted = true;
++    if (state.contains("volumes_mounted")) {
++        volumes_mounted = state["volumes_mounted"];
++    }
++    if (volumes_mounted && state["config"].contains("mounts") &&
+         !state["config"]["mounts"].is_null()) {
+         unmount_volumes(app_, state, root_path, state["config"]["mounts"]);
+     }
+diff --git ocijail/main.cpp ocijail/main.cpp
+index 0a746ae..49a6ef2 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -164,6 +164,12 @@ runtime_state::locked_state runtime_state::lock() {
+ }
+ 
+ void runtime_state::check_status() {
++    // create holds the lock until the container is created, so if we have
++    // it while the container is still being created, create has died.
++    if (state_["status"] == "creating") {
++        state_["status"] = "stopped";
++        save();
++    }
+     if (state_["status"] == "created" || state_["status"] == "running") {
+         if (::kill(state_["pid"], 0) < 0 && errno == ESRCH) {
+             state_["status"] = "stopped";
+diff --git test/run_test.py test/run_test.py
+index c7f672d..ae9d55b 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -232,6 +232,49 @@ class test_run(unittest.TestCase):
+         self.assertEqual(out.strip(), "0011")
+         os.umask(old_umask)
+ 
++    def test_failed_create_cleanup(self):
++        # If create fails after mounting the volumes, here because the
++        # hostname is too long for the jail, it unmounts them and removes
++        # the state.
++        with tempfile.TemporaryDirectory() as root_dir:
++            copy_rescue(os.path.join(root_dir, "rescue"))
++            c = self.config()
++            c["root"]["path"] = root_dir
++            c["root"]["readonly"] = True
++            c["hostname"] = "x" * 300
++            c["process"]["args"] = ["sh", "-c", "exit 0"]
++            c["process"]["env"] = ["PATH=/rescue"]
++            c["mounts"] = [{"type": "tmpfs", "destination": "/tmpdir"}]
++            ret, _, _ = self.run_with_config(c, expected_ret=1)
++            self.assertEqual(ret, 1)
++            state_dir = os.path.join("/var/run/ocijail", self.container_id)
++            self.assertFalse(os.path.exists(state_dir))
++            mounts = subprocess.run(
++                args=["mount"], capture_output=True).stdout.decode("utf-8")
++            self.assertNotIn(root_dir, mounts)
++            self.assertNotIn(state_dir, mounts)
++
++    def test_killed_create(self):
++        # A container left in the creating state by a create which was
++        # killed is reported as stopped and can be deleted.
++        state_dir = os.path.join("/var/run/ocijail", self.container_id)
++        os.makedirs(state_dir)
++        with open(os.path.join(state_dir, "state.json"), "w") as f:
++            json.dump({
++                "status": "creating",
++                "bundle": "/nonexistent",
++                "root_path": "/nonexistent",
++                "root_readonly": False,
++                "volumes_mounted": False,
++                "config": {"mounts": [{"destination": "/tmpdir"}]},
++            }, f)
++        ret = subprocess.run(
++            args=[cmd, "state", self.container_id], capture_output=True)
++        self.assertEqual(ret.returncode, 0, ret.stderr)
++        self.assertEqual(json.loads(ret.stdout)["status"], "stopped")
++        self.delete()
++        self.assertFalse(os.path.exists(state_dir))
++
+     def test_hook_create_runtme(self):
+         with tempfile.TemporaryDirectory() as scratch:
+             c = self.config()

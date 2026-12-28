@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: grepjava <grepjava@gmail.com>
+Date: Fri, 23 Oct 2026 09:14:56 +0800
+Subject: [PATCH] Fix log levels.
+
+Every JSON log entry was written with "level": "error", even for
+informational and debug messages, so log consumers could not tell
+real errors apart from noise. Pass the entry's level through to
+log_message and report it as error, warning, info or debug.
+
+The log_level enum was also ordered INFO, WARN, DEBUG, so the
+default level of info suppressed warnings while --log-level=warn
+let info messages through. Reorder it from least to most verbose
+and add an "error" level, which runc and crun both accept, to show
+only errors. The unknown jail allow annotation message is now
+logged as a warning.
+
+When logging to a file, only errors are copied to stderr with an
+"Error: " prefix; other messages are copied as is.
+
+This is upstream pull request #31 as proposed.
+---
+ ocijail/create.cpp  |  5 +++--
+ ocijail/main.cpp    | 28 +++++++++++++++++++++++-----
+ ocijail/main.h      |  7 +++++--
+ test/create_test.py | 29 +++++++++++++++++++++++++++++
+ 4 files changed, 60 insertions(+), 9 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index af6ec86..1320bf1 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -324,8 +324,9 @@ void create::run() {
+                 std::string param = "allow." + key.substr(allow_prefix.size());
+                 std::string val = value;
+                 if (!known_allow_params.count(param)) {
+-                    app_.log() << "warning: unknown jail allow annotation '"
+-                               << key << "', ignoring";
++                    app_.log_warn()
++                        << "warning: unknown jail allow annotation '" << key
++                        << "', ignoring";
+                 } else if (val == "true" || val == "1") {
+                     allow_params.push_back(param);
+                 }
+diff --git ocijail/main.cpp ocijail/main.cpp
+index d8e1c2c..5224054 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -357,6 +357,7 @@ main_app::main_app(const std::string& title) : CLI::App(title) {
+     add_option("--log-format", log_format_, "Log format")
+         ->transform(CLI::CheckedTransformer(log_formats, CLI::ignore_case));
+     std::map<std::string, log_level> log_levels{
++        {"error", log_level::ERROR},
+         {"info", log_level::INFO},
+         {"warn", log_level::WARN},
+         {"debug", log_level::DEBUG},
+@@ -398,15 +399,29 @@ static std::string log_timestamp() {
+ 
+ log_entry::~log_entry() {
+     if (level_ <= app_.get_log_level()) {
+-        app_.log_message(ss_.str());
++        app_.log_message(level_, ss_.str());
+     }
+ }
+ 
+ void main_app::log_error(const std::exception& e) {
+-    log_message(e.what());
++    log_message(log_level::ERROR, e.what());
+ }
+ 
+-void main_app::log_message(const std::string& msg) {
++static const char* log_level_name(log_level level) {
++    switch (level) {
++    case log_level::ERROR:
++        return "error";
++    case log_level::WARN:
++        return "warning";
++    case log_level::INFO:
++        return "info";
++    case log_level::DEBUG:
++        return "debug";
++    }
++    return "unknown";
++}
++
++void main_app::log_message(log_level level, const std::string& msg) {
+     std::stringstream ss;
+     switch (log_format_) {
+     case log_format::TEXT:
+@@ -415,7 +430,7 @@ void main_app::log_message(const std::string& msg) {
+     case log_format::JSON: {
+         json err;
+         err["msg"] = msg;
+-        err["level"] = "error";
++        err["level"] = log_level_name(level);
+         err["time"] = log_timestamp();
+         // File names can be anything, not just UTF-8
+         ss << err.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
+@@ -427,7 +442,10 @@ void main_app::log_message(const std::string& msg) {
+ 
+     if (log_fd_ != 2) {
+         // Copy to stderr
+-        std::cerr << "Error: " << msg << "\n";
++        if (level == log_level::ERROR) {
++            std::cerr << "Error: ";
++        }
++        std::cerr << msg << "\n";
+     }
+ }
+ 
+diff --git ocijail/main.h ocijail/main.h
+index 8407370..c260d2b 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -27,9 +27,11 @@ enum class log_format {
+     JSON,
+ };
+ 
++// Ordered from least to most verbose.
+ enum class log_level {
+-    INFO,
++    ERROR,
+     WARN,
++    INFO,
+     DEBUG,
+ };
+ 
+@@ -148,10 +150,11 @@ class main_app : public CLI::App {
+     auto get_test_mode() const { return test_mode_; }
+     auto get_log_level() const { return log_level_; }
+     log_entry log() { return log_entry{*this, log_level::INFO}; }
++    log_entry log_warn() { return log_entry{*this, log_level::WARN}; }
+     log_entry log_debug() { return log_entry{*this, log_level::DEBUG}; }
+     void log_error(const std::system_error& e);
+     void log_error(const std::exception& e);
+-    void log_message(const std::string& msg);
++    void log_message(log_level level, const std::string& msg);
+ 
+    private:
+     std::filesystem::path state_db_{"/var/run/ocijail"};
+diff --git test/create_test.py test/create_test.py
+index f539015..140f3d4 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -440,6 +440,35 @@ class test_create(unittest.TestCase):
+         self._test_hooks_sub("poststart")
+         self._test_hooks_sub("poststop")
+ 
++    def test_log_levels(self):
++        def run(c, *args):
++            with tempfile.TemporaryDirectory() as bundle_dir:
++                with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                    json.dump(c, f)
++                log_file = os.path.join(bundle_dir, "log.json")
++                subprocess.run(args=[
++                    "ocijail/ocijail", "--testing=validation",
++                    "--log-format=json", "--log", log_file, *args,
++                    "create", "--bundle", bundle_dir, "my_id",
++                ], stderr=subprocess.DEVNULL)
++                if not os.path.exists(log_file):
++                    return []
++                with open(log_file) as f:
++                    return [json.loads(line)["level"] for line in f]
++
++        # Errors are logged with level "error"
++        c = self.config()
++        del c["ociVersion"]
++        self.assertEqual(run(c), ["error"])
++
++        # Warnings are logged with level "warning" at the default log level
++        # but not at --log-level=error, which is accepted as in runc and crun
++        c = self.config()
++        c["annotations"] = {"org.freebsd.jail.allow.nonexistent_param": "true"}
++        self.assertEqual(run(c), ["warning"])
++        self.assertEqual(run(c, "--log-level=warn"), ["warning"])
++        self.assertEqual(run(c, "--log-level=error"), [])
++
+     def test_allow_annotations(self):
+         # Known allow param with "true" is accepted
+         c = self.config()

@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:31:26 -0600
+Subject: [PATCH] Close the log file on exec and check that it was opened
+
+The container got the descriptor of the log if --preserve-fds was larger
+than the number of descriptors which were passed. If the log could not be
+opened, all messages were lost.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/main.cpp | 12 ++++++++++--
+ test/run_test.py | 33 +++++++++++++++++++++++++++++++++
+ 2 files changed, 43 insertions(+), 2 deletions(-)
+
+diff --git ocijail/main.cpp ocijail/main.cpp
+index 8d900a7..95a3e74 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -236,8 +236,16 @@ main_app::main_app(const std::string& title) : CLI::App(title) {
+ 
+     parse_complete_callback([this] {
+         if (log_file_) {
+-            log_fd_ =
+-                ::open(log_file_->c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
++            auto fd = ::open(log_file_->c_str(),
++                             O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
++                             0600);
++            if (fd < 0) {
++                throw std::system_error{errno,
++                                        std::system_category(),
++                                        "opening log file " +
++                                            log_file_->native()};
++            }
++            log_fd_ = fd;
+         }
+     });
+ }
+diff --git test/run_test.py test/run_test.py
+index be43dfc..9a04a13 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -919,6 +919,39 @@ class test_run(unittest.TestCase):
+                     json.loads(out)
+                 self.delete()
+ 
++    def test_log_file(self):
++        # A container or hook doesn't get to write to the log
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            log = os.path.join(bundle_dir, "log")
++            c = self.config()
++            c["process"]["args"] = ["sh", "-c", "echo x >&3"]
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            pid_file = os.path.join(bundle_dir, "pid")
++            subprocess.run(
++                args=[
++                    cmd, "--log", log, "create", "--preserve-fds", "1",
++                    "--pid-file", pid_file, "--bundle", bundle_dir,
++                    self.container_id],
++                stdin=subprocess.DEVNULL,
++                stdout=subprocess.DEVNULL,
++                stderr=subprocess.DEVNULL,
++                check=True)
++            self.start()
++            with open(pid_file) as f:
++                _, status = os.waitpid(int(f.read()), 0)
++            self.assertNotEqual(status, 0)
++            with open(log) as f:
++                self.assertEqual(f.read(), "")
++
++            ret = subprocess.run(
++                args=[
++                    cmd, "--log", os.path.join(bundle_dir, "none", "log"),
++                    "state", self.container_id],
++                capture_output=True)
++            self.assertEqual(ret.returncode, 1)
++            self.assertIn(b"opening log file", ret.stderr)
++
+     def test_bundle_not_utf8(self):
+         with tempfile.TemporaryDirectory() as dir:
+             bundle_dir = os.path.join(os.fsencode(dir), b"x\xff")

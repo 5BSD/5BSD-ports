@@ -1,0 +1,388 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:38:59 -0600
+Subject: [PATCH] Implement kill --all
+
+The --all flag was parsed but never used, so "ocijail kill --all" only
+signalled the container process and any other processes in the container
+were left running. The flag's storage was also never initialised.
+
+Signal every process in the container's jail instead. As with runc and
+crun, this is done in any container state since processes can outlive the
+container process.
+
+Based on upstream pull request #26 by grepjava. That one sends the signals
+from outside of the jail, where a pid could be reused by any process of
+the host after it was read, and keeps going for as long as the container
+creates processes, holding the lock of the state. Send them from a child
+process which has entered the jail, and don't signal processes created after
+all others have been signalled, except for KILL, which ends them. Leave out
+the processes of child jails, which can be other containers of a pod.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/jail.cpp         |  52 +++++++++++++++++++
+ ocijail/jail.h           |   5 ++
+ ocijail/kill.cpp         |  56 +++++++++++++++++++++
+ ocijail/kill.h           |   2 +-
+ ocijail/process_info.cpp |  10 ++++
+ ocijail/process_info.h   |   3 ++
+ test/run_test.py         | 105 +++++++++++++++++++++++++++++++++++++++
+ 7 files changed, 232 insertions(+), 1 deletion(-)
+
+diff --git ocijail/jail.cpp ocijail/jail.cpp
+index 0560d78..fb5faa0 100644
+--- ocijail/jail.cpp
++++ ocijail/jail.cpp
+@@ -1,6 +1,10 @@
+ #include <sys/param.h>
+ 
++#include <fcntl.h>
+ #include <sys/jail.h>
++#include <sys/procctl.h>
++#include <sys/wait.h>
++#include <unistd.h>
+ #include <cassert>
+ #include <iomanip>
+ #include <string>
+@@ -8,6 +12,7 @@
+ #include <vector>
+ #include <iostream>
+ 
++#include "ocijail/fd.h"
+ #include "ocijail/jail.h"
+ 
+ namespace ocijail {
+@@ -73,6 +78,53 @@ void jail::attach() {
+     }
+ }
+ 
++void jail::run(const std::function<void()>& f) {
++    int fds[2];
++    if (::pipe2(fds, O_CLOEXEC) < 0) {
++        throw std::system_error{errno, std::system_category(), "pipe"};
++    }
++    unique_fd in{fds[0]}, out{fds[1]};
++    auto pid = ::fork();
++    if (pid < 0) {
++        throw std::system_error{errno, std::system_category(), "fork"};
++    }
++    if (pid == 0) {
++        int error = 0;
++        try {
++            // Root in the jail could look into this process
++            int arg = PROC_TRACE_CTL_DISABLE;
++            if (::procctl(P_PID, ::getpid(), PROC_TRACE_CTL, &arg) < 0) {
++                throw std::system_error{
++                    errno, std::system_category(), "procctl"};
++            }
++            attach();
++            f();
++        } catch (const std::system_error& e) {
++            error = e.code().value();
++        } catch (...) {
++            error = EDOOFUS;
++        }
++        auto n = ::write(out.get(), &error, sizeof(error));
++        ::_exit(n == sizeof(error) ? 0 : 1);
++    }
++
++    out.reset();
++    int error;
++    ssize_t n;
++    do {
++        n = ::read(in.get(), &error, sizeof(error));
++    } while (n < 0 && errno == EINTR);
++    while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
++    }
++    if (n != sizeof(error)) {
++        throw std::runtime_error("process in jail " + std::to_string(jid_) +
++                                 " was killed");
++    }
++    if (error != 0) {
++        throw std::system_error{error, std::system_category()};
++    }
++}
++
+ void jail::remove() {
+     if (jail_remove(jid_) < 0) {
+         // If errno is EINVAL, jail is already removed
+diff --git ocijail/jail.h ocijail/jail.h
+index 7a8099c..296baf0 100644
+--- ocijail/jail.h
++++ ocijail/jail.h
+@@ -4,6 +4,7 @@
+ #include <sys/uio.h>
+ #include <array>
+ #include <cstring>
++#include <functional>
+ #include <map>
+ #include <map>
+ #include <variant>
+@@ -34,6 +35,10 @@ struct jail {
+ 
+     void attach();
+ 
++    // Call f in a child process which is in the jail. There, a pid can't refer
++    // to a process outside of it. A std::system_error of f is passed on.
++    void run(const std::function<void()>& f);
++
+     void remove();
+ 
+     template <typename T>
+diff --git ocijail/kill.cpp ocijail/kill.cpp
+index 7aca11c..a640134 100644
+--- ocijail/kill.cpp
++++ ocijail/kill.cpp
+@@ -1,10 +1,14 @@
+ #include <signal.h>
++#include <unistd.h>
++#include <algorithm>
+ #include <charconv>
+ #include <iostream>
++#include <set>
+ 
+ #include "nlohmann/json.hpp"
+ 
+ #include "kill.h"
++#include "process_info.h"
+ 
+ namespace fs = std::filesystem;
+ 
+@@ -29,6 +33,44 @@ kill::kill(main_app& app) : app_(app) {
+     sub->final_callback([this] { run(); });
+ }
+ 
++// Send a signal to all processes of a jail, but not to those of its children,
++// which can be other containers of a pod. Returns when every process has it
++// which existed at one point in time, no matter how fast they create new ones.
++static void kill_all(jail& j, int signum) {
++    std::set<std::pair<pid_t, int64_t>> signalled;
++    std::optional<int64_t> end;
++    for (;;) {
++        std::vector<process_info> found;
++        for (const auto& p : process_info::list()) {
++            if (p.jid == j.jid() &&
++                // Killed processes don't create new ones for long
++                (!end || p.start_time <= *end || signum == SIGKILL) &&
++                signalled.emplace(p.pid, p.start_time).second) {
++                found.push_back(p);
++            }
++        }
++        if (end && found.empty()) {
++            return;
++        }
++        // Parents first. Otherwise the container's process can see that its
++        // children are gone and exit before it gets the signal.
++        std::sort(found.begin(), found.end(), [](auto& a, auto& b) {
++            return a.start_time < b.start_time;
++        });
++        // By now, a pid can be another process, but none outside of the jail
++        j.run([&] {
++            for (const auto& p : found) {
++                if (::kill(p.pid, signum) < 0 && errno != ESRCH) {
++                    throw std::system_error{errno, std::system_category()};
++                }
++            }
++        });
++        if (!end) {
++            end = process_info::now();
++        }
++    }
++}
++
+ void kill::run() {
+     int signum = 0;
+     if (signame_) {
+@@ -62,6 +104,20 @@ void kill::run() {
+     state.load();
+     state.check_status();
+ 
++    if (all_) {
++        // Processes can outlive the container process, so this works in any
++        // state as long as there is a jail.
++        if (auto j = state.find_jail()) {
++            try {
++                kill_all(*j, signum);
++            } catch (const std::system_error& e) {
++                throw std::system_error(
++                    e.code(), "sending signal to all processes of " + id_);
++            }
++        }
++        return;
++    }
++
+     if (state["status"] == "created" || state["status"] == "running") {
+         if (::kill(state["pid"], signum) < 0 && errno != ESRCH) {
+             throw std::system_error(
+diff --git ocijail/kill.h ocijail/kill.h
+index 3ac35ee..3e392fb 100644
+--- ocijail/kill.h
++++ ocijail/kill.h
+@@ -17,7 +17,7 @@ struct kill {
+     std::string id_;
+     std::optional<std::string> signame_;
+     std::optional<int> pid_;
+-    bool all_;
++    bool all_{false};
+ };
+ 
+ }  // namespace ocijail
+diff --git ocijail/process_info.cpp ocijail/process_info.cpp
+index 7d1ad59..99c79d3 100644
+--- ocijail/process_info.cpp
++++ ocijail/process_info.cpp
+@@ -4,6 +4,7 @@
+ #include <sys/time.h>
+ #include <sys/user.h>
+ #include <cerrno>
++#include <ctime>
+ #include <system_error>
+ 
+ #include "ocijail/process_info.h"
+@@ -65,6 +66,15 @@ static std::vector<process_info> query(int op, int arg) {
+     return res;
+ }
+ 
++int64_t process_info::now() {
++    timespec ts;
++    if (::clock_gettime(CLOCK_UPTIME_PRECISE, &ts) < 0) {
++        throw std::system_error{
++            errno, std::system_category(), "clock_gettime"};
++    }
++    return int64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
++}
++
+ std::optional<process_info> process_info::get(pid_t pid) {
+     auto res = query(KERN_PROC_PID, pid);
+     if (res.empty()) {
+diff --git ocijail/process_info.h ocijail/process_info.h
+index c4010d9..d665211 100644
+--- ocijail/process_info.h
++++ ocijail/process_info.h
+@@ -17,6 +17,9 @@ struct process_info {
+     // identifies a process.
+     int64_t start_time;
+ 
++    // The start time of a process which would be created now
++    static int64_t now();
++
+     // Returns nothing if there is no such process. One which has exited and
+     // has not been waited for yet doesn't count.
+     static std::optional<process_info> get(pid_t pid);
+diff --git test/run_test.py test/run_test.py
+index e351d07..9bb95b7 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -1239,6 +1239,111 @@ class test_run(unittest.TestCase):
+             os.symlink("somelink", os.path.join(root_dir, "var/somelink"))
+         self.symlink_test_helper(setup, "/var/run/foo", "/var/somedir/foo", expected_ret=1)
+ 
++    def jail_pids(self):
++        args = [cmd, "state", self.container_id]
++        ret = subprocess.run(args=args, capture_output=True, check=True)
++        jid = json.loads(ret.stdout)["annotations"]["org.freebsd.jail.jid"]
++        # Ignore zombies - we are the reaper for orphaned container
++        # processes and they will stay in the jail until reaped.
++        ret = subprocess.run(
++            args=["ps", "-x", "-J", jid, "-o", "pid=", "-o", "state="],
++            capture_output=True)
++        pids = set()
++        for line in ret.stdout.decode("utf-8").splitlines():
++            pid, state = line.split()
++            if not state.startswith("Z"):
++                pids.add(int(pid))
++        return pids
++
++    def wait_for_jail_pids(self, count):
++        for _ in range(100):
++            pids = self.jail_pids()
++            if len(pids) == count:
++                return pids
++            time.sleep(0.1)
++        self.fail(f"expected {count} processes in jail, found {pids}")
++
++    def kill_helper(self, all):
++        # The container process starts two children which stay in the
++        # jail if only the container process is signalled.
++        c = self.config()
++        c["process"]["args"] = [
++            "sh", "-c", "sleep 1000 & sleep 1000 & wait"]
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            pid, stdout, stderr = self.create(bundle_dir)
++            stdout.close()
++            stderr.close()
++            self.start()
++            self.wait_for_jail_pids(3)
++            args = [cmd, "kill"]
++            if all:
++                args.append("--all")
++            args += [self.container_id, "TERM"]
++            ret = subprocess.run(args=args)
++            self.assertEqual(ret.returncode, 0)
++            _, status = os.waitpid(pid, os.WEXITED)
++            self.assertEqual(status & 0x7f, signal.SIGTERM)
++
++    def test_kill(self):
++        self.kill_helper(False)
++        self.assertEqual(len(self.jail_pids()), 2)
++
++    def test_kill_all(self):
++        # The container's process has to get the signal even if it only waits
++        # for the others and exits when they are gone.
++        for _ in range(20):
++            self.kill_helper(True)
++            self.wait_for_jail_pids(0)
++            self.delete()
++
++    def test_kill_all_with_child_jail(self):
++        # The containers of a pod are children of the first one's jail
++        _, c = self.rescue_root()
++        pid = self.create_with_config(c)
++        self.start()
++        child = f"{self.container_id}.child"
++        subprocess.run(
++            args=["jail", "-m", f"name={self.container_id}", "children.max=1"],
++            check=True)
++        with subprocess.Popen(
++                args=[
++                    "jail", "-c", f"name={child}", "path=/rescue",
++                    "command=/sleep", "60"],
++                stdout=subprocess.DEVNULL) as proc:
++            def pids():
++                return subprocess.run(
++                    args=["ps", "-x", "-J", child, "-o", "pid="],
++                    capture_output=True).stdout.split()
++            while not pids():
++                self.assertIsNone(proc.poll())
++                time.sleep(0.1)
++            subprocess.run(
++                args=[cmd, "kill", "--all", self.container_id, "KILL"],
++                check=True)
++            os.waitpid(pid, 0)
++            self.assertEqual(len(pids()), 1)
++            subprocess.run(args=["jail", "-r", child], check=True)
++
++    def test_kill_all_busy(self):
++        # A container which ignores the signal and never stops creating
++        # processes doesn't keep us busy
++        _, c = self.rescue_root()
++        c["process"]["args"] = [
++            "sh", "-c", "trap '' TERM; while :; do /rescue/test x; done"]
++        pid = self.create_with_config(c)
++        self.start()
++        subprocess.run(
++            args=[cmd, "kill", "--all", self.container_id, "TERM"],
++            check=True, timeout=30)
++        self.assertEqual(self.get_status(), "running")
++        subprocess.run(
++            args=[cmd, "kill", "--all", self.container_id, "KILL"],
++            check=True, timeout=30)
++        os.waitpid(pid, 0)
++        self.wait_for_jail_pids(0)
++
+ if __name__ == "__main__":
+     if os.getenv("OCIJAIL_PATH"):
+         cmd = os.getenv("OCIJAIL_PATH")

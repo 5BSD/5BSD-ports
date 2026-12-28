@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: grepjava <grepjava@gmail.com>
+Date: Fri, 23 Oct 2026 08:38:20 +0800
+Subject: [PATCH] Fix list --quiet.
+
+The --quiet flag was declared as an option taking a value, so "ocijail
+list -q" failed with a parse error, and when given a value the flag
+was still never used. Declare it as a flag and, as with runc and crun,
+print just the container IDs, one per line, regardless of --format.
+
+This is upstream pull request #27 as proposed.
+---
+ ocijail/list.cpp |  8 ++++++--
+ test/run_test.py | 28 ++++++++++++++++++++++++++++
+ 2 files changed, 34 insertions(+), 2 deletions(-)
+
+diff --git ocijail/list.cpp ocijail/list.cpp
+index 61f313a..f8189bd 100644
+--- ocijail/list.cpp
++++ ocijail/list.cpp
+@@ -23,7 +23,7 @@ list::list(main_app& app) : app_(app) {
+     };
+ 
+     auto sub = app.add_subcommand("list", "List containers");
+-    sub->add_option("--quiet,-q", quiet_, "show only IDs");
++    sub->add_flag("--quiet,-q", quiet_, "show only IDs");
+     sub->add_option("--format,-f",
+                     format_,
+                     "output format: either table or json (default: table)")
+@@ -63,7 +63,11 @@ void list::run() {
+         states.emplace(id, state);
+     }
+ 
+-    if (format_ == list_format::LIST_TABLE) {
++    if (quiet_) {
++        for (const auto& [id, state] : states) {
++            std::cout << id << "\n";
++        }
++    } else if (format_ == list_format::LIST_TABLE) {
+         std::cout << std::left << std::setw(max_id_width) << "ID"
+                   << " " << std::setw(10) << "PID"
+                   << " " << std::setw(8) << "STATUS"
+diff --git test/run_test.py test/run_test.py
+index 8b197a1..481ce5f 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -252,6 +252,34 @@ class test_run(unittest.TestCase):
+         self.assertEqual(ret, 0)
+         self.assertEqual(out, "Hello World\r\n")
+ 
++    def test_list_quiet(self):
++        # Use a private state root so that only our container is listed.
++        with tempfile.TemporaryDirectory() as state_root, \
++             tempfile.TemporaryDirectory() as bundle_dir:
++            c = self.config()
++            c["process"]["args"] = ["true"]
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            root_args = [cmd, "--root", state_root]
++            subprocess.run(
++                args=root_args + [
++                    "create", "--bundle", bundle_dir, self.container_id],
++                stdin=subprocess.DEVNULL,
++                stdout=subprocess.DEVNULL,
++                check=True)
++            try:
++                for format_args in [[], ["--format", "json"]]:
++                    ret = subprocess.run(
++                        args=root_args + ["list", "-q"] + format_args,
++                        capture_output=True,
++                        check=True)
++                    self.assertEqual(
++                        ret.stdout.decode("utf-8"), f"{self.container_id}\n")
++            finally:
++                subprocess.run(
++                    args=root_args + ["delete", self.container_id],
++                    check=True)
++
+     def test_chroot(self):
+         with tempfile.TemporaryDirectory() as root_dir:
+             copy_rescue(os.path.join(root_dir, "rescue"))

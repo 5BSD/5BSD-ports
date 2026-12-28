@@ -1,7 +1,15 @@
-PROG_CXX= ocijail
-SRCS= create.cpp delete.cpp exec.cpp features.cpp hook.cpp jail.cpp kill.cpp \
-      list.cpp main.cpp mount.cpp process.cpp rdom_apply.cpp rdom_client.cpp \
-      rdom_cmd.cpp rdom_runtime.cpp start.cpp state.cpp tty.cpp update.cpp
+# Builds ocijail with the base system's make instead of Bazel.  The sources are
+# those which upstream's BUILD has for the binary, so that nothing is missing
+# or left over after an update, plus the resource domains where there are any.
+PROG_CXX=	ocijail
+SRCS!=		sed -n '/name = "ocijail"/,/deps =/s/^ *"\([a-z_]*\.cpp\)",.*/\1/p' BUILD
 MAN=
-LDADD+= -lm
+CXXSTD=		c++20
+LDADD+=		-lm -lutil
+.if exists(${RDOM_INCLUDE_DIR:U/usr/include}/sys/rdom.h)
+CXXFLAGS+=	-DHAVE_RDOM
+SRCS+=		rdom.cpp rdom_commands.cpp resources_rdom.cpp
+LDADD+=		-lmd
+.endif
+
 .include <bsd.prog.mk>

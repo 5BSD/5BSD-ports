@@ -1,0 +1,302 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:16:13 -0600
+Subject: [PATCH] Wait in start until the container's program was executed
+
+start woke up the process of the container and returned, so that the
+poststart hooks could run before the program did. If the program could
+not be executed or a startContainer hook failed, start was successful
+nevertheless. If start was killed, the state was wrong for ever.
+
+Wait for the process to execute something or exit, and derive from the
+process whether the container is running. start is now an error for a
+container which has stopped, and can be repeated if it was killed.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/main.cpp         | 23 +++++++------
+ ocijail/main.h           | 10 +++---
+ ocijail/process_info.cpp |  6 ++--
+ ocijail/process_info.h   |  3 ++
+ ocijail/start.cpp        | 39 +++++++++++++++-------
+ test/run_test.py         | 70 ++++++++++++++++++++++++++++++++++++++++
+ 6 files changed, 123 insertions(+), 28 deletions(-)
+
+diff --git ocijail/main.cpp ocijail/main.cpp
+index 0815bd2..db18b86 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -15,7 +15,6 @@
+ #include "ocijail/kill.h"
+ #include "ocijail/list.h"
+ #include "ocijail/main.h"
+-#include "ocijail/process_info.h"
+ #include "ocijail/start.h"
+ #include "ocijail/state.h"
+ 
+@@ -300,19 +299,19 @@ std::optional<jail> runtime_state::find_jail() const {
+     return std::nullopt;
+ }
+ 
+-bool runtime_state::is_process_alive() const {
++std::optional<process_info> runtime_state::find_process() const {
+     if (!state_.contains("pid")) {
+-        return false;
++        return std::nullopt;
+     }
+     auto info = process_info::get(state_["pid"]);
+-    if (!info) {
+-        return false;
+-    }
+     // The pid may have been reused. States of older versions only have the jid
+     // to tell.
+-    return state_.contains("pid_start_time")
+-               ? info->start_time == state_["pid_start_time"]
+-               : info->jid == state_["jid"];
++    if (info && (state_.contains("pid_start_time")
++                     ? info->start_time != state_["pid_start_time"]
++                     : info->jid != state_["jid"])) {
++        return std::nullopt;
++    }
++    return info;
+ }
+ 
+ void runtime_state::check_status() {
+@@ -322,8 +321,12 @@ void runtime_state::check_status() {
+         state_["status"] = "stopped";
+     }
+     if (state_["status"] == "created" || state_["status"] == "running") {
+-        if (!find_jail() || !is_process_alive()) {
++        auto process = find_process();
++        if (!find_jail() || !process) {
+             state_["status"] = "stopped";
++        } else if (process->has_executed) {
++            // start may have died before it could say so
++            state_["status"] = "running";
+         }
+     }
+ }
+diff --git ocijail/main.h ocijail/main.h
+index aeea3e5..66271f6 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -14,6 +14,7 @@
+ 
+ #include "ocijail/fd.h"
+ #include "ocijail/jail.h"
++#include "ocijail/process_info.h"
+ 
+ namespace ocijail {
+ 
+@@ -70,12 +71,13 @@ class runtime_state {
+     }
+     auto& get_state_dir() const { return state_dir_; }
+ 
+-    // Change the status to "stopped" if there is no process any more. This
+-    // expects that we have the lock.
++    // Find out what the status is now: the container is running when its
++    // process has executed the program, and stopped when there is no process
++    // any more. This expects that we have the lock.
+     void check_status();
+ 
+-    // Whether the process which create made for the container still exists
+-    bool is_process_alive() const;
++    // The process which create made for the container, if it still exists
++    std::optional<process_info> find_process() const;
+ 
+     // The container's jail, unless it has gone away. The recorded jid is not
+     // enough, it can have been reused, for instance after a reboot. If create
+diff --git ocijail/process_info.cpp ocijail/process_info.cpp
+index 7c1ddc5..6b74d68 100644
+--- ocijail/process_info.cpp
++++ ocijail/process_info.cpp
+@@ -62,8 +62,10 @@ static std::vector<process_info> query(int op, int arg) {
+     std::vector<process_info> res;
+     for (const auto& kp : procs) {
+         if (kp.ki_stat != SZOMB) {
+-            res.push_back(
+-                {kp.ki_pid, kp.ki_jid, to_usec(kp.ki_start) - boot_time});
++            res.push_back({.pid = kp.ki_pid,
++                           .jid = kp.ki_jid,
++                           .start_time = to_usec(kp.ki_start) - boot_time,
++                           .has_executed = (kp.ki_flag & P_EXEC) != 0});
+         }
+     }
+     return res;
+diff --git ocijail/process_info.h ocijail/process_info.h
+index fcd166b..7a3aeeb 100644
+--- ocijail/process_info.h
++++ ocijail/process_info.h
+@@ -27,6 +27,9 @@ struct process_info {
+     // has not been waited for yet doesn't count.
+     static std::optional<process_info> get(pid_t pid);
+ 
++    // Whether it has executed a program since it was forked
++    bool has_executed;
++
+     // All processes which the caller can see.
+     static std::vector<process_info> list();
+ };
+diff --git ocijail/start.cpp ocijail/start.cpp
+index ff5b43d..7f5c4b9 100644
+--- ocijail/start.cpp
++++ ocijail/start.cpp
+@@ -1,5 +1,6 @@
+ #include <signal.h>
+ #include <fcntl.h>
++#include <sys/event.h>
+ #include <unistd.h>
+ #include <iostream>
+ 
+@@ -7,6 +8,7 @@
+ #include "nlohmann/json.hpp"
+ 
+ #include "hook.h"
++#include "process_info.h"
+ #include "start.h"
+ 
+ namespace fs = std::filesystem;
+@@ -32,37 +34,50 @@ void start::run() {
+     auto lk = state.lock();
+     state.load();
+ 
++    // Watch the process from before we look at it. If this is not the first
++    // start because the last one died, it may already be on its way.
++    pid_t pid = state.contains("pid") ? pid_t(state["pid"]) : 0;
++    std::optional<process_watch> watch;
++    if (pid > 0 && process_info::get(pid)) {
++        watch.emplace(pid, NOTE_EXEC | NOTE_EXIT);
++    }
++    state.check_status();
++
+     if (state["status"] != "created") {
+         std::stringstream ss;
+         ss << "start: container not in \"created\" state (currently "
+            << state["status"] << ")";
+         throw std::runtime_error(ss.str());
+     }
+-    state["status"] = "running";
+-    state.save();
+ 
+-    auto& config_hooks = state["config"]["hooks"];
+     auto start_wait = state.get_state_dir() / "start_wait";
+-    auto fd = ::open(start_wait.c_str(), O_RDWR | O_CLOEXEC);
+-    char ch = 0;
+-    if (fd < 0) {
++    unique_fd fd{::open(start_wait.c_str(), O_RDWR | O_CLOEXEC)};
++    if (!fd) {
+         throw std::system_error{
+             errno, std::system_category(), "open start fifo"};
+     }
+-    auto n = ::write(fd, &ch, 1);
+-    if (n < 0) {
++    char ch = 0;
++    if (::write(fd.get(), &ch, 1) != 1) {
+         throw std::system_error{
+             errno, std::system_category(), "write to start fifo"};
+     }
+-    ::close(fd);
+ 
+-    // Somehow sync with executing the container process before
+-    // running poststart hooks?
++    // It runs the startContainer hooks first. Both events can be there if the
++    // program was quick.
++    if (!watch || !(*watch->wait() & NOTE_EXEC)) {
++        throw std::runtime_error(
++            "start: the process of container " + id_ +
++            " ended before it could execute the program");
++    }
++    state["status"] = "running";
++    state.save();
++
++    auto& config_hooks = state["config"]["hooks"];
+     try {
+         hook::run_hooks(app_, config_hooks, "poststart", state);
+     } catch (const std::exception&) {
+         // The specification wants the container to stop
+-        ::kill(state["pid"], SIGKILL);
++        ::kill(pid, SIGKILL);
+         throw;
+     }
+ }
+diff --git test/run_test.py test/run_test.py
+index efd8317..629512c 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -1057,6 +1057,76 @@ class test_run(unittest.TestCase):
+                 args=[cmd, "delete", "--force", self.container_id], check=True)
+             self.assertEqual(log.read().split(), ["poststop"])
+ 
++    def test_start_waits_for_program(self):
++        # When start is done, the program was executed
++        root_dir, c = self.rescue_root()
++        c["hooks"] = {
++            "startContainer": [{
++                "path": "/rescue/sh",
++                "args": ["sh", "-c", "/rescue/sleep 1"]}]}
++        pid = self.create_with_config(c)
++        def command():
++            return subprocess.run(
++                args=["ps", "-o", "comm=", "-p", str(pid)],
++                capture_output=True).stdout.strip()
++        self.assertEqual(command(), b"ocijail")
++        self.start()
++        self.assertEqual(command(), b"sleep")
++
++    def test_failing_start_container(self):
++        # If the program can't be started, start says so
++        for hook, args in [("exit 3", ["sleep", "1"]), ("exit 0", ["/bad"])]:
++            with self.subTest(hook=hook):
++                root_dir, c = self.rescue_root()
++                with open(os.path.join(root_dir, "bad"), "w") as f:
++                    os.fchmod(f.fileno(), 0o755)
++                c["process"]["args"] = args
++                c["hooks"] = {
++                    "startContainer": [{
++                        "path": "/rescue/sh", "args": ["sh", "-c", hook]}]}
++                pid = self.create_with_config(c)
++                self.start_fails(b"ended before it could execute the program")
++                os.waitpid(pid, 0)
++                self.assertEqual(self.get_status(), "stopped")
++                self.delete()
++
++    def wait_for_channel(self, proc, channel):
++        "Wait until a process sleeps in a certain place of the kernel"
++        while True:
++            self.assertIsNone(proc.poll())
++            out = subprocess.run(
++                args=["ps", "-o", "wchan=", "-p", str(proc.pid)],
++                capture_output=True, text=True).stdout
++            if out.strip() == channel:
++                return
++            time.sleep(0.01)
++
++    def test_start_twice(self):
++        # start can be called again if it was killed while the container was
++        # on its way, and is an error once the program runs
++        root_dir, c = self.rescue_root()
++        os.mkfifo(os.path.join(root_dir, "fifo"))
++        c["hooks"] = {
++            "startContainer": [{
++                "path": "/rescue/sh",
++                "args": ["sh", "-c", "/rescue/cat /fifo"]}]}
++        pid = self.create_with_config(c)
++        with subprocess.Popen(args=[cmd, "start", self.container_id]) as proc:
++            with open(os.path.join(root_dir, "fifo"), "w"):
++                proc.kill()
++                proc.wait()
++                self.assertEqual(self.get_status(), "created")
++                proc2 = subprocess.Popen(
++                    args=[cmd, "start", self.container_id])
++                # Let the hook go on once this one waits for the program
++                self.wait_for_channel(proc2, "kqread")
++        self.assertEqual(proc2.wait(), 0)
++        self.assertEqual(self.get_status(), "running")
++        self.start_fails(b"not in \"created\" state")
++        os.kill(pid, signal.SIGKILL)
++        os.waitpid(pid, 0)
++        self.start_fails(b"not in \"created\" state")
++
+     def test_hook_state(self):
+         # The hook gets the state, which can have any size, and does not have
+         # to read it

@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:19:05 -0600
+Subject: [PATCH] Don't apply the umask of the caller to mount points
+
+With a umask like 077, the directories which create made for mount points
+and for the working directory were accessible only for root, and a
+process with another user could not get to the volumes below them. The
+umask of the container's process is still the one of the caller.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/fd.h        | 13 +++++++++++++
+ ocijail/process.cpp |  2 ++
+ ocijail/rootfs.cpp  |  1 +
+ test/run_test.py    | 17 +++++++++++++++++
+ 4 files changed, 33 insertions(+)
+
+diff --git ocijail/fd.h ocijail/fd.h
+index b11bcff..b74a087 100644
+--- ocijail/fd.h
++++ ocijail/fd.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <sys/stat.h>
+ #include <unistd.h>
+ #include <utility>
+ 
+@@ -30,4 +31,16 @@ class unique_fd {
+     int fd_;
+ };
+ 
++// The umask is that of our caller and the container inherits it. It has nothing
++// to do with directories which we make for the container.
++class scoped_umask {
++   public:
++    explicit scoped_umask(mode_t mask) : previous_(::umask(mask)) {}
++    ~scoped_umask() { ::umask(previous_); }
++    scoped_umask(const scoped_umask&) = delete;
++
++   private:
++    mode_t previous_;
++};
++
+ }  // namespace ocijail
+diff --git ocijail/process.cpp ocijail/process.cpp
+index 9269e14..e8cff06 100644
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -5,6 +5,7 @@
+ #include <filesystem>
+ #include <sstream>
+ 
++#include "ocijail/fd.h"
+ #include "ocijail/process.h"
+ #include "ocijail/tty.h"
+ 
+@@ -225,6 +226,7 @@ void process::create_cwd() {
+     if (fs::is_directory(cwd_, ec)) {
+         return;
+     }
++    scoped_umask mask{022};
+     // Make each missing directory in turn. The root is left out, since
+     // mkdir("/") fails with EISDIR rather than EEXIST.
+     fs::path cwd{cwd_};
+diff --git ocijail/rootfs.cpp ocijail/rootfs.cpp
+index bc5dea9..4be8904 100644
+--- ocijail/rootfs.cpp
++++ ocijail/rootfs.cpp
+@@ -154,6 +154,7 @@ rootfs::location rootfs::resolve(const fs::path& path) const {
+ std::vector<std::optional<rootfs::object_id>> rootfs::create(location& loc,
+                                                              bool is_file) {
+     std::vector<std::optional<object_id>> ids;
++    scoped_umask mask{022};
+     for (std::size_t i = 0; i < loc.missing.size(); i++) {
+         if (i > 0) {
+             loc.dir = std::move(loc.object);
+diff --git test/run_test.py test/run_test.py
+index 8c73269..9b8f765 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -365,6 +365,23 @@ class test_run(unittest.TestCase):
+         self.assertEqual(ret, 0)
+         self.assertEqual(out.strip(), "0022")
+ 
++    def test_umask_of_directories(self):
++        # Directories made for the container don't depend on our umask
++        old_umask = os.umask(0o077)
++        try:
++            root_dir, c = self.rescue_root()
++            os.chmod(root_dir, 0o755)
++            os.chmod(os.path.join(root_dir, "rescue"), 0o755)
++            c["process"]["user"] = {"uid": 1, "gid": 1}
++            c["process"]["cwd"] = "/work/dir"
++            c["process"]["args"] = ["sh", "-c", "pwd; umask; ls -d /new/mount"]
++            c["mounts"] = [{"type": "tmpfs", "destination": "/new/mount"}]
++            ret, out, err = self.run_with_config(c)
++            self.assertEqual(ret, 0, err)
++            self.assertEqual(out.split(), ["/work/dir", "0077", "/new/mount"])
++        finally:
++            os.umask(old_umask)
++
+     def test_propagate_umask(self):
+         c = self.config()
+         # If process.user.umask is not set, the caller's umask should be

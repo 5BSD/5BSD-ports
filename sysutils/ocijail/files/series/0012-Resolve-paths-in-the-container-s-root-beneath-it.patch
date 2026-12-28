@@ -1,0 +1,988 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:17:04 -0600
+Subject: [PATCH] Resolve paths in the container's root beneath it
+
+Mount points were looked up by checking each part of the path for links
+and putting together a string, which was then given to mount, unmount and
+remove. By that time the string could mean something else: the root
+belongs to the container, which can change it as it likes while it runs,
+and delete resolved the same paths again.
+
+Add a class which does the lookup relative to a descriptor for the root,
+with the same result as for a process in the container, and which returns
+descriptors instead of a path. Mount from the directory itself and
+unmount by the id of the file system which is found there.
+
+Record which objects create made for its mount points, by device and
+inode, and remove only those. The list is now saved before anything is
+created, so that a create which dies does not leave them behind.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/BUILD      |   2 +
+ ocijail/mount.cpp  | 407 +++++++++++++++++++++------------------------
+ ocijail/rootfs.cpp | 235 ++++++++++++++++++++++++++
+ ocijail/rootfs.h   |  65 ++++++++
+ test/run_test.py   |  71 ++++++++
+ 5 files changed, 561 insertions(+), 219 deletions(-)
+ create mode 100644 ocijail/rootfs.cpp
+ create mode 100644 ocijail/rootfs.h
+
+diff --git ocijail/BUILD ocijail/BUILD
+index 9ffa621..1b6cd1a 100644
+--- ocijail/BUILD
++++ ocijail/BUILD
+@@ -30,6 +30,8 @@ cc_binary(
+         "mount.h",
+         "process.cpp",
+         "process.h",
++        "rootfs.cpp",
++        "rootfs.h",
+         "start.cpp",
+         "start.h",
+         "state.cpp",
+diff --git ocijail/mount.cpp ocijail/mount.cpp
+index 2227a31..38548d9 100644
+--- ocijail/mount.cpp
++++ ocijail/mount.cpp
+@@ -13,6 +13,7 @@
+ #include "ocijail/fd.h"
+ #include "ocijail/main.h"
+ #include "ocijail/mount.h"
++#include "ocijail/rootfs.h"
+ 
+ extern "C" char** environ;
+ 
+@@ -79,10 +80,10 @@ struct pseudo_option {
+ 
+     std::string_view type;
+     std::string_view optkey;
+-    virtual void before_mount(const fs::path& destination,
+-                              std::string_view optval) = 0;
+-    virtual void after_mount(const fs::path& destination,
+-                             std::string_view optval) = 0;
++    // Both are given a descriptor for the mount point, first as it is below
++    // the mount and then the root of the mounted file system.
++    virtual void before_mount(int destination, std::string_view optval) = 0;
++    virtual void after_mount(int destination, std::string_view optval) = 0;
+ 
+    private:
+     static std::vector<pseudo_option*> handlers_;
+@@ -90,6 +91,23 @@ struct pseudo_option {
+ 
+ std::vector<pseudo_option*> pseudo_option::handlers_;
+ 
++// Makes a directory the current one for as long as this exists.
++class scoped_chdir {
++   public:
++    explicit scoped_chdir(int dir)
++        : previous_(::open(".", O_PATH | O_DIRECTORY | O_CLOEXEC)) {
++        if (!previous_ || ::fchdir(dir) < 0) {
++            throw std::system_error{
++                errno, std::system_category(), "changing directory"};
++        }
++    }
++    scoped_chdir(const scoped_chdir&) = delete;
++    ~scoped_chdir() { ::fchdir(previous_.get()); }
++
++   private:
++    unique_fd previous_;
++};
++
+ static unique_fd open_at(int dir,
+                          const char* name,
+                          int flags,
+@@ -175,17 +193,13 @@ static void copy_directory(unique_fd from_fd, int to) {
+ struct tmpcopyup_option : pseudo_option {
+     using pseudo_option::pseudo_option;
+ 
+-    void before_mount(const fs::path& destination,
+-                      std::string_view optval) override {
++    void before_mount(int destination, std::string_view optval) override {
+         // This keeps the directory reachable once the tmpfs covers it.
+-        covered_ = open_at(AT_FDCWD, destination.c_str(), O_RDONLY | O_DIRECTORY);
++        covered_ = open_at(destination, ".", O_RDONLY | O_DIRECTORY);
+     }
+ 
+-    void after_mount(const fs::path& destination,
+-                     std::string_view optval) override {
+-        auto mounted =
+-            open_at(AT_FDCWD, destination.c_str(), O_RDONLY | O_DIRECTORY);
+-        copy_directory(std::move(covered_), mounted.get());
++    void after_mount(int destination, std::string_view optval) override {
++        copy_directory(std::move(covered_), destination);
+     }
+ 
+    private:
+@@ -195,17 +209,16 @@ struct tmpcopyup_option : pseudo_option {
+ struct devfs_rule_option : pseudo_option {
+     using pseudo_option::pseudo_option;
+ 
+-    void before_mount(const fs::path& destination,
+-                      std::string_view optval) override {}
++    void before_mount(int destination, std::string_view optval) override {}
+ 
+-    void after_mount(const fs::path& destination,
+-                     std::string_view rule) override {
++    void after_mount(int destination, std::string_view rule) override {
++        scoped_chdir dir{destination};
+         std::vector<std::string> args;
+         std::vector<char*> argv;
+ 
+         args.emplace_back("devfs");
+         args.emplace_back("-m");
+-        args.emplace_back(destination);
++        args.emplace_back(".");
+         args.emplace_back("rule");
+         args.emplace_back("apply");
+         while (rule.size() > 0) {
+@@ -242,8 +255,6 @@ struct devfs_rule_option : pseudo_option {
+                                      std::to_string(status)};
+         }
+     }
+-
+-    fs::path tmp_copy;
+ } devfs_rule_handler{"devfs", "rule"};
+ 
+ static std::tuple<std::string_view, std::string_view> split_option(
+@@ -255,124 +266,31 @@ static std::tuple<std::string_view, std::string_view> split_option(
+     return {option.substr(0, sep), option.substr(sep + 1)};
+ }
+ 
+-static fs::path resolve_container_path_impl(main_app& app,
+-                                            const fs::path& root_path,
+-                                            fs::path resolved_path,
+-                                            const fs::path& path,
+-                                            int depth) {
+-    app.log_debug() << "depth: " << depth << ", root_path: " << root_path
+-                    << ", resolved_path: " << resolved_path
+-                    << ", path: " << path;
+-    if (depth >= MAXSYMLINKS) {
+-        throw std::system_error{
+-            ELOOP, std::system_category(), "resolving mount path"};
+-    }
+-
+-    // We need to resolve any symbolic links on the path within the given root
+-    // so that containers cannot mount anything outside root_path
+-    for (const auto& element : path) {
+-        app.log_debug() << "resolved_path: " << resolved_path
+-                        << ", element: " << element;
+-        if (element.is_absolute()) {
+-            resolved_path = root_path;
++// Encode a path for the state, which can only hold UTF-8.
++static std::string encode_path(const fs::path& path) {
++    static const char digits[] = "0123456789abcdef";
++    std::string res;
++    for (unsigned char ch : path.native()) {
++        if (ch >= 0x80 || ch == '%') {
++            res += {'%', digits[ch >> 4], digits[ch & 15]};
+         } else {
+-            fs::path tmp_path;
+-            if (element.string() == "..") {
+-                if (resolved_path == root_path) {
+-                    // Don't allow ".." past root
+-                    tmp_path = resolved_path;
+-                } else {
+-                    tmp_path = resolved_path.parent_path();
+-                }
+-            } else {
+-                tmp_path = resolved_path / element;
+-            }
+-            if (fs::is_symlink(tmp_path)) {
+-                auto target = fs::read_symlink(tmp_path);
+-                if (target.is_absolute()) {
+-                    while (target.is_absolute()) {
+-                        target = fs::path{target.string().substr(1)};
+-                    }
+-                    resolved_path = resolve_container_path_impl(
+-                        app, root_path, root_path, target, depth + 1);
+-                } else {
+-                    resolved_path = resolve_container_path_impl(
+-                        app, root_path, resolved_path, target, depth + 1);
+-                }
+-            } else {
+-                resolved_path = tmp_path;
+-            }
++            res += ch;
+         }
+     }
+-    assert(resolved_path.string().starts_with(root_path.string()));
+-
+-    return resolved_path;
+-}
+-
+-static fs::path resolve_container_path(main_app& app,
+-                                       const fs::path& root_path,
+-                                       const json& mount) {
+-    fs::path path{mount["destination"]};
+-    return resolve_container_path_impl(
+-        app, root_path, root_path, fs::path{mount["destination"]}, 0);
++    return res;
+ }
+ 
+-void apply_devfs_rule(const fs::path& destination, std::string_view rule) {
+-    std::vector<std::string> args;
+-    std::vector<char*> argv;
+-
+-    args.emplace_back("devfs");
+-    args.emplace_back("-m");
+-    args.emplace_back(destination);
+-    args.emplace_back("rule");
+-    args.emplace_back("apply");
+-    while (rule.size() > 0) {
+-        auto sep = rule.find(' ');
+-        args.emplace_back(rule.substr(0, sep));
+-        if (sep != std::string_view::npos) {
+-            rule = rule.substr(sep);
+-            while (rule.size() > 0 && rule[0] == ' ') {
+-                rule = rule.substr(1);
+-            }
++static fs::path decode_path(const std::string& s) {
++    std::string res;
++    for (std::size_t i = 0; i < s.size(); i++) {
++        if (s[i] == '%') {
++            res += char(std::stoi(s.substr(i + 1, 2), nullptr, 16));
++            i += 2;
+         } else {
+-            rule = "";
++            res += s[i];
+         }
+     }
+-    for (auto& arg : args) {
+-        argv.push_back(const_cast<char*>(arg.c_str()));
+-    }
+-    argv.push_back(nullptr);
+-
+-    pid_t pid;
+-    auto res =
+-        ::posix_spawn(&pid, "/sbin/devfs", nullptr, nullptr, &argv[0], environ);
+-    if (res != 0) {
+-        throw std::system_error{res, std::system_category(), "posix_spawn"};
+-    }
+-
+-    int status;
+-    if (::waitpid(pid, &status, 0) < 0) {
+-        throw std::system_error{errno, std::system_category(), "waitpid"};
+-    }
+-
+-    if (status != 0) {
+-        throw std::runtime_error{"devfs exited with error " +
+-                                 std::to_string(status)};
+-    }
+-}
+-
+-// Similar to fs::create_directories but track our actions in the
+-// runtime state.
+-static void create_directories(const fs::path& root_path,
+-                               const fs::path& path,
+-                               runtime_state& state) {
+-    if (path == root_path || fs::exists(path)) {
+-        return;
+-    }
+-    // Make sure that directories are removed in reverse order
+-    state["remove_on_unmount"].push_back(path);
+-    create_directories(root_path, path.parent_path(), state);
+-    fs::create_directory(path);
++    return res;
+ }
+ 
+ int do_mount(
+@@ -393,32 +311,82 @@ int do_mount(
+ 
+ static void create_mount_point(runtime_state& state,
+                                const fs::path& root_path,
+-                               const fs::path& destination,
++                               rootfs::location& loc,
+                                bool is_file_mount) {
+-    if (fs::exists(destination)) {
+-        if (is_file_mount) {
+-            if (!fs::is_regular_file(destination)) {
+-                throw std::runtime_error(
+-                    "destination for file mount exists and is not a file");
++    if (!loc.object) {
++        // Create parent directories if necessary, and for a file mount an
++        // empty file to mount over. Record that before we do it, and which
++        // objects they are afterwards.
++        auto& created = state["created"];
++        auto first = created.size();
++        std::vector<fs::path> paths;
++        for (auto path = loc.path; paths.size() < loc.missing.size();
++             path = path.parent_path()) {
++            paths.insert(paths.begin(), path);
++        }
++        for (const auto& path : paths) {
++            created.push_back(
++                {{"root", root_path}, {"path", encode_path(path)}});
++        }
++        state.save();
++        for (const auto& id : rootfs::create(loc, is_file_mount)) {
++            if (id) {
++                created[first]["dev"] = id->dev;
++                created[first]["ino"] = id->ino;
++                first++;
++            } else {
++                created.erase(first);
+             }
+-        } else {
+-            if (!fs::is_directory(destination)) {
+-                throw std::runtime_error(
+-                    "destination for non-file mount exists and is not a "
+-                    "directory");
++        }
++        state.save();
++    }
++    if (is_file_mount) {
++        if (!loc.is_regular_file()) {
++            throw std::runtime_error(
++                "destination for file mount exists and is not a file");
++        }
++    } else if (!loc.is_directory()) {
++        throw std::runtime_error(
++            "destination for non-file mount exists and is not a directory");
++    }
++}
++
++// Remove the mount points which we created, if they are still what they were.
++static void remove_mount_points(main_app& app, runtime_state& state) {
++    auto& created = state["created"];
++    // State saved by older versions has a list of absolute paths instead.
++    if (state.contains("remove_on_unmount")) {
++        std::string root = state["root_path"];
++        std::vector<std::string> paths = state["remove_on_unmount"];
++        std::sort(paths.begin(), paths.end());
++        for (const auto& path : paths) {
++            auto relative = fs::path{path}.lexically_relative(root);
++            if (!relative.empty() && *relative.begin() != "..") {
++                created.push_back(
++                    {{"root", root}, {"path", encode_path(relative)}});
+             }
+         }
+-    } else {
+-        if (is_file_mount) {
+-            // Create parent directories if necessary and create an
+-            // empty file to mount over
+-            state["remove_on_unmount"].push_back(destination);
+-            create_directories(root_path, destination.parent_path(), state);
+-            std::ofstream{destination} << "";
+-        } else {
+-            create_directories(root_path, destination, state);
++        state["remove_on_unmount"] = json::array();
++    }
++
++    // The last one first, since a directory is created before what is in it.
++    for (auto i = created.size(); i > 0; i--) {
++        const auto& entry = created[i - 1];
++        std::optional<rootfs::object_id> id;
++        if (entry.contains("ino")) {
++            id = {entry["dev"], entry["ino"]};
++        }
++        // Carry on if one can't be removed, for instance because it is in use
++        // or the container left a file in it: failing the whole teardown over
++        // that loses the container's exit status in podman.
++        try {
++            rootfs root{entry["root"].get<std::string>()};
++            root.remove(decode_path(entry["path"]), id);
++        } catch (const std::system_error& e) {
++            app.log() << e.what();
+         }
+     }
++    created = json::array();
+ }
+ 
+ // If prepare_only is true, validate the mount and create the mount point if
+@@ -430,7 +398,8 @@ static void mount_volume(main_app& app,
+                          const fs::path& root_path,
+                          bool prepare_only,
+                          const json& mount) {
+-    auto destination = resolve_container_path(app, root_path, mount);
++    rootfs root{root_path};
++    auto loc = root.resolve(mount["destination"].get<std::string>());
+ 
+     std::string type = mount.contains("type") ? mount["type"] : "nullfs";
+     if (type == "bind") {
+@@ -438,17 +407,23 @@ static void mount_volume(main_app& app,
+         // avoid using "bind" on FreeBSD.
+         type = "nullfs";
+     }
+-    bool is_file_mount =
+-        type == "nullfs" && fs::is_regular_file(mount["source"]);
++    // Relative to the bundle, which is the current directory for now.
++    fs::path source;
++    if (type == "nullfs") {
++        source = fs::absolute(mount["source"].get<std::string>());
++    }
++    bool is_file_mount = type == "nullfs" && fs::is_regular_file(source);
+ 
+     // Validate mount options before we perform any actions
+     std::vector<std::tuple<pseudo_option*, std::string>> pseudo_opts;
+     std::vector<std::tuple<std::string, std::string>> mount_opts;
+     int mount_flags = 0;
+     mount_opts.emplace_back("fstype", type);
+-    mount_opts.emplace_back("fspath", destination);
++    // The mount point can only be given as a path. Mount from the directory
++    // itself, so that there is nothing left to look up.
++    mount_opts.emplace_back("fspath", is_file_mount ? loc.path.filename() : ".");
+     if (type == "nullfs") {
+-        mount_opts.emplace_back("target", mount["source"]);
++        mount_opts.emplace_back("target", source);
+     }
+     if (mount.contains("options")) {
+         for (auto& opt : mount["options"]) {
+@@ -476,68 +451,89 @@ static void mount_volume(main_app& app,
+         }
+     }
+ 
+-    create_mount_point(state, root_path, destination, is_file_mount);
++    create_mount_point(state, root_path, loc, is_file_mount);
+ 
+     if (prepare_only) {
+         return;
+     }
+ 
+     for (auto& entry : pseudo_opts) {
+-        std::get<0>(entry)->before_mount(destination, std::get<1>(entry));
++        std::get<0>(entry)->before_mount(loc.object.get(), std::get<1>(entry));
+     }
+ 
+-    if (do_mount(mount_opts, mount_flags) < 0) {
+-        const int error = errno;
++    int error = 0;
++    {
++        scoped_chdir dir{is_file_mount ? loc.dir.get() : loc.object.get()};
++        if (do_mount(mount_opts, mount_flags) < 0) {
++            error = errno;
++        }
++    }
++    if (error) {
+         std::stringstream ss;
+         ss << mount;
+-        if (error == ENOENT && mount.contains("source")) {
+-            auto source = mount["source"].get<std::string>();
+-            if (!fs::exists(source)) {
+-                throw std::runtime_error("mounting " + ss.str() +
+-                                         ": source path does not exist: " +
+-                                         source +
+-                                         " (create the directory first)");
+-            }
++        if (error == ENOENT && !source.empty() && !fs::exists(source)) {
++            throw std::runtime_error("mounting " + ss.str() +
++                                     ": source path does not exist: " +
++                                     source.native() +
++                                     " (create the directory first)");
+         }
+         throw std::system_error(
+             error, std::system_category(), "mounting " + ss.str());
+     }
+ 
++    loc.reopen();
+     for (auto& entry : pseudo_opts) {
+-        std::get<0>(entry)->after_mount(destination, std::get<1>(entry));
++        std::get<0>(entry)->after_mount(loc.object.get(), std::get<1>(entry));
+     }
+ }
+ 
+ static void unmount_volume(main_app& app,
+                            const fs::path& root_path,
+                            const json& mount) {
+-    auto destination = resolve_container_path(app, root_path, mount);
+-
+-    if (::unmount(destination.c_str(), MNT_FORCE) < 0) {
+-        // unmount returns EINVAL if the kernel cannot find a mount registered
+-        // on this path. Normally that just means the mount is already gone,
+-        // but it also happens when the mount is real and simply unreachable by
+-        // path - the kernel stores a mount point path that does not match the
+-        // one we can name. A nullfs file mount created inside a jail is the
+-        // known case: vfs_domount() records it relative to the jail root
+-        // rather than as a global path, so no path in any namespace resolves
+-        // to it and it can only be removed with "umount -f <fsid>" from the
+-        // host.
+-        //
+-        // We cannot tell the two apart here, so carry on with the teardown but
+-        // leave a trace, because in the second case we have just leaked a
+-        // mount.
+-        if (errno == EINVAL) {
+-            app.log() << "unmounting " << destination
+-                      << ": not a known mount point; if a mount is still "
+-                         "present here it has been leaked";
++    auto destination = mount["destination"].get<std::string>();
++    auto loc = rootfs{root_path}.resolve(destination);
++    if (loc.object) {
++        // Something is mounted here if this is not the file system which the
++        // directory is on. The kernel can't find the path of a file, so unmount
++        // by the id. In a jail it doesn't tell that and has zeros instead.
++        struct statfs mount, parent;
++        if (::fstatfs(loc.object.get(), &mount) < 0 ||
++            ::fstatfs(loc.dir.get(), &parent) < 0) {
++            throw std::system_error{errno, std::system_category(), "fstatfs"};
++        }
++        auto [id0, id1] = mount.f_fsid.val;
++        int res;
++        if (id0 == 0 && id1 == 0) {
++            bool is_dir = loc.is_directory();
++            scoped_chdir dir{is_dir ? loc.object.get() : loc.dir.get()};
++            res = ::unmount(is_dir ? "." : loc.name.c_str(), MNT_FORCE);
++        } else if (id0 == parent.f_fsid.val[0] && id1 == parent.f_fsid.val[1]) {
++            res = -1;
++            errno = EINVAL;
++        } else {
++            auto id = "FSID:" + std::to_string(id0) + ":" + std::to_string(id1);
++            res = ::unmount(id.c_str(), MNT_FORCE | MNT_BYFSID);
++        }
++        if (res == 0) {
+             return;
+         }
+-        throw std::system_error{
+-            errno,
+-            std::system_category(),
+-            "unmounting " + mount["destination"].get<std::string>()};
++        if (errno != EINVAL) {
++            throw std::system_error{
++                errno, std::system_category(), "unmounting " + destination};
++        }
+     }
++    // Normally this just means that the mount is already gone, but it also
++    // happens when the mount is real and simply unreachable by path. A nullfs
++    // file mount created inside a jail is the known case: vfs_domount()
++    // records it relative to the jail root rather than as a global path, so
++    // no path in any namespace resolves to it and it can only be removed with
++    // "umount -f <fsid>" from the host.
++    //
++    // We cannot tell the two apart here, so carry on with the teardown but
++    // leave a trace, because in the second case we have just leaked a mount.
++    app.log() << "unmounting " << destination
++              << ": not a known mount point; if a mount is still present here "
++                 "it has been leaked";
+ }
+ 
+ void mount_volumes(main_app& app,
+@@ -590,34 +586,7 @@ void unmount_volumes(main_app& app,
+             }
+         }
+     }
+-    try {
+-        // We need to remove subdirectories before parents. The ordering
+-        // recorded in create_directories is not enough - if two mounts are made
+-        // to the same parent directory (e.g. /data/foo, /data/bar), then the
+-        // parent removal needs to happen after both subdirectories are removed.
+-        //
+-        // We sort the list in descending order since subdictories paths are
+-        // lexically greater than parent paths.
+-        std::vector<std::string> paths;
+-        for (auto& dir : state["remove_on_unmount"]) {
+-            paths.push_back(dir);
+-        }
+-        std::sort(paths.begin(), paths.end(), std::greater<std::string>());
+-        for (auto& dir : paths) {
+-            // Removing a mount point that is still mounted fails with EBUSY.
+-            // Report it and carry on: the remaining entries still need to be
+-            // removed, and failing the whole teardown over one leftover mount
+-            // point loses the container's exit status in podman.
+-            std::error_code ec;
+-            if (fs::exists(dir, ec) && !fs::remove(dir, ec) && ec) {
+-                app.log() << "removing " << dir << ": " << ec.message();
+-            }
+-        }
+-    } catch (...) {
+-        if (!eptr) {
+-            eptr = std::current_exception();
+-        }
+-    }
++    remove_mount_points(app, state);
+     if (eptr) {
+         std::rethrow_exception(eptr);
+     }
+diff --git ocijail/rootfs.cpp ocijail/rootfs.cpp
+new file mode 100644
+index 0000000..bc5dea9
+--- /dev/null
++++ ocijail/rootfs.cpp
+@@ -0,0 +1,235 @@
++#include <sys/param.h>
++
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <deque>
++#include <system_error>
++
++#include "ocijail/rootfs.h"
++
++namespace fs = std::filesystem;
++
++namespace ocijail {
++
++[[noreturn]] static void throw_error(const char* action, const fs::path& path) {
++    throw std::system_error{errno,
++                            std::system_category(),
++                            std::string{action} + " " + path.native() +
++                                " in the container's root"};
++}
++
++static struct stat get_stat(int fd) {
++    struct stat st;
++    if (::fstat(fd, &st) < 0) {
++        throw std::system_error{errno, std::system_category(), "fstat"};
++    }
++    return st;
++}
++
++// Open an object by its name in a directory. A link is opened itself.
++static unique_fd open_name(int dir, const std::string& name) {
++    return unique_fd{
++        ::openat(dir, name.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC)};
++}
++
++static void prepend(std::deque<std::string>& names, const fs::path& path) {
++    auto pos = names.begin();
++    for (const auto& name : path.relative_path()) {
++        pos = names.insert(pos, name.native()) + 1;
++    }
++}
++
++bool rootfs::location::is_directory() const {
++    return S_ISDIR(get_stat(object.get()).st_mode);
++}
++
++bool rootfs::location::is_regular_file() const {
++    return S_ISREG(get_stat(object.get()).st_mode);
++}
++
++void rootfs::location::reopen() {
++    object = open_name(dir.get(), name);
++    if (!object) {
++        throw_error("opening", path);
++    }
++}
++
++rootfs::rootfs(const fs::path& path)
++    : root_(::open(path.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC)) {
++    if (!root_) {
++        throw std::system_error{errno,
++                                std::system_category(),
++                                "opening root directory " + path.native()};
++    }
++}
++
++rootfs::location rootfs::resolve(const fs::path& path) const {
++    // The directories which lead to where we are, except for the root.
++    struct step {
++        unique_fd fd;
++        std::string name;
++    };
++    std::vector<step> steps;
++    auto current = [&] {
++        return steps.empty() ? root_.get() : steps.back().fd.get();
++    };
++
++    std::deque<std::string> names;
++    prepend(names, path);
++    std::vector<std::string> missing;
++    int links = 0;
++
++    while (!names.empty()) {
++        auto name = names.front();
++        names.pop_front();
++        if (name.empty() || name == ".") {
++            continue;
++        }
++        if (name == "..") {
++            if (!missing.empty()) {
++                missing.pop_back();
++            } else if (!steps.empty()) {
++                steps.pop_back();
++            }
++            continue;
++        }
++        if (!missing.empty()) {
++            missing.push_back(name);
++            continue;
++        }
++        auto fd = open_name(current(), name);
++        if (!fd) {
++            if (errno != ENOENT) {
++                throw_error("opening", path);
++            }
++            missing.push_back(name);
++            continue;
++        }
++        if (S_ISLNK(get_stat(fd.get()).st_mode)) {
++            if (++links > MAXSYMLINKS) {
++                errno = ELOOP;
++                throw_error("resolving", path);
++            }
++            char target[PATH_MAX];
++            auto len = ::readlinkat(fd.get(), "", target, sizeof(target));
++            if (len < 0) {
++                throw_error("reading link", path);
++            }
++            fs::path target_path{std::string{target, size_t(len)}};
++            if (target_path.is_absolute()) {
++                steps.clear();
++            }
++            prepend(names, target_path);
++            continue;
++        }
++        steps.push_back({std::move(fd), name});
++    }
++
++    location loc;
++    for (const auto& step : steps) {
++        loc.path /= step.name;
++    }
++    for (const auto& name : missing) {
++        loc.path /= name;
++    }
++    loc.missing = missing;
++    if (missing.empty() && !steps.empty()) {
++        loc.name = steps.back().name;
++        loc.object = std::move(steps.back().fd);
++        steps.pop_back();
++    }
++    loc.dir = open_name(current(), ".");
++    if (!loc.dir) {
++        throw_error("opening", path);
++    }
++    if (missing.empty() && !loc.object) {
++        // This is the root itself.
++        loc.path = ".";
++        loc.name = ".";
++        loc.reopen();
++    }
++    return loc;
++}
++
++std::vector<std::optional<rootfs::object_id>> rootfs::create(location& loc,
++                                                             bool is_file) {
++    std::vector<std::optional<object_id>> ids;
++    for (std::size_t i = 0; i < loc.missing.size(); i++) {
++        if (i > 0) {
++            loc.dir = std::move(loc.object);
++        }
++        loc.name = loc.missing[i];
++        bool created;
++        if (is_file && i == loc.missing.size() - 1) {
++            unique_fd fd{::openat(loc.dir.get(),
++                                  loc.name.c_str(),
++                                  O_RDONLY | O_CREAT | O_EXCL | O_CLOEXEC,
++                                  0666)};
++            created = bool{fd};
++        } else {
++            created = ::mkdirat(loc.dir.get(), loc.name.c_str(), 0777) == 0;
++        }
++        if (!created && errno != EEXIST) {
++            throw_error("creating", loc.path);
++        }
++        loc.reopen();
++        if (created) {
++            auto st = get_stat(loc.object.get());
++            ids.push_back(object_id{st.st_dev, st.st_ino});
++        } else {
++            ids.push_back(std::nullopt);
++        }
++    }
++    loc.missing.clear();
++    return ids;
++}
++
++bool rootfs::remove(const fs::path& path,
++                    const std::optional<object_id>& id) const {
++    auto dir = open_name(root_.get(), ".");
++    for (const auto& name : path.parent_path()) {
++        dir = open_name(dir.get(), name.native());
++        if (!dir) {
++            if (errno == ENOENT || errno == ENOTDIR) {
++                return false;
++            }
++            throw_error("opening", path);
++        }
++    }
++    auto name = path.filename().native();
++    struct stat st;
++    if (::fstatat(dir.get(), name.c_str(), &st, AT_SYMLINK_NOFOLLOW) < 0) {
++        if (errno == ENOENT || errno == ENOTDIR) {
++            return false;
++        }
++        throw_error("reading", path);
++    }
++    bool is_dir = S_ISDIR(st.st_mode);
++    if (!is_dir && !S_ISREG(st.st_mode)) {
++        return false;
++    }
++
++    // Hold on to the object, so that the one which we remove is the one which
++    // we have checked. For a directory this can't be an O_PATH descriptor.
++    unique_fd object{::openat(dir.get(),
++                              name.c_str(),
++                              (is_dir ? O_RDONLY | O_DIRECTORY : O_PATH) |
++                                  O_NOFOLLOW | O_CLOEXEC)};
++    if (!object) {
++        throw_error("opening", path);
++    }
++    st = get_stat(object.get());
++    if (id ? st.st_dev != id->dev || st.st_ino != id->ino
++           : !is_dir && st.st_size > 0) {
++        return false;
++    }
++    if (::funlinkat(dir.get(),
++                    name.c_str(),
++                    object.get(),
++                    is_dir ? AT_REMOVEDIR : 0) < 0) {
++        throw_error("removing", path);
++    }
++    return true;
++}
++
++}  // namespace ocijail
+diff --git ocijail/rootfs.h ocijail/rootfs.h
+new file mode 100644
+index 0000000..13df216
+--- /dev/null
++++ ocijail/rootfs.h
+@@ -0,0 +1,65 @@
++#pragma once
++
++#include <sys/types.h>
++#include <filesystem>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "ocijail/fd.h"
++
++namespace ocijail {
++
++// The root directory of a container, as seen from the host.
++//
++// Paths below the root are resolved relative to a descriptor for it, one name
++// at a time, and the result is again a descriptor. It is below the root
++// whatever links the container has there, and still is if they change.
++class rootfs {
++   public:
++    // Identifies an object which we created below the root.
++    struct object_id {
++        dev_t dev;
++        ino_t ino;
++    };
++
++    // A place below the root. If there is an object, "object" is a descriptor
++    // for it, opened with O_PATH. If not, "missing" has the names which have
++    // to be created in "dir", with that of the object itself last.
++    struct location {
++        std::filesystem::path path;  // relative to the root, without links
++        unique_fd dir;               // the directory which has "name"
++        std::string name;            // "." for the root itself
++        unique_fd object;
++        std::vector<std::string> missing;
++
++        bool is_directory() const;
++        bool is_regular_file() const;
++
++        // Open the object again, to see a file system mounted on it.
++        void reopen();
++    };
++
++    explicit rootfs(const std::filesystem::path& path);
++
++    // Look up a path as a process in the container would: absolute links
++    // start at the root of the container and ".." does not lead out of it.
++    location resolve(const std::filesystem::path& path) const;
++
++    // Create the missing parts of a location, the last one as an empty file if
++    // "is_file" is set and everything else as directories. Returns an entry
++    // for each, which is empty if someone else was faster to create it.
++    static std::vector<std::optional<object_id>> create(location& loc,
++                                                        bool is_file);
++
++    // Remove an empty directory or a file which we created at "path". Returns
++    // false if there is something else now. Without an id, which means that we
++    // were interrupted while creating it, a file has to be empty.
++    bool remove(const std::filesystem::path& path,
++                const std::optional<object_id>& id) const;
++
++   private:
++    unique_fd root_;
++};
++
++}  // namespace ocijail
+diff --git test/run_test.py test/run_test.py
+index 96377bc..4ceeaaf 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -654,6 +654,77 @@ class test_run(unittest.TestCase):
+                 self.assertEqual(f.read(), "original\n")
+             self.assertEqual(os.listdir(os.path.join(root_dir, "etc")), ["file"])
+ 
++    def test_root_changed_while_running(self):
++        # Paths in the root are resolved beneath it, also when the container
++        # is deleted and its directories are no longer what they were. Only
++        # the objects which create made are removed.
++        with tempfile.TemporaryDirectory() as root_dir, \
++             tempfile.TemporaryDirectory() as other_dir, \
++             tempfile.NamedTemporaryFile(mode="wb") as source:
++            copy_rescue(os.path.join(root_dir, "rescue"))
++            for name in ["file", "dir/sub/file"]:
++                path = os.path.join(other_dir, name)
++                os.makedirs(os.path.dirname(path), exist_ok=True)
++                with open(path, "w"):
++                    pass
++            os.mkdir(os.path.join(other_dir, "dir", "empty"))
++            c = self.config()
++            c["root"]["path"] = root_dir
++            c["process"]["env"] = ["PATH=/rescue"]
++            c["process"]["args"] = [
++                "sh", "-c",
++                "mv /etc /etc.old && mv /a /a.old && "
++                f"ln -s {other_dir} /etc && ln -s {other_dir}/dir /a"]
++            c["mounts"] = [
++                {
++                    "type": "nullfs",
++                    "destination": "/etc/file",
++                    "source": source.name,
++                },
++                {"type": "tmpfs", "destination": "/a/sub/dir"},
++                {"type": "tmpfs", "destination": "/a/empty"},
++            ]
++            ret, _, err = self.run_with_config(c)
++            self.assertEqual(ret, 0, err)
++            subprocess.run(args=[cmd, "delete", self.container_id])
++            for name in ["file", "dir/sub/file", "dir/empty"]:
++                self.assertTrue(
++                    os.path.exists(os.path.join(other_dir, name)), name)
++            # Mounts below a directory which was moved are taken care of
++            # by whoever removes the root
++            mounts = subprocess.run(
++                args=["mount", "-v"], capture_output=True, text=True).stdout
++            for line in mounts.splitlines():
++                if f" on {os.path.realpath(root_dir)}/" in line:
++                    id = line.partition("fsid ")[2].split(",")[0].strip(" )")
++                    subprocess.run(args=["umount", "-f", id], check=True)
++
++    def test_mount_points_removed(self):
++        # Mount points which create made are removed with the container, also
++        # if they are reached by a link. Those which were there are kept, and
++        # so is a directory in which the container left something.
++        with tempfile.TemporaryDirectory() as root_dir:
++            copy_rescue(os.path.join(root_dir, "rescue"))
++            os.mkdir(os.path.join(root_dir, "there"))
++            os.mkdir(os.path.join(root_dir, "run"))
++            os.symlink("/run", os.path.join(root_dir, "link"))
++            c = self.config()
++            c["root"]["path"] = root_dir
++            c["process"]["env"] = ["PATH=/rescue"]
++            c["process"]["args"] = ["sh", "-c", "echo x > /new/file"]
++            c["mounts"] = [
++                {"type": "tmpfs", "destination": "/there"},
++                {"type": "tmpfs", "destination": "/link/a/b"},
++                {"type": "tmpfs", "destination": "/new/dir"},
++            ]
++            ret, _, err = self.run_with_config(c)
++            self.assertEqual(ret, 0, err)
++            self.assertTrue(os.path.isdir(os.path.join(root_dir, "run/a/b")))
++            self.delete()
++            self.assertTrue(os.path.isdir(os.path.join(root_dir, "there")))
++            self.assertEqual(os.listdir(os.path.join(root_dir, "run")), [])
++            self.assertEqual(os.listdir(os.path.join(root_dir, "new")), ["file"])
++
+     def test_mount_absolute_symlink(self):
+         def setup(root_dir):
+             # If mounting to /var/run/foo and /var/run is a symlink to /run, the

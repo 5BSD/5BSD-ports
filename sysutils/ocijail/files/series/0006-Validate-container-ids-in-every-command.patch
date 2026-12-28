@@ -1,0 +1,181 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:04:22 -0600
+Subject: [PATCH] Validate container ids in every command
+
+The id names the directory which holds the container's state, but it was
+used as given. Accept only the characters which runc accepts, and refuse
+"." and "..". The check is in the constructor of runtime_state, so there
+is no way for a command to get at the state without it.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/list.cpp    |  3 +++
+ ocijail/main.cpp    | 21 +++++++++++++++++++++
+ ocijail/main.h      | 16 ++++++++--------
+ ocijail/mount.cpp   |  2 +-
+ test/create_test.py | 40 ++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 73 insertions(+), 9 deletions(-)
+
+diff --git ocijail/list.cpp ocijail/list.cpp
+index 23a66a3..a7e17f1 100644
+--- ocijail/list.cpp
++++ ocijail/list.cpp
+@@ -37,6 +37,9 @@ void list::run() {
+ 
+     for (const auto& it : fs::directory_iterator{app_.get_state_db()}) {
+         auto id = it.path().filename().native();
++        if (!runtime_state::is_valid_id(id)) {
++            continue;
++        }
+         if (id.size() > max_id_width) {
+             max_id_width = id.size();
+         }
+diff --git ocijail/main.cpp ocijail/main.cpp
+index 84dad42..0a746ae 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -2,6 +2,7 @@
+ #include <signal.h>
+ #include <sys/time.h>
+ #include <unistd.h>
++#include <algorithm>
+ #include <ctime>
+ #include <iomanip>
+ 
+@@ -52,6 +53,26 @@ void malformed_config(std::string_view message) {
+     throw std::runtime_error(ss.str());
+ }
+ 
++bool runtime_state::is_valid_id(std::string_view id) {
++    return !id.empty() && id != "." && id != ".." &&
++           std::all_of(id.begin(), id.end(), [](char ch) {
++               return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
++                      (ch >= '0' && ch <= '9') || ch == '_' || ch == '+' ||
++                      ch == '-' || ch == '.';
++           });
++}
++
++runtime_state::runtime_state(const std::filesystem::path& state_db,
++                             std::string_view id)
++    : id_(id),
++      state_dir_(state_db / id),
++      state_json_(state_dir_ / "state.json"),
++      state_lock_(state_dir_ / "state.lock") {
++    if (!is_valid_id(id)) {
++        throw std::runtime_error("invalid container id \"" + id_ + "\"");
++    }
++}
++
+ runtime_state::locked_state::~locked_state() {
+     if (locked_) {
+         unlock();
+diff --git ocijail/main.h ocijail/main.h
+index b13003b..587c96a 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -36,16 +36,16 @@ class runtime_state {
+     };
+ 
+    public:
+-    runtime_state(const std::filesystem::path& dir, std::string_view id)
+-        : id_(id),
+-          state_dir_(dir),
+-          state_json_(dir / "state.json"),
+-          state_lock_(dir / "state.lock") {}
++    // The state is kept in a directory of "state_db" which is named after the
++    // container. Throws an error if the id is not valid.
++    runtime_state(const std::filesystem::path& state_db, std::string_view id);
+ 
+     bool contains(auto&& key) { return state_.contains(key); }
+     auto& operator[](auto&& key) { return state_[key]; }
+     const auto& operator[](auto&& key) const { return state_[key]; }
+-    auto get_id() const { return id_; }
++    static bool is_valid_id(std::string_view id);
++
++    const std::string& get_id() const { return id_; }
+     auto exists() const {
+         return std::filesystem::is_regular_file(state_json_);
+     }
+@@ -60,7 +60,7 @@ class runtime_state {
+     locked_state lock();
+ 
+    private:
+-    std::string_view id_;
++    std::string id_;
+     nlohmann::json state_;
+     std::filesystem::path state_dir_;
+     std::filesystem::path state_json_;
+@@ -89,7 +89,7 @@ class main_app : public CLI::App {
+    public:
+     main_app(const std::string& title);
+     runtime_state get_runtime_state(std::string_view id) {
+-        return {state_db_ / id, id};
++        return {state_db_, id};
+     }
+     auto get_state_db() const { return state_db_; }
+     auto get_test_mode() const { return test_mode_; }
+diff --git ocijail/mount.cpp ocijail/mount.cpp
+index 28283d7..ab11e8e 100644
+--- ocijail/mount.cpp
++++ ocijail/mount.cpp
+@@ -175,7 +175,7 @@ static std::tuple<fs::path, fs::path> get_save_path(
+     const runtime_state& state,
+     const fs::path& destination) {
+     auto save_dir =
+-        destination.parent_path() / (".save-"s + std::string{state.get_id()});
++        destination.parent_path() / (".save-"s + state.get_id());
+     auto save_path = save_dir / destination.filename();
+     return std::make_tuple(save_dir, save_path);
+ }
+diff --git test/create_test.py test/create_test.py
+index f96822d..d6d07c6 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -70,6 +70,46 @@ class test_create(unittest.TestCase):
+         c["ociVersion"] = "1.4.0"
+         self.check_bad_config(c)
+ 
++    def test_container_id(self):
++        # Ids are validated in every command
++        with tempfile.TemporaryDirectory() as top_dir:
++            state_db = os.path.join(top_dir, "db")
++            other = os.path.join(top_dir, "other")
++            os.mkdir(state_db)
++            os.mkdir(other)
++            process = os.path.join(top_dir, "process.json")
++            with open(process, "w") as f:
++                json.dump(self.config()["process"], f)
++            with open(os.path.join(top_dir, "config.json"), "w") as f:
++                json.dump(self.config(), f)
++            commands = [
++                ["create", "--bundle", top_dir],
++                ["start"],
++                ["state"],
++                ["kill"],
++                ["delete"],
++                ["delete", "--force"],
++                ["exec", "--process", process],
++            ]
++            for id in ["", ".", "..", "a/b", "../other", other, "a b", "a\n"]:
++                for command in commands:
++                    with self.subTest(command=command[0], id=id):
++                        res = subprocess.run(
++                            args=["ocijail/ocijail", "--root", state_db] +
++                                command + [id],
++                            capture_output=True)
++                        self.assertNotEqual(res.returncode, 0)
++                        self.assertIn(b"invalid container id", res.stderr)
++                        self.assertTrue(os.path.isdir(state_db))
++                        self.assertTrue(os.path.isdir(other))
++
++        for id in ["a", "A.b_c-d+1", "0123456789abcdef" * 4]:
++            with tempfile.TemporaryDirectory() as bundle_dir:
++                with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                    json.dump(self.config(), f)
++                res = self.create("--bundle", bundle_dir, id)
++                self.assertEqual(res.returncode, 0)
++
+     def test_process(self):
+         # process must be present
+         c = self.config()

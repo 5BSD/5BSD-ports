@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:46:44 -0600
+Subject: [PATCH] Replace the state file in one step
+
+The state was written over the old one, so that a command which was
+killed or ran out of space left a file which no other command can read,
+and the container could not be deleted. Errors were not noticed. Write a
+new file and rename it. Make it readable only for its owner, since it
+contains the environment of the container.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/main.cpp | 25 ++++++++++++++++++++++++-
+ test/run_test.py | 18 ++++++++++++++++++
+ 2 files changed, 42 insertions(+), 1 deletion(-)
+
+diff --git ocijail/main.cpp ocijail/main.cpp
+index 2d5ba95..c8df4a7 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -9,6 +9,7 @@
+ #include "ocijail/create.h"
+ #include "ocijail/delete.h"
+ #include "ocijail/exec.h"
++#include "ocijail/fd.h"
+ #include "ocijail/features.h"
+ #include "ocijail/kill.h"
+ #include "ocijail/list.h"
+@@ -143,7 +144,29 @@ void runtime_state::load() {
+ }
+ 
+ void runtime_state::save() {
+-    std::ofstream{state_json_} << state_;
++    // Replace the file in one step, so that it is always complete no matter
++    // when it is read or when we die. There is no need to wait for the disk,
++    // containers don't outlive the machine.
++    auto s = state_.dump();
++    auto path = state_dir_ / "state.json.new";
++    unique_fd fd{::open(
++        path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)};
++    if (!fd) {
++        throw std::system_error(
++            errno, std::system_category(), "opening " + path.native());
++    }
++    for (std::string_view rest{s}; !rest.empty();) {
++        auto n = ::write(fd.get(), rest.data(), rest.size());
++        if (n < 0 && errno != EINTR) {
++            throw std::system_error(
++                errno, std::system_category(), "writing " + path.native());
++        }
++        rest.remove_prefix(n < 0 ? 0 : n);
++    }
++    if (::rename(path.c_str(), state_json_.c_str()) < 0) {
++        throw std::system_error(
++            errno, std::system_category(), "renaming " + path.native());
++    }
+ }
+ 
+ json runtime_state::report() const {
+diff --git test/run_test.py test/run_test.py
+index 776131d..c6a730f 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -435,6 +435,24 @@ class test_run(unittest.TestCase):
+             capture_output=True, check=True)
+         return json.loads(ret.stdout)["status"]
+ 
++    def test_state_file(self):
++        # The state has the environment of the container, which is private.
++        # An update which was interrupted doesn't matter.
++        _, c = self.rescue_root()
++        self.create_with_config(c)
++        state_dir = os.path.join("/var/run/ocijail", self.container_id)
++        path = os.path.join(state_dir, "state.json")
++        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
++        ino = os.stat(path).st_ino
++        with open(path + ".new", "w") as f:
++            f.write("{")
++        self.start()
++        self.assertNotEqual(os.stat(path).st_ino, ino)
++        self.assertEqual(self.get_status(), "running")
++        subprocess.run(
++            args=[cmd, "delete", "--force", self.container_id], check=True)
++        self.assertFalse(os.path.exists(state_dir))
++
+     def test_status(self):
+         # The container is stopped when its process has exited, also if
+         # nobody has waited for it yet

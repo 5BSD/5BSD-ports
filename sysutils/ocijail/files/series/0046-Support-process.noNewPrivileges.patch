@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:24:53 -0600
+Subject: [PATCH] Support process.noNewPrivileges
+
+It was ignored. Set it with procctl for the program of the container and
+for those of exec.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/process.cpp | 16 ++++++++++++++++
+ ocijail/process.h   |  1 +
+ test/create_test.py |  7 +++++++
+ test/run_test.py    | 22 ++++++++++++++++++++++
+ 4 files changed, 46 insertions(+)
+
+diff --git ocijail/process.cpp ocijail/process.cpp
+index 0ea9658..46e2d3f 100644
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -1,5 +1,6 @@
+ #include <err.h>
+ #include <signal.h>
++#include <sys/procctl.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+ #include <filesystem>
+@@ -126,6 +127,13 @@ process::process(const json& process_json,
+ 
+     rlimits_ = parse_rlimits(process_json);
+ 
++    if (process_json.contains("noNewPrivileges")) {
++        if (!process_json["noNewPrivileges"].is_boolean()) {
++            malformed_config("process.noNewPrivileges must be a boolean");
++        }
++        no_new_privileges_ = process_json["noNewPrivileges"];
++    }
++
+     if (process_json.contains("terminal")) {
+         if (!process_json["terminal"].is_boolean()) {
+             malformed_config("process.terminal must be a boolean");
+@@ -341,6 +349,14 @@ void process::exec(int stdin_fd, int stdout_fd, int stderr_fd) {
+     // Set the uid, gid etc.
+     set_uid_gid();
+ 
++    // Programs with set-user-ID or set-group-ID don't get those ids from now on
++    int arg = PROC_NO_NEW_PRIVS_ENABLE;
++    if (no_new_privileges_ &&
++        ::procctl(P_PID, ::getpid(), PROC_NO_NEW_PRIVS_CTL, &arg) < 0) {
++        throw std::system_error{
++            errno, std::system_category(), "setting noNewPrivileges"};
++    }
++
+     // Setup stdin, stdout and stderr. Close everything else. What we have
+     // opened ourselves is closed on exec in any case, so that the container
+     // gets only those of the preserved descriptors which our caller opened.
+diff --git ocijail/process.h ocijail/process.h
+index 42f6f8a..97da5ea 100644
+--- ocijail/process.h
++++ ocijail/process.h
+@@ -52,6 +52,7 @@ struct process {
+     std::optional<mode_t> umask_;
+     rlimits rlimits_;
+     bool terminal_{false};
++    bool no_new_privileges_{false};
+ };
+ 
+ }  // namespace ocijail
+diff --git test/create_test.py test/create_test.py
+index da52dad..eba1f9c 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -226,6 +226,13 @@ class test_create(unittest.TestCase):
+                 c["process"]["rlimits"] = rlimits
+                 self.check_bad_config(c)
+ 
++    def test_process_no_new_privileges(self):
++        c = self.config()
++        c["process"]["noNewPrivileges"] = True
++        self.check_good_config(c)
++        c["process"]["noNewPrivileges"] = "yes"
++        self.check_bad_config(c)
++
+     def test_process_env(self):
+         # if process.env is present, it must be an array of strings,
+         # each of which must be <key>=<value>
+diff --git test/run_test.py test/run_test.py
+index fd7e3b5..9ae1407 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -410,6 +410,28 @@ class test_run(unittest.TestCase):
+         self.create_with_config(c)
+         self.start()
+ 
++    def test_no_new_privileges(self):
++        root_dir, c = self.rescue_root()
++        c["process"]["user"] = {"uid": 1, "gid": 1}
++        c["process"]["args"] = ["/setuid/id", "-u"]
++        os.chmod(root_dir, 0o755)
++        # A copy of its own, the others are links to one file. The file
++        # system of /tmp may have been mounted with nosuid.
++        c["mounts"] = [
++            {"type": "tmpfs", "destination": "/setuid",
++             "options": ["tmpcopyup"]}]
++        os.mkdir(os.path.join(root_dir, "setuid"))
++        path = os.path.join(root_dir, "setuid", "id")
++        shutil.copy("/rescue/id", path)
++        os.chmod(path, 0o4755)
++        for value, uid in [(False, "0"), (True, "1")]:
++            with self.subTest(value=value):
++                c["process"]["noNewPrivileges"] = value
++                ret, out, err = self.run_with_config(c)
++                self.assertEqual(ret, 0, err)
++                self.assertEqual(out.strip(), uid)
++                self.delete()
++
+     def test_propagate_umask(self):
+         c = self.config()
+         # If process.user.umask is not set, the caller's umask should be

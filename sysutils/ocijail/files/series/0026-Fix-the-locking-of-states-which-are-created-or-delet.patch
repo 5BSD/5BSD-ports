@@ -1,0 +1,382 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:51:39 -0600
+Subject: [PATCH] Fix the locking of states which are created or deleted
+
+create removed what it found in the state directory before it had the
+lock, so two of them with the same id, or one and a delete, could take
+away each other's files, mounts and jail. A command which waited for the
+lock while the state was deleted went on with a file which was gone.
+
+Make the directory first and don't touch anything before the lock is
+held and is known to be on the current file. Remove the lock last, and
+only what belongs to a state. Keep the directory private.
+
+The lock was also never closed, and was inherited by the process of the
+container: if create was killed, everyone waited for the lock until the
+container was gone.
+
+Creates and deletes of one container at the same time are tested with
+"Share the code which starts a process in create and exec", which removes
+the last way in which they could hang.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/create.cpp |   1 +
+ ocijail/delete.cpp |   8 +--
+ ocijail/list.cpp   |   3 +-
+ ocijail/main.cpp   | 131 ++++++++++++++++++++++++++++-----------------
+ ocijail/main.h     |  47 ++++++++++++----
+ test/run_test.py   |  16 ++++++
+ 6 files changed, 140 insertions(+), 66 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index f8374c1..094cf55 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -557,6 +557,7 @@ void create::run() {
+     } else {
+         // Perform the console-socket hand off if process.terminal is true.
+         auto [stdin_fd, stdout_fd, stderr_fd] = proc.pre_start();
++        lk.close_in_child();
+ 
+         auto start_wait_fd = ::open(start_wait.c_str(), O_RDWR);
+         if (start_wait_fd < 0) {
+diff --git ocijail/delete.cpp ocijail/delete.cpp
+index c30df1a..8a5b52a 100644
+--- ocijail/delete.cpp
++++ ocijail/delete.cpp
+@@ -33,14 +33,10 @@ void delete_::run() {
+     auto state = app_.get_runtime_state(id_);
+ 
+     // If some other process has already deleted the state, just return.
+-    if (!state.exists()) {
+-        // Delete the state directory if it exists (e.g. after an unclean
+-        // shutdown).
+-        state.remove_all();
++    auto lk = state.try_lock();
++    if (!lk) {
+         return;
+     }
+-
+-    auto lk = state.lock();
+     state.load();
+ 
+     // update state
+diff --git ocijail/list.cpp ocijail/list.cpp
+index a7e17f1..2ee0e97 100644
+--- ocijail/list.cpp
++++ ocijail/list.cpp
+@@ -44,8 +44,7 @@ void list::run() {
+             max_id_width = id.size();
+         }
+         auto state = app_.get_runtime_state(id);
+-        if (state.exists()) {
+-            auto lk = state.lock();
++        if (auto lk = state.exists() ? state.try_lock() : std::nullopt) {
+             state.load();
+             state.check_status();
+             if (state["status"] == "stopped") {
+diff --git ocijail/main.cpp ocijail/main.cpp
+index c8df4a7..e72e0ba 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -1,5 +1,6 @@
+ #include <fcntl.h>
+ #include <signal.h>
++#include <sys/stat.h>
+ #include <sys/time.h>
+ #include <unistd.h>
+ #include <algorithm>
+@@ -75,45 +76,79 @@ runtime_state::runtime_state(const std::filesystem::path& state_db,
+     }
+ }
+ 
+-runtime_state::locked_state::~locked_state() {
+-    if (locked_) {
+-        unlock();
++// Whoever has the lock can remove the state, and somebody else may have made a
++// new one while we were waiting. Only a lock on the file which is there now
++// means anything. Returns nothing if there is no state directory.
++std::optional<runtime_state::lock_holder> runtime_state::open_lock() {
++    for (;;) {
++        unique_fd fd{
++            ::open(state_lock_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600)};
++        if (!fd) {
++            if (errno == ENOENT) {
++                return std::nullopt;
++            }
++            throw std::system_error(
++                errno, std::system_category(), "opening state lock");
++        }
++        if (::flock(fd.get(), LOCK_EX) < 0) {
++            if (errno == EINTR) {
++                continue;
++            }
++            throw std::system_error(
++                errno, std::system_category(), "locking state lock");
++        }
++        struct stat ours, current;
++        if (::fstat(fd.get(), &ours) < 0) {
++            throw std::system_error(
++                errno, std::system_category(), "fstat of state lock");
++        }
++        if (::stat(state_lock_.c_str(), &current) == 0 &&
++            ours.st_dev == current.st_dev && ours.st_ino == current.st_ino) {
++            return lock_holder{std::move(fd)};
++        }
+     }
+ }
+ 
+-void runtime_state::locked_state::unlock() {
+-    assert(locked_);
+-    locked_ = false;
+-    if (::flock(fd_, LOCK_UN) < 0) {
+-        throw std::system_error(
+-            errno, std::system_category(), "unlocking state lock");
++runtime_state::lock_holder runtime_state::create() {
++    std::filesystem::create_directories(state_dir_.parent_path());
++    for (;;) {
++        if (::mkdir(state_dir_.c_str(), 0700) < 0 && errno != EEXIST) {
++            throw std::system_error(errno,
++                                    std::system_category(),
++                                    "creating " + state_dir_.native());
++        }
++        auto lk = open_lock();
++        if (!lk) {
++            // Somebody has just removed it
++            continue;
++        }
++        if (exists()) {
++            throw std::runtime_error{"container " + id_ + " exists"};
++        }
++        return std::move(*lk);
+     }
+ }
+ 
+-void runtime_state::locked_state::lock() {
+-    assert(!locked_);
+-    if (::flock(fd_, LOCK_EX) < 0) {
+-        throw std::system_error(
+-            errno, std::system_category(), "locking state lock");
++std::optional<runtime_state::lock_holder> runtime_state::try_lock() {
++    auto lk = open_lock();
++    if (lk && !exists()) {
++        // A create or a delete died before or after the state file was there
++        remove_dir();
++        return std::nullopt;
+     }
+-    locked_ = true;
++    return lk;
+ }
+ 
+-runtime_state::locked_state runtime_state::create() {
+-    remove_all();
+-    std::filesystem::create_directories(state_dir_);
+-    auto fd = ::open(state_lock_.c_str(), O_RDWR | O_CREAT | O_EXLOCK);
+-    if (fd < 0) {
+-        throw std::system_error(
+-            errno, std::system_category(), "opening state lock");
++runtime_state::lock_holder runtime_state::lock() {
++    if (exists()) {
++        if (auto lk = try_lock()) {
++            return std::move(*lk);
++        }
+     }
+-    return {true, fd};
++    throw std::runtime_error("container " + id_ + " not found");
+ }
+ 
+ void runtime_state::remove_all() {
+-    if (!std::filesystem::exists(state_dir_)) {
+-        return;
+-    }
+     // Never descend into a directory here: the only one we create is the mount
+     // point for a read-only root. If that is not empty or is busy, something
+     // is still mounted there and recursing would delete the files of the
+@@ -121,25 +156,38 @@ void runtime_state::remove_all() {
+     // the state is kept if one of them cannot be removed.
+     std::vector<std::filesystem::path> files;
+     for (const auto& entry : std::filesystem::directory_iterator{state_dir_}) {
++        const auto& path = entry.path();
+         if (entry.symlink_status().type() ==
+             std::filesystem::file_type::directory) {
+-            std::filesystem::remove(entry.path());
+-        } else {
+-            files.push_back(entry.path());
++            std::filesystem::remove(path);
++        } else if (path != state_json_ && path != state_lock_) {
++            files.push_back(path);
+         }
+     }
+     for (const auto& file : files) {
+         std::filesystem::remove(file);
+     }
+-    std::filesystem::remove(state_dir_);
++    std::filesystem::remove(state_json_);
++    remove_dir();
+ }
+ 
+-void runtime_state::load() {
+-    if (!std::filesystem::is_directory(state_dir_)) {
+-        std::stringstream ss;
+-        ss << "container " << id_ << " not found";
+-        throw std::runtime_error(ss.str());
++// Remove a state directory in which there is no state. What isn't ours stays.
++void runtime_state::remove_dir() {
++    for (auto name : {"readonly_root", "start_wait", "state.json.new"}) {
++        std::filesystem::remove(state_dir_ / name);
+     }
++    // Without the lock file, someone else can start to make a new state in
++    // the directory, which then is theirs.
++    std::filesystem::remove(state_lock_);
++    if (::rmdir(state_dir_.c_str()) < 0 && errno != ENOTEMPTY &&
++        errno != ENOENT) {
++        throw std::system_error(errno,
++                                std::system_category(),
++                                "removing " + state_dir_.native());
++    }
++}
++
++void runtime_state::load() {
+     std::ifstream{state_json_} >> state_;
+ }
+ 
+@@ -194,19 +242,6 @@ json runtime_state::report() const {
+     return res;
+ }
+ 
+-runtime_state::locked_state runtime_state::lock() {
+-    auto fd = ::open(state_lock_.c_str(), O_RDWR | O_CREAT);
+-    if (fd < 0) {
+-        throw std::system_error(
+-            errno, std::system_category(), "opening state lock");
+-    }
+-    if (::flock(fd, LOCK_EX) < 0) {
+-        throw std::system_error(
+-            errno, std::system_category(), "locking state lock");
+-    }
+-    return {true, fd};
+-}
+-
+ std::optional<jail> runtime_state::find_jail() const {
+     std::string name{id_};
+     if (state_.contains("parent_jail")) {
+diff --git ocijail/main.h ocijail/main.h
+index 693c75e..fa99bf3 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -1,5 +1,8 @@
+ #pragma once
+ 
++#include <fcntl.h>
++#include <sys/file.h>
++
+ #include <filesystem>
+ #include <fstream>
+ #include <iostream>
+@@ -9,6 +12,7 @@
+ #include "CLI/CLI.hpp"
+ #include "nlohmann/json.hpp"
+ 
++#include "ocijail/fd.h"
+ #include "ocijail/jail.h"
+ 
+ namespace ocijail {
+@@ -30,15 +34,27 @@ enum class test_mode {
+ };
+ 
+ class runtime_state {
+-    struct locked_state {
+-        ~locked_state();
+-        void unlock();
+-        void lock();
+-        bool locked_;
+-        int fd_;
++   public:
++    // Holds the lock of a state until it goes out of scope. A child process
++    // shares the lock with us and has to close its own reference, or the lock
++    // is held for as long as the child runs if we die.
++    class lock_holder {
++       public:
++        explicit lock_holder(unique_fd&& fd) : fd_(std::move(fd)) {}
++        lock_holder(lock_holder&&) = default;
++        ~lock_holder() { unlock(); }
++        void unlock() {
++            if (fd_) {
++                ::flock(fd_.get(), LOCK_UN);
++                fd_.reset();
++            }
++        }
++        void close_in_child() { fd_.reset(); }
++
++       private:
++        unique_fd fd_;
+     };
+ 
+-   public:
+     // The state is kept in a directory of "state_db" which is named after the
+     // container. Throws an error if the id is not valid.
+     runtime_state(const std::filesystem::path& state_db, std::string_view id);
+@@ -64,20 +80,31 @@ class runtime_state {
+     // jail with the right name is ours.
+     std::optional<jail> find_jail() const;
+ 
+-    locked_state create();
++    // Make a new state and lock it. Throws an error if the container exists.
++    lock_holder create();
++
++    // Wait for the lock of an existing state. Returns nothing if there is no
++    // state, or not any more, and removes what is left of it.
++    std::optional<lock_holder> try_lock();
++
++    // The same, but throws an error if there is no state.
++    lock_holder lock();
++
++    // Remove the state, which has to be locked
+     void remove_all();
+     void load();
+     void save();
+     nlohmann::json report() const;
+-    locked_state lock();
+ 
+    private:
++    std::optional<lock_holder> open_lock();
++    void remove_dir();
++
+     std::string id_;
+     nlohmann::json state_;
+     std::filesystem::path state_dir_;
+     std::filesystem::path state_json_;
+     std::filesystem::path state_lock_;
+-    // int lock_fd_{-1};
+ };
+ 
+ class main_app;
+diff --git test/run_test.py test/run_test.py
+index c6a730f..bfd24de 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -453,6 +453,22 @@ class test_run(unittest.TestCase):
+             args=[cmd, "delete", "--force", self.container_id], check=True)
+         self.assertFalse(os.path.exists(state_dir))
+ 
++    def test_other_directory(self):
++        # Something which isn't a state is not touched
++        with tempfile.TemporaryDirectory() as root:
++            os.mkdir(os.path.join(root, "dir"))
++            path = os.path.join(root, "dir", "file")
++            with open(path, "w"):
++                pass
++            for args in [
++                    ["list"], ["state", "dir"], ["kill", "dir"],
++                    ["start", "dir"], ["delete", "dir"]]:
++                subprocess.run(
++                    args=[cmd, "--root", root] + args,
++                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++                self.assertEqual(
++                    os.listdir(os.path.join(root, "dir")), ["file"])
++
+     def test_status(self):
+         # The container is stopped when its process has exited, also if
+         # nobody has waited for it yet

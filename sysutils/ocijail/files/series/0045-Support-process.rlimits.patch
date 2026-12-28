@@ -1,0 +1,288 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:24:10 -0600
+Subject: [PATCH] Support process.rlimits
+
+The limits were ignored. Set them in create and exec before the user is
+changed. A limit which doesn't exist here is an error, as is one which
+the system does not allow. 18446744073709551615 is what tools like buildah
+write for no limit.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/BUILD       |   2 +
+ ocijail/process.cpp |   5 +++
+ ocijail/process.h   |   3 ++
+ ocijail/rlimits.cpp | 107 ++++++++++++++++++++++++++++++++++++++++++++
+ ocijail/rlimits.h   |  20 +++++++++
+ test/create_test.py |  19 ++++++++
+ test/run_test.py    |  28 ++++++++++++
+ 7 files changed, 184 insertions(+)
+ create mode 100644 ocijail/rlimits.cpp
+ create mode 100644 ocijail/rlimits.h
+
+diff --git ocijail/BUILD ocijail/BUILD
+index 4dea08c..83c3fca 100644
+--- ocijail/BUILD
++++ ocijail/BUILD
+@@ -34,6 +34,8 @@ cc_binary(
+         "process.h",
+         "process_info.cpp",
+         "process_info.h",
++        "rlimits.cpp",
++        "rlimits.h",
+         "rootfs.cpp",
+         "rootfs.h",
+         "start.cpp",
+diff --git ocijail/process.cpp ocijail/process.cpp
+index e8cff06..0ea9658 100644
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -124,6 +124,8 @@ process::process(const json& process_json,
+         }
+     }
+ 
++    rlimits_ = parse_rlimits(process_json);
++
+     if (process_json.contains("terminal")) {
+         if (!process_json["terminal"].is_boolean()) {
+             malformed_config("process.terminal must be a boolean");
+@@ -333,6 +335,9 @@ void process::exec(int stdin_fd, int stdout_fd, int stderr_fd) {
+     // Unblock signals
+     reset_signals();
+ 
++    // These can only be raised by root
++    set_rlimits(rlimits_);
++
+     // Set the uid, gid etc.
+     set_uid_gid();
+ 
+diff --git ocijail/process.h ocijail/process.h
+index a05a9d9..42f6f8a 100644
+--- ocijail/process.h
++++ ocijail/process.h
+@@ -4,6 +4,8 @@
+ 
+ #include "ocijail/main.h"
+ 
++#include "ocijail/rlimits.h"
++
+ namespace ocijail {
+ 
+ struct process {
+@@ -48,6 +50,7 @@ struct process {
+     uid_t uid_{0};
+     gid_t gid_{0};
+     std::optional<mode_t> umask_;
++    rlimits rlimits_;
+     bool terminal_{false};
+ };
+ 
+diff --git ocijail/rlimits.cpp ocijail/rlimits.cpp
+new file mode 100644
+index 0000000..23cb36c
+--- /dev/null
++++ ocijail/rlimits.cpp
+@@ -0,0 +1,107 @@
++#include <algorithm>
++#include <map>
++#include <string>
++#include <system_error>
++
++#include "ocijail/main.h"
++#include "ocijail/rlimits.h"
++
++using nlohmann::json;
++
++namespace ocijail {
++
++static const std::map<std::string, int> known_limits = {
++    {"RLIMIT_AS", RLIMIT_AS},
++    {"RLIMIT_CORE", RLIMIT_CORE},
++    {"RLIMIT_CPU", RLIMIT_CPU},
++    {"RLIMIT_DATA", RLIMIT_DATA},
++    {"RLIMIT_FSIZE", RLIMIT_FSIZE},
++    {"RLIMIT_KQUEUES", RLIMIT_KQUEUES},
++    {"RLIMIT_MEMLOCK", RLIMIT_MEMLOCK},
++    {"RLIMIT_NOFILE", RLIMIT_NOFILE},
++    {"RLIMIT_NPROC", RLIMIT_NPROC},
++    {"RLIMIT_NPTS", RLIMIT_NPTS},
++    {"RLIMIT_RSS", RLIMIT_RSS},
++    {"RLIMIT_SBSIZE", RLIMIT_SBSIZE},
++    {"RLIMIT_STACK", RLIMIT_STACK},
++    {"RLIMIT_SWAP", RLIMIT_SWAP},
++    {"RLIMIT_UMTXP", RLIMIT_UMTXP},
++    {"RLIMIT_VMEM", RLIMIT_VMEM},
++#ifdef RLIMIT_PIPEBUF
++    {"RLIMIT_PIPEBUF", RLIMIT_PIPEBUF},
++#endif
++#ifdef RLIMIT_VMM
++    {"RLIMIT_VMM", RLIMIT_VMM},
++#endif
++};
++
++static rlim_t to_limit(const json& entry, const char* key) {
++    if (!entry.contains(key) || !entry[key].is_number_unsigned()) {
++        malformed_config(std::string{"process.rlimits must have a number for "} +
++                         key);
++    }
++    // Ours is signed, and the largest value means that there is no limit. On
++    // Linux it is unsigned, which is what callers may use.
++    auto value = entry[key].get<uint64_t>();
++    return std::min(value, uint64_t(RLIM_INFINITY));
++}
++
++rlimits parse_rlimits(const json& process) {
++    rlimits res;
++    if (!process.contains("rlimits") || process["rlimits"].is_null()) {
++        return res;
++    }
++    if (!process["rlimits"].is_array()) {
++        malformed_config("process.rlimits must be an array");
++    }
++    for (const auto& entry : process["rlimits"]) {
++        if (!entry.is_object() || !entry.contains("type") ||
++            !entry["type"].is_string()) {
++            malformed_config("process.rlimits must be an array of limits");
++        }
++        std::string type = entry["type"];
++        auto it = known_limits.find(type);
++        if (it == known_limits.end()) {
++            malformed_config("unknown limit in process.rlimits: " + type);
++        }
++        int resource = it->second;
++        if (std::any_of(res.begin(), res.end(), [resource](const auto& limit) {
++                return limit.first == resource;
++            })) {
++            malformed_config("more than one limit in process.rlimits for " +
++                             type);
++        }
++        struct rlimit limit{.rlim_cur = to_limit(entry, "soft"),
++                            .rlim_max = to_limit(entry, "hard")};
++        if (limit.rlim_cur > limit.rlim_max) {
++            malformed_config("soft limit is above the hard limit for " + type);
++        }
++        res.emplace_back(resource, limit);
++    }
++    return res;
++}
++
++void set_rlimits(const rlimits& limits) {
++    for (const auto& [resource, limit] : limits) {
++        if (::setrlimit(resource, &limit) < 0) {
++            throw std::system_error{
++                errno, std::system_category(), "setting process.rlimits"};
++        }
++        // Some are cut off without an error at what the system allows. That is
++        // fine for "no limit", but others must be what the config says.
++        struct rlimit actual;
++        if (::getrlimit(resource, &actual) < 0) {
++            throw std::system_error{
++                errno, std::system_category(), "reading process.rlimits"};
++        }
++        if ((actual.rlim_max != limit.rlim_max &&
++             limit.rlim_max != RLIM_INFINITY) ||
++            (actual.rlim_cur != limit.rlim_cur &&
++             limit.rlim_cur != RLIM_INFINITY)) {
++            throw std::runtime_error(
++                "a limit in process.rlimits is higher than the system allows");
++        }
++    }
++}
++
++}  // namespace ocijail
+diff --git ocijail/rlimits.h ocijail/rlimits.h
+new file mode 100644
+index 0000000..c1f99da
+--- /dev/null
++++ ocijail/rlimits.h
+@@ -0,0 +1,20 @@
++#pragma once
++
++#include <sys/resource.h>
++#include <utility>
++#include <vector>
++
++#include "nlohmann/json.hpp"
++
++namespace ocijail {
++
++using rlimits = std::vector<std::pair<int, struct rlimit>>;
++
++// Validate process.rlimits. Throws an error if it is malformed or has a limit
++// which there isn't.
++rlimits parse_rlimits(const nlohmann::json& process);
++
++// Set the limits of this process. Throws an error if one is not possible.
++void set_rlimits(const rlimits& limits);
++
++}  // namespace ocijail
+diff --git test/create_test.py test/create_test.py
+index 140f3d4..da52dad 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -207,6 +207,25 @@ class test_create(unittest.TestCase):
+         c["process"]["env"] = ["NOVALUE"]
+         self.check_good_config(c)
+ 
++    def test_process_rlimits(self):
++        c = self.config()
++        good = {"type": "RLIMIT_NOFILE", "soft": 100, "hard": 200}
++        for rlimits in [
++                None, [], [good], [{**good, "hard": 2**64 - 1}],
++                [good, {**good, "type": "RLIMIT_CORE"}]]:
++            with self.subTest(rlimits=rlimits):
++                c["process"]["rlimits"] = rlimits
++                self.check_good_config(c)
++        for rlimits in [
++                "broken", {}, ["broken"], [{}], [good, good],
++                [{**good, "type": 7}], [{**good, "type": "RLIMIT_NICE"}],
++                [{**good, "soft": 300}], [{**good, "soft": -1}],
++                [{**good, "soft": "1"}], [{**good, "soft": 1.5}],
++                [{"type": "RLIMIT_NOFILE", "soft": 1}]]:
++            with self.subTest(rlimits=rlimits):
++                c["process"]["rlimits"] = rlimits
++                self.check_bad_config(c)
++
+     def test_process_env(self):
+         # if process.env is present, it must be an array of strings,
+         # each of which must be <key>=<value>
+diff --git test/run_test.py test/run_test.py
+index 9b8f765..fd7e3b5 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -382,6 +382,34 @@ class test_run(unittest.TestCase):
+         finally:
+             os.umask(old_umask)
+ 
++    def test_process_rlimits(self):
++        c = self.config()
++        c["process"]["user"] = {"uid": 1, "gid": 1}
++        c["process"]["args"] = [
++            "sh", "-c",
++            "ulimit -Sn; ulimit -Hn; ulimit -Sc; ulimit -Hc; ulimit -Ht"]
++        c["process"]["rlimits"] = [
++            {"type": "RLIMIT_NOFILE", "soft": 123, "hard": 456},
++            {"type": "RLIMIT_CORE", "soft": 0, "hard": 2**64 - 1},
++            {"type": "RLIMIT_CPU", "soft": 1000, "hard": 2000}]
++        ret, out, err = self.run_with_config(c)
++        self.assertEqual(ret, 0, err)
++        self.assertEqual(
++            out.split(), ["123", "456", "0", "unlimited", "2000"])
++
++    def test_process_rlimits_too_high(self):
++        _, c = self.rescue_root()
++        c["process"]["rlimits"] = [
++            {"type": "RLIMIT_NPROC", "soft": 1, "hard": 2**40}]
++        pid = self.create_with_config(c)
++        self.start_fails(b"ended before it could execute the program")
++        os.waitpid(pid, 0)
++        c["process"]["rlimits"] = [
++            {"type": "RLIMIT_NPROC", "soft": 2**64 - 1, "hard": 2**64 - 1}]
++        self.delete()
++        self.create_with_config(c)
++        self.start()
++
+     def test_propagate_umask(self):
+         c = self.config()
+         # If process.user.umask is not set, the caller's umask should be

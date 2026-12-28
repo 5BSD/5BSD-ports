@@ -1,0 +1,738 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:42:31 -0600
+Subject: [PATCH] Enforce the memory, CPU and process limits of a container
+ with rctl(8)
+
+FreeBSD has no cgroups, but CRI-O and others express the limits of a
+container as linux.resources. Turn them into rctl rules for the jail of the
+container:
+
+  memory.limit         memoryuse:sigkill
+  cpu.quota and period pcpu:deny
+  pids.limit           maxproc:deny
+
+What is no limit but a hint, like cpu.shares, is ignored. If there are limits
+which can't be enforced, since we don't know how or since the system has no
+resource accounting, a warning says so and the container runs without them.
+With --limit-policy=refuse this is an error. Which of them is the default can
+be chosen by building with -DOCIJAIL_LIMIT_POLICY=REFUSE.
+
+What the system can do for limits is behind an interface, so that there can be
+others than rctl.
+
+Based on upstream pull request #40 by PePe Amengual, with these differences:
+
+- Limits which that one doesn't know, for instance rdma or cpu.cpus, are
+  reported and not dropped in silence. So is memory.swap, which is not covered
+  by memoryuse. Malformed values are an error, as in the rest of the config.
+- A quota without a period has the default period of Linux instead of no
+  effect, and a large quota doesn't overflow.
+- The rules are recorded in the state before they are made. Whenever create
+  dies, delete can remove them. That one removed all rules for a jail of this
+  name when a container is created and deleted, including those which were
+  made by the administrator.
+- The rules are there before the jail is.
+
+Its unit test is replaced by tests of the resulting rules.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/BUILD         |   3 +
+ ocijail/create.cpp    |  12 ++++
+ ocijail/delete.cpp    |   2 +
+ ocijail/main.cpp      |   9 +++
+ ocijail/main.h        |  13 ++++
+ ocijail/rctl.cpp      | 153 ++++++++++++++++++++++++++++++++++++++++++
+ ocijail/resources.cpp | 136 +++++++++++++++++++++++++++++++++++++
+ ocijail/resources.h   |  76 +++++++++++++++++++++
+ test/create_test.py   |  53 +++++++++++++++
+ test/run_test.py      |  82 ++++++++++++++++++++++
+ 10 files changed, 539 insertions(+)
+ create mode 100644 ocijail/rctl.cpp
+ create mode 100644 ocijail/resources.cpp
+ create mode 100644 ocijail/resources.h
+
+diff --git ocijail/BUILD ocijail/BUILD
+index 83c3fca..a8e7fbd 100644
+--- ocijail/BUILD
++++ ocijail/BUILD
+@@ -34,6 +34,9 @@ cc_binary(
+         "process.h",
+         "process_info.cpp",
+         "process_info.h",
++        "rctl.cpp",
++        "resources.cpp",
++        "resources.h",
+         "rlimits.cpp",
+         "rlimits.h",
+         "rootfs.cpp",
+diff --git ocijail/create.cpp ocijail/create.cpp
+index 59f8530..2b86f15 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -19,6 +19,7 @@
+ #include "ocijail/mount.h"
+ #include "ocijail/process.h"
+ #include "ocijail/process_info.h"
++#include "ocijail/resources.h"
+ #include "ocijail/tty.h"
+ 
+ namespace fs = std::filesystem;
+@@ -243,6 +244,14 @@ void create::run() {
+         hook::validate_hooks(app_, config_hooks, "poststop");
+     }
+ 
++    // Limits, which we may not be able to enforce
++    resource_request resources;
++    if (config.contains("linux") && config["linux"].contains("resources")) {
++        resources = parse_resources(config["linux"]["resources"]);
++    }
++    auto controller = resource_controller::make();
++    check_unsupported(app_, *controller, resources);
++
+     // Default to setting allow.chflags but disable if we have a
+     // parent jail where this is not set.
+     bool allow_chflags = true;
+@@ -479,6 +488,8 @@ void create::run() {
+             mount_volumes(app_, state, root_path, false, config_mounts);
+         }
+ 
++        controller->prepare(state, resources, jconf);
++
+         // Create the jail for our container. If we have a parent, attach
+         // to that first.
+         unique_fd parent_lock;
+@@ -602,6 +613,7 @@ void create::run() {
+             if (created_jail) {
+                 created_jail->remove();
+             }
++            controller->release(state);
+             unmount_all(app_, state);
+             state["status"] = "stopped";
+             hook::run_hooks(app_, config_hooks, "poststop", state);
+diff --git ocijail/delete.cpp ocijail/delete.cpp
+index 8a5b52a..ca437b3 100644
+--- ocijail/delete.cpp
++++ ocijail/delete.cpp
+@@ -9,6 +9,7 @@
+ #include "hook.h"
+ #include "jail.h"
+ #include "mount.h"
++#include "resources.h"
+ 
+ namespace fs = std::filesystem;
+ 
+@@ -68,6 +69,7 @@ void delete_::run() {
+     if (auto j = state.find_jail()) {
+         j->remove();
+     }
++    resource_controller::make()->release(state);
+ 
+     unmount_all(app_, state);
+ 
+diff --git ocijail/main.cpp ocijail/main.cpp
+index 5224054..cfaeb3b 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -350,6 +350,15 @@ main_app::main_app(const std::string& title) : CLI::App(title) {
+         ->group("")
+         ->transform(CLI::CheckedTransformer(test_modes, CLI::ignore_case));
+ 
++    std::map<std::string, limit_policy> limit_policies{
++        {"warn", limit_policy::WARN},
++        {"refuse", limit_policy::REFUSE},
++    };
++    add_option("--limit-policy",
++               limit_policy_,
++               "What to do about resource limits which can't be enforced")
++        ->transform(CLI::CheckedTransformer(limit_policies, CLI::ignore_case));
++
+     std::map<std::string, log_format> log_formats{
+         {"text", log_format::TEXT},
+         {"json", log_format::JSON},
+diff --git ocijail/main.h ocijail/main.h
+index c260d2b..ab586f4 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -40,6 +40,17 @@ enum class test_mode {
+     VALIDATION,  // test config validation
+ };
+ 
++// What to do if a container has a limit which we can't enforce.
++enum class limit_policy {
++    WARN,    // log a warning
++    REFUSE,  // fail
++};
++
++// Which of them is the default can be set when this is compiled
++#ifndef OCIJAIL_LIMIT_POLICY
++#define OCIJAIL_LIMIT_POLICY WARN
++#endif
++
+ class runtime_state {
+    public:
+     // Holds the lock of a state until it goes out of scope. A child process
+@@ -149,6 +160,7 @@ class main_app : public CLI::App {
+     auto get_state_db() const { return state_db_; }
+     auto get_test_mode() const { return test_mode_; }
+     auto get_log_level() const { return log_level_; }
++    auto get_limit_policy() const { return limit_policy_; }
+     log_entry log() { return log_entry{*this, log_level::INFO}; }
+     log_entry log_warn() { return log_entry{*this, log_level::WARN}; }
+     log_entry log_debug() { return log_entry{*this, log_level::DEBUG}; }
+@@ -159,6 +171,7 @@ class main_app : public CLI::App {
+    private:
+     std::filesystem::path state_db_{"/var/run/ocijail"};
+     test_mode test_mode_{test_mode::NONE};
++    limit_policy limit_policy_{limit_policy::OCIJAIL_LIMIT_POLICY};
+     log_format log_format_{log_format::TEXT};
+     log_level log_level_{log_level::INFO};
+     std::optional<std::filesystem::path> log_file_;
+diff --git ocijail/rctl.cpp ocijail/rctl.cpp
+new file mode 100644
+index 0000000..cfe620f
+--- /dev/null
++++ ocijail/rctl.cpp
+@@ -0,0 +1,153 @@
++#include <sys/types.h>
++#include <sys/rctl.h>
++#include <algorithm>
++#include <cerrno>
++#include <map>
++#include <system_error>
++
++#include "ocijail/resources.h"
++
++using nlohmann::json;
++
++namespace ocijail {
++
++namespace {
++
++// Limits are rctl(8) rules for the container's jail:
++//
++//   memory.limit         memoryuse:sigkill. Processes are killed when the
++//                        resident memory of the jail is above the limit, like
++//                        on Linux when there is nothing to reclaim. This is
++//                        checked once per second. A rule for swapuse would
++//                        count memory which is reserved but not used, and
++//                        there are programs which reserve a lot. Denying
++//                        memoryuse only moves memory to the swap space.
++//   cpu.quota and period pcpu:deny. This is in percent of one CPU and not
++//                        exact.
++//   pids.limit           maxproc:deny
++class rctl_controller : public resource_controller {
++   public:
++    rctl_controller();
++    std::vector<std::string> unsupported(
++        const resource_request& request) override;
++    void prepare(runtime_state& state,
++                 const resource_request& request,
++                 jail::config& jconf) override;
++    void release(runtime_state& state) override;
++
++   private:
++    bool available_;
++};
++
++using rules = std::map<std::string, std::string>;
++
++}  // namespace
++
++static bool is_limit(const std::optional<int64_t>& value) {
++    return value && *value > 0;
++}
++
++rctl_controller::rctl_controller() {
++    // This fails for a system which has no resource accounting, and in a jail
++    // which was not made for it. All of rctl does then. The rules don't matter
++    // here, so it is no failure if there are more than fit into the buffer.
++    char buf[1024];
++    static const char filter[] = "jail:";
++    available_ =
++        ::rctl_get_rules(filter, sizeof(filter), buf, sizeof(buf)) == 0 ||
++        errno == ERANGE;
++}
++
++std::vector<std::string> rctl_controller::unsupported(
++    const resource_request& request) {
++    std::vector<std::string> res;
++    if (!available_) {
++        if (is_limit(request.cpu_quota)) {
++            res.push_back("cpu.quota");
++        }
++        if (is_limit(request.memory_limit)) {
++            res.push_back("memory.limit");
++        }
++        if (is_limit(request.pids_limit)) {
++            res.push_back("pids.limit");
++        }
++    }
++    if (is_limit(request.memory_swap)) {
++        res.push_back("memory.swap");
++    }
++    return res;
++}
++
++// By what they limit, so that there is only one of a kind.
++static rules make_rules(const std::string& jail_name,
++                        const resource_request& request) {
++    rules res;
++    auto add = [&](const std::string& what, uint64_t amount) {
++        res[what] =
++            "jail:" + jail_name + ":" + what + "=" + std::to_string(amount);
++    };
++    if (is_limit(request.memory_limit)) {
++        add("memoryuse:sigkill", *request.memory_limit);
++    }
++    if (is_limit(request.cpu_quota)) {
++        auto period = request.cpu_period.value_or(default_cpu_period);
++        // Rounded up, no limit would be less than one percent
++        auto percent = (__int128(*request.cpu_quota) * 100 + period - 1) / period;
++        // The kernel counts in millionths of that
++        add("pcpu:deny", std::min<__int128>(percent, INT64_MAX / 1000000));
++    }
++    if (is_limit(request.pids_limit)) {
++        add("maxproc:deny", *request.pids_limit);
++    }
++    return res;
++}
++
++static void add_rule(const std::string& rule) {
++    if (::rctl_add_rule(rule.c_str(), rule.size() + 1, nullptr, 0) < 0) {
++        throw std::system_error{
++            errno, std::system_category(), "adding rctl rule " + rule};
++    }
++}
++
++static void remove_rule(const std::string& rule) {
++    if (::rctl_remove_rule(rule.c_str(), rule.size() + 1, nullptr, 0) < 0 &&
++        errno != ESRCH && errno != ENOSYS) {
++        throw std::system_error{
++            errno, std::system_category(), "removing rctl rule " + rule};
++    }
++}
++
++void rctl_controller::prepare(runtime_state& state,
++                              const resource_request& request,
++                              jail::config& jconf) {
++    if (!available_) {
++        return;
++    }
++    auto rules =
++        make_rules(std::get<std::string>(jconf.at("name")), request);
++    if (rules.empty()) {
++        return;
++    }
++    // Rules don't go away with the jail
++    state["rctl_rules"] = rules;
++    state.save();
++    for (const auto& [what, rule] : rules) {
++        add_rule(rule);
++    }
++}
++
++void rctl_controller::release(runtime_state& state) {
++    if (!state.contains("rctl_rules")) {
++        return;
++    }
++    // Only ours, there can be others in rctl.conf(5)
++    for (const auto& [what, rule] : state["rctl_rules"].get<rules>()) {
++        remove_rule(rule);
++    }
++}
++
++std::unique_ptr<resource_controller> make_rctl_controller() {
++    return std::make_unique<rctl_controller>();
++}
++
++}  // namespace ocijail
+diff --git ocijail/resources.cpp ocijail/resources.cpp
+new file mode 100644
+index 0000000..5e078b1
+--- /dev/null
++++ ocijail/resources.cpp
+@@ -0,0 +1,136 @@
++#include <limits>
++#include <set>
++#include <stdexcept>
++#include <string>
++
++#include "ocijail/resources.h"
++
++using nlohmann::json;
++
++namespace ocijail {
++
++// Not limits, or in the case of devices, up to the rules of the devfs which is
++// mounted in the container.
++static const std::set<std::string> not_limits = {
++    "blockIO.leafWeight",
++    "blockIO.weight",
++    "blockIO.weightDevice",
++    "cpu.burst",
++    "cpu.idle",
++    "cpu.realtimePeriod",
++    "cpu.realtimeRuntime",
++    "cpu.shares",
++    "devices",
++    "memory.checkBeforeUpdate",
++    "memory.disableOOMKiller",
++    "memory.reservation",
++    "memory.swappiness",
++    "memory.useHierarchy",
++    "network.classID",
++    "network.priorities",
++};
++
++static bool asks_for_nothing(const json& value) {
++    return value.is_null() || value == 0 || value == -1 || value == false ||
++           value == "" || (value.is_structured() && value.empty());
++}
++
++// Returns nothing for zero, which means that the field was not given.
++static std::optional<int64_t> to_limit(const std::string& name,
++                                       const json& value) {
++    if (value.is_null()) {
++        return std::nullopt;
++    }
++    if (value.is_number_unsigned()) {
++        auto n = value.get<uint64_t>();
++        if (n > uint64_t(std::numeric_limits<int64_t>::max())) {
++            throw std::runtime_error("resources: " + name + " is too large");
++        }
++    }
++    if (!value.is_number_integer() || value.get<int64_t>() < -1) {
++        throw std::runtime_error("resources: bad value for " + name + ": " +
++                                 value.dump());
++    }
++    auto n = value.get<int64_t>();
++    return n == 0 ? std::nullopt : std::optional{n};
++}
++
++static void parse_resource(resource_request& request,
++                           const std::string& name,
++                           const json& value) {
++    if (name == "cpu.quota") {
++        request.cpu_quota = to_limit(name, value);
++    } else if (name == "cpu.period") {
++        request.cpu_period = to_limit(name, value);
++        if (request.cpu_period == -1) {
++            throw std::runtime_error("resources: bad value for cpu.period");
++        }
++    } else if (name == "memory.limit") {
++        request.memory_limit = to_limit(name, value);
++    } else if (name == "memory.swap") {
++        request.memory_swap = to_limit(name, value);
++    } else if (name == "pids.limit") {
++        request.pids_limit = to_limit(name, value);
++    } else if (!asks_for_nothing(value)) {
++        (not_limits.count(name) ? request.ignored : request.unsupported)
++            .push_back(name);
++    }
++}
++
++resource_request parse_resources(const json& resources) {
++    resource_request request;
++    if (resources.is_null()) {
++        return request;
++    }
++    if (!resources.is_object()) {
++        throw std::runtime_error("resources must be an object");
++    }
++    for (const auto& [section, value] : resources.items()) {
++        if (section == "cpu" || section == "memory" || section == "pids" ||
++            section == "blockIO" || section == "network") {
++            if (value.is_null()) {
++                continue;
++            }
++            if (!value.is_object()) {
++                throw std::runtime_error("resources: " + section +
++                                         " must be an object");
++            }
++            for (const auto& [key, field] : value.items()) {
++                parse_resource(request, section + "." + key, field);
++            }
++        } else {
++            parse_resource(request, section, value);
++        }
++    }
++    return request;
++}
++
++std::unique_ptr<resource_controller> resource_controller::make() {
++    return make_rctl_controller();
++}
++
++void check_unsupported(main_app& app,
++                       resource_controller& controller,
++                       const resource_request& request) {
++    for (const auto& name : request.ignored) {
++        app.log() << "ignoring resource " << name;
++    }
++
++    auto unsupported = controller.unsupported(request);
++    unsupported.insert(unsupported.end(),
++                       request.unsupported.begin(),
++                       request.unsupported.end());
++    if (unsupported.empty()) {
++        return;
++    }
++    std::string names;
++    for (const auto& name : unsupported) {
++        names += (names.empty() ? "" : ", ") + name;
++    }
++    if (app.get_limit_policy() == limit_policy::REFUSE) {
++        throw std::runtime_error("can't enforce these limits: " + names);
++    }
++    app.log_warn() << "warning: these limits are not enforced: " << names;
++}
++
++}  // namespace ocijail
+diff --git ocijail/resources.h ocijail/resources.h
+new file mode 100644
+index 0000000..40932fe
+--- /dev/null
++++ ocijail/resources.h
+@@ -0,0 +1,76 @@
++#pragma once
++
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "nlohmann/json.hpp"
++
++#include "ocijail/jail.h"
++#include "ocijail/main.h"
++
++namespace ocijail {
++
++// What linux.resources asks for. In the numbers, -1 means no limit. What was
++// not given has no value: there is no limit in create, and update leaves it as
++// it is.
++struct resource_request {
++    // In microseconds: the CPU time in each period
++    std::optional<int64_t> cpu_quota;
++    std::optional<int64_t> cpu_period;
++
++    // In bytes, memory_swap is the sum of memory and swap space
++    std::optional<int64_t> memory_limit;
++    std::optional<int64_t> memory_swap;
++
++    std::optional<int64_t> pids_limit;
++
++    // Limits which nothing here can enforce, for instance "rdma"
++    std::vector<std::string> unsupported;
++
++    // What is not a limit, for instance "cpu.shares". Without it, a container
++    // may be faster or slower, but does not get more than it should.
++    std::vector<std::string> ignored;
++};
++
++// Linux has this period if there is a quota without one.
++inline constexpr int64_t default_cpu_period = 100000;
++
++// Throws an error if this is malformed.
++resource_request parse_resources(const nlohmann::json& resources);
++
++// Enforces limits, with whatever the system has for that.
++class resource_controller {
++   public:
++    // The one which works on this system.
++    static std::unique_ptr<resource_controller> make();
++
++    virtual ~resource_controller() = default;
++
++    // Those limits of the request which this can't enforce
++    virtual std::vector<std::string> unsupported(
++        const resource_request& request) = 0;
++
++    // Set the limits of a new container, before its jail exists, and save in
++    // the state what release needs to know.
++    virtual void prepare(runtime_state& state,
++                         const resource_request& request,
++                         jail::config& jconf) = 0;
++
++    // Undo what prepare did when the jail has gone away, even if prepare did
++    // not get to its end.
++    virtual void release(runtime_state& state) = 0;
++};
++
++// This works on every FreeBSD, but there may be no resource accounting.
++std::unique_ptr<resource_controller> make_rctl_controller();
++
++// This decides what happens if there are limits which can't be enforced: we
++// throw an error or log a warning, see limit_policy.
++void check_unsupported(main_app& app,
++                       resource_controller& controller,
++                       const resource_request& request);
++
++}  // namespace ocijail
+diff --git test/create_test.py test/create_test.py
+index eba1f9c..86ea282 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -495,6 +495,59 @@ class test_create(unittest.TestCase):
+         self.assertEqual(run(c, "--log-level=warn"), ["warning"])
+         self.assertEqual(run(c, "--log-level=error"), [])
+ 
++    def test_resources(self):
++        def check(resources, good):
++            c = self.config()
++            c["linux"] = {"resources": resources}
++            (self.check_good_config if good else self.check_bad_config)(c)
++        check(None, True)
++        check({}, True)
++        check({"cpu": None, "memory": {"limit": None}}, True)
++        check({"cpu": {"quota": -1, "period": 100000}}, True)
++        for bad in [
++                [],
++                {"cpu": 1},
++                {"cpu": {"quota": "1"}},
++                {"cpu": {"quota": 1.5}},
++                {"cpu": {"period": -1}},
++                {"memory": {"limit": -2}},
++                {"memory": {"limit": 2**63}},
++                {"pids": {"limit": []}}]:
++            check(bad, False)
++
++    def test_limit_policy(self):
++        def run(resources, policy):
++            c = self.config()
++            c["linux"] = {"resources": resources}
++            with tempfile.TemporaryDirectory() as bundle_dir:
++                with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                    json.dump(c, f)
++                return subprocess.run(
++                    args=[
++                        "ocijail/ocijail", "--limit-policy", policy,
++                        "--testing=validation", "create",
++                        "--bundle", bundle_dir, "my_id"],
++                    capture_output=True, text=True)
++        # Nothing can enforce these
++        resources = {"rdma": {"mlx5_1": {"hcaHandles": 3}},
++                     "cpu": {"mems": "0"}}
++        res = run(resources, "warn")
++        self.assertEqual(res.returncode, 0)
++        self.assertIn("not enforced: cpu.mems, rdma", res.stderr)
++        res = run(resources, "refuse")
++        self.assertEqual(res.returncode, 1)
++        self.assertIn("cpu.mems, rdma", res.stderr)
++        # These are no limits, or don't limit anything
++        resources = {
++            "cpu": {"shares": 512, "quota": -1, "mems": ""},
++            "memory": {"limit": 0, "swap": -1, "swappiness": 60},
++            "pids": {"limit": -1},
++            "devices": [{"allow": False, "access": "rwm"}],
++            "hugepageLimits": []}
++        res = run(resources, "refuse")
++        self.assertEqual(res.returncode, 0)
++        self.assertIn("ignoring resource cpu.shares", res.stderr)
++
+     def test_allow_annotations(self):
+         # Known allow param with "true" is accepted
+         c = self.config()
+diff --git test/run_test.py test/run_test.py
+index 9ae1407..a5c5f71 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -40,6 +40,18 @@ def copy_rescue(path):
+             copies[ino] = dst
+     shutil.copytree("/rescue", path, copy_function=copy)
+ 
++def racct_enabled():
++    try:
++        out = subprocess.run(["sysctl", "-n", "kern.racct.enable"],
++                             capture_output=True, text=True)
++        return out.stdout.strip() == "1"
++    except OSError:
++        return False
++
++def rctl_rules(subject):
++    out = subprocess.run(["rctl", subject], capture_output=True, text=True)
++    return sorted(line for line in out.stdout.splitlines() if line)
++
+ class test_run(unittest.TestCase):
+     "End-to-end tests for running containers"
+ 
+@@ -238,6 +250,76 @@ class test_run(unittest.TestCase):
+             self.delete(False)
+             subprocess.run(["jail", "-r", parent])
+ 
++    @unittest.skipUnless(racct_enabled(), "needs kern.racct.enable=1")
++    def test_resources_rctl_rules(self):
++        # OCI linux.resources become rctl rules on the container's jail,
++        # and are removed again by delete, but others are not.
++        c = self.config()
++        c["process"]["args"] = ["sh", "-c", "exit 0"]
++        c["linux"] = {"resources": {
++            "memory": {"limit": 64 << 20},
++            "cpu": {"quota": 50000, "period": 100000, "shares": 512},
++            "pids": {"limit": 100},
++        }}
++        subject = f"jail:{self.container_id}"
++        other = f"{subject}:openfiles:deny=1000"
++        subprocess.run(["rctl", "-a", other], check=True)
++        self.addCleanup(
++            subprocess.run, ["rctl", "-r", subject], capture_output=True)
++        pid = self.create_with_config(c)
++        self.assertEqual(rctl_rules(subject), sorted([
++            f"{subject}:maxproc:deny=100",
++            f"{subject}:memoryuse:sigkill=67108864",
++            other,
++            f"{subject}:pcpu:deny=50",
++        ]))
++        self.start()
++        os.waitpid(pid, 0)
++        self.delete()
++        self.assertEqual(rctl_rules(subject), [other])
++
++    @unittest.skipUnless(racct_enabled(), "needs kern.racct.enable=1")
++    def test_resources_cpu_quota(self):
++        # Without a period it is the one of Linux, and neither rounding nor
++        # large numbers may lead to a lower limit
++        subject = f"jail:{self.container_id}"
++        for cpu, percent in [
++                ({"quota": 33300}, 34),
++                ({"quota": 1000, "period": 1000000}, 1),
++                ({"quota": 2**63 - 1, "period": 1000}, (2**63 - 1) // 10**6)]:
++            c = self.config()
++            c["process"]["args"] = ["sh"]
++            c["linux"] = {"resources": {"cpu": cpu}}
++            self.create_with_config(c)
++            self.assertEqual(
++                rctl_rules(subject), [f"{subject}:pcpu:deny={percent}"])
++            self.delete()
++
++    @unittest.skipUnless(racct_enabled(), "needs kern.racct.enable=1")
++    def test_resources_failed_create(self):
++        c = self.config()
++        c["process"]["args"] = ["/no/such/program"]
++        c["linux"] = {"resources": {"pids": {"limit": 100}}}
++        ret, _, _ = self.run_with_config(c, expected_ret=1)
++        self.assertEqual(ret, 1)
++        self.assertEqual(rctl_rules(f"jail:{self.container_id}"), [])
++
++    @unittest.skipUnless(racct_enabled(), "needs kern.racct.enable=1")
++    def test_resources_memory_kill(self):
++        # A container whose resident memory exceeds memory.limit is killed
++        # (racctd checks once per second, hence the sleep).
++        c = self.config()
++        c["process"]["args"] = [
++            sys.executable, "-c",
++            "import time; b = bytearray(256 << 20); time.sleep(10)",
++        ]
++        c["linux"] = {"resources": {"memory": {"limit": 64 << 20}}}
++        pid = self.create_with_config(c)
++        self.start()
++        _, status = os.waitpid(pid, 0)
++        self.assertTrue(os.WIFSIGNALED(status))
++        self.assertEqual(os.WTERMSIG(status), signal.SIGKILL)
++
+     def test_stdout(self):
+         c = self.config()
+         c["process"]["args"] = ["echo", "Hello", "World"]

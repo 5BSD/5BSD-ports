@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: grepjava <grepjava@gmail.com>
+Date: Fri, 23 Oct 2026 09:02:04 +0800
+Subject: [PATCH] Report the same runtime spec version from state and features.
+
+The state command always reported ociVersion 1.0.2 and features reported
+ociVersionMax 1.2.0, while create has accepted 1.3.x configs since
+d4792c3. A caller checking features would conclude that 1.3 configs are
+not supported, even though they are.
+
+Define the version once and use it for both.
+
+This is upstream pull request #30 as proposed.
+---
+ ocijail/features.cpp |  2 +-
+ ocijail/main.cpp     |  2 +-
+ ocijail/main.h       |  4 ++++
+ test/run_test.py     | 21 +++++++++++++++++++++
+ 4 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git ocijail/features.cpp ocijail/features.cpp
+index 8c71720..b0332b0 100644
+--- ocijail/features.cpp
++++ ocijail/features.cpp
+@@ -72,7 +72,7 @@ void features::run() {
+     };
+ 
+     features["ociVersionMin"] = "1.0.0";
+-    features["ociVersionMax"] = "1.2.0";
++    features["ociVersionMax"] = oci_version;
+     for (auto hook : hooks) {
+         features["hooks"].push_back(hook);
+     }
+diff --git ocijail/main.cpp ocijail/main.cpp
+index 413d2af..d8e1c2c 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -249,7 +249,7 @@ void runtime_state::save() {
+ 
+ json runtime_state::report() const {
+     json res;
+-    res["ociVersion"] = "1.0.2";
++    res["ociVersion"] = oci_version;
+     res["id"] = id_;
+     res["status"] = state_["status"];
+     if (state_["status"] != "stopped") {
+diff --git ocijail/main.h ocijail/main.h
+index 66271f6..8407370 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -18,6 +18,10 @@
+ 
+ namespace ocijail {
+ 
++// The version of the runtime spec that we implement. This is reported by
++// state and features and is the highest version that create accepts.
++inline constexpr const char* oci_version = "1.3.0";
++
+ enum class log_format {
+     TEXT,
+     JSON,
+diff --git test/run_test.py test/run_test.py
+index 481ce5f..515a3ac 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -1999,6 +1999,27 @@ class test_run(unittest.TestCase):
+         os.waitpid(pid, 0)
+         self.wait_for_jail_pids(0)
+ 
++    def test_state_oci_version(self):
++        # state and features should agree on the runtime spec version
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            c = self.config()
++            c["process"]["args"] = ["true"]
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            _, stdout, stderr = self.create(bundle_dir)
++            stdout.close()
++            stderr.close()
++            state = json.loads(subprocess.run(
++                args=[cmd, "state", self.container_id],
++                capture_output=True,
++                check=True).stdout)
++            features = json.loads(subprocess.run(
++                args=[cmd, "features"],
++                capture_output=True,
++                check=True).stdout)
++            self.assertEqual(state["ociVersion"], "1.3.0")
++            self.assertEqual(features["ociVersionMax"], "1.3.0")
++
+ if __name__ == "__main__":
+     if os.getenv("OCIJAIL_PATH"):
+         cmd = os.getenv("OCIJAIL_PATH")

@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: grepjava <grepjava@gmail.com>
+Date: Fri, 23 Oct 2026 09:39:09 +0800
+Subject: [PATCH] Fix the fractional seconds in log timestamps.
+
+The timestamp was written without a decimal point and with the
+microseconds padded to nine digits, e.g. 2026-10-23T01:35:32000643634Z,
+which is not a valid RFC 3339 time and could not be parsed by log
+consumers. Write nanoseconds after a decimal point instead.
+
+This is upstream pull request #34 as proposed.
+---
+ ocijail/main.cpp    |  8 ++++----
+ test/create_test.py | 29 +++++++++++++++++++++++++++++
+ 2 files changed, 33 insertions(+), 4 deletions(-)
+
+diff --git ocijail/main.cpp ocijail/main.cpp
+index db18b86..413d2af 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -386,13 +386,13 @@ main_app::main_app(const std::string& title) : CLI::App(title) {
+ }
+ 
+ static std::string log_timestamp() {
+-    struct ::timeval tv;
++    struct ::timespec ts;
+     struct std::tm now;
+-    gettimeofday(&tv, nullptr);
+-    gmtime_r(&tv.tv_sec, &now);
++    clock_gettime(CLOCK_REALTIME, &ts);
++    gmtime_r(&ts.tv_sec, &now);
+     std::stringstream ss;
+     ss << std::put_time(&now, "%Y-%m-%dT%H:%M:%S");
+-    ss << std::setw(9) << std::setfill('0') << tv.tv_usec << "Z";
++    ss << "." << std::setw(9) << std::setfill('0') << ts.tv_nsec << "Z";
+     return ss.str();
+ }
+ 
+diff --git test/create_test.py test/create_test.py
+index dd8e2ec..f539015 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -1,8 +1,10 @@
+ #! /usr/bin/env python
+ 
++import datetime
+ import json
+ import os
+ import os.path
++import re
+ import socket
+ import subprocess
+ import tempfile
+@@ -396,6 +398,33 @@ class test_create(unittest.TestCase):
+             c["hooks"][stage][0]["timeout"] = timeout
+             self.check_bad_config(c)
+ 
++    def test_log_timestamp(self):
++        c = self.config()
++        del c["ociVersion"]
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            log_file = os.path.join(bundle_dir, "log.json")
++            before = datetime.datetime.now(datetime.timezone.utc)
++            subprocess.run(args=[
++                "ocijail/ocijail", "--testing=validation",
++                "--log-format=json", "--log", log_file,
++                "create", "--bundle", bundle_dir, "my_id",
++            ], stderr=subprocess.DEVNULL)
++            after = datetime.datetime.now(datetime.timezone.utc)
++            with open(log_file) as f:
++                entry = json.loads(f.readline())
++
++        # The timestamp is RFC 3339 in UTC with nanoseconds
++        m = re.fullmatch(
++            r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.(\d{9})Z", entry["time"])
++        self.assertIsNotNone(m, entry["time"])
++        t = datetime.datetime.fromisoformat(m.group(1)).replace(
++            tzinfo=datetime.timezone.utc)
++        t += datetime.timedelta(microseconds=int(m.group(2)) // 1000)
++        self.assertLessEqual(before - datetime.timedelta(seconds=1), t)
++        self.assertLessEqual(t, after + datetime.timedelta(seconds=1))
++
+     def test_hooks(self):
+         # if present, hooks must be an object
+         c = self.config()

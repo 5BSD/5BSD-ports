@@ -1,0 +1,258 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:14:01 -0600
+Subject: [PATCH] Implement the timeout of hooks
+
+A hook with a timeout is killed when it takes longer, which is an error
+as for a hook which fails by itself.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/BUILD            |  1 +
+ ocijail/hook.cpp         | 25 +++++++++++++++++------
+ ocijail/process_info.cpp | 43 ++++++++++++++++++++++++++++++++++++++++
+ ocijail/process_info.h   | 19 ++++++++++++++++++
+ test/BUILD               |  1 +
+ test/create_test.py      |  3 +++
+ test/run_test.py         | 18 +++++++++++++++++
+ 7 files changed, 104 insertions(+), 6 deletions(-)
+
+diff --git ocijail/BUILD ocijail/BUILD
+index 10284ca..4dea08c 100644
+--- ocijail/BUILD
++++ ocijail/BUILD
+@@ -52,6 +52,7 @@ cc_binary(
+ 
+ exports_files(
+     [
++        "fd.h",
+         "process_info.cpp",
+         "process_info.h",
+     ],
+diff --git ocijail/hook.cpp ocijail/hook.cpp
+index 61f35d0..47033ea 100644
+--- ocijail/hook.cpp
++++ ocijail/hook.cpp
+@@ -1,10 +1,14 @@
++#include <signal.h>
++#include <sys/event.h>
+ #include <sys/mman.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
++#include <climits>
+ #include <cstring>
+ 
+ #include "ocijail/fd.h"
+ #include "ocijail/hook.h"
++#include "ocijail/process_info.h"
+ 
+ extern "C" char** environ;
+ 
+@@ -35,9 +39,6 @@ hook::hook(const json& hook_config) {
+ 
+     if (hook_config.contains("timeout")) {
+         auto& config_timeout = hook_config["timeout"];
+-        if (!config_timeout.is_number()) {
+-            malformed_config("process.env must be a number");
+-        }
+         timeout_ = config_timeout;
+     }
+ }
+@@ -82,8 +83,10 @@ void hook::validate_hooks(main_app& app,
+                 }
+             }
+         }
+-        if (hook.contains("timeout") && !hook["timeout"].is_number()) {
+-            malformed_config("hook.timeout must be a number");
++        if (hook.contains("timeout") &&
++            (!hook["timeout"].is_number_integer() || hook["timeout"] <= 0 ||
++             hook["timeout"] > INT_MAX)) {
++            malformed_config("hook.timeout must be a number of seconds");
+         }
+     }
+ }
+@@ -162,14 +165,24 @@ void hook::run(main_app& app, const runtime_state& state) {
+         ::_exit(127);
+     }
+ 
++    // Until we have waited for it, the pid is not used again
++    bool timed_out =
++        timeout_ && !process_watch{pid, NOTE_EXIT}.wait(
++                        std::chrono::seconds{*timeout_});
++    if (timed_out) {
++        ::kill(pid, SIGKILL);
++    }
+     int status;
+-    // TODO: timeout
+     while (::waitpid(pid, &status, 0) < 0) {
+         if (errno != EINTR) {
+             throw std::system_error{
+                 errno, std::system_category(), "error waiting for hook"};
+         }
+     }
++    if (timed_out) {
++        throw std::runtime_error(path_ + " did not finish in " +
++                                 std::to_string(*timeout_) + " seconds");
++    }
+     if (WIFSIGNALED(status)) {
+         throw std::runtime_error(path_ + " was killed by signal " +
+                                  std::to_string(WTERMSIG(status)));
+diff --git ocijail/process_info.cpp ocijail/process_info.cpp
+index 99c79d3..7c1ddc5 100644
+--- ocijail/process_info.cpp
++++ ocijail/process_info.cpp
+@@ -1,10 +1,13 @@
+ #include <sys/param.h>
+ 
++#include <sys/event.h>
+ #include <sys/sysctl.h>
+ #include <sys/time.h>
+ #include <sys/user.h>
++#include <algorithm>
+ #include <cerrno>
+ #include <ctime>
++#include <string>
+ #include <system_error>
+ 
+ #include "ocijail/process_info.h"
+@@ -75,6 +78,46 @@ int64_t process_info::now() {
+     return int64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
+ }
+ 
++process_watch::process_watch(pid_t pid, unsigned events) : kq_(::kqueue()) {
++    struct kevent change;
++    EV_SET(&change, pid, EVFILT_PROC, EV_ADD, events, 0, nullptr);
++    if (!kq_ || ::kevent(kq_.get(), &change, 1, nullptr, 0, nullptr) < 0) {
++        throw std::system_error{errno,
++                                std::system_category(),
++                                "watching process " + std::to_string(pid)};
++    }
++}
++
++std::optional<unsigned> process_watch::wait(
++    std::optional<std::chrono::seconds> timeout) {
++    using clock = std::chrono::steady_clock;
++    auto end = clock::now() + timeout.value_or(std::chrono::seconds{0});
++    for (;;) {
++        timespec left{};
++        if (timeout) {
++            auto ns = std::max(
++                std::chrono::nanoseconds{end - clock::now()},
++                std::chrono::nanoseconds{0});
++            auto s = std::chrono::duration_cast<std::chrono::seconds>(ns);
++            left.tv_sec = s.count();
++            left.tv_nsec = (ns - s).count();
++        }
++        struct kevent event;
++        auto n = ::kevent(
++            kq_.get(), nullptr, 0, &event, 1, timeout ? &left : nullptr);
++        if (n > 0) {
++            return event.fflags;
++        }
++        if (n == 0) {
++            return std::nullopt;
++        }
++        if (errno != EINTR) {
++            throw std::system_error{
++                errno, std::system_category(), "waiting for a process"};
++        }
++    }
++}
++
+ std::optional<process_info> process_info::get(pid_t pid) {
+     auto res = query(KERN_PROC_PID, pid);
+     if (res.empty()) {
+diff --git ocijail/process_info.h ocijail/process_info.h
+index d665211..fcd166b 100644
+--- ocijail/process_info.h
++++ ocijail/process_info.h
+@@ -1,10 +1,13 @@
+ #pragma once
+ 
+ #include <sys/types.h>
++#include <chrono>
+ #include <cstdint>
+ #include <optional>
+ #include <vector>
+ 
++#include "ocijail/fd.h"
++
+ namespace ocijail {
+ 
+ // What the kernel says about a process.
+@@ -28,4 +31,20 @@ struct process_info {
+     static std::vector<process_info> list();
+ };
+ 
++// Waits for something to happen to a process, which it doesn't miss if it was
++// quicker than us.
++class process_watch {
++   public:
++    // "events" are the flags of EVFILT_PROC, see kevent(2). Throws an error
++    // with ESRCH if there is no such process.
++    process_watch(pid_t pid, unsigned events);
++
++    // Returns the events which have happened, or nothing after the timeout.
++    std::optional<unsigned> wait(
++        std::optional<std::chrono::seconds> timeout = std::nullopt);
++
++   private:
++    unique_fd kq_;
++};
++
+ }  // namespace ocijail
+diff --git test/BUILD test/BUILD
+index e750e96..ce12b50 100644
+--- test/BUILD
++++ test/BUILD
+@@ -33,6 +33,7 @@ cc_test(
+     ],
+     srcs = [
+         "process_info_test.cpp",
++        "//ocijail:fd.h",
+         "//ocijail:process_info.cpp",
+         "//ocijail:process_info.h",
+     ],
+diff --git test/create_test.py test/create_test.py
+index 9f827eb..dd8e2ec 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -392,6 +392,9 @@ class test_create(unittest.TestCase):
+             }
+         ]}
+         self.check_good_config(c)
++        for timeout in [0, -1, 1.5, 2**31]:
++            c["hooks"][stage][0]["timeout"] = timeout
++            self.check_bad_config(c)
+ 
+     def test_hooks(self):
+         # if present, hooks must be an object
+diff --git test/run_test.py test/run_test.py
+index 964816d..efd8317 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -1003,6 +1003,24 @@ class test_run(unittest.TestCase):
+                         capture_output=True)
+                     self.assertNotEqual(ret.returncode, 0)
+ 
++    def test_hook_timeout(self):
++        for command, timeout, ok in [("sleep 100", 1, False), ("sleep 1", 100, True)]:
++            with self.subTest(command=command):
++                _, c = self.rescue_root()
++                c["hooks"] = {
++                    "createRuntime": [{
++                        "path": "/bin/sh",
++                        "args": ["sh", "-c", f"exec {command}"],
++                        "timeout": timeout}]}
++                start = time.monotonic()
++                if ok:
++                    self.create_with_config(c)
++                else:
++                    ret, _, _ = self.run_with_config(c, expected_ret=1)
++                    self.assertEqual(ret, 1)
++                self.assertGreaterEqual(time.monotonic() - start, 1)
++                self.assertLess(time.monotonic() - start, 60)
++
+     def start_fails(self, message):
+         ret = subprocess.run(
+             args=[cmd, "start", self.container_id], capture_output=True)

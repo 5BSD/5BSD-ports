@@ -1,0 +1,494 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:37:19 -0600
+Subject: [PATCH] Identify the container's process by its start time
+
+check_status decided whether the container process was still alive with
+kill(pid, 0). Once the process has exited, its pid can be reused by an
+unrelated process, after which the container would be reported as created
+or running indefinitely, and delete or kill would signal the wrong
+process.
+
+Record the start time of the container process and treat the container as
+stopped if the process with that pid has a different start time or has
+exited and is only waiting for its parent. The state of older versions
+has no start time, so compare the jail of the process for those.
+
+Based on upstream pull request #32 by grepjava. That one records the
+start time as time of day. The kernel derives it from the boot time,
+which moves with the clock, so every container would be stopped for good
+as soon as someone sets the clock. Record the uptime.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/BUILD              |  10 ++++
+ ocijail/create.cpp         |   4 ++
+ ocijail/main.cpp           |  20 ++++++--
+ ocijail/main.h             |   3 ++
+ ocijail/process_info.cpp   |  80 +++++++++++++++++++++++++++++
+ ocijail/process_info.h     |  28 ++++++++++
+ test/BUILD                 |  13 +++++
+ test/process_info_test.cpp | 101 +++++++++++++++++++++++++++++++++++++
+ test/run_test.py           |  71 ++++++++++++++++++++++++++
+ 9 files changed, 327 insertions(+), 3 deletions(-)
+ create mode 100644 ocijail/process_info.cpp
+ create mode 100644 ocijail/process_info.h
+ create mode 100644 test/process_info_test.cpp
+
+diff --git ocijail/BUILD ocijail/BUILD
+index 1b6cd1a..d2ba4bf 100644
+--- ocijail/BUILD
++++ ocijail/BUILD
+@@ -30,6 +30,8 @@ cc_binary(
+         "mount.h",
+         "process.cpp",
+         "process.h",
++        "process_info.cpp",
++        "process_info.h",
+         "rootfs.cpp",
+         "rootfs.h",
+         "start.cpp",
+@@ -45,3 +47,11 @@ cc_binary(
+     ],
+     visibility = ["//visibility:public"],
+ )
++
++exports_files(
++    [
++        "process_info.cpp",
++        "process_info.h",
++    ],
++    visibility = ["//test:__pkg__"],
++)
+diff --git ocijail/create.cpp ocijail/create.cpp
+index 37c6c82..f8374c1 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -17,6 +17,7 @@
+ #include "ocijail/jail.h"
+ #include "ocijail/mount.h"
+ #include "ocijail/process.h"
++#include "ocijail/process_info.h"
+ #include "ocijail/tty.h"
+ 
+ namespace fs = std::filesystem;
+@@ -521,6 +522,9 @@ void create::run() {
+             std::ofstream{*pid_file_} << pid;
+         }
+         state["pid"] = pid;
++        if (auto info = process_info::get(pid)) {
++            state["pid_start_time"] = info->start_time;
++        }
+         state.save();
+ 
+         hook::run_hooks(app_, config_hooks, "createRuntime", state);
+diff --git ocijail/main.cpp ocijail/main.cpp
+index a39e39a..2d5ba95 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -13,6 +13,7 @@
+ #include "ocijail/kill.h"
+ #include "ocijail/list.h"
+ #include "ocijail/main.h"
++#include "ocijail/process_info.h"
+ #include "ocijail/start.h"
+ #include "ocijail/state.h"
+ 
+@@ -210,6 +211,21 @@ std::optional<jail> runtime_state::find_jail() const {
+     return std::nullopt;
+ }
+ 
++bool runtime_state::is_process_alive() const {
++    if (!state_.contains("pid")) {
++        return false;
++    }
++    auto info = process_info::get(state_["pid"]);
++    if (!info) {
++        return false;
++    }
++    // The pid may have been reused. States of older versions only have the jid
++    // to tell.
++    return state_.contains("pid_start_time")
++               ? info->start_time == state_["pid_start_time"]
++               : info->jid == state_["jid"];
++}
++
+ void runtime_state::check_status() {
+     // create holds the lock until the container is created, so if we have
+     // it while the container is still being created, create has died.
+@@ -218,9 +234,7 @@ void runtime_state::check_status() {
+         save();
+     }
+     if (state_["status"] == "created" || state_["status"] == "running") {
+-        // Without its jail the container has stopped, and its pid may have
+-        // been reused.
+-        if (!find_jail() || (::kill(state_["pid"], 0) < 0 && errno == ESRCH)) {
++        if (!find_jail() || !is_process_alive()) {
+             state_["status"] = "stopped";
+             save();
+         }
+diff --git ocijail/main.h ocijail/main.h
+index 1a23b5e..693c75e 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -55,6 +55,9 @@ class runtime_state {
+     auto& get_state_dir() const { return state_dir_; }
+     void check_status();
+ 
++    // Whether the process which create made for the container still exists
++    bool is_process_alive() const;
++
+     // The container's jail, unless it has gone away. The recorded jid is not
+     // enough, it can have been reused, for instance after a reboot. If create
+     // died before it could record the jid, the root directory tells whether a
+diff --git ocijail/process_info.cpp ocijail/process_info.cpp
+new file mode 100644
+index 0000000..7d1ad59
+--- /dev/null
++++ ocijail/process_info.cpp
+@@ -0,0 +1,80 @@
++#include <sys/param.h>
++
++#include <sys/sysctl.h>
++#include <sys/time.h>
++#include <sys/user.h>
++#include <cerrno>
++#include <system_error>
++
++#include "ocijail/process_info.h"
++
++namespace ocijail {
++
++static int64_t to_usec(const timeval& tv) {
++    return int64_t(tv.tv_sec) * 1000000 + tv.tv_usec;
++}
++
++static int64_t get_boot_time() {
++    int mib[] = {CTL_KERN, KERN_BOOTTIME};
++    timeval tv;
++    size_t len = sizeof(tv);
++    if (::sysctl(mib, 2, &tv, &len, nullptr, 0) < 0) {
++        throw std::system_error{
++            errno, std::system_category(), "reading the boot time"};
++    }
++    return to_usec(tv);
++}
++
++static std::vector<process_info> query(int op, int arg) {
++    int mib[] = {CTL_KERN, KERN_PROC, op, arg};
++    u_int miblen = op == KERN_PROC_PROC ? 3 : 4;
++    std::vector<kinfo_proc> procs(1);
++    // The kernel adds the boot time to the start times. Setting the clock
++    // changes it, so make sure that we subtract the same.
++    int64_t boot_time;
++    do {
++        boot_time = get_boot_time();
++        size_t len;
++        for (;;) {
++            len = procs.size() * sizeof(kinfo_proc);
++            if (::sysctl(mib, miblen, procs.data(), &len, nullptr, 0) == 0) {
++                break;
++            }
++            if (errno == ESRCH) {
++                return {};
++            }
++            if (errno != ENOMEM) {
++                throw std::system_error{
++                    errno, std::system_category(), "listing processes"};
++            }
++            procs.resize(procs.size() * 2);
++        }
++        procs.resize(len / sizeof(kinfo_proc));
++        if (procs.empty()) {
++            return {};
++        }
++    } while (boot_time != get_boot_time());
++
++    std::vector<process_info> res;
++    for (const auto& kp : procs) {
++        if (kp.ki_stat != SZOMB) {
++            res.push_back(
++                {kp.ki_pid, kp.ki_jid, to_usec(kp.ki_start) - boot_time});
++        }
++    }
++    return res;
++}
++
++std::optional<process_info> process_info::get(pid_t pid) {
++    auto res = query(KERN_PROC_PID, pid);
++    if (res.empty()) {
++        return std::nullopt;
++    }
++    return res[0];
++}
++
++std::vector<process_info> process_info::list() {
++    return query(KERN_PROC_PROC, 0);
++}
++
++}  // namespace ocijail
+diff --git ocijail/process_info.h ocijail/process_info.h
+new file mode 100644
+index 0000000..c4010d9
+--- /dev/null
++++ ocijail/process_info.h
+@@ -0,0 +1,28 @@
++#pragma once
++
++#include <sys/types.h>
++#include <cstdint>
++#include <optional>
++#include <vector>
++
++namespace ocijail {
++
++// What the kernel says about a process.
++struct process_info {
++    pid_t pid;
++    int jid;
++
++    // In microseconds of uptime, not as a time of day, which would change for
++    // running processes whenever the clock is set. Together with the pid this
++    // identifies a process.
++    int64_t start_time;
++
++    // Returns nothing if there is no such process. One which has exited and
++    // has not been waited for yet doesn't count.
++    static std::optional<process_info> get(pid_t pid);
++
++    // All processes which the caller can see.
++    static std::vector<process_info> list();
++};
++
++}  // namespace ocijail
+diff --git test/BUILD test/BUILD
+index 4beb821..e750e96 100644
+--- test/BUILD
++++ test/BUILD
+@@ -3,6 +3,7 @@ test_suite(
+     tests = [
+         ":create_test",
+         ":exec_test",
++        ":process_info_test",
+     ],
+ )
+ 
+@@ -25,6 +26,18 @@ py_test(
+     data = ["//ocijail:ocijail"],
+ )
+ 
++cc_test(
++    name = "process_info_test",
++    copts = [
++        "-std=c++20",
++    ],
++    srcs = [
++        "process_info_test.cpp",
++        "//ocijail:process_info.cpp",
++        "//ocijail:process_info.h",
++    ],
++)
++
+ py_binary(
+     name = "run_test",
+     srcs = ["run_test.py"],
+diff --git test/process_info_test.cpp test/process_info_test.cpp
+new file mode 100644
+index 0000000..a5bb15d
+--- /dev/null
++++ test/process_info_test.cpp
+@@ -0,0 +1,101 @@
++// The start times of processes with a clock that is set while they run. This
++// takes the place of the kernel, which not everybody lets set the clock.
++#include <sys/param.h>
++
++#include <sys/sysctl.h>
++#include <sys/time.h>
++#include <sys/user.h>
++#include <cerrno>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <iostream>
++
++#include "ocijail/process_info.h"
++
++using ocijail::process_info;
++
++static constexpr int64_t second = 1000000;
++
++// In microseconds, as time of day and as uptime
++static int64_t boot_time = 1700000000 * second + 999999;
++static int64_t start_time = 4711 * second + 123456;
++
++// Set the clock by this much after so many more queries
++static int64_t step;
++static int queries_before_step = -1;
++
++static timeval to_timeval(int64_t usec) {
++    return {.tv_sec = usec / second, .tv_usec = usec % second};
++}
++
++extern "C" int sysctl(const int* name,
++                      u_int namelen,
++                      void* old,
++                      size_t* oldlen,
++                      const void*,
++                      size_t) {
++    auto reply = [&](const auto& value) {
++        if (*oldlen < sizeof(value)) {
++            errno = ENOMEM;
++            return -1;
++        }
++        std::memcpy(old, &value, sizeof(value));
++        *oldlen = sizeof(value);
++        if (queries_before_step >= 0 && queries_before_step-- == 0) {
++            boot_time += step;
++        }
++        return 0;
++    };
++    if (namelen >= 2 && name[0] == CTL_KERN && name[1] == KERN_BOOTTIME) {
++        return reply(to_timeval(boot_time));
++    }
++    if (namelen >= 3 && name[0] == CTL_KERN && name[1] == KERN_PROC) {
++        kinfo_proc kp{};
++        kp.ki_pid = 42;
++        kp.ki_stat = SSLEEP;
++        kp.ki_start = to_timeval(boot_time + start_time);
++        return reply(kp);
++    }
++    errno = ENOENT;
++    return -1;
++}
++
++static void check(bool ok, const char* what) {
++    if (!ok) {
++        std::cerr << "FAIL: " << what << "\n";
++        std::exit(1);
++    }
++}
++
++int main() {
++    auto before = process_info::get(42);
++    check(before && before->start_time == start_time, "it is the uptime");
++
++    for (auto by : {3600 * second, -7200 * second, int64_t(1), -second / 2}) {
++        boot_time += by;
++        check(process_info::get(42)->start_time == before->start_time,
++              "the same after the clock was set");
++        check(process_info::list().at(0).start_time == before->start_time,
++              "the same in the list of all");
++    }
++
++    // At any moment while we ask
++    for (auto by : {3600 * second, -3600 * second}) {
++        for (int i = 0; i < 5; i++) {
++            step = by;
++            queries_before_step = i;
++            check(process_info::get(42)->start_time == before->start_time,
++                  "the same if the clock is set meanwhile");
++            queries_before_step = -1;
++        }
++    }
++
++    // Another process gets the pid at the same time of day, once more, after
++    // the clock was set back
++    boot_time -= 60 * second;
++    start_time += 60 * second;
++    check(process_info::get(42)->start_time != before->start_time,
++          "another process is not the same");
++    std::cout << "PASS\n";
++}
+diff --git test/run_test.py test/run_test.py
+index 52193c4..e351d07 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -7,10 +7,12 @@ import os
+ import os.path
+ import secrets
+ import shutil
++import signal
+ import socket
+ import subprocess
+ import sys
+ import tempfile
++import time
+ import unittest
+ 
+ cmd = "ocijail/ocijail"
+@@ -426,6 +428,75 @@ class test_run(unittest.TestCase):
+             ret, _, _ = self.run_with_config(c)
+             self.assertEqual(ret, 99)
+ 
++    def get_status(self):
++        ret = subprocess.run(
++            args=[cmd, "state", self.container_id],
++            capture_output=True, check=True)
++        return json.loads(ret.stdout)["status"]
++
++    def test_status(self):
++        # The container is stopped when its process has exited, also if
++        # nobody has waited for it yet
++        _, c = self.rescue_root()
++        pid = self.create_with_config(c)
++        self.assertEqual(self.get_status(), "created")
++        self.start()
++        self.assertEqual(self.get_status(), "running")
++        os.kill(pid, signal.SIGKILL)
++        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
++        self.assertEqual(self.get_status(), "stopped")
++        os.waitpid(pid, 0)
++        self.assertEqual(self.get_status(), "stopped")
++
++    def test_clock(self):
++        # A container stays what it is if someone sets the clock. This changes
++        # the clock of the machine, so it has to be asked for.
++        if not os.getenv("OCIJAIL_TEST_CLOCK"):
++            self.skipTest(
++                "OCIJAIL_TEST_CLOCK is not set, only process_info_test covers this")
++        _, c = self.rescue_root()
++        self.create_with_config(c)
++        for step in [3600, -3600]:
++            now = time.clock_gettime(time.CLOCK_REALTIME)
++            try:
++                time.clock_settime(time.CLOCK_REALTIME, now + step)
++            except PermissionError:
++                self.skipTest(
++                    "root may not set the clock here, only process_info_test "
++                    "covers this")
++            self.assertEqual(self.get_status(), "created")
++
++    def test_stopped_pid_reuse(self):
++        c = self.config()
++        c["process"]["args"] = ["sh", "-c", "exit 0"]
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            pid, stdout, stderr = self.create(bundle_dir)
++            stdout.close()
++            stderr.close()
++            os.kill(pid, 9)
++            os.waitpid(pid, os.WEXITED)
++
++            # Simulate the container's pid being reused by an unrelated
++            # process.
++            with subprocess.Popen(["sleep", "60"]) as decoy:
++                try:
++                    state_json = os.path.join(
++                        "/var/run/ocijail", self.container_id, "state.json")
++                    with open(state_json) as f:
++                        state = json.load(f)
++                    state["pid"] = decoy.pid
++                    with open(state_json, "w") as f:
++                        json.dump(state, f)
++                    ret = subprocess.run(
++                        args=[cmd, "state", self.container_id],
++                        capture_output=True)
++                    self.assertEqual(ret.returncode, 0)
++                    self.assertEqual(json.loads(ret.stdout)["status"], "stopped")
++                finally:
++                    decoy.kill()
++
+     def test_hook_prestart(self):
+         with tempfile.TemporaryDirectory() as scratch:
+             c = self.config()

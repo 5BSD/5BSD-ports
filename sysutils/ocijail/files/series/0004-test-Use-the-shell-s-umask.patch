@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 18:25:50 -0600
+Subject: [PATCH] test: Use the shell's umask
+
+umask is a part of the shell, and not every system has a program which
+runs the shell for it.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ test/run_test.py | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git test/run_test.py test/run_test.py
+index f1ab279..0eb2591 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -194,7 +194,7 @@ class test_run(unittest.TestCase):
+         # the container
+         c["process"]["user"] = {"uid": 0, "gid": 0}
+         c["process"]["user"]["umask"] = 0o022
+-        c["process"]["args"] = ["umask"]
++        c["process"]["args"] = ["sh", "-c", "umask"]
+         ret, out, _ = self.run_with_config(c)
+         self.assertEqual(ret, 0)
+         self.assertEqual(out.strip(), "0022")
+@@ -204,7 +204,7 @@ class test_run(unittest.TestCase):
+         # If process.user.umask is not set, the caller's umask should be
+         # propagated to the container
+         old_umask = os.umask(0o011)
+-        c["process"]["args"] = ["umask"]
++        c["process"]["args"] = ["sh", "-c", "umask"]
+         ret, out, _ = self.run_with_config(c)
+         self.assertEqual(ret, 0)
+         self.assertEqual(out.strip(), "0011")

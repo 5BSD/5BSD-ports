@@ -1,0 +1,226 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:53:20 -0600
+Subject: [PATCH] Don't wait for the lock to read a state
+
+A hook which called "ocijail state" waited forever, since the command
+which ran the hook has the lock. So did "list" with a container whose
+hook took long. The state file is always complete, so read it without the
+lock in state, list, kill and exec, and no longer write to it there: that
+the container has stopped can be found out again. If a state says that
+the container is being created, try to get the lock to see if that is
+still true.
+
+list goes on if it can't read one of the states.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/exec.cpp  |  4 +---
+ ocijail/kill.cpp  |  4 +---
+ ocijail/list.cpp  | 21 +++++++++++++++------
+ ocijail/main.cpp  | 21 ++++++++++++++++++---
+ ocijail/main.h    |  8 ++++++++
+ ocijail/state.cpp |  6 +-----
+ test/run_test.py  | 39 +++++++++++++++++++++++++++++++++++++++
+ 7 files changed, 83 insertions(+), 20 deletions(-)
+
+diff --git ocijail/exec.cpp ocijail/exec.cpp
+index 9b2ece3..690d1cd 100644
+--- ocijail/exec.cpp
++++ ocijail/exec.cpp
+@@ -62,9 +62,7 @@ void exec::run() {
+     }
+ 
+     auto state = app_.get_runtime_state(id_);
+-    auto lk = state.lock();
+-    state.load();
+-    state.check_status();
++    state.load_unlocked();
+ 
+     auto j = state.find_jail();
+     if (!j || (state["status"] != "created" && state["status"] != "running")) {
+diff --git ocijail/kill.cpp ocijail/kill.cpp
+index 795b12d..cb1e802 100644
+--- ocijail/kill.cpp
++++ ocijail/kill.cpp
+@@ -101,9 +101,7 @@ void kill::run() {
+     int signum = signame_ ? parse_signal(*signame_) : SIGTERM;
+ 
+     auto state = app_.get_runtime_state(id_);
+-    auto lk = state.lock();
+-    state.load();
+-    state.check_status();
++    state.load_unlocked();
+ 
+     if (all_) {
+         // Processes can outlive the container process, so this works in any
+diff --git ocijail/list.cpp ocijail/list.cpp
+index 2ee0e97..61f313a 100644
+--- ocijail/list.cpp
++++ ocijail/list.cpp
+@@ -44,14 +44,23 @@ void list::run() {
+             max_id_width = id.size();
+         }
+         auto state = app_.get_runtime_state(id);
+-        if (auto lk = state.exists() ? state.try_lock() : std::nullopt) {
+-            state.load();
+-            state.check_status();
+-            if (state["status"] == "stopped") {
+-                state["pid"] = 0;
++        if (!state.exists()) {
++            continue;
++        }
++        try {
++            state.load_unlocked();
++        } catch (const std::exception& e) {
++            // It may just have been deleted
++            if (state.exists()) {
++                app_.log_error(std::runtime_error(
++                    "reading state of " + id + ": " + e.what()));
+             }
+-            states.emplace(id, state);
++            continue;
++        }
++        if (state["status"] == "stopped" || !state.contains("pid")) {
++            state["pid"] = 0;
+         }
++        states.emplace(id, state);
+     }
+ 
+     if (format_ == list_format::LIST_TABLE) {
+diff --git ocijail/main.cpp ocijail/main.cpp
+index e72e0ba..576d1c4 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -188,7 +188,24 @@ void runtime_state::remove_dir() {
+ }
+ 
+ void runtime_state::load() {
+-    std::ifstream{state_json_} >> state_;
++    std::ifstream f{state_json_};
++    if (!f) {
++        throw std::runtime_error("container " + id_ + " not found");
++    }
++    f >> state_;
++}
++
++void runtime_state::load_unlocked() {
++    load();
++    if (state_["status"] == "creating") {
++        // Find out if create is still at it, in which case it has the lock
++        unique_fd fd{::open(state_lock_.c_str(), O_RDWR | O_CLOEXEC)};
++        if (fd ? ::flock(fd.get(), LOCK_SH | LOCK_NB) < 0 : errno != ENOENT) {
++            return;
++        }
++        load();
++    }
++    check_status();
+ }
+ 
+ void runtime_state::save() {
+@@ -289,12 +306,10 @@ void runtime_state::check_status() {
+     // it while the container is still being created, create has died.
+     if (state_["status"] == "creating") {
+         state_["status"] = "stopped";
+-        save();
+     }
+     if (state_["status"] == "created" || state_["status"] == "running") {
+         if (!find_jail() || !is_process_alive()) {
+             state_["status"] = "stopped";
+-            save();
+         }
+     }
+ }
+diff --git ocijail/main.h ocijail/main.h
+index fa99bf3..aeea3e5 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -69,6 +69,9 @@ class runtime_state {
+         return std::filesystem::is_regular_file(state_json_);
+     }
+     auto& get_state_dir() const { return state_dir_; }
++
++    // Change the status to "stopped" if there is no process any more. This
++    // expects that we have the lock.
+     void check_status();
+ 
+     // Whether the process which create made for the container still exists
+@@ -93,6 +96,11 @@ class runtime_state {
+     // Remove the state, which has to be locked
+     void remove_all();
+     void load();
++
++    // Load the state and check its status without waiting for the lock. This is
++    // for commands which don't change anything. They can be called by a hook,
++    // while the command which runs the hook has the lock.
++    void load_unlocked();
+     void save();
+     nlohmann::json report() const;
+ 
+diff --git ocijail/state.cpp ocijail/state.cpp
+index 11ef982..61cad22 100644
+--- ocijail/state.cpp
++++ ocijail/state.cpp
+@@ -25,11 +25,7 @@ state::state(main_app& app) : app_(app) {
+ 
+ void state::run() {
+     auto state = app_.get_runtime_state(id_);
+-    auto lk = state.lock();
+-    state.load();
+-
+-    // update state
+-    state.check_status();
++    state.load_unlocked();
+ 
+     std::cout << state.report();
+ }
+diff --git test/run_test.py test/run_test.py
+index bfd24de..796fd9a 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -453,6 +453,45 @@ class test_run(unittest.TestCase):
+             args=[cmd, "delete", "--force", self.container_id], check=True)
+         self.assertFalse(os.path.exists(state_dir))
+ 
++    def test_commands_in_hooks(self):
++        # Hooks can ask for the state and send signals
++        for phase in [
++                "createRuntime", "createContainer", "poststart", "poststop"]:
++            with self.subTest(phase=phase), \
++                 tempfile.NamedTemporaryFile(mode="r") as out:
++                _, c = self.rescue_root()
++                path = os.path.abspath(cmd)
++                hook = " && ".join([
++                    f"{path} state {self.container_id} >{out.name}",
++                    f"{path} list >/dev/null",
++                    f"{path} kill {self.container_id} 0"])
++                c["hooks"] = {
++                    phase: [
++                        {"path": "/bin/sh", "args": ["sh", "-c", hook]}]}
++                c["process"]["args"] = ["sleep", "0"]
++                ret, _, err = self.run_with_config(c)
++                self.assertEqual(ret, 0, err)
++                self.delete()
++                self.assertEqual(json.load(out)["id"], self.container_id)
++
++    def test_unreadable_state(self):
++        # One which can't be read doesn't hide the others
++        _, c = self.rescue_root()
++        self.create_with_config(c)
++        state_dir = "/var/run/ocijail/ocijail_test_unreadable"
++        os.mkdir(state_dir)
++        try:
++            with open(os.path.join(state_dir, "state.json"), "w") as f:
++                f.write("{")
++            ret = subprocess.run(
++                args=[cmd, "list", "--format", "json"],
++                capture_output=True, check=True)
++            self.assertIn(
++                self.container_id, [c["id"] for c in json.loads(ret.stdout)])
++            self.assertIn(b"ocijail_test_unreadable", ret.stderr)
++        finally:
++            shutil.rmtree(state_dir)
++
+     def test_other_directory(self):
+         # Something which isn't a state is not touched
+         with tempfile.TemporaryDirectory() as root:

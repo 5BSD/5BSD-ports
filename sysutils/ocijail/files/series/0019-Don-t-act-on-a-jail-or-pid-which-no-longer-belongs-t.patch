@@ -1,0 +1,338 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:36:23 -0600
+Subject: [PATCH] Don't act on a jail or pid which no longer belongs to the
+ container
+
+When a container's jail has gone away, for instance after a reboot with
+the state kept, its recorded jid and pid may since have been reused.
+delete then removed whichever jail had the jid, and kill, exec and delete
+could signal or enter an unrelated process or jail, since kill and exec
+did not check the container's status at all.
+
+Only treat a jail as the container's if it has the container's name as
+well as the recorded jid, and consider the container stopped if there is
+no such jail. kill and exec now check the status first, and exec fails if
+the container is not running, as with crun.
+
+A create which was killed before it could record the jid left the jail
+behind. Find it by its name, but only if its root is ours.
+
+Based on upstream pull request #37 by grepjava. That one treats any error
+of jail_get as if the jail was gone, and its test does not get as far as
+trying to enter the jail.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/create.cpp |  8 ++---
+ ocijail/delete.cpp |  6 ++--
+ ocijail/exec.cpp   | 10 ++++--
+ ocijail/jail.h     | 11 ++++++
+ ocijail/kill.cpp   |  1 +
+ ocijail/main.cpp   | 31 ++++++++++++++++-
+ ocijail/main.h     |  9 +++++
+ test/run_test.py   | 84 ++++++++++++++++++++++++++++++++++++++++++++++
+ 8 files changed, 147 insertions(+), 13 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index a61b6ad..37c6c82 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -344,11 +344,8 @@ void create::run() {
+     for (const auto& param : allow_params) {
+         jconf.set(param);
+     }
+-    if (root_readonly) {
+-        jconf.set("path", readonly_root_path);
+-    } else {
+-        jconf.set("path", root_path);
+-    }
++    const auto& jail_path = root_readonly ? readonly_root_path : root_path;
++    jconf.set("path", jail_path);
+     if (vnet == jail::NEW) {
+         jconf.set("vnet", vnet);
+     } else {
+@@ -435,6 +432,7 @@ void create::run() {
+     state["root_path"] = root_path;
+     state["bundle"] = bundle_path_;
+     state["config"] = config;
++    state["jail_path"] = fs::absolute(jail_path);
+     state["status"] = "creating";
+     if (parent_jail) {
+         state["parent_jail"] = *parent_jail;
+diff --git ocijail/delete.cpp ocijail/delete.cpp
+index af3f345..c30df1a 100644
+--- ocijail/delete.cpp
++++ ocijail/delete.cpp
+@@ -69,10 +69,8 @@ void delete_::run() {
+         throw std::runtime_error(ss.str());
+     }
+ 
+-    // A create which died may not have got as far as creating the jail.
+-    if (state.contains("jid")) {
+-        auto j = jail::find(int(state["jid"]));
+-        j.remove();
++    if (auto j = state.find_jail()) {
++        j->remove();
+     }
+ 
+     unmount_all(app_, state);
+diff --git ocijail/exec.cpp ocijail/exec.cpp
+index 6a7b77b..9b2ece3 100644
+--- ocijail/exec.cpp
++++ ocijail/exec.cpp
+@@ -64,8 +64,12 @@ void exec::run() {
+     auto state = app_.get_runtime_state(id_);
+     auto lk = state.lock();
+     state.load();
++    state.check_status();
+ 
+-    auto j = jail::find(int(state["jid"]));
++    auto j = state.find_jail();
++    if (!j || (state["status"] != "created" && state["status"] != "running")) {
++        throw std::runtime_error("exec: container " + id_ + " is not running");
++    }
+ 
+     if (detach_) {
+         // Create a socket pair for coordinating create activities with
+@@ -123,7 +127,7 @@ void exec::run() {
+                 // Our part of exec: validate process args.
+ 
+                 // Enter the jail and set the requested working directory.
+-                j.attach();
++                j->attach();
+ 
+                 // Validate the process executable exists and can be executed
+                 proc.validate();
+@@ -153,7 +157,7 @@ void exec::run() {
+     } else {
+         // Otherwise, just exec in this process
+         auto [stdin_fd, stdout_fd, stderr_fd] = proc.pre_start();
+-        j.attach();
++        j->attach();
+         proc.validate();
+         proc.exec(stdin_fd, stdout_fd, stderr_fd);
+     }
+diff --git ocijail/jail.h ocijail/jail.h
+index 8579ed3..7a8099c 100644
+--- ocijail/jail.h
++++ ocijail/jail.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <sys/param.h>
+ #include <sys/uio.h>
+ #include <array>
+ #include <cstring>
+@@ -50,6 +51,16 @@ struct jail {
+         return !!val;
+     }
+ 
++    template <>
++    std::string get<std::string>(const std::string& key) {
++        // The kernel writes to the string that we give it
++        config jconf;
++        jconf.set("jid", jid_);
++        jconf.set(key, std::string(MAXPATHLEN - 1, '\0'));
++        _get(jconf);
++        return std::get<std::string>(jconf.at(key)).c_str();
++    }
++
+     template <typename T>
+     void set(const std::string& key, T val) {
+         config jconf;
+diff --git ocijail/kill.cpp ocijail/kill.cpp
+index 55eb9ce..7aca11c 100644
+--- ocijail/kill.cpp
++++ ocijail/kill.cpp
+@@ -60,6 +60,7 @@ void kill::run() {
+     auto state = app_.get_runtime_state(id_);
+     auto lk = state.lock();
+     state.load();
++    state.check_status();
+ 
+     if (state["status"] == "created" || state["status"] == "running") {
+         if (::kill(state["pid"], signum) < 0 && errno != ESRCH) {
+diff --git ocijail/main.cpp ocijail/main.cpp
+index 95a3e74..a39e39a 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -183,6 +183,33 @@ runtime_state::locked_state runtime_state::lock() {
+     return {true, fd};
+ }
+ 
++std::optional<jail> runtime_state::find_jail() const {
++    std::string name{id_};
++    if (state_.contains("parent_jail")) {
++        name = state_["parent_jail"].get<std::string>() + "." + name;
++    }
++    try {
++        auto j = jail::find(name);
++        if (state_.contains("jid")) {
++            if (j.jid() == state_["jid"]) {
++                return j;
++            }
++        } else if (state_.contains("jail_path")) {
++            namespace fs = std::filesystem;
++            auto path = j.get<std::string>("path");
++            if (fs::weakly_canonical(path) ==
++                fs::weakly_canonical(state_["jail_path"].get<std::string>())) {
++                return j;
++            }
++        }
++    } catch (const std::system_error& e) {
++        if (e.code().value() != ENOENT) {
++            throw;
++        }
++    }
++    return std::nullopt;
++}
++
+ void runtime_state::check_status() {
+     // create holds the lock until the container is created, so if we have
+     // it while the container is still being created, create has died.
+@@ -191,7 +218,9 @@ void runtime_state::check_status() {
+         save();
+     }
+     if (state_["status"] == "created" || state_["status"] == "running") {
+-        if (::kill(state_["pid"], 0) < 0 && errno == ESRCH) {
++        // Without its jail the container has stopped, and its pid may have
++        // been reused.
++        if (!find_jail() || (::kill(state_["pid"], 0) < 0 && errno == ESRCH)) {
+             state_["status"] = "stopped";
+             save();
+         }
+diff --git ocijail/main.h ocijail/main.h
+index 587c96a..1a23b5e 100644
+--- ocijail/main.h
++++ ocijail/main.h
+@@ -3,11 +3,14 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <iostream>
++#include <optional>
+ #include <sstream>
+ 
+ #include "CLI/CLI.hpp"
+ #include "nlohmann/json.hpp"
+ 
++#include "ocijail/jail.h"
++
+ namespace ocijail {
+ 
+ enum class log_format {
+@@ -52,6 +55,12 @@ class runtime_state {
+     auto& get_state_dir() const { return state_dir_; }
+     void check_status();
+ 
++    // The container's jail, unless it has gone away. The recorded jid is not
++    // enough, it can have been reused, for instance after a reboot. If create
++    // died before it could record the jid, the root directory tells whether a
++    // jail with the right name is ours.
++    std::optional<jail> find_jail() const;
++
+     locked_state create();
+     void remove_all();
+     void load();
+diff --git test/run_test.py test/run_test.py
+index 9a04a13..52193c4 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -350,6 +350,60 @@ class test_run(unittest.TestCase):
+         self.assertEqual(json.loads(ret.stdout)["status"], "stopped")
+         self.delete()
+         self.assertFalse(os.path.exists(state_dir))
++    def test_stale_state(self):
++        # Simulate a container whose jail went away, e.g. in a reboot, after
++        # which its jid and pid were reused by something else.
++        c = self.config()
++        c["process"]["args"] = ["sleep", "60"]
++        other_jail = self.container_id + "_other"
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            pid, stdout, stderr = self.create(bundle_dir)
++            stdout.close()
++            stderr.close()
++            subprocess.run(args=["jail", "-r", self.container_id], check=True)
++            os.waitpid(pid, os.WEXITED)
++
++            subprocess.run(
++                args=["jail", "-c", f"name={other_jail}", "persist", "path=/"],
++                check=True)
++            other = subprocess.Popen(args=["sleep", "60"])
++            try:
++                jid = int(subprocess.run(
++                    args=["jls", "-j", other_jail, "jid"],
++                    capture_output=True, check=True).stdout)
++                state_path = os.path.join(
++                    "/var/run/ocijail", self.container_id, "state.json")
++                with open(state_path) as f:
++                    state = json.load(f)
++                state["jid"] = jid
++                state["pid"] = other.pid
++                with open(state_path, "w") as f:
++                    json.dump(state, f)
++
++                ret = subprocess.run(
++                    args=[cmd, "state", self.container_id],
++                    capture_output=True)
++                self.assertEqual(json.loads(ret.stdout)["status"], "stopped")
++                process = os.path.join(bundle_dir, "process.json")
++                with open(process, "w") as f:
++                    json.dump({"cwd": "/", "args": ["/rescue/true"]}, f)
++                ret = subprocess.run(
++                    args=[
++                        cmd, "exec", "--process", process, self.container_id],
++                    capture_output=True)
++                self.assertNotEqual(ret.returncode, 0)
++                self.assertIn(b"is not running", ret.stderr)
++                subprocess.run(args=[cmd, "kill", self.container_id, "KILL"])
++                self.delete()
++                self.assertIsNone(other.poll())
++                ret = subprocess.run(args=["jls", "-j", other_jail])
++                self.assertEqual(ret.returncode, 0)
++            finally:
++                other.kill()
++                other.wait()
++                subprocess.run(args=["jail", "-r", other_jail])
+ 
+     def test_hook_create_runtme(self):
+         with tempfile.TemporaryDirectory() as scratch:
+@@ -834,6 +888,36 @@ class test_run(unittest.TestCase):
+                 self.assertEqual(self.mounts_below(state_dir), [])
+                 self.assertFalse(os.path.exists(state_dir))
+ 
++    def test_interrupted_jail(self):
++        # create was killed between creating the jail and recording its id
++        root_dir, c = self.rescue_root()
++        pid = self.create_with_config(c)
++        def change(state):
++            for key in ["jid", "pid"]:
++                del state[key]
++            state["status"] = "creating"
++        self.edit_state(change)
++        self.delete()
++        os.waitpid(pid, os.WEXITED)
++        ret = subprocess.run(
++            args=["jls", "-j", self.container_id], capture_output=True)
++        self.assertNotEqual(ret.returncode, 0)
++
++        # A jail with the same name which has nothing to do with it stays
++        pid = self.create_with_config(c)
++        self.edit_state(change)
++        subprocess.run(args=["jail", "-r", self.container_id], check=True)
++        os.waitpid(pid, os.WEXITED)
++        subprocess.run(
++            args=[
++                "jail", "-c", f"name={self.container_id}", "persist",
++                "path=/"],
++            stdout=subprocess.DEVNULL, check=True)
++        self.delete()
++        ret = subprocess.run(
++            args=["jail", "-r", self.container_id], capture_output=True)
++        self.assertEqual(ret.returncode, 0)
++
+     def test_planned_mount(self):
+         # What was mounted before on the same path is not ours
+         root_dir, c = self.rescue_root()

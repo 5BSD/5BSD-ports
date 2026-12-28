@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:30:25 -0600
+Subject: [PATCH] Refuse a nullfs mount without a source
+
+The source of a mount is optional, but nullfs can't do without it. create
+aborted while it was mounting, and left the container half made.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/create.cpp  |  5 +++++
+ test/create_test.py | 20 ++++++++++++++------
+ 2 files changed, 19 insertions(+), 6 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index 763027c..f808593 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -180,6 +180,11 @@ void create::run() {
+                     malformed_config("if present, mount type must be a string");
+                 }
+             }
++            if (!mount.contains("source") &&
++                (!mount.contains("type") || mount["type"] == "nullfs" ||
++                 mount["type"] == "bind")) {
++                malformed_config("a nullfs mount must have a source");
++            }
+             if (mount.contains("options")) {
+                 if (!mount["options"].is_array()) {
+                     malformed_config(
+diff --git test/create_test.py test/create_test.py
+index d6d07c6..bfca875 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -223,7 +223,7 @@ class test_create(unittest.TestCase):
+         self.check_bad_config(c)
+         c["mounts"] = [{"destination": 42}]
+         self.check_bad_config(c)
+-        c["mounts"] = [{"destination": "/tmp"}]
++        c["mounts"] = [{"destination": "/tmp", "type": "tmpfs"}]
+         self.check_good_config(c)
+ 
+         # If present, mount entry source field must have a string value
+@@ -232,20 +232,28 @@ class test_create(unittest.TestCase):
+         c["mounts"] = [{"destination": "/tmp", "source": "/somewhere"}]
+         self.check_good_config(c)
+ 
++        # A nullfs mount, which is the default, must have a source
++        c["mounts"] = [{"destination": "/tmp"}]
++        self.check_bad_config(c)
++        c["mounts"] = [{"destination": "/tmp", "type": "nullfs"}]
++        self.check_bad_config(c)
++        c["mounts"] = [{"destination": "/tmp", "type": "bind"}]
++        self.check_bad_config(c)
++
+         # If present, mount entry type field must have a string value
+         c["mounts"] = [{"destination": "/tmp", "type": 42}]
+         self.check_bad_config(c)
+-        c["mounts"] = [{"destination": "/tmp", "type": "nullfs"}]
++        c["mounts"] = [{"destination": "/tmp", "type": "nullfs", "source": "/somewhere"}]
+         self.check_good_config(c)
+ 
+         # If present, mount entry options field must be an array of strings
+-        c["mounts"] = [{"destination": "/tmp", "options": 42}]
++        c["mounts"] = [{"destination": "/tmp", "type": "tmpfs", "options": 42}]
+         self.check_bad_config(c)
+-        c["mounts"] = [{"destination": "/tmp", "options": []}]
++        c["mounts"] = [{"destination": "/tmp", "type": "tmpfs", "options": []}]
+         self.check_good_config(c)
+-        c["mounts"] = [{"destination": "/tmp", "options": [42]}]
++        c["mounts"] = [{"destination": "/tmp", "type": "tmpfs", "options": [42]}]
+         self.check_bad_config(c)
+-        c["mounts"] = [{"destination": "/tmp", "options": ["opt1","opt2","opt3=42"]}]
++        c["mounts"] = [{"destination": "/tmp", "type": "tmpfs", "options": ["opt1","opt2","opt3=42"]}]
+         self.check_good_config(c)
+ 
+     def _test_hooks_sub(self, stage):

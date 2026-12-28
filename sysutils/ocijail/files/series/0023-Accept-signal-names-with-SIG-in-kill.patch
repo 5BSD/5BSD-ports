@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:40:24 -0600
+Subject: [PATCH] Accept signal names with SIG in kill
+
+The specification and other runtimes write signals as SIGTERM as well as
+TERM. Signal 0, which only checks, and lower case names are fine too.
+Numbers which are no signal are now an error in any state of the
+container.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/kill.cpp | 51 ++++++++++++++++++++++++------------------------
+ test/run_test.py | 15 ++++++++++++++
+ 2 files changed, 40 insertions(+), 26 deletions(-)
+
+diff --git ocijail/kill.cpp ocijail/kill.cpp
+index 4d5f110..795b12d 100644
+--- ocijail/kill.cpp
++++ ocijail/kill.cpp
+@@ -1,4 +1,5 @@
+ #include <signal.h>
++#include <strings.h>
+ #include <unistd.h>
+ #include <algorithm>
+ #include <charconv>
+@@ -35,6 +36,29 @@ kill::kill(main_app& app) : app_(app) {
+     sub->final_callback([this] { run(); });
+ }
+ 
++// A signal is given as a number, or as a name with or without "SIG".
++static int parse_signal(std::string_view signame) {
++    int signum;
++    auto end = signame.data() + signame.size();
++    auto [ptr, ec] = std::from_chars(signame.data(), end, signum);
++    if (ec == std::errc{} && ptr == end && signum >= 0 &&
++        signum <= _SIG_MAXSIG) {
++        return signum;
++    }
++
++    std::string name{signame};
++    auto p = name.c_str();
++    if (::strncasecmp(p, "SIG", 3) == 0) {
++        p += 3;
++    }
++    for (int i = 1; i < sys_nsig; i++) {
++        if (sys_signame[i] && ::strcasecmp(p, sys_signame[i]) == 0) {
++            return i;
++        }
++    }
++    throw std::runtime_error("Unknown signal name " + name);
++}
++
+ // Send a signal to all processes of a jail, but not to those of its children,
+ // which can be other containers of a pod. Returns when every process has it
+ // which existed at one point in time, no matter how fast they create new ones.
+@@ -74,32 +98,7 @@ static void kill_all(jail& j, int signum) {
+ }
+ 
+ void kill::run() {
+-    int signum = 0;
+-    if (signame_) {
+-        // This can be either the signal number or its name. Try the
+-        // number first.
+-        size_t len = 0;
+-        try {
+-            signum = std::stoi(*signame_, &len, 10);
+-        } catch (...) {
+-            // if we get an exception, try matching it as a signal
+-            // name.
+-            len = 0;
+-        }
+-        if (len != signame_->size()) {
+-            for (int i = 0; i < sys_nsig; i++) {
+-                if (sys_signame[i] && *signame_ == sys_signame[i]) {
+-                    signum = i;
+-                    break;
+-                }
+-            }
+-        }
+-        if (signum == 0) {
+-            throw std::runtime_error("Unknown signal name " + *signame_);
+-        }
+-    } else {
+-        signum = SIGTERM;
+-    }
++    int signum = signame_ ? parse_signal(*signame_) : SIGTERM;
+ 
+     auto state = app_.get_runtime_state(id_);
+     auto lk = state.lock();
+diff --git test/run_test.py test/run_test.py
+index 3d4dc52..a518fc4 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -466,6 +466,21 @@ class test_run(unittest.TestCase):
+                     "covers this")
+             self.assertEqual(self.get_status(), "created")
+ 
++    def test_signal_names(self):
++        _, c = self.rescue_root()
++        self.create_with_config(c)
++        for name in ["CHLD", "SIGCHLD", "sigchld", str(int(signal.SIGCHLD)), "0"]:
++            with self.subTest(name=name):
++                subprocess.run(
++                    args=[cmd, "kill", self.container_id, name], check=True)
++        for name in ["", "SIG", "NONE", "-1", "9x", "1000"]:
++            with self.subTest(name=name):
++                ret = subprocess.run(
++                    args=[cmd, "kill", self.container_id, "--", name],
++                    capture_output=True)
++                self.assertEqual(ret.returncode, 1)
++                self.assertIn(b"Unknown signal", ret.stderr)
++
+     def test_stopped_pid_reuse(self):
+         c = self.config()
+         c["process"]["args"] = ["sh", "-c", "exit 0"]

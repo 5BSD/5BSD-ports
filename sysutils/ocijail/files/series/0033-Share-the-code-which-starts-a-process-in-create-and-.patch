@@ -1,0 +1,753 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:03:05 -0600
+Subject: [PATCH] Share the code which starts a process in create and exec
+
+create and exec --detach talk to the process which they fork with a byte
+in each direction. When create died, the end of the file was taken for a
+signal to go on, and the process stayed around waiting for a start. If
+the fork failed or a hook in create did, everything was left as it was.
+Errors in the child were written to stderr but not to the log, and an
+exception made the child run the code of its parent.
+
+Put this in a class which passes on the error message and ends the child
+if anything goes wrong, and undo everything that create did in one place.
+Write the pid file only if the process is there to stay, and in one step.
+The container is in the state "creating" until all of this is done.
+
+create let go of the lock on the state before the process had answered,
+and kept the process's end of the socket open itself. A delete in that
+moment ended the process, and create waited for its answer forever.
+test_concurrent_create_delete, which runs creates and deletes of one
+container at the same time, is added here for that reason.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/BUILD       |   2 +
+ ocijail/child.cpp   | 121 ++++++++++++++++++++++++++++
+ ocijail/child.h     |  44 +++++++++++
+ ocijail/create.cpp  | 188 ++++++++++++++++----------------------------
+ ocijail/exec.cpp    | 107 ++++++-------------------
+ ocijail/process.cpp |   6 +-
+ test/run_test.py    | 108 +++++++++++++++++++++++++
+ 7 files changed, 370 insertions(+), 206 deletions(-)
+ create mode 100644 ocijail/child.cpp
+ create mode 100644 ocijail/child.h
+
+diff --git ocijail/BUILD ocijail/BUILD
+index d2ba4bf..10284ca 100644
+--- ocijail/BUILD
++++ ocijail/BUILD
+@@ -7,6 +7,8 @@ cc_binary(
+         "-lm",
+     ],
+     srcs = [
++        "child.cpp",
++        "child.h",
+         "create.cpp",
+         "create.h",
+         "delete.cpp",
+diff --git ocijail/child.cpp ocijail/child.cpp
+new file mode 100644
+index 0000000..a41a90d
+--- /dev/null
++++ ocijail/child.cpp
+@@ -0,0 +1,121 @@
++#include <fcntl.h>
++#include <signal.h>
++#include <sys/socket.h>
++#include <sys/wait.h>
++#include <unistd.h>
++#include <iostream>
++#include <string>
++#include <system_error>
++
++#include "ocijail/child.h"
++
++namespace ocijail {
++
++// The child sends nothing but its error message, or this if there is none.
++static constexpr char success = '\0';
++
++static ssize_t receive(int fd, char* buf, size_t len) {
++    ssize_t n;
++    do {
++        n = ::recv(fd, buf, len, 0);
++    } while (n < 0 && errno == EINTR);
++    return n;
++}
++
++[[noreturn]] static void child_main(int sock,
++                                    const std::function<void()>& prepare,
++                                    const std::function<void()>& run) {
++    // Never return or throw from here, the rest of the program belongs to our
++    // parent.
++    try {
++        char ch;
++        if (receive(sock, &ch, 1) != 1) {
++            ::_exit(1);
++        }
++        try {
++            prepare();
++        } catch (const std::exception& e) {
++            std::string_view msg{e.what()};
++            ::send(sock, msg.data(), msg.size(), MSG_NOSIGNAL);
++            ::_exit(1);
++        }
++        if (::send(sock, &success, 1, MSG_NOSIGNAL) != 1) {
++            // Nobody knows about us
++            ::_exit(1);
++        }
++        ::close(sock);
++        run();
++    } catch (const std::exception& e) {
++        auto msg = std::string{e.what()} + "\n";
++        ::write(2, msg.data(), msg.size());
++    } catch (...) {
++    }
++    ::_exit(1);
++}
++
++child_process::child_process(const std::function<void()>& prepare,
++                             const std::function<void()>& run) {
++    int socks[2];
++    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, socks) < 0) {
++        throw std::system_error{errno, std::system_category(), "socketpair"};
++    }
++    unique_fd child_sock{socks[1]};
++    sock_.reset(socks[0]);
++    std::cout.flush();
++    pid_ = ::fork();
++    if (pid_ < 0) {
++        throw std::system_error{errno, std::system_category(), "fork"};
++    }
++    if (pid_ == 0) {
++        sock_.reset();
++        child_main(child_sock.get(), prepare, run);
++    }
++}
++
++child_process::~child_process() {
++    if (pid_ > 0) {
++        ::kill(pid_, SIGKILL);
++        while (::waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {
++        }
++    }
++}
++
++void child_process::finish() {
++    char ch = 0;
++    ::send(sock_.get(), &ch, 1, MSG_NOSIGNAL);
++    std::string msg;
++    for (;;) {
++        char buf[1024];
++        auto n = receive(sock_.get(), buf, sizeof(buf));
++        if (n < 0) {
++            throw std::system_error{
++                errno, std::system_category(), "reading from child process"};
++        }
++        if (n == 0) {
++            break;
++        }
++        if (msg.empty() && buf[0] == success) {
++            return;
++        }
++        msg.append(buf, n);
++    }
++    throw std::runtime_error(msg.empty() ? "child process died" : msg);
++}
++
++void child_process::write_pid_file(const std::filesystem::path& path) const {
++    // It is there only when it is complete
++    auto tmp = path;
++    tmp += "." + std::to_string(pid_);
++    unique_fd fd{::open(
++        tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)};
++    auto s = std::to_string(pid_);
++    if (!fd || ::write(fd.get(), s.data(), s.size()) != ssize_t(s.size()) ||
++        ::rename(tmp.c_str(), path.c_str()) < 0) {
++        int error = errno;
++        ::unlink(tmp.c_str());
++        throw std::system_error{
++            error, std::system_category(), "writing pid file " + path.native()};
++    }
++}
++
++}  // namespace ocijail
+diff --git ocijail/child.h ocijail/child.h
+new file mode 100644
+index 0000000..bc85dec
+--- /dev/null
++++ ocijail/child.h
+@@ -0,0 +1,44 @@
++#pragma once
++
++#include <sys/types.h>
++#include <filesystem>
++#include <functional>
++
++#include "ocijail/fd.h"
++
++namespace ocijail {
++
++// A child process which becomes the process of a container, or one which is
++// executed in a container.
++class child_process {
++   public:
++    // The child waits until finish is called, then calls "prepare", which can
++    // throw an error, and then "run", which should not return. It ends if we
++    // die before "prepare" is done.
++    child_process(const std::function<void()>& prepare,
++                  const std::function<void()>& run);
++
++    // Kills the child unless it was released.
++    ~child_process();
++
++    child_process(const child_process&) = delete;
++    child_process& operator=(const child_process&) = delete;
++
++    pid_t pid() const { return pid_; }
++
++    // Let the child go on and wait until it is prepared. An error in the child
++    // is thrown here.
++    void finish();
++
++    // Leave the child running. Our work is done.
++    void release() { pid_ = -1; }
++
++    // Write the pid of the child to a file for our caller.
++    void write_pid_file(const std::filesystem::path& path) const;
++
++   private:
++    pid_t pid_;
++    unique_fd sock_;
++};
++
++}  // namespace ocijail
+diff --git ocijail/create.cpp ocijail/create.cpp
+index f8a94d4..00bfdb2 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -12,6 +12,7 @@
+ #include <unordered_map>
+ #include <unordered_set>
+ 
++#include "ocijail/child.h"
+ #include "ocijail/create.h"
+ #include "ocijail/hook.h"
+ #include "ocijail/jail.h"
+@@ -457,17 +458,8 @@ void create::run() {
+     begin_mounts(state);
+     state.save();
+ 
+-    // Undo whatever create has done if it fails.
+     std::optional<jail> created_jail;
+-    auto cleanup = [&] {
+-        if (created_jail) {
+-            created_jail->remove();
+-        }
+-        unmount_all(app_, state);
+-        state.remove_all();
+-    };
+-
+-    int create_sock[2];
++    std::optional<child_process> child;
+     auto start_wait = state.get_state_dir() / "start_wait";
+     try {
+         // Mount filesystems if requested.
+@@ -508,13 +500,6 @@ void create::run() {
+             }
+         }
+ 
+-        // Create a socket pair for coordinating create activities with
+-        // our child process.
+-        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, create_sock) < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "error creating socket pair"};
+-        }
+-
+         created_jail = jail::create(jconf);
+         parent_lock.reset();
+         state["jid"] = created_jail->jid();
+@@ -527,86 +512,30 @@ void create::run() {
+             throw std::system_error{
+                 errno, std::system_category(), "error creating start fifo"};
+         }
+-    } catch (const std::exception&) {
+-        try {
+-            cleanup();
+-        } catch (const std::exception& e) {
+-            app_.log_error(e);
+-        }
+-        throw;
+-    }
+-    auto j = *created_jail;
+-
+-    // The new status is saved once the container process exists.
+-    state["status"] = "created";
+-    auto pid = ::fork();
+-    if (pid) {
+-        // Parent process - write to pid file if requested
+-        if (pid_file_) {
+-            std::ofstream{*pid_file_} << pid;
+-        }
+-        state["pid"] = pid;
+-        if (auto info = process_info::get(pid)) {
+-            state["pid_start_time"] = info->start_time;
+-        }
+-        state.save();
+-
+-        hook::run_hooks(app_, config_hooks, "createRuntime", state);
+-
+-        lk.unlock();
+-
+-        // Signal the child to execute any hooks and validate that the
+-        // container process can be found.
+-        char ch = 1;
+-        auto n = ::write(create_sock[0], &ch, 1);
+-        if (n < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "write to create socket"};
+-        }
+-
+-        // Read back the child's status - this is our exit status. The
+-        // child will have already written to stderr if necessary.
+-        char status;
+-        n = ::read(create_sock[0], &status, 1);
+-        if (n < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "read from create socket"};
+-        }
+-        if (status != 0) {
+-            // If the create failed, we need to clean up: unmount the volumes
+-            // and delete the state.
+-            cleanup();
+-        }
+-        ::exit(status);
+-    } else {
+-        // Perform the console-socket hand off if process.terminal is true.
+-        auto [stdin_fd, stdout_fd, stderr_fd] = proc.pre_start();
+-        lk.close_in_child();
+ 
+-        auto start_wait_fd = ::open(start_wait.c_str(), O_RDWR | O_CLOEXEC);
+-        if (start_wait_fd < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "open start fifo"};
+-        }
++        // This process becomes the process of the container. We tell it to go
++        // on when everything outside of the jail is done, and then it stops
++        // again until start is called.
++        std::tuple<int, int, int> stdio;
++        unique_fd start_wait_fd;
++        auto prepare = [&] {
++            lk.close_in_child();
++            state["pid"] = ::getpid();
+ 
+-        // Wait for our parent to signal us via the socket
+-        char ch;
+-        auto n = read(create_sock[1], &ch, 1);
+-        if (n < 0) {
+-            throw std::system_error{errno,
+-                                    std::system_category(),
+-                                    "error reading from create socket"};
+-        }
++            // Perform the console-socket hand off if process.terminal is true.
++            stdio = proc.pre_start();
+ 
+-        char status = 0;
+-        try {
+-            // Our part of create: execute any hooks, enter the jail and
+-            // validate process args.
++            start_wait_fd.reset(
++                ::open(start_wait.c_str(), O_RDWR | O_CLOEXEC));
++            if (!start_wait_fd) {
++                throw std::system_error{
++                    errno, std::system_category(), "open start fifo"};
++            }
+ 
+             // The specification states that for createContainer hooks:
+             //
+-            // - The value of path MUST resolve in the container namespace.
+-            // - The startContainer hooks MUST be executed in the container
++            // - The value of path MUST resolve in the runtime namespace.
++            // - The createContainer hooks MUST be executed in the container
+             //   namespace.
+             //
+             // This doesn't make a lot of sense but looking at other
+@@ -616,48 +545,65 @@ void create::run() {
+                 throw std::system_error{
+                     errno,
+                     std::system_category(),
+-                    "error changing directory to" + root_path.string()};
++                    "error changing directory to " + root_path.string()};
+             }
+             hook::run_hooks(app_, config_hooks, "createContainer", state);
+ 
+             // Enter the jail and set the requested working directory.
+-            j.attach();
++            created_jail->attach();
+ 
+             // Validate the process executable exists and can be executed
+             proc.validate();
+-        } catch (const std::exception& e) {
+-            std::string_view msg{e.what()};
+-            ::write(2, msg.data(), msg.size());
+-            status = 1;
+-        }
++        };
++        auto run = [&] {
++            // Wait for start
++            char ch;
++            ssize_t n;
++            do {
++                n = ::read(start_wait_fd.get(), &ch, 1);
++            } while (n < 0 && errno == EINTR);
++            if (n != 1) {
++                throw std::system_error{
++                    errno, std::system_category(), "read from start fifo"};
++            }
+ 
+-        n = write(create_sock[1], &status, 1);
+-        if (n < 0) {
+-            throw std::system_error{errno,
+-                                    std::system_category(),
+-                                    "error writing to create socket"};
+-        }
+-        ::close(create_sock[1]);
++            // Run startContainer hooks inside the jail.
++            state["status"] = "created";
++            hook::run_hooks(app_, config_hooks, "startContainer", state);
+ 
+-        // If validate failed, don't wait for a start signal, just stop here.
+-        if (status != 0) {
+-            ::exit(status);
++            // Execute the requested process inside the jail.
++            auto [stdin_fd, stdout_fd, stderr_fd] = stdio;
++            proc.exec(stdin_fd, stdout_fd, stderr_fd);
++        };
++        child.emplace(prepare, run);
++        state["pid"] = child->pid();
++        if (auto info = process_info::get(child->pid())) {
++            state["pid_start_time"] = info->start_time;
+         }
++        state.save();
+ 
+-        // Finished coordinating with parent - now we wait until
+-        // signalled by start.
+-        n = ::read(start_wait_fd, &ch, 1);
+-        if (n < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "read from start fifo"};
++        hook::run_hooks(app_, config_hooks, "createRuntime", state);
++        child->finish();
++        if (pid_file_) {
++            child->write_pid_file(*pid_file_);
+         }
+-        ::close(start_wait_fd);
+-
+-        // Run startContainer hooks inside the jail.
+-        hook::run_hooks(app_, config_hooks, "startContainer", state);
+-
+-        // Execute the requested process inside the jail.
+-        proc.exec(stdin_fd, stdout_fd, stderr_fd);
++        state["status"] = "created";
++        state.save();
++        child->release();
++    } catch (const std::exception&) {
++        // Undo whatever we have done. If that fails, the state is kept so that
++        // delete can try again.
++        try {
++            child.reset();
++            if (created_jail) {
++                created_jail->remove();
++            }
++            unmount_all(app_, state);
++            state.remove_all();
++        } catch (const std::exception& e) {
++            app_.log_error(e);
++        }
++        throw;
+     }
+ }
+ 
+diff --git ocijail/exec.cpp ocijail/exec.cpp
+index d946af9..ca62ece 100644
+--- ocijail/exec.cpp
++++ ocijail/exec.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include "nlohmann/json.hpp"
+ 
++#include "ocijail/child.h"
+ #include "ocijail/exec.h"
+ #include "ocijail/jail.h"
+ #include "ocijail/process.h"
+@@ -70,95 +71,35 @@ void exec::run() {
+         throw std::runtime_error("exec: container " + id_ + " is not running");
+     }
+ 
+-    if (detach_) {
+-        // Create a socket pair for coordinating create activities with
+-        // our child process.
+-        int create_sock[2];
+-        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, create_sock) < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "error creating socket pair"};
+-        }
++    std::tuple<int, int, int> stdio;
++    auto prepare = [&] {
++        // Setup the tty if requested
++        stdio = proc.pre_start();
++
++        // Enter the jail and set the requested working directory.
++        j->attach();
+ 
++        // Validate the process executable exists and can be executed
++        proc.validate();
++    };
++    auto run = [&] {
++        auto [stdin_fd, stdout_fd, stderr_fd] = stdio;
++        proc.exec(stdin_fd, stdout_fd, stderr_fd);
++    };
++
++    if (detach_) {
+         // Detach from parent and send the pid which will perform the
+         // exec (if requested).
+-        auto pid = ::fork();
+-        if (pid) {
+-            // Parent process - write to pid file if requested
+-            if (pid_file_) {
+-                std::ofstream{*pid_file_} << pid;
+-            }
+-
+-            // Signal the child to validate that the container process can be
+-            // found.
+-            char ch = 1;
+-            auto n = ::write(create_sock[0], &ch, 1);
+-            if (n < 0) {
+-                throw std::system_error{errno,
+-                                        std::system_category(),
+-                                        "write to exec create socket"};
+-            }
+-
+-            // Read back the child's status - this is our exit status. The
+-            // child will have already written to stderr if necessary.
+-            char status;
+-            n = ::read(create_sock[0], &status, 1);
+-            if (n < 0) {
+-                throw std::system_error{errno,
+-                                        std::system_category(),
+-                                        "read from exec create socket"};
+-            }
+-            ::exit(status);
+-        } else {
+-            // Setup the tty if requested
+-            auto [stdin_fd, stdout_fd, stderr_fd] = proc.pre_start();
+-
+-            // Wait for our parent to signal us via the socket
+-            char ch;
+-            auto n = read(create_sock[1], &ch, 1);
+-            if (n < 0) {
+-                throw std::system_error{errno,
+-                                        std::system_category(),
+-                                        "error reading from create socket"};
+-            }
+-
+-            char status = 0;
+-            try {
+-                // Our part of exec: validate process args.
+-
+-                // Enter the jail and set the requested working directory.
+-                j->attach();
+-
+-                // Validate the process executable exists and can be executed
+-                proc.validate();
+-            } catch (const std::exception& e) {
+-                std::string_view msg{e.what()};
+-                ::write(2, msg.data(), msg.size());
+-                status = 1;
+-            }
+-
+-            n = write(create_sock[1], &status, 1);
+-            if (n < 0) {
+-                throw std::system_error{errno,
+-                                        std::system_category(),
+-                                        "error writing to exec create socket"};
+-            }
+-            ::close(create_sock[1]);
+-
+-            // If validate failed, don't try to exec - it will fail and double
+-            // the error message reported to the user in a confusing way.
+-            if (status != 0) {
+-                ::exit(status);
+-            }
+-
+-            // Run the process inside the jail
+-            proc.exec(stdin_fd, stdout_fd, stderr_fd);
++        child_process child{prepare, run};
++        child.finish();
++        if (pid_file_) {
++            child.write_pid_file(*pid_file_);
+         }
++        child.release();
+     } else {
+         // Otherwise, just exec in this process
+-        auto [stdin_fd, stdout_fd, stderr_fd] = proc.pre_start();
+-        j->attach();
+-        proc.validate();
+-        proc.exec(stdin_fd, stdout_fd, stderr_fd);
++        prepare();
++        run();
+     }
+ }
+ 
+diff --git ocijail/process.cpp ocijail/process.cpp
+index cce8258..f2bd49c 100644
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -305,7 +305,7 @@ void process::exec(int stdin_fd, int stdout_fd, int stderr_fd) {
+     if (chdir(cwd_.c_str()) < 0) {
+         throw std::system_error{errno,
+                                 std::system_category(),
+-                                "error changing directory to" + cwd_};
++                                "error changing directory to " + cwd_};
+     }
+ 
+     // Unblock signals
+@@ -333,7 +333,9 @@ void process::exec(int stdin_fd, int stdout_fd, int stderr_fd) {
+ 
+     // exec the requested command.
+     ::execvp(argv[0], &argv[0]);
+-    ::err(1, "error executing container command");
++    throw std::system_error{errno,
++                            std::system_category(),
++                            "error executing container command " + args_[0]};
+ }
+ 
+ }  // namespace ocijail
+diff --git test/run_test.py test/run_test.py
+index 39cb8cd..58a391e 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -515,6 +515,42 @@ class test_run(unittest.TestCase):
+             args=[cmd, "delete", "--force", self.container_id], check=True)
+         self.assertFalse(os.path.exists(state_dir))
+ 
++    def test_concurrent_create_delete(self):
++        # Of several creates with the same id one wins, and delete either
++        # removes the whole container or nothing
++        _, c = self.rescue_root()
++        c["mounts"] = [{"type": "tmpfs", "destination": "/tmp"}]
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            create = [
++                cmd, "create", "--bundle", bundle_dir, self.container_id]
++            delete = [cmd, "delete", "--force", self.container_id]
++            def run_all(commands):
++                procs = [
++                    subprocess.Popen(
++                        args=args, stdin=subprocess.DEVNULL,
++                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++                    for args in commands]
++                return [proc.wait() for proc in procs]
++            for _ in range(10):
++                self.assertEqual(
++                    sorted(run_all([create] * 4)), [0, 1, 1, 1])
++                self.assertEqual(self.get_status(), "created")
++                self.assertEqual(run_all([delete] * 4), [0, 0, 0, 0])
++                self.assertFalse(
++                    os.path.exists(f"/var/run/ocijail/{self.container_id}"))
++            for _ in range(10):
++                ret = run_all([create, delete, create, delete])
++                self.assertEqual(ret[1], 0)
++                self.assertEqual(ret[3], 0)
++                self.assertIn(0, ret)
++                self.assertEqual(run_all([delete]), [0])
++            ret = subprocess.run(
++                args=["jls", "-j", self.container_id], capture_output=True)
++            self.assertNotEqual(ret.returncode, 0)
++            self.assertEqual(self.mounts_below(c["root"]["path"]), [])
++
+     def test_commands_in_hooks(self):
+         # Hooks can ask for the state and send signals
+         for phase in [
+@@ -859,6 +895,78 @@ class test_run(unittest.TestCase):
+             ret, _, _ = self.run_with_config(c)
+             self.assertEqual(ret, 42)
+ 
++    def test_error_in_child(self):
++        # What goes wrong in the process of the container is an error of
++        # create or exec like any other: it is logged once and nothing is left
++        root_dir, c = self.rescue_root()
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            path = lambda name: os.path.join(bundle_dir, name)
++            pid_file = path("pid")
++            def write(name, content):
++                with open(path(name), "w") as f:
++                    json.dump(content, f)
++            def fails(name, *args):
++                ret = self.run_failing([
++                    cmd, "--log", path(name), "--log-format", "json",
++                    *args, "--pid-file", pid_file, self.container_id])
++                self.assertEqual(ret.returncode, 1)
++                self.assertEqual(ret.stderr.count(b"no_such_command"), 1)
++                with open(path(name)) as f:
++                    self.assertIn("no_such_command", json.load(f)["msg"])
++                self.assertFalse(os.path.exists(pid_file))
++                self.assertEqual(
++                    [n for n in os.listdir(bundle_dir) if "pid" in n], [])
++            process = {
++                "args": ["no_such_command"], "cwd": "/",
++                "env": ["PATH=/rescue"]}
++            write("config.json", {**c, "process": process})
++            fails("log1", "create", "--bundle", bundle_dir)
++            self.assertFalse(
++                os.path.exists(f"/var/run/ocijail/{self.container_id}"))
++
++            self.create_with_config(c)
++            write("process.json", process)
++            fails("log2", "exec", "--detach", "--process", path("process.json"))
++            process["args"] = ["sleep", "60"]
++            write("process.json", process)
++            subprocess.run(
++                args=[
++                    cmd, "exec", "--detach", "--process", path("process.json"),
++                    "--pid-file", pid_file, self.container_id],
++                stdin=subprocess.DEVNULL, check=True)
++            with open(pid_file) as f:
++                self.assertIn(int(f.read()), self.jail_pids())
++
++    def test_create_killed_in_hook(self):
++        # If create dies, so does the process which it made
++        root_dir, c = self.rescue_root()
++        with tempfile.TemporaryDirectory() as dir:
++            fifo = os.path.join(dir, "fifo")
++            os.mkfifo(fifo)
++            c["hooks"] = {
++                "createRuntime": [{
++                    "path": "/bin/sh",
++                    "args": ["sh", "-c", f"cat {fifo}"]}]}
++            with open(os.path.join(dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            with subprocess.Popen(
++                    args=[
++                        cmd, "create", "--bundle", dir, self.container_id],
++                    stdin=subprocess.DEVNULL) as proc:
++                with open(fifo, "w"):
++                    self.assertEqual(self.get_status(), "creating")
++                    ret = subprocess.run(
++                        args=[cmd, "state", self.container_id],
++                        capture_output=True, check=True)
++                    pid = json.loads(ret.stdout)["pid"]
++                    proc.kill()
++                    proc.wait()
++            # We are the reaper, the process is our child now
++            self.assertEqual(os.waitpid(pid, 0)[0], pid)
++            self.assertEqual(self.get_status(), "stopped")
++            self.delete()
++            self.assertEqual(self.mounts_below(root_dir), [])
++
+     def test_hook_state(self):
+         # The hook gets the state, which can have any size, and does not have
+         # to read it

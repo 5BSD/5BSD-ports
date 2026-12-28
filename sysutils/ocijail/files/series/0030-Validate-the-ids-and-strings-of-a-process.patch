@@ -1,0 +1,227 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:56:47 -0600
+Subject: [PATCH] Validate the ids and strings of a process
+
+With "user": null, uid and gid were not initialised and the container ran
+with whatever was in memory. Numbers which don't fit were cut off, so
+that 4294967296 became root. Strings ended at the first NUL.
+
+An environment entry without a value ended ocijail with an assertion.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/process.cpp | 89 ++++++++++++++++++++++++++-------------------
+ ocijail/process.h   |  4 +-
+ test/create_test.py | 27 ++++++++++++++
+ test/run_test.py    |  9 +++++
+ 4 files changed, 89 insertions(+), 40 deletions(-)
+
+diff --git ocijail/process.cpp ocijail/process.cpp
+index 6a036c3..65d5f8b 100644
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -16,6 +16,30 @@ using nlohmann::json;
+ 
+ namespace ocijail {
+ 
++// Ids are unsigned and have 32 bits. The last one means "no id" to the kernel.
++static uint32_t to_id(const json& id, const std::string& name) {
++    if (!id.is_number_unsigned() || id >= UINT32_MAX) {
++        malformed_config(name + " must be a valid id");
++    }
++    return id;
++}
++
++static uint32_t get_id(const json& user,
++                       const char* key,
++                       const std::string& name) {
++    if (!user.contains(key)) {
++        malformed_config("no " + name);
++    }
++    return to_id(user[key], name);
++}
++
++// The kernel takes strings up to the first NUL
++static void check_string(const std::string& s, const std::string& name) {
++    if (s.find('\0') != std::string::npos) {
++        malformed_config(name + " must not contain a NUL character");
++    }
++}
++
+ process::process(const json& process_json,
+                  std::optional<std::filesystem::path> console_socket,
+                  bool detach,
+@@ -35,6 +59,7 @@ process::process(const json& process_json,
+         malformed_config("process.cwd must be a string");
+     }
+     cwd_ = process_json_cwd;
++    check_string(cwd_, "process.cwd");
+ 
+     if (!process_json.contains("args")) {
+         malformed_config("no process.args");
+@@ -51,50 +76,38 @@ process::process(const json& process_json,
+             malformed_config("process.args must be an array of strings");
+         }
+         args_.push_back(arg.get<std::string>());
++        check_string(args_.back(), "process.args");
++    }
++    if (args_[0].empty()) {
++        malformed_config("process.args must start with a command");
+     }
+ 
+-    if (process_json.contains("user")) {
+-        auto user = process_json["user"];
+-        if (!user.is_null()) {
+-            if (!user.is_object()) {
+-                malformed_config("process.user must be an object");
+-            }
+-            if (!user["uid"].is_number()) {
+-                malformed_config("process.user.uid must be a number");
+-            }
+-            uid_ = user["uid"];
+-            if (!user["gid"].is_number()) {
+-                malformed_config("process.user.gid must be a number");
++    if (process_json.contains("user") && !process_json["user"].is_null()) {
++        auto& user = process_json["user"];
++        if (!user.is_object()) {
++            malformed_config("process.user must be an object");
++        }
++        uid_ = get_id(user, "uid", "process.user.uid");
++        gid_ = get_id(user, "gid", "process.user.gid");
++        if (user.contains("umask")) {
++            auto& umask = user["umask"];
++            if (!umask.is_number_unsigned() || umask > 0777) {
++                malformed_config("process.user.umask must be a file mode mask");
+             }
+-            gid_ = user["gid"];
+-            if (user.contains("umask")) {
+-                if (!user["umask"].is_number()) {
+-                    malformed_config("process.user.umask must be a number");
+-                }
+-                umask_ = user["umask"];
++            umask_ = umask;
++        }
++        if (user.contains("additionalGids")) {
++            auto& gids = user["additionalGids"];
++            if (!gids.is_array()) {
++                malformed_config(
++                    "process.user.additionalGids must be an array");
+             }
+-            gids_.push_back(gid_);
+-            if (user.contains("additionalGids")) {
+-                auto gids = user["additionalGids"];
+-                if (!gids.is_array()) {
+-                    malformed_config(
+-                        "process.user.additionalGids must be an array");
+-                }
+-                for (auto& gid : gids) {
+-                    if (!gid.is_number()) {
+-                        malformed_config(
+-                            "process.user.additionalGids must be an array of "
+-                            "numbers");
+-                    }
+-                    gids_.push_back(gid);
+-                }
++            for (auto& gid : gids) {
++                gids_.push_back(to_id(gid, "process.user.additionalGids"));
+             }
+         }
+-    } else {
+-        uid_ = 0;
+-        gid_ = 0;
+-        gids_.push_back(0);
+     }
++    gids_.insert(gids_.begin(), gid_);
+ 
+     if (process_json.contains("env")) {
+         auto& config_env = process_json["env"];
+@@ -106,6 +119,7 @@ process::process(const json& process_json,
+                 malformed_config("process.env must be an array of strings");
+             }
+             env_.push_back(arg.get<std::string>());
++            check_string(env_.back(), "process.env");
+         }
+     }
+ 
+@@ -155,7 +169,6 @@ void process::setenv(std::string_view key, std::string_view val) {
+     for (auto& env : env_) {
+         std::string_view envv{env.data(), env.size()};
+         auto pos = envv.find('=');
+-        assert(pos != std::string_view::npos);
+         if (key == envv.substr(0, pos)) {
+             env = keyval;
+             return;
+diff --git ocijail/process.h ocijail/process.h
+index 0dc3d0c..75906cc 100644
+--- ocijail/process.h
++++ ocijail/process.h
+@@ -41,8 +41,8 @@ struct process {
+     std::vector<std::string> args_;
+     std::vector<std::string> env_;
+     std::vector<gid_t> gids_;
+-    uid_t uid_;
+-    gid_t gid_;
++    uid_t uid_{0};
++    gid_t gid_{0};
+     std::optional<mode_t> umask_;
+     bool terminal_{false};
+ };
+diff --git test/create_test.py test/create_test.py
+index c32cf23..a91ce18 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -178,6 +178,33 @@ class test_create(unittest.TestCase):
+         c["process"]["user"]["additionalGids"] = [99, 100]
+         self.check_good_config(c)
+ 
++        # as with no user at all, null means root
++        c["process"]["user"] = None
++        self.check_good_config(c)
++        # ids have 32 bits, are not negative and have no fraction
++        for bad in [-1, 1.5, 2**32 - 1, 2**32, 2**32 + 1]:
++            for user in [
++                    {"uid": bad, "gid": 1}, {"uid": 1, "gid": bad},
++                    {"uid": 1, "gid": 1, "additionalGids": [bad]},
++                    {"uid": 1, "gid": 1, "umask": bad}]:
++                with self.subTest(user=user):
++                    c["process"]["user"] = user
++                    self.check_bad_config(c)
++
++    def test_process_strings(self):
++        # there has to be a command, and strings must not be cut off
++        for key, bad in [
++                ("args", [""]), ("args", ["a\0b"]), ("args", ["a", "b\0"]),
++                ("env", ["a=\0"]), ("cwd", "/\0")]:
++            with self.subTest(key=key, bad=bad):
++                c = self.config()
++                c["process"][key] = bad
++                self.check_bad_config(c)
++        # not useful, but this is what other runtimes do
++        c = self.config()
++        c["process"]["env"] = ["NOVALUE"]
++        self.check_good_config(c)
++
+     def test_process_env(self):
+         # if process.env is present, it must be an array of strings,
+         # each of which must be <key>=<value>
+diff --git test/run_test.py test/run_test.py
+index 7b8bbed..e490ddc 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -264,6 +264,15 @@ class test_run(unittest.TestCase):
+             with open(os.path.join(root_dir, "file"), "r") as f:
+                 self.assertEqual(f.read(), "Hello World\n")
+ 
++    def test_process_user_null(self):
++        c = self.config()
++        c["process"]["user"] = None
++        c["process"]["env"].insert(0, "NOVALUE")
++        c["process"]["args"] = ["sh", "-c", "id -u; id -g; echo $HOME"]
++        ret, out, _ = self.run_with_config(c)
++        self.assertEqual(ret, 0)
++        self.assertEqual(out.split(), ["0", "0", "/"])
++
+     def test_process_user_umask(self):
+         c = self.config()
+         # If process.user.umask is set, this should be the value of umask inside

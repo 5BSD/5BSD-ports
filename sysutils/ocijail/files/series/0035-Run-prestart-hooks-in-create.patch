@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:08:51 -0600
+Subject: [PATCH] Run prestart hooks in create
+
+In spite of the name, prestart hooks are part of the create operation,
+before the createRuntime hooks which replace them. Programs which set up
+a network with one expect to be done when create returns.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/create.cpp |  1 +
+ ocijail/start.cpp  |  2 --
+ test/run_test.py   | 21 +++++++++++++++++++++
+ 3 files changed, 22 insertions(+), 2 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index 9d3a735..af6ec86 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -582,6 +582,7 @@ void create::run() {
+         }
+         state.save();
+ 
++        hook::run_hooks(app_, config_hooks, "prestart", state);
+         hook::run_hooks(app_, config_hooks, "createRuntime", state);
+         child->finish();
+         if (pid_file_) {
+diff --git ocijail/start.cpp ocijail/start.cpp
+index 146094b..ff5b43d 100644
+--- ocijail/start.cpp
++++ ocijail/start.cpp
+@@ -42,8 +42,6 @@ void start::run() {
+     state.save();
+ 
+     auto& config_hooks = state["config"]["hooks"];
+-    hook::run_hooks(app_, config_hooks, "prestart", state);
+-
+     auto start_wait = state.get_state_dir() / "start_wait";
+     auto fd = ::open(start_wait.c_str(), O_RDWR | O_CLOEXEC);
+     char ch = 0;
+diff --git test/run_test.py test/run_test.py
+index f93ad2b..964816d 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -986,6 +986,7 @@ class test_run(unittest.TestCase):
+     def test_failing_hook_in_create(self):
+         # create fails and undoes everything, and the poststop hooks run
+         for phase, path in [
++                ("prestart", "/bin/sh"),
+                 ("createRuntime", "/bin/sh"),
+                 ("createContainer", "/bin/sh")]:
+             for command in ["exit 3", "kill -9 $$"]:
+@@ -1018,6 +1019,26 @@ class test_run(unittest.TestCase):
+         self.delete()
+         self.assertEqual(log.read(), "poststop\n")
+ 
++    def test_hook_order(self):
++        with tempfile.NamedTemporaryFile(mode="r") as log:
++            root_dir, c = self.rescue_root()
++            c["hooks"] = {}
++            for phase in [
++                    "prestart", "createRuntime", "createContainer",
++                    "poststart", "poststop"]:
++                c["hooks"][phase] = [{
++                    "path": "/bin/sh",
++                    "args": ["sh", "-c", f"echo {phase} >>{log.name}"]}]
++            self.create_with_config(c)
++            self.assertEqual(
++                log.read().split(),
++                ["prestart", "createRuntime", "createContainer"])
++            self.start()
++            self.assertEqual(log.read().split(), ["poststart"])
++            subprocess.run(
++                args=[cmd, "delete", "--force", self.container_id], check=True)
++            self.assertEqual(log.read().split(), ["poststop"])
++
+     def test_hook_state(self):
+         # The hook gets the state, which can have any size, and does not have
+         # to read it

@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:41:54 -0600
+Subject: [PATCH] test: Copy /rescue with its links
+
+Most of the names in /rescue are links to one program. Copying each of
+them as a file writes well over a gigabyte for each test which needs a
+root directory.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ test/run_test.py | 30 +++++++++++++++++++++---------
+ 1 file changed, 21 insertions(+), 9 deletions(-)
+
+diff --git test/run_test.py test/run_test.py
+index 2172ce3..0dbc434 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -24,6 +24,18 @@ def recv_fds(sock, msglen, maxfds):
+             fds.frombytes(cmsg_data[:len(cmsg_data) - (len(cmsg_data) % fds.itemsize)])
+     return msg, list(fds)
+ 
++def copy_rescue(path):
++    # This is one program with many names. Copying each of them takes gigabytes.
++    copies = {}
++    def copy(src, dst):
++        ino = os.stat(src).st_ino
++        if ino in copies:
++            os.link(copies[ino], dst)
++        else:
++            shutil.copy2(src, dst)
++            copies[ino] = dst
++    shutil.copytree("/rescue", path, copy_function=copy)
++
+ class test_run(unittest.TestCase):
+     "End-to-end tests for running containers"
+ 
+@@ -156,7 +168,7 @@ class test_run(unittest.TestCase):
+ 
+     def test_chroot(self):
+         with tempfile.TemporaryDirectory() as root_dir:
+-            shutil.copytree("/rescue", os.path.join(root_dir, "rescue"))
++            copy_rescue(os.path.join(root_dir, "rescue"))
+             c = self.config()
+             c["root"]["path"] = root_dir
+             c["process"]["args"] = ["sh", "-c", "echo Hello World > /file"]
+@@ -229,7 +241,7 @@ class test_run(unittest.TestCase):
+ 
+     def test_hook_create_container(self):
+         with tempfile.TemporaryDirectory() as root_dir:
+-            shutil.copytree("/rescue", os.path.join(root_dir, "rescue"))
++            copy_rescue(os.path.join(root_dir, "rescue"))
+             c = self.config()
+             c["root"]["path"] = root_dir
+             c["process"]["args"] = ["sh", "-c", "exit $(cat /file)"]
+@@ -250,7 +262,7 @@ class test_run(unittest.TestCase):
+ 
+     def test_hook_start_container(self):
+         with tempfile.TemporaryDirectory() as root_dir:
+-            shutil.copytree("/rescue", os.path.join(root_dir, "rescue"))
++            copy_rescue(os.path.join(root_dir, "rescue"))
+             c = self.config()
+             c["root"]["path"] = root_dir
+             c["process"]["args"] = ["sh", "-c", "exit $(cat /file)"]
+@@ -304,7 +316,7 @@ class test_run(unittest.TestCase):
+     def test_validate_command_path(self):
+         with tempfile.TemporaryDirectory() as root_dir:
+             random_dir = secrets.token_urlsafe(8)
+-            shutil.copytree("/rescue", os.path.join(root_dir, random_dir))
++            copy_rescue(os.path.join(root_dir, random_dir))
+             c = self.config()
+             c["root"]["path"] = root_dir
+             c["process"]["args"] = ["echo", "Hello World"]
+@@ -316,7 +328,7 @@ class test_run(unittest.TestCase):
+     def test_validate_command_abs(self):
+         with tempfile.TemporaryDirectory() as root_dir:
+             random_dir = secrets.token_urlsafe(8)
+-            shutil.copytree("/rescue", os.path.join(root_dir, random_dir))
++            copy_rescue(os.path.join(root_dir, random_dir))
+             c = self.config()
+             c["root"]["path"] = root_dir
+             c["process"]["args"] = [f"/{random_dir}/echo", "Hello World"]
+@@ -328,7 +340,7 @@ class test_run(unittest.TestCase):
+         # Running the container should copy the contents of /tmpdir to a
+         # tmpfs which is mounted over it
+         with tempfile.TemporaryDirectory() as root_dir:
+-            shutil.copytree("/rescue", os.path.join(root_dir, "rescue"))
++            copy_rescue(os.path.join(root_dir, "rescue"))
+             c = self.config()
+             c["root"]["path"] = root_dir
+             c["process"]["args"] = ["cat", "/tmpdir/file"]
+@@ -353,7 +365,7 @@ class test_run(unittest.TestCase):
+     def test_cleanup_mounts(self):
+         # Verify that /foo is removed strictly after /foo/dir1 and /foo/dir2
+         with tempfile.TemporaryDirectory() as root_dir:
+-            shutil.copytree("/rescue", os.path.join(root_dir, "rescue"))
++            copy_rescue(os.path.join(root_dir, "rescue"))
+             c = self.config()
+             c["root"]["path"] = root_dir
+             c["process"]["args"] = ["sh", "-c", "exit 0"]
+@@ -377,7 +389,7 @@ class test_run(unittest.TestCase):
+     def test_readonly_root(self):
+         # Running the container should not modify the root
+         with tempfile.TemporaryDirectory() as root_dir:
+-            shutil.copytree("/rescue", os.path.join(root_dir, "rescue"))
++            copy_rescue(os.path.join(root_dir, "rescue"))
+             c = self.config()
+             c["root"]["path"] = root_dir
+             c["root"]["readonly"] = True
+@@ -404,7 +416,7 @@ class test_run(unittest.TestCase):
+         # Test mounting to a path which goes via a symbolic link
+         with tempfile.TemporaryDirectory() as root_dir:
+             with tempfile.NamedTemporaryFile(mode="wb", buffering=0) as file_to_mount:
+-                shutil.copytree("/rescue", os.path.join(root_dir, "rescue"))
++                copy_rescue(os.path.join(root_dir, "rescue"))
+                 file_to_mount.write(b"Hello World\n")
+                 setup(root_dir)
+ 

@@ -1,0 +1,278 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:08:06 -0600
+Subject: [PATCH] Copy up tmpfs contents without a temporary directory
+
+The tmpcopyup option copied the contents of the mount point to a directory
+in /tmp, mounted the tmpfs and copied them again. The directory was never
+removed, so every such mount left a copy of that part of the image in
+/tmp. Owners were lost, and a fifo in the image made create fail.
+
+A descriptor for the mount point still leads to the covered directory once
+the tmpfs is mounted, so copy directly from there. Use descriptors for the
+whole tree so that no link in it is ever followed.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/BUILD     |   1 +
+ ocijail/fd.h      |  33 +++++++++++++++
+ ocijail/mount.cpp | 103 ++++++++++++++++++++++++++++++++++++++++++----
+ test/run_test.py  |  50 ++++++++++++++++++++++
+ 4 files changed, 178 insertions(+), 9 deletions(-)
+ create mode 100644 ocijail/fd.h
+
+diff --git ocijail/BUILD ocijail/BUILD
+index dd4b73c..9ffa621 100644
+--- ocijail/BUILD
++++ ocijail/BUILD
+@@ -13,6 +13,7 @@ cc_binary(
+         "delete.h",
+         "exec.cpp",
+         "exec.h",
++        "fd.h",
+         "features.cpp",
+         "features.h",
+         "hook.cpp",
+diff --git ocijail/fd.h ocijail/fd.h
+new file mode 100644
+index 0000000..b11bcff
+--- /dev/null
++++ ocijail/fd.h
+@@ -0,0 +1,33 @@
++#pragma once
++
++#include <unistd.h>
++#include <utility>
++
++namespace ocijail {
++
++// A file descriptor which is closed when it goes out of scope.
++class unique_fd {
++   public:
++    explicit unique_fd(int fd = -1) : fd_(fd) {}
++    unique_fd(unique_fd&& other) : fd_(other.release()) {}
++    unique_fd& operator=(unique_fd&& other) {
++        reset(other.release());
++        return *this;
++    }
++    ~unique_fd() { reset(); }
++
++    explicit operator bool() const { return fd_ >= 0; }
++    int get() const { return fd_; }
++    int release() { return std::exchange(fd_, -1); }
++    void reset(int fd = -1) {
++        if (fd_ >= 0) {
++            ::close(fd_);
++        }
++        fd_ = fd;
++    }
++
++   private:
++    int fd_;
++};
++
++}  // namespace ocijail
+diff --git ocijail/mount.cpp ocijail/mount.cpp
+index 1aa22c4..2227a31 100644
+--- ocijail/mount.cpp
++++ ocijail/mount.cpp
+@@ -1,17 +1,22 @@
+ #include <sys/param.h>
+ 
++#include <dirent.h>
++#include <fcntl.h>
+ #include <spawn.h>
+ #include <sys/mount.h>
++#include <sys/stat.h>
+ #include <sys/uio.h>
+ #include <sys/wait.h>
+ #include <iostream>
+ #include <optional>
+ 
++#include "ocijail/fd.h"
+ #include "ocijail/main.h"
+ #include "ocijail/mount.h"
+ 
+ extern "C" char** environ;
+ 
++using namespace std::literals;
+ namespace fs = std::filesystem;
+ 
+ using nlohmann::json;
+@@ -85,26 +90,106 @@ struct pseudo_option {
+ 
+ std::vector<pseudo_option*> pseudo_option::handlers_;
+ 
++static unique_fd open_at(int dir,
++                         const char* name,
++                         int flags,
++                         mode_t mode = 0) {
++    unique_fd fd{::openat(dir, name, flags | O_NOFOLLOW | O_CLOEXEC, mode)};
++    if (!fd) {
++        throw std::system_error{
++            errno, std::system_category(), "opening "s + name};
++    }
++    return fd;
++}
++
++static void check(ssize_t result, const char* name) {
++    if (result < 0) {
++        throw std::system_error{
++            errno, std::system_category(), "copying "s + name};
++    }
++}
++
++// Copy the contents of one directory to another without following links,
++// keeping owners and modes. Sockets and devices are left out.
++static void copy_directory(unique_fd from_fd, int to) {
++    // Don't open "." here: if something is mounted on this directory, that
++    // would lead to the root of the mount.
++    std::unique_ptr<DIR, int (*)(DIR*)> dir{::fdopendir(from_fd.get()),
++                                            ::closedir};
++    if (!dir) {
++        throw std::system_error{errno, std::system_category(), "fdopendir"};
++    }
++    int from = from_fd.release();
++
++    for (;;) {
++        errno = 0;
++        auto entry = ::readdir(dir.get());
++        if (!entry) {
++            check(errno ? -1 : 0, "directory");
++            break;
++        }
++        const char* name = entry->d_name;
++        if (name == "."sv || name == ".."sv) {
++            continue;
++        }
++        struct stat st;
++        check(::fstatat(from, name, &st, AT_SYMLINK_NOFOLLOW), name);
++        if (S_ISDIR(st.st_mode)) {
++            check(::mkdirat(to, name, 0700), name);
++            auto from_dir = open_at(from, name, O_RDONLY | O_DIRECTORY);
++            auto to_dir = open_at(to, name, O_RDONLY | O_DIRECTORY);
++            copy_directory(std::move(from_dir), to_dir.get());
++        } else if (S_ISREG(st.st_mode)) {
++            auto from_file = open_at(from, name, O_RDONLY | O_NONBLOCK);
++            auto to_file =
++                open_at(to, name, O_WRONLY | O_CREAT | O_EXCL, 0600);
++            ssize_t n;
++            do {
++                n = ::copy_file_range(from_file.get(),
++                                      nullptr,
++                                      to_file.get(),
++                                      nullptr,
++                                      SSIZE_MAX,
++                                      0);
++                check(n, name);
++            } while (n > 0);
++        } else if (S_ISLNK(st.st_mode)) {
++            char target[PATH_MAX];
++            auto len = ::readlinkat(from, name, target, sizeof(target) - 1);
++            check(len, name);
++            target[len] = '\0';
++            check(::symlinkat(target, to, name), name);
++        } else if (S_ISFIFO(st.st_mode)) {
++            check(::mkfifoat(to, name, 0600), name);
++        } else {
++            continue;
++        }
++        check(::fchownat(to, name, st.st_uid, st.st_gid, AT_SYMLINK_NOFOLLOW),
++              name);
++        check(::fchmodat(
++                  to, name, st.st_mode & ALLPERMS, AT_SYMLINK_NOFOLLOW),
++              name);
++    }
++}
++
+ struct tmpcopyup_option : pseudo_option {
+     using pseudo_option::pseudo_option;
+ 
+     void before_mount(const fs::path& destination,
+                       std::string_view optval) override {
+-        char dir_template[] = "/tmp/tmpcopyup.XXXXXXXX";
+-        tmp_copy = mkdtemp(dir_template);
+-        fs::copy(destination,
+-                 tmp_copy,
+-                 fs::copy_options::recursive | fs::copy_options::copy_symlinks);
++        // This keeps the directory reachable once the tmpfs covers it.
++        covered_ = open_at(AT_FDCWD, destination.c_str(), O_RDONLY | O_DIRECTORY);
+     }
+ 
+     void after_mount(const fs::path& destination,
+                      std::string_view optval) override {
+-        fs::copy(tmp_copy,
+-                 destination,
+-                 fs::copy_options::recursive | fs::copy_options::copy_symlinks);
++        auto mounted =
++            open_at(AT_FDCWD, destination.c_str(), O_RDONLY | O_DIRECTORY);
++        copy_directory(std::move(covered_), mounted.get());
+     }
+ 
+-    fs::path tmp_copy;
++   private:
++    unique_fd covered_;
+ } tmpcopyup_handler{"tmpfs", "tmpcopyup"};
+ 
+ struct devfs_rule_option : pseudo_option {
+diff --git test/run_test.py test/run_test.py
+index b5f37df..96377bc 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -462,6 +462,56 @@ class test_run(unittest.TestCase):
+             # before we delete root_dir
+             self.delete()
+ 
++    def test_tmpcopyup_contents(self):
++        # Everything a directory tree can hold is copied, with owners and
++        # modes, and nothing is left behind in /tmp
++        def temporaries():
++            return [n for n in os.listdir("/tmp") if n.startswith("tmpcopyup")]
++        before = temporaries()
++        with tempfile.TemporaryDirectory() as root_dir:
++            copy_rescue(os.path.join(root_dir, "rescue"))
++            tmpdir = os.path.join(root_dir, "tmpdir")
++            os.makedirs(os.path.join(tmpdir, "sub"))
++            with open(os.path.join(tmpdir, "sub", "file"), "w") as f:
++                f.write("x" * 100000)
++            os.chown(os.path.join(tmpdir, "sub", "file"), 123, 456)
++            os.chmod(os.path.join(tmpdir, "sub", "file"), 0o4750)
++            os.chown(os.path.join(tmpdir, "sub"), 77, 88)
++            os.chmod(os.path.join(tmpdir, "sub"), 0o1777)
++            os.symlink("/nonexistent", os.path.join(tmpdir, "link"))
++            os.mkfifo(os.path.join(tmpdir, "fifo"), 0o640)
++            c = self.config()
++            c["root"]["path"] = root_dir
++            c["process"]["args"] = ["sleep", "60"]
++            c["process"]["env"] = ["PATH=/rescue"]
++            c["mounts"] = [
++                {
++                    "type": "tmpfs",
++                    "destination": "/tmpdir",
++                    "options": ["tmpcopyup"],
++                },
++            ]
++            def tree():
++                res = {}
++                for name in ["sub", "sub/file", "link", "fifo"]:
++                    st = os.lstat(os.path.join(tmpdir, name))
++                    size = st.st_size if name == "sub/file" else 0
++                    res[name] = (st.st_mode, st.st_uid, st.st_gid, size)
++                return res
++            covered = tree()
++            with tempfile.TemporaryDirectory() as bundle_dir:
++                with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                    json.dump(c, f)
++                _, stdout, stderr = self.create(bundle_dir)
++                stdout.close()
++                stderr.close()
++                self.assertTrue(os.path.ismount(tmpdir))
++                self.assertEqual(tree(), covered)
++                self.assertEqual(
++                    os.readlink(os.path.join(tmpdir, "link")), "/nonexistent")
++                self.delete()
++        self.assertEqual(temporaries(), before)
++
+     def test_cleanup_mounts(self):
+         # Verify that /foo is removed strictly after /foo/dir1 and /foo/dir2
+         with tempfile.TemporaryDirectory() as root_dir:

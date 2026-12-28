@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: grepjava <grepjava@gmail.com>
+Date: Mon, 26 Oct 2026 06:13:26 +0800
+Subject: [PATCH] Pass a hook's args as its argv.
+
+The specification gives hook args the same meaning as execv's argv, so
+args[0] is argv[0], which is how crun runs them and how hooks from
+podman's hooks.d are written. We were inserting the path in front of
+args, so such a hook got its own name as its first argument. Use args
+as given, falling back to the path when there are none.
+
+This is upstream pull request #36 as proposed.
+---
+ ocijail/hook.cpp |  8 +++++---
+ test/run_test.py | 28 ++++++++++++++++++++++++++++
+ 2 files changed, 33 insertions(+), 3 deletions(-)
+
+diff --git ocijail/hook.cpp ocijail/hook.cpp
+index 288d0b6..a366bd7 100644
+--- ocijail/hook.cpp
++++ ocijail/hook.cpp
+@@ -103,11 +103,13 @@ int hook::run(main_app& app, const runtime_state& state) {
+         envv.push_back(nullptr);
+     }
+ 
+-    argv.push_back(const_cast<char*>(path_.c_str()));
+-    if (args_) {
++    // As for execv, args includes argv[0]. Without it, use the path.
++    if (args_ && !args_->empty()) {
+         for (auto& s : *args_) {
+             argv.push_back(const_cast<char*>(s.c_str()));
+         }
++    } else {
++        argv.push_back(const_cast<char*>(path_.c_str()));
+     }
+     argv.push_back(nullptr);
+ 
+@@ -163,7 +165,7 @@ int hook::run(main_app& app, const runtime_state& state) {
+             envp = environ;
+         }
+         // The path should be absolute - no PATH lookup is needed
+-        ::execve(argv[0], &argv[0], envp);
++        ::execve(path_.c_str(), &argv[0], envp);
+         throw std::system_error{
+             errno, std::system_category(), "error executing hook" + path_};
+     }
+diff --git test/run_test.py test/run_test.py
+index a518fc4..776131d 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -419,6 +419,7 @@ class test_run(unittest.TestCase):
+                             "foo=99"
+                         ],
+                         "args": [
++                            "sh",
+                             "-c",
+                             f"echo $foo > {scratch}/file"
+                         ]
+@@ -559,6 +560,7 @@ class test_run(unittest.TestCase):
+                     {
+                         "path": "/bin/sh",
+                         "args": [
++                            "sh",
+                             "-c",
+                             f"echo 99 > {scratch}/file"
+                         ]
+@@ -580,6 +582,7 @@ class test_run(unittest.TestCase):
+                     {
+                         "path": "/rescue/sh",
+                         "args": [
++                            "sh",
+                             "-c",
+                             "echo 42 > file"
+                         ]
+@@ -601,6 +604,7 @@ class test_run(unittest.TestCase):
+                     {
+                         "path": "/rescue/sh",
+                         "args": [
++                            "sh",
+                             "-c",
+                             "echo 42 > /file"
+                         ]
+@@ -610,6 +614,28 @@ class test_run(unittest.TestCase):
+             ret, _, _ = self.run_with_config(c)
+             self.assertEqual(ret, 42)
+ 
++    def test_hook_argv(self):
++        # The hook's args are its argv, including argv[0]
++        with tempfile.TemporaryDirectory() as scratch:
++            c = self.config()
++            c["process"]["args"] = ["sh", "-c", "exit 0"]
++            c["hooks"] = {
++                "createRuntime": [
++                    {
++                        "path": "/bin/sh",
++                        "args": [
++                            "myhook",
++                            "-c",
++                            f"ps -o args= -p $$ > {scratch}/file; exit 0",
++                        ]
++                    }
++                ]
++            }
++            ret, _, _ = self.run_with_config(c)
++            self.assertEqual(ret, 0)
++            with open(f"{scratch}/file") as f:
++                self.assertTrue(f.read().startswith("myhook -c "))
++
+     def test_hook_poststop(self):
+         with tempfile.TemporaryDirectory() as scratch:
+             c = self.config()
+@@ -622,6 +648,7 @@ class test_run(unittest.TestCase):
+                             "foo=123"
+                         ],
+                         "args": [
++                            "sh",
+                             "-c",
+                             f"echo $foo > {scratch}/file"
+                         ]
+@@ -631,6 +658,7 @@ class test_run(unittest.TestCase):
+                     {
+                         "path": "/bin/rm",
+                         "args": [
++                            "rm",
+                             f"{scratch}/file"
+                         ]
+                     }

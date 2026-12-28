@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:04:38 -0600
+Subject: [PATCH] Don't recurse when removing the state directory
+
+The state directory can hold the read-only alias of the container's root,
+with the volumes mounted inside it. If any of that was still mounted,
+remove_all descended into it and deleted the files of the volumes.
+
+We know what we put in the directory, and none of it needs recursion.
+Remove the entries one by one, so that a mount which is still there makes
+delete fail and leaves both the mounted files and the state alone.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/main.cpp | 24 ++++++++++++++++++++++--
+ test/run_test.py | 25 +++++++++++++++++++++++++
+ 2 files changed, 47 insertions(+), 2 deletions(-)
+
+diff --git ocijail/main.cpp ocijail/main.cpp
+index 49a6ef2..c6c8378 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -98,7 +98,7 @@ void runtime_state::locked_state::lock() {
+ }
+ 
+ runtime_state::locked_state runtime_state::create() {
+-    std::filesystem::remove_all(state_dir_);
++    remove_all();
+     std::filesystem::create_directories(state_dir_);
+     auto fd = ::open(state_lock_.c_str(), O_RDWR | O_CREAT | O_EXLOCK);
+     if (fd < 0) {
+@@ -109,7 +109,27 @@ runtime_state::locked_state runtime_state::create() {
+ }
+ 
+ void runtime_state::remove_all() {
+-    std::filesystem::remove_all(state_dir_);
++    if (!std::filesystem::exists(state_dir_)) {
++        return;
++    }
++    // Never descend into a directory here: the only one we create is the mount
++    // point for a read-only root. If that is not empty or is busy, something
++    // is still mounted there and recursing would delete the files of the
++    // container image or of a volume. Directories go first so that the rest of
++    // the state is kept if one of them cannot be removed.
++    std::vector<std::filesystem::path> files;
++    for (const auto& entry : std::filesystem::directory_iterator{state_dir_}) {
++        if (entry.symlink_status().type() ==
++            std::filesystem::file_type::directory) {
++            std::filesystem::remove(entry.path());
++        } else {
++            files.push_back(entry.path());
++        }
++    }
++    for (const auto& file : files) {
++        std::filesystem::remove(file);
++    }
++    std::filesystem::remove(state_dir_);
+ }
+ 
+ void runtime_state::load() {
+diff --git test/run_test.py test/run_test.py
+index ae9d55b..0905959 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -254,6 +254,31 @@ class test_run(unittest.TestCase):
+             self.assertNotIn(root_dir, mounts)
+             self.assertNotIn(state_dir, mounts)
+ 
++    def test_delete_keeps_mounted_files(self):
++        # If something is still mounted below the state directory, delete
++        # fails and does not touch the files of that mount.
++        state_dir = os.path.join("/var/run/ocijail", self.container_id)
++        mount_point = os.path.join(state_dir, "readonly_root")
++        os.makedirs(mount_point)
++        with tempfile.TemporaryDirectory() as data_dir:
++            data = os.path.join(data_dir, "dir", "file")
++            os.mkdir(os.path.dirname(data))
++            with open(data, "w") as f:
++                f.write("data")
++            subprocess.run(
++                args=["mount", "-t", "nullfs", data_dir, mount_point],
++                check=True)
++            try:
++                ret = subprocess.run(
++                    args=[cmd, "delete", self.container_id],
++                    capture_output=True)
++                self.assertNotEqual(ret.returncode, 0)
++                self.assertTrue(os.path.exists(data))
++            finally:
++                subprocess.run(args=["umount", mount_point], check=True)
++        self.delete()
++        self.assertFalse(os.path.exists(state_dir))
++
+     def test_killed_create(self):
+         # A container left in the creating state by a create which was
+         # killed is reported as stopped and can be deleted.

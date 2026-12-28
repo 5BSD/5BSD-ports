@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: grepjava <grepjava@gmail.com>
+Date: Fri, 23 Oct 2026 08:55:19 +0800
+Subject: [PATCH] Compare ociVersion parts as numbers.
+
+The minor version was checked with ver.minor > "3", which is a string
+comparison. "10" sorts before "3", so a config with ociVersion 1.10.0 was
+accepted even though we only support up to 1.3.x. The parts were also
+never checked to be numbers, so versions like 1.1.x were accepted.
+
+Parse each part as an integer, treat anything else as malformed, and
+compare numerically.
+
+This is upstream pull request #29 as proposed.
+---
+ ocijail/create.cpp  | 25 +++++++++++++++++++------
+ test/create_test.py | 14 +++++++++++++-
+ 2 files changed, 32 insertions(+), 7 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index f808593..69ed202 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -6,6 +6,7 @@
+ #include <sys/stat.h>
+ #include <sys/types.h>
+ #include <unistd.h>
++#include <charconv>
+ #include <iostream>
+ #include <sstream>
+ #include <unordered_map>
+@@ -25,9 +26,9 @@ using nlohmann::json;
+ namespace {
+ 
+ struct oci_version {
+-    std::string major;
+-    std::string minor;
+-    std::string patch;
++    int major;
++    int minor;
++    int patch;
+ };
+ 
+ oci_version parse_version(std::string ociver) {
+@@ -56,8 +57,20 @@ oci_version parse_version(std::string ociver) {
+     if (parts.size() != 3) {
+         throw std::runtime_error("malformed ociVersion " + std::string(ociver));
+     }
+-    return oci_version{
+-        std::string{parts[0]}, std::string{parts[1]}, std::string{parts[2]}};
++    // Each part must be a decimal number so that we can compare them
++    // numerically, e.g. 1.10.0 is greater than 1.3.0.
++    int nums[3];
++    for (int j = 0; j < 3; j++) {
++        auto part = parts[j];
++        auto [ptr, ec] =
++            std::from_chars(part.data(), part.data() + part.size(), nums[j]);
++        if (part.empty() || ec != std::errc{} ||
++            ptr != part.data() + part.size()) {
++            throw std::runtime_error("malformed ociVersion " +
++                                     std::string(ociver));
++        }
++    }
++    return oci_version{nums[0], nums[1], nums[2]};
+ }
+ 
+ }  // namespace
+@@ -124,7 +137,7 @@ void create::run() {
+     }
+     // Allow 1.0.x, 1.1.x, 1.2.x and 1.3.x
+     auto ver = parse_version(config["ociVersion"]);
+-    if (ver.major != "1" || ver.minor > "3") {
++    if (ver.major != 1 || ver.minor > 3) {
+         throw std::runtime_error{"create: unsupported OCI version " +
+                                  std::string{config["ociVersion"]}};
+     }
+diff --git test/create_test.py test/create_test.py
+index bfca875..c32cf23 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -53,7 +53,7 @@ class test_create(unittest.TestCase):
+         del c["ociVersion"]
+         self.check_bad_config(c)
+ 
+-        # ociVersion must be 1.0.x or 1.1.x
++        # ociVersion must be 1.0.x, 1.1.x, 1.2.x or 1.3.x
+         c = self.config()
+         c["ociVersion"] = "1.0.0"
+         self.check_good_config(c)
+@@ -69,6 +69,18 @@ class test_create(unittest.TestCase):
+         self.check_good_config(c)
+         c["ociVersion"] = "1.4.0"
+         self.check_bad_config(c)
++        # Versions are compared numerically, not as strings
++        c["ociVersion"] = "1.10.0"
++        self.check_bad_config(c)
++        c["ociVersion"] = "2.0.0"
++        self.check_bad_config(c)
++        # Each part must be a number
++        c["ociVersion"] = "1.x.0"
++        self.check_bad_config(c)
++        c["ociVersion"] = "1.1.x"
++        self.check_bad_config(c)
++        c["ociVersion"] = "1..0"
++        self.check_bad_config(c)
+ 
+     def test_container_id(self):
+         # Ids are validated in every command

@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:50:21 -0600
+Subject: [PATCH] Support mounts of files in a devfs
+
+The kubelet mounts a file on /dev/termination-log in every container. That
+failed since a devfs can't have a regular file as the mount point. Mount the
+file below /.ocijail in the root instead, and make a link to it in the devfs.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/mount.cpp | 76 ++++++++++++++++++++++++++++++++++++++++-------
+ test/run_test.py  | 39 ++++++++++++++++++++++++
+ 2 files changed, 105 insertions(+), 10 deletions(-)
+
+diff --git ocijail/mount.cpp ocijail/mount.cpp
+index 8385719..ac58e99 100644
+--- ocijail/mount.cpp
++++ ocijail/mount.cpp
+@@ -310,6 +310,14 @@ static std::tuple<std::string_view, std::string_view> split_option(
+     return {option.substr(0, sep), option.substr(sep + 1)};
+ }
+ 
++static bool is_below(std::string_view path, std::string_view dir) {
++    if (dir.ends_with('/')) {
++        dir.remove_suffix(1);
++    }
++    return path.size() > dir.size() && path.starts_with(dir) &&
++           path[dir.size()] == '/';
++}
++
+ // Encode a path for the state, which can only hold UTF-8.
+ static std::string encode_path(const fs::path& path) {
+     static const char digits[] = "0123456789abcdef";
+@@ -590,13 +598,69 @@ static void mount_volume(main_app& app,
+     }
+ }
+ 
++// Is this a mount of a file in a devfs which is mounted before it?
++static bool is_file_in_devfs(const json& mounts, std::size_t index) {
++    const auto& mount = mounts[index];
++    if (!mount.contains("source") ||
++        !fs::is_regular_file(mount["source"].get<std::string>())) {
++        return false;
++    }
++    auto get_path = [](const json& mount) {
++        auto path = "/" / fs::path{mount["destination"].get<std::string>()};
++        return path.lexically_normal();
++    };
++    auto path = get_path(mount);
++    for (auto i = index; i > 0; i--) {
++        const auto& other = mounts[i - 1];
++        if (is_below(path.native(), get_path(other).native())) {
++            return other.contains("type") && other["type"] == "devfs";
++        }
++    }
++    return false;
++}
++
++// There can't be files in a devfs, not even empty ones to mount something on,
++// but it can have links. Mount the file elsewhere and make a link to it.
++static void mount_file_in_devfs(main_app& app,
++                                runtime_state& state,
++                                const fs::path& root_path,
++                                bool prepare_only,
++                                json mount) {
++    fs::path path = mount["destination"].get<std::string>();
++    auto target = "/.ocijail" / path.relative_path();
++    mount["destination"] = target;
++    mount_volume(app, state, root_path, prepare_only, mount);
++    if (prepare_only) {
++        return;
++    }
++    // This goes away together with the devfs
++    auto loc = rootfs{root_path}.resolve(path);
++    if (loc.object) {
++        throw std::runtime_error("destination for file mount exists in devfs: " +
++                                 path.native());
++    }
++    if (loc.missing.size() != 1 ||
++        ::symlinkat(target.c_str(),
++                    loc.dir.get(),
++                    loc.missing.back().c_str()) < 0) {
++        throw std::system_error{loc.missing.size() == 1 ? errno : ENOENT,
++                                std::system_category(),
++                                "creating link " + path.native()};
++    }
++}
++
+ void mount_volumes(main_app& app,
+                    runtime_state& state,
+                    const fs::path& root_path,
+                    bool prepare_only,
+                    const json& mounts) {
+-    for (auto& mount : mounts) {
+-        mount_volume(app, state, root_path, prepare_only, mount);
++    for (std::size_t i = 0; i < mounts.size(); i++) {
++        if (is_file_in_devfs(mounts, i)) {
++            mount_file_in_devfs(
++                app, state, root_path, prepare_only, mounts[i]);
++        } else {
++            mount_volume(app, state, root_path, prepare_only, mounts[i]);
++        }
+     }
+ }
+ 
+@@ -627,14 +691,6 @@ static std::vector<struct statfs> get_mount_table() {
+     return {mounts, mounts + count};
+ }
+ 
+-static bool is_below(std::string_view path, std::string_view dir) {
+-    if (dir.ends_with('/')) {
+-        dir.remove_suffix(1);
+-    }
+-    return path.size() > dir.size() && path.starts_with(dir) &&
+-           path[dir.size()] == '/';
+-}
+-
+ static void unmount_by_id(const struct statfs& mount) {
+     auto id = "FSID:" + std::to_string(mount.f_fsid.val[0]) + ":" +
+               std::to_string(mount.f_fsid.val[1]);
+diff --git test/run_test.py test/run_test.py
+index 9394a98..e89d270 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -1722,6 +1722,45 @@ class test_run(unittest.TestCase):
+                 self.assertEqual(f.read(), "original\n")
+             self.assertEqual(os.listdir(os.path.join(root_dir, "etc")), ["file"])
+ 
++    def test_file_mount_in_devfs(self):
++        # The kubelet asks for this with /dev/termination-log
++        for readonly in False, True:
++            root, c = self.rescue_root()
++            before = os.listdir(root)
++            c["root"]["readonly"] = readonly
++            with tempfile.NamedTemporaryFile("w+") as source:
++                source.write("source\n")
++                source.flush()
++                c["process"]["args"] = [
++                    "sh", "-c",
++                    "cat /dev/some-log; echo more > /dev/some-log; "
++                    "test -c /dev/null"]
++                c["mounts"] = [
++                    {"type": "devfs", "destination": "/dev"},
++                    {"type": "nullfs", "destination": "/dev/some-log",
++                     "source": source.name},
++                ]
++                ret, out, _ = self.run_with_config(c)
++                self.assertEqual(ret, 0)
++                self.assertEqual(out, "source\n")
++                self.delete()
++                source.seek(0)
++                self.assertEqual(source.read(), "more\n")
++            self.assertEqual(self.mounts_below(root), [])
++            self.assertEqual(os.listdir(root), before)
++
++        # There is already something
++        with tempfile.NamedTemporaryFile() as source:
++            c["mounts"] = [
++                {"type": "devfs", "destination": "/dev"},
++                {"type": "nullfs", "destination": "/dev/null",
++                 "source": source.name},
++            ]
++            ret, _, _ = self.run_with_config(c, expected_ret=1)
++            self.assertEqual(ret, 1)
++        self.assertEqual(self.mounts_below(root), [])
++        self.assertEqual(os.listdir(root), before)
++
+     def test_root_changed_while_running(self):
+         # Paths in the root are resolved beneath it, also when the container
+         # is deleted and its directories are no longer what they were. Only

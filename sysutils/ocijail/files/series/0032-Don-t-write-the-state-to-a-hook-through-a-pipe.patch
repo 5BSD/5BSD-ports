@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:01:19 -0600
+Subject: [PATCH] Don't write the state to a hook through a pipe
+
+A hook which did not read all of the state ended ocijail with a SIGPIPE,
+or was never waited for if the state was larger than the pipe and the
+hook kept it open. Use a file in memory for stdin of the hook.
+
+If a hook could not be executed, the child process threw an exception and
+went on as if it was ocijail itself. Exit instead.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/hook.cpp | 85 ++++++++++++++++++++----------------------------
+ test/run_test.py | 21 ++++++++++++
+ 2 files changed, 57 insertions(+), 49 deletions(-)
+
+diff --git ocijail/hook.cpp ocijail/hook.cpp
+index ff2ff4b..1b66a3b 100644
+--- ocijail/hook.cpp
++++ ocijail/hook.cpp
+@@ -1,7 +1,9 @@
+-#include <fcntl.h>
++#include <sys/mman.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
++#include <cstring>
+ 
++#include "ocijail/fd.h"
+ #include "ocijail/hook.h"
+ 
+ extern "C" char** environ;
+@@ -114,62 +116,47 @@ int hook::run(main_app& app, const runtime_state& state) {
+     }
+     argv.push_back(nullptr);
+ 
+-    int stdin[2];
+-    if (::pipe2(stdin, O_CLOEXEC) < 0) {
+-        throw std::system_error{errno,
+-                                std::system_category(),
+-                                "error creating pipe for executing hook"};
++    // The hook gets the state from stdin. This is a file in memory and not a
++    // pipe, so that it doesn't matter if and when the hook reads it.
++    unique_fd in{::memfd_create("state", MFD_CLOEXEC)};
++    if (!in) {
++        throw std::system_error{
++            errno, std::system_category(), "creating file for the state"};
++    }
++    auto s = state.report().dump();
++    if (::pwrite(in.get(), s.data(), s.size(), 0) != ssize_t(s.size())) {
++        throw std::system_error{
++            errno, std::system_category(), "writing state for hook"};
+     }
+ 
+-    std::stringstream ss;
+-    ss << state.report();
+     auto pid = ::fork();
+-    if (pid) {
+-        // Parent process - write the state json
+-        auto s = ss.str();
+-        auto len = s.size();
+-        auto p = s.data();
+-        while (len > 0) {
+-            auto n = ::write(stdin[1], p, len);
+-            if (n < 0) {
+-                throw std::system_error{errno,
+-                                        std::system_category(),
+-                                        "error writing state to hook"};
+-            }
+-            len -= n;
+-            p += n;
+-        }
+-        if (::close(stdin[0]) < 0 || ::close(stdin[1]) < 0) {
+-            throw std::system_error{
+-                errno, std::system_category(), "error closing hook stdin pipe"};
++    if (pid < 0) {
++        throw std::system_error{
++            errno, std::system_category(), "fork for hook " + path_};
++    }
++    if (pid == 0) {
++        // Child process - setup descriptors and go. Don't throw or return from
++        // here, the rest of the program belongs to our parent.
++        if (::dup2(in.get(), 0) == 0 &&
++            ::close_range(3, ~0U, CLOSE_RANGE_CLOEXEC) == 0) {
++            // Don't override environment unless it was in the config. The
++            // path should be absolute - no PATH lookup is needed
++            ::execve(path_.c_str(), &argv[0], env_ ? &envv[0] : environ);
+         }
+-        int status;
+-        // TODO: timeout
+-        auto res = ::waitpid(pid, &status, 0);
+-        if (res < 0) {
++        auto msg = "executing hook " + path_ + ": " + ::strerror(errno) + "\n";
++        ::write(2, msg.data(), msg.size());
++        ::_exit(127);
++    }
++
++    int status;
++    // TODO: timeout
++    while (::waitpid(pid, &status, 0) < 0) {
++        if (errno != EINTR) {
+             throw std::system_error{
+                 errno, std::system_category(), "error waiting for hook"};
+         }
+-        int ret =
+-            WIFEXITED(status) ? WEXITSTATUS(status) : 127 + WTERMSIG(status);
+-        return ret;
+-    } else {
+-        // Child process - setup descriptors and go
+-        ::dup2(stdin[0], 0);
+-        ::close(stdin[1]);
+-        ::close_range(3, INT_MAX, CLOSE_RANGE_CLOEXEC);
+-        // Don't override environment unless it was in the config
+-        char** envp;
+-        if (env_) {
+-            envp = &envv[0];
+-        } else {
+-            envp = environ;
+-        }
+-        // The path should be absolute - no PATH lookup is needed
+-        ::execve(path_.c_str(), &argv[0], envp);
+-        throw std::system_error{
+-            errno, std::system_category(), "error executing hook" + path_};
+     }
++    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+ }
+ 
+ }  // namespace ocijail
+diff --git test/run_test.py test/run_test.py
+index 67106c0..39cb8cd 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -859,6 +859,27 @@ class test_run(unittest.TestCase):
+             ret, _, _ = self.run_with_config(c)
+             self.assertEqual(ret, 42)
+ 
++    def test_hook_state(self):
++        # The hook gets the state, which can have any size, and does not have
++        # to read it
++        for command, expected in [
++                ("cat", None), ("exec 0<&-; /bin/sleep 0.1", "")]:
++            with self.subTest(command=command), \
++                 tempfile.NamedTemporaryFile(mode="r") as out:
++                _, c = self.rescue_root()
++                c["annotations"] = {"big": "x" * 1000000}
++                c["hooks"] = {
++                    "createRuntime": [{
++                        "path": "/bin/sh",
++                        "args": ["sh", "-c", f"{{ {command}; }} >{out.name}"]}]}
++                self.create_with_config(c)
++                self.delete()
++                if expected is None:
++                    state = json.load(out)
++                    self.assertEqual(state["id"], self.container_id)
++                    self.assertEqual(
++                        state["annotations"]["big"], "x" * 1000000)
++
+     def test_hook_argv(self):
+         # The hook's args are its argv, including argv[0]
+         with tempfile.TemporaryDirectory() as scratch:

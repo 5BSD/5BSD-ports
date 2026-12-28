@@ -1,0 +1,136 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: grepjava <grepjava@gmail.com>
+Date: Fri, 23 Oct 2026 08:47:01 +0800
+Subject: [PATCH] Check for errors when unmounting a read-only root.
+
+Both create (on failure) and delete tested the result of unmount(2) on the
+read-only alias of the container root with "> 0". unmount returns 0 or -1,
+so an error was never reported. If the alias was busy, delete carried on,
+ran the poststop hooks and then failed in remove_all with "Directory not
+empty", which hides the real cause and leaves the state half removed.
+
+Move the unmount into a helper shared by both callers which checks for
+"< 0". As for volumes, EINVAL is logged and ignored, since it normally
+means the mount is already gone and failing there would make the
+container impossible to delete.
+
+This is upstream pull request #28 as proposed.
+---
+ ocijail/create.cpp |  6 +-----
+ ocijail/delete.cpp |  6 +-----
+ ocijail/mount.cpp  | 15 +++++++++++++++
+ ocijail/mount.h    |  3 +++
+ test/run_test.py   | 30 ++++++++++++++++++++++++++++++
+ 5 files changed, 50 insertions(+), 10 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index b642c63..e041229 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -513,11 +513,7 @@ void create::run() {
+                 unmount_volumes(app_, state, root_path, config_mounts);
+             }
+             if (root_readonly) {
+-                if (::unmount(root_path.c_str(), MNT_FORCE) > 0) {
+-                    throw std::system_error{errno,
+-                                            std::system_category(),
+-                                            "unmounting " + root_path.native()};
+-                }
++                unmount_root(app_, root_path);
+             }
+             state.remove_all();
+         }
+diff --git ocijail/delete.cpp ocijail/delete.cpp
+index 406f13d..f7d4bce 100644
+--- ocijail/delete.cpp
++++ ocijail/delete.cpp
+@@ -85,11 +85,7 @@ void delete_::run() {
+         unmount_volumes(app_, state, root_path, state["config"]["mounts"]);
+     }
+     if (root_readonly) {
+-        if (::unmount(root_path.c_str(), MNT_FORCE) > 0) {
+-            throw std::system_error{errno,
+-                                    std::system_category(),
+-                                    "unmounting " + root_path.native()};
+-        }
++        unmount_root(app_, root_path);
+     }
+ 
+     hook::run_hooks(app_, state["config"]["hooks"], "poststop", state);
+diff --git ocijail/mount.cpp ocijail/mount.cpp
+index ab11e8e..51be303 100644
+--- ocijail/mount.cpp
++++ ocijail/mount.cpp
+@@ -607,4 +607,19 @@ void unmount_volumes(main_app& app,
+     }
+ }
+ 
++void unmount_root(main_app& app, const fs::path& root_path) {
++    if (::unmount(root_path.c_str(), MNT_FORCE) < 0) {
++        // As with volumes, EINVAL means that there is no mount registered on
++        // this path, normally because it is already gone. Carry on so that
++        // the container can still be deleted.
++        if (errno == EINVAL) {
++            app.log() << "unmounting " << root_path
++                      << ": not a known mount point";
++            return;
++        }
++        throw std::system_error{
++            errno, std::system_category(), "unmounting " + root_path.native()};
++    }
++}
++
+ }  // namespace ocijail
+diff --git ocijail/mount.h ocijail/mount.h
+index d2a8125..ccade31 100644
+--- ocijail/mount.h
++++ ocijail/mount.h
+@@ -28,4 +28,7 @@ void unmount_volumes(main_app& app,
+                      const nlohmann::json& mounts,
+                      std::optional<std::size_t> mounted = std::nullopt);
+ 
++// Unmount the read-only alias of the container root at "root_path".
++void unmount_root(main_app& app, const std::filesystem::path& root_path);
++
+ }  // namespace ocijail
+diff --git test/run_test.py test/run_test.py
+index e285937..c7f672d 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -441,6 +441,36 @@ class test_run(unittest.TestCase):
+             # before we delete root_dir
+             self.delete()
+ 
++    def test_readonly_root_unmount_busy(self):
++        # If the read-only alias of the root cannot be unmounted, delete
++        # should fail and leave the container in place so that it can be
++        # retried.
++        with tempfile.TemporaryDirectory() as root_dir, \
++             tempfile.TemporaryDirectory() as busy_dir:
++            copy_rescue(os.path.join(root_dir, "rescue"))
++            c = self.config()
++            c["root"]["path"] = root_dir
++            c["root"]["readonly"] = True
++            c["process"]["args"] = ["sh", "-c", "exit 0"]
++            c["process"]["env"] = ["PATH=/rescue"]
++            ret, _, _ = self.run_with_config(c)
++            self.assertEqual(ret, 0)
++            # Keep the alias busy by using it as the lower layer of another
++            # nullfs mount.
++            alias = os.path.join(
++                "/var/run/ocijail", self.container_id, "readonly_root")
++            subprocess.run(
++                args=["mount", "-t", "nullfs", alias, busy_dir], check=True)
++            try:
++                ret = subprocess.run(
++                    args=[cmd, "delete", self.container_id],
++                    capture_output=True)
++                self.assertNotEqual(ret.returncode, 0)
++                self.assertIn("unmounting", ret.stderr.decode("utf-8"))
++            finally:
++                subprocess.run(args=["umount", busy_dir], check=True)
++            self.delete()
++
+     # setup is a function which is called to initialise the root, destination is
+     # the path inside the root for our mount and real_destination is the path
+     # inside the root after resolving symlinks

@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:39:13 -0600
+Subject: [PATCH] Implement kill --pid
+
+The --pid option was parsed but ignored, so the signal was always sent to
+the container process. Send it to the given process instead.
+
+Only processes in the container's jail may be signalled this way,
+otherwise --pid could be used to signal arbitrary processes on the host.
+
+Based on upstream pull request #33 by grepjava, whose test is used. That
+one looks up the jail of the process first, which can be another process
+by the time the signal is sent. Send it from inside of the jail.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/kill.cpp | 23 +++++++++++++++++++++++
+ test/run_test.py | 38 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 61 insertions(+)
+
+diff --git ocijail/kill.cpp ocijail/kill.cpp
+index a640134..4d5f110 100644
+--- ocijail/kill.cpp
++++ ocijail/kill.cpp
+@@ -30,6 +30,8 @@ kill::kill(main_app& app) : app_(app) {
+     auto pid_opt = sub->add_option(
+         "--pid,-p", pid_, "Send the signal to the given process");
+     all_opt->excludes(pid_opt);
++    // Others have a meaning for kill(2)
++    pid_opt->check(CLI::PositiveNumber);
+     sub->final_callback([this] { run(); });
+ }
+ 
+@@ -118,6 +120,27 @@ void kill::run() {
+         return;
+     }
+ 
++    if (pid_) {
++        try {
++            auto j = state.find_jail();
++            if (!j) {
++                throw std::system_error{ESRCH, std::system_category()};
++            }
++            // In the jail there is only what belongs to the container
++            j->run([pid = *pid_, signum] {
++                if (::kill(pid, signum) < 0) {
++                    throw std::system_error{errno, std::system_category()};
++                }
++            });
++        } catch (const std::system_error& e) {
++            throw std::system_error(e.code(),
++                                    "sending signal to process " +
++                                        std::to_string(*pid_) +
++                                        " of container " + id_);
++        }
++        return;
++    }
++
+     if (state["status"] == "created" || state["status"] == "running") {
+         if (::kill(state["pid"], signum) < 0 && errno != ESRCH) {
+             throw std::system_error(
+diff --git test/run_test.py test/run_test.py
+index 9bb95b7..3d4dc52 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -497,6 +497,44 @@ class test_run(unittest.TestCase):
+                 finally:
+                     decoy.kill()
+ 
++    def test_kill_pid(self):
++        c = self.config()
++        c["process"]["args"] = ["sh", "-c", "sleep 60 & echo $!; wait $!"]
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            pid, stdout, stderr = self.create(bundle_dir)
++            self.start()
++            sleep_pid = int(stdout.readline())
++
++            # A process outside the container must not be signalled
++            with subprocess.Popen(["sleep", "60"]) as decoy:
++                try:
++                    ret = subprocess.run(
++                        args=[cmd, "kill", "--pid", str(decoy.pid),
++                              self.container_id, "KILL"],
++                        stderr=subprocess.DEVNULL)
++                    self.assertNotEqual(ret.returncode, 0)
++                    self.assertIsNone(decoy.poll())
++                    ret = subprocess.run(
++                        args=[cmd, "kill", "--pid=-1",
++                              self.container_id, "KILL"],
++                        stderr=subprocess.DEVNULL)
++                    self.assertNotEqual(ret.returncode, 0)
++                finally:
++                    decoy.kill()
++
++            # Only the given process is signalled, not the container process
++            ret = subprocess.run(
++                args=[cmd, "kill", "--pid", str(sleep_pid),
++                      self.container_id, "KILL"])
++            self.assertEqual(ret.returncode, 0)
++            stdout.close()
++            stderr.close()
++            pid2, status = os.waitpid(pid, os.WEXITED)
++            self.assertEqual(status & 0xff, 0)
++            self.assertEqual(status >> 8, 128 + 9)
++
+     def test_hook_prestart(self):
+         with tempfile.TemporaryDirectory() as scratch:
+             c = self.config()

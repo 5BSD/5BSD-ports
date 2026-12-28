@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 19:48:47 -0600
+Subject: [PATCH] test: Don't leave containers or their processes behind
+
+Some of the tests leave a running container, which delete refuses to delete
+without --force. The processes of others were not waited for, so that the
+kernel kept their jails until the tests were over, or for longer.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ test/run_test.py | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git test/run_test.py test/run_test.py
+index 2ec5a3a..f1ab279 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -46,7 +46,15 @@ class test_run(unittest.TestCase):
+         test_run.count += 1
+ 
+     def tearDown(self):
+-        self.delete(False)
++        subprocess.run([cmd, "delete", "--force", self.container_id],
++                       capture_output=True)
++        # The jail exists until somebody has waited for its processes. These
++        # are our children if with_subreaper is used.
++        try:
++            while True:
++                os.waitpid(-1, 0)
++        except ChildProcessError:
++            pass
+ 
+     def config(self):
+         return {

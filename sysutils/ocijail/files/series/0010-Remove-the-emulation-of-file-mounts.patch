@@ -1,0 +1,323 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 13:07:53 -0600
+Subject: [PATCH] Remove the emulation of file mounts
+
+nullfs can mount single files since FreeBSD 14.0 (521fbb722c33), so every
+supported release has it. For older kernels we moved the original file out
+of the way, copied the source over it, and moved the original back on
+delete. A write by the container did not reach the source, and the files
+which were moved around belong to the container's image.
+
+It could also take effect on a current kernel: any ENOTDIR from the mount
+turned all further file mounts of the container into copies, without a
+word. Now that is an error like any other.
+
+test_file_mount says what a file mount does. It passes without this
+change as well on every kernel with nullfs file mounts, where the
+emulation was not used: there the kernel does not return ENOTDIR for a
+file mounted on a file.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/mount.cpp | 155 +++++++++++++---------------------------------
+ test/run_test.py  |  35 +++++++++++
+ 2 files changed, 78 insertions(+), 112 deletions(-)
+
+diff --git ocijail/mount.cpp ocijail/mount.cpp
+index 51be303..1aa22c4 100644
+--- ocijail/mount.cpp
++++ ocijail/mount.cpp
+@@ -12,7 +12,6 @@
+ 
+ extern "C" char** environ;
+ 
+-using namespace std::literals::string_literals;
+ namespace fs = std::filesystem;
+ 
+ using nlohmann::json;
+@@ -171,15 +170,6 @@ static std::tuple<std::string_view, std::string_view> split_option(
+     return {option.substr(0, sep), option.substr(sep + 1)};
+ }
+ 
+-static std::tuple<fs::path, fs::path> get_save_path(
+-    const runtime_state& state,
+-    const fs::path& destination) {
+-    auto save_dir =
+-        destination.parent_path() / (".save-"s + state.get_id());
+-    auto save_path = save_dir / destination.filename();
+-    return std::make_tuple(save_dir, save_path);
+-}
+-
+ static fs::path resolve_container_path_impl(main_app& app,
+                                             const fs::path& root_path,
+                                             fs::path resolved_path,
+@@ -316,12 +306,11 @@ int do_mount(
+     return nmount(&iov[0], iov.size(), mount_flags | MNT_IGNORE);
+ }
+ 
+-static bool create_mount_point(runtime_state& state,
++static void create_mount_point(runtime_state& state,
+                                const fs::path& root_path,
+                                const fs::path& destination,
+                                bool is_file_mount) {
+-    auto destination_exists = fs::exists(destination);
+-    if (destination_exists) {
++    if (fs::exists(destination)) {
+         if (is_file_mount) {
+             if (!fs::is_regular_file(destination)) {
+                 throw std::runtime_error(
+@@ -345,15 +334,13 @@ static bool create_mount_point(runtime_state& state,
+             create_directories(root_path, destination, state);
+         }
+     }
+-    return destination_exists;
+ }
+ 
+ // If prepare_only is true, validate the mount and create the mount point if
+ // necessary but don't actually mount. This is used to support read-only roots
+ // where we need to prepare mount points in the read-write rootfs before we make
+ // a read-only alias using nullfs.
+-static bool mount_volume(main_app& app,
+-                         bool file_mount_supported,
++static void mount_volume(main_app& app,
+                          runtime_state& state,
+                          const fs::path& root_path,
+                          bool prepare_only,
+@@ -404,104 +391,67 @@ static bool mount_volume(main_app& app,
+         }
+     }
+ 
+-    auto destination_exists =
+-        create_mount_point(state, root_path, destination, is_file_mount);
++    create_mount_point(state, root_path, destination, is_file_mount);
+ 
+     if (prepare_only) {
+-        return file_mount_supported;
++        return;
+     }
+ 
+     for (auto& entry : pseudo_opts) {
+         std::get<0>(entry)->before_mount(destination, std::get<1>(entry));
+     }
+ 
+-retry:
+-    if (is_file_mount && !file_mount_supported) {
+-        // Mimic real file mounts by moving the original to a subdirectory if it
+-        // existed and copying the source
+-        if (destination_exists) {
+-            auto [save_dir, save_path] = get_save_path(state, destination);
+-            if (!fs::exists(save_dir)) {
+-                fs::create_directories(save_dir);
+-                state["remove_on_unmount"].push_back(save_dir);
+-            }
+-            fs::rename(destination, save_path);
+-        }
+-        fs::copy_file(
+-            mount["source"], destination, fs::copy_options::overwrite_existing);
+-    } else {
+-        // Otherwise perform the actual mount.
+-        if (do_mount(mount_opts, mount_flags) < 0) {
+-            if (is_file_mount && errno == ENOTDIR) {
+-                file_mount_supported = false;
+-                goto retry;
++    if (do_mount(mount_opts, mount_flags) < 0) {
++        const int error = errno;
++        std::stringstream ss;
++        ss << mount;
++        if (error == ENOENT && mount.contains("source")) {
++            auto source = mount["source"].get<std::string>();
++            if (!fs::exists(source)) {
++                throw std::runtime_error("mounting " + ss.str() +
++                                         ": source path does not exist: " +
++                                         source +
++                                         " (create the directory first)");
+             }
+-            std::stringstream ss;
+-            ss << mount;
+-            if (errno == ENOENT) {
+-                auto source = mount["source"].get<std::string>();
+-                if (!fs::exists(source)) {
+-                    throw std::runtime_error(
+-                        "mounting " + ss.str() +
+-                        ": source path does not exist: " + source +
+-                        " (create the directory first)");
+-                }
+-            }
+-            throw std::system_error(
+-                errno, std::system_category(), "mounting " + ss.str());
+         }
++        throw std::system_error(
++            error, std::system_category(), "mounting " + ss.str());
+     }
+ 
+     for (auto& entry : pseudo_opts) {
+         std::get<0>(entry)->after_mount(destination, std::get<1>(entry));
+     }
+-
+-    return file_mount_supported;
+ }
+ 
+ static void unmount_volume(main_app& app,
+-                           bool file_mount_supported,
+-                           runtime_state& state,
+                            const fs::path& root_path,
+                            const json& mount) {
+     auto destination = resolve_container_path(app, root_path, mount);
+ 
+-    std::string type = mount.contains("type") ? mount["type"] : "nullfs";
+-    bool is_file_mount =
+-        type == "nullfs" && fs::is_regular_file(mount["source"]);
+-
+-    if (is_file_mount && !file_mount_supported) {
+-        // Restore the saved path if it exists
+-        auto [_, save_path] = get_save_path(state, destination);
+-        if (fs::exists(save_path)) {
+-            fs::rename(save_path, destination);
+-        }
+-    } else {
+-        if (::unmount(destination.c_str(), MNT_FORCE) < 0) {
+-            // unmount returns EINVAL if the kernel cannot find a mount
+-            // registered on this path. Normally that just means the mount is
+-            // already gone, but it also happens when the mount is real and
+-            // simply unreachable by path - the kernel stores a mount point
+-            // path that does not match the one we can name. A nullfs file
+-            // mount created inside a jail is the known case: vfs_domount()
+-            // records it relative to the jail root rather than as a global
+-            // path, so no path in any namespace resolves to it and it can
+-            // only be removed with "umount -f <fsid>" from the host.
+-            //
+-            // We cannot tell the two apart here, so carry on with the
+-            // teardown but leave a trace, because in the second case we have
+-            // just leaked a mount.
+-            if (errno == EINVAL) {
+-                app.log() << "unmounting " << destination
+-                          << ": not a known mount point; if a mount is still "
+-                             "present here it has been leaked";
+-                return;
+-            }
+-            throw std::system_error{
+-                errno,
+-                std::system_category(),
+-                "unmounting " + mount["destination"].get<std::string>()};
++    if (::unmount(destination.c_str(), MNT_FORCE) < 0) {
++        // unmount returns EINVAL if the kernel cannot find a mount registered
++        // on this path. Normally that just means the mount is already gone,
++        // but it also happens when the mount is real and simply unreachable by
++        // path - the kernel stores a mount point path that does not match the
++        // one we can name. A nullfs file mount created inside a jail is the
++        // known case: vfs_domount() records it relative to the jail root
++        // rather than as a global path, so no path in any namespace resolves
++        // to it and it can only be removed with "umount -f <fsid>" from the
++        // host.
++        //
++        // We cannot tell the two apart here, so carry on with the teardown but
++        // leave a trace, because in the second case we have just leaked a
++        // mount.
++        if (errno == EINVAL) {
++            app.log() << "unmounting " << destination
++                      << ": not a known mount point; if a mount is still "
++                         "present here it has been leaked";
++            return;
+         }
++        throw std::system_error{
++            errno,
++            std::system_category(),
++            "unmounting " + mount["destination"].get<std::string>()};
+     }
+ }
+ 
+@@ -510,24 +460,11 @@ void mount_volumes(main_app& app,
+                    const fs::path& root_path,
+                    bool prepare_only,
+                    const json& mounts) {
+-    bool file_mount_supported = true;
+     std::size_t mounted = 0;
+ 
+-    // Publish this before mounting anything. unmount_volumes() reads it back
+-    // out of the state and the rollback below runs before we would otherwise
+-    // have stored it, which used to make the rollback throw
+-    // json::type_error and silently do nothing at all.
+-    state["file_mount_supported"] = file_mount_supported;
+-
+     try {
+         for (auto& mount : mounts) {
+-            file_mount_supported = mount_volume(app,
+-                                                file_mount_supported,
+-                                                state,
+-                                                root_path,
+-                                                prepare_only,
+-                                                mount);
+-            state["file_mount_supported"] = file_mount_supported;
++            mount_volume(app, state, root_path, prepare_only, mount);
+             mounted++;
+         }
+     } catch (const std::exception& e) {
+@@ -545,11 +482,6 @@ void unmount_volumes(main_app& app,
+                      const fs::path& root_path,
+                      const json& mounts,
+                      std::optional<std::size_t> mounted) {
+-    bool file_mount_supported = true;
+-    if (state.contains("file_mount_supported")) {
+-        file_mount_supported = state["file_mount_supported"];
+-    }
+-
+     // Only the first "mounted" entries were actually mounted. The default is
+     // the whole list, which is what delete wants.
+     auto count = mounted.value_or(mounts.size());
+@@ -566,8 +498,7 @@ void unmount_volumes(main_app& app,
+     std::exception_ptr eptr{nullptr};
+     for (std::size_t i = count; i > 0; i--) {
+         try {
+-            unmount_volume(
+-                app, file_mount_supported, state, root_path, mounts[i - 1]);
++            unmount_volume(app, root_path, mounts[i - 1]);
+         } catch (const std::exception&) {
+             if (!eptr) {
+                 eptr = std::current_exception();
+diff --git test/run_test.py test/run_test.py
+index 0905959..b5f37df 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -569,6 +569,41 @@ class test_run(unittest.TestCase):
+                 # before we delete root_dir
+                 self.delete()
+ 
++    def test_file_mount(self):
++        # The mounted file hides the one in the root and writes to it reach
++        # the source. The file in the root comes back when the container is
++        # deleted.
++        with tempfile.TemporaryDirectory() as root_dir, \
++             tempfile.TemporaryDirectory() as source_dir:
++            copy_rescue(os.path.join(root_dir, "rescue"))
++            source = os.path.join(source_dir, "source")
++            with open(source, "w") as f:
++                f.write("source\n")
++            os.mkdir(os.path.join(root_dir, "etc"))
++            with open(os.path.join(root_dir, "etc", "file"), "w") as f:
++                f.write("original\n")
++            c = self.config()
++            c["root"]["path"] = root_dir
++            c["process"]["args"] = [
++                "sh", "-c", "cat /etc/file; echo more >> /etc/file"]
++            c["process"]["env"] = ["PATH=/rescue"]
++            c["mounts"] = [
++                {
++                    "type": "nullfs",
++                    "destination": "/etc/file",
++                    "source": source,
++                },
++            ]
++            ret, out, _ = self.run_with_config(c)
++            self.assertEqual(ret, 0)
++            self.assertEqual(out, "source\n")
++            self.delete()
++            with open(source) as f:
++                self.assertEqual(f.read(), "source\nmore\n")
++            with open(os.path.join(root_dir, "etc", "file")) as f:
++                self.assertEqual(f.read(), "original\n")
++            self.assertEqual(os.listdir(os.path.join(root_dir, "etc")), ["file"])
++
+     def test_mount_absolute_symlink(self):
+         def setup(root_dir):
+             # If mounting to /var/run/foo and /var/run is a symlink to /run, the

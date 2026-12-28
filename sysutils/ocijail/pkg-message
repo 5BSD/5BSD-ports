@@ -1,18 +1,15 @@
 [
 { type: upgrade
+  maximum_version: "0.6.1.20261016_33"
   message: <<EOM
-OCI process.rlimits entries are now validated and applied to init and exec
-processes. Requests for unsupported or duplicate resources, values above native
-RLIM_INFINITY, and limits the kernel cannot apply exactly cause
-an error. Configurations previously accepted while these entries were ignored
-may now fail; review them before upgrading.
+Containers which exist now can still be used and deleted after this upgrade,
+but the resource domains which the previous version left behind when it was
+interrupted, below "5bsd-cri", are no longer removed by "ocijail rdom sweep".
+They go away at the next reboot.
 
-These per-process limits do not provide Kubernetes pod CPU or memory resource
-enforcement. Native RLIM_INFINITY is accepted. Linux all-ones infinity is
-rejected because the runtime does not identify the executable ABI before
-applying limits. A Linux process can observe native infinity as its own
-all-ones infinity; the native check does not establish exact Linux ABI readback.
-Test workloads and limit configurations before relying on this runtime.
+cpu.shares and other values in linux.resources which are not limits are now
+ignored instead of refused.  A limit which can't be enforced is still an
+error, unless ocijail is run with --limit-policy=warn.
 EOM
 }
 ]

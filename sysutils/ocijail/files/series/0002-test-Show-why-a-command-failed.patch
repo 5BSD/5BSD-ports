@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 18:25:50 -0600
+Subject: [PATCH] test: Show why a command failed
+
+When create, start or delete failed unexpectedly, the tests only said "False
+is not true". Make what the command wrote part of the assertion, and print
+what a failing program in the container wrote.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ test/run_test.py | 16 +++++++++-------
+ 1 file changed, 9 insertions(+), 7 deletions(-)
+
+diff --git test/run_test.py test/run_test.py
+index 0dbc434..2ec5a3a 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -101,9 +101,8 @@ class test_run(unittest.TestCase):
+                 proc.stderr = None
+             ret = proc.wait()
+             if ret != 0:
+-                out = stderr.read().decode("utf-8")
+-                print(f"failed with stderr: {out}")
+-                self.assertTrue(ret == expected_ret)
++                out = stderr.read().decode("utf-8", errors="replace")
++                self.assertEqual(ret, expected_ret, f"create: {out}")
+                 return -1, stdout, stderr
+         with open(pid_file, "r") as f:
+             pid = int(f.read())
+@@ -111,14 +110,14 @@ class test_run(unittest.TestCase):
+ 
+     def start(self):
+         args = [cmd, "start", self.container_id]
+-        ret = subprocess.run(args=args)
+-        self.assertTrue(ret.returncode == 0)
++        ret = subprocess.run(args=args, capture_output=True, text=True)
++        self.assertEqual(ret.returncode, 0, f"start: {ret.stderr}")
+ 
+     def delete(self, check_returncode=True):
+         args = [cmd, "delete", self.container_id]
+-        ret = subprocess.run(args=args)
++        ret = subprocess.run(args=args, capture_output=True, text=True)
+         if check_returncode:
+-            self.assertTrue(ret.returncode == 0)
++            self.assertEqual(ret.returncode, 0, f"delete: {ret.stderr}")
+ 
+     def run_with_config(self, c, expected_ret=0):
+         with tempfile.TemporaryDirectory() as bundle_dir:
+@@ -143,6 +142,9 @@ class test_run(unittest.TestCase):
+             pid2, status = os.waitpid(pid, os.WEXITED)
+             self.assertTrue(pid == pid2)
+             self.assertEqual(status & 0xff, 0)
++            if status != 0 and err:
++                # Not all callers look at this
++                print(f"{self.id()}: exit status {status >> 8}, stderr: {err}")
+             return status >> 8, out, err
+ 
+     def test_exit_code(self):

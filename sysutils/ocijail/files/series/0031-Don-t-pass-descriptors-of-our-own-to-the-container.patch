@@ -1,0 +1,247 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:00:19 -0600
+Subject: [PATCH] Don't pass descriptors of our own to the container
+
+With --preserve-fds, descriptors up to the given number were left open,
+also if they were not passed by the caller but opened by create or exec.
+Open all of ours with close on exec. If we are started without stdin,
+stdout or stderr, use /dev/null instead of the first file which we happen
+to open. Check that the descriptors of the container could be set up.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/create.cpp  |  7 +++---
+ ocijail/exec.cpp    |  5 +++--
+ ocijail/hook.cpp    |  3 ++-
+ ocijail/main.cpp    | 14 ++++++++++++
+ ocijail/process.cpp | 23 ++++++++++++--------
+ ocijail/start.cpp   |  2 +-
+ ocijail/tty.cpp     |  2 +-
+ test/run_test.py    | 52 +++++++++++++++++++++++++++++++++++++++++++++
+ 8 files changed, 91 insertions(+), 17 deletions(-)
+
+diff --git ocijail/create.cpp ocijail/create.cpp
+index f7c597d..f8a94d4 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -103,7 +103,8 @@ create::create(main_app& app) : app_(app) {
+         "Path to a file where the container process id will be written");
+     sub->add_option("--preserve-fds",
+                     preserve_fds_,
+-                    "Number of additional file descriptors for the container");
++                    "Number of additional file descriptors for the container")
++        ->check(CLI::NonNegativeNumber);
+ 
+     sub->final_callback([this] { run(); });
+ }
+@@ -509,7 +510,7 @@ void create::run() {
+ 
+         // Create a socket pair for coordinating create activities with
+         // our child process.
+-        if (::socketpair(AF_UNIX, SOCK_STREAM, 0, create_sock) < 0) {
++        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, create_sock) < 0) {
+             throw std::system_error{
+                 errno, std::system_category(), "error creating socket pair"};
+         }
+@@ -582,7 +583,7 @@ void create::run() {
+         auto [stdin_fd, stdout_fd, stderr_fd] = proc.pre_start();
+         lk.close_in_child();
+ 
+-        auto start_wait_fd = ::open(start_wait.c_str(), O_RDWR);
++        auto start_wait_fd = ::open(start_wait.c_str(), O_RDWR | O_CLOEXEC);
+         if (start_wait_fd < 0) {
+             throw std::system_error{
+                 errno, std::system_category(), "open start fifo"};
+diff --git ocijail/exec.cpp ocijail/exec.cpp
+index 690d1cd..d946af9 100644
+--- ocijail/exec.cpp
++++ ocijail/exec.cpp
+@@ -43,7 +43,8 @@ exec::exec(main_app& app) : app_(app) {
+                   "Detach the command and execute in the background");
+     sub->add_option("--preserve-fds",
+                     preserve_fds_,
+-                    "Number of additional file descriptors for the container");
++                    "Number of additional file descriptors for the container")
++        ->check(CLI::NonNegativeNumber);
+ 
+     sub->final_callback([this] { run(); });
+ }
+@@ -73,7 +74,7 @@ void exec::run() {
+         // Create a socket pair for coordinating create activities with
+         // our child process.
+         int create_sock[2];
+-        if (::socketpair(AF_UNIX, SOCK_STREAM, 0, create_sock) < 0) {
++        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, create_sock) < 0) {
+             throw std::system_error{
+                 errno, std::system_category(), "error creating socket pair"};
+         }
+diff --git ocijail/hook.cpp ocijail/hook.cpp
+index a366bd7..ff2ff4b 100644
+--- ocijail/hook.cpp
++++ ocijail/hook.cpp
+@@ -1,3 +1,4 @@
++#include <fcntl.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
+ 
+@@ -114,7 +115,7 @@ int hook::run(main_app& app, const runtime_state& state) {
+     argv.push_back(nullptr);
+ 
+     int stdin[2];
+-    if (::pipe(stdin) < 0) {
++    if (::pipe2(stdin, O_CLOEXEC) < 0) {
+         throw std::system_error{errno,
+                                 std::system_category(),
+                                 "error creating pipe for executing hook"};
+diff --git ocijail/main.cpp ocijail/main.cpp
+index e76c72f..0815bd2 100644
+--- ocijail/main.cpp
++++ ocijail/main.cpp
+@@ -24,7 +24,21 @@ using nlohmann::json;
+ 
+ static const char* version = "0.7.0-dev";
+ 
++// Files which we open must not take the place of stdin, stdout or stderr if
++// we were started without them.
++static void open_standard_fds() {
++    for (;;) {
++        unique_fd fd{::open("/dev/null", O_RDWR)};
++        if (!fd || fd.get() > 2) {
++            return;
++        }
++        fd.release();
++    }
++}
++
+ int main(int argc, char** argv) {
++    open_standard_fds();
++
+     main_app app{"ocijail: Yet another OCI runtime"};
+ 
+     create::init(app);
+diff --git ocijail/process.cpp ocijail/process.cpp
+index 65d5f8b..cce8258 100644
+--- ocijail/process.cpp
++++ ocijail/process.cpp
+@@ -314,17 +314,22 @@ void process::exec(int stdin_fd, int stdout_fd, int stderr_fd) {
+     // Set the uid, gid etc.
+     set_uid_gid();
+ 
+-    // Setup stdin, stdout and stderr. Close everything else.
+-    if (stdin_fd != 0) {
+-        ::dup2(stdin_fd, 0);
+-    }
+-    if (stdout_fd != 1) {
+-        ::dup2(stdout_fd, 1);
++    // Setup stdin, stdout and stderr. Close everything else. What we have
++    // opened ourselves is closed on exec in any case, so that the container
++    // gets only those of the preserved descriptors which our caller opened.
++    int target = 0;
++    for (int fd : {stdin_fd, stdout_fd, stderr_fd}) {
++        if (fd != target && ::dup2(fd, target) < 0) {
++            throw std::system_error{errno,
++                                    std::system_category(),
++                                    "setting up standard descriptors"};
++        }
++        target++;
+     }
+-    if (stderr_fd != 2) {
+-        ::dup2(stderr_fd, 2);
++    if (::close_range(3U + preserve_fds_, ~0U, CLOSE_RANGE_CLOEXEC) < 0) {
++        throw std::system_error{
++            errno, std::system_category(), "closing descriptors"};
+     }
+-    ::close_range(3 + preserve_fds_, INT_MAX, CLOSE_RANGE_CLOEXEC);
+ 
+     // exec the requested command.
+     ::execvp(argv[0], &argv[0]);
+diff --git ocijail/start.cpp ocijail/start.cpp
+index 2bdd440..668564d 100644
+--- ocijail/start.cpp
++++ ocijail/start.cpp
+@@ -44,7 +44,7 @@ void start::run() {
+     hook::run_hooks(app_, config_hooks, "prestart", state);
+ 
+     auto start_wait = state.get_state_dir() / "start_wait";
+-    auto fd = ::open(start_wait.c_str(), O_RDWR);
++    auto fd = ::open(start_wait.c_str(), O_RDWR | O_CLOEXEC);
+     char ch = 0;
+     if (fd < 0) {
+         throw std::system_error{
+diff --git ocijail/tty.cpp ocijail/tty.cpp
+index 798d275..c9adf8d 100644
+--- ocijail/tty.cpp
++++ ocijail/tty.cpp
+@@ -27,7 +27,7 @@ std::tuple<int, int> open_pty() {
+         throw std::system_error{
+             errno, std::system_category(), "error from ptsname"};
+     }
+-    auto tty_fd = ::open(tty_path, O_RDWR, 0);
++    auto tty_fd = ::open(tty_path, O_RDWR | O_CLOEXEC);
+     if (tty_fd < 0) {
+         throw std::system_error{errno, std::system_category(), tty_path};
+     }
+diff --git test/run_test.py test/run_test.py
+index e490ddc..67106c0 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -264,6 +264,58 @@ class test_run(unittest.TestCase):
+             with open(os.path.join(root_dir, "file"), "r") as f:
+                 self.assertEqual(f.read(), "Hello World\n")
+ 
++    def test_preserve_fds(self):
++        # The container gets the descriptors which were passed and no others,
++        # even if there are fewer than announced
++        with tempfile.TemporaryDirectory() as bundle_dir, \
++             tempfile.TemporaryFile() as passed:
++            c = self.config()
++            c["process"]["args"] = [
++                "sh", "-c",
++                "for i in 0 1 2 3 4 5 6 7 8 9; do "
++                "(: >&$i) 2>/dev/null && printf $i; done; echo"]
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            pid_file = os.path.join(bundle_dir, "pid")
++            os.dup2(passed.fileno(), 5)
++            self.addCleanup(os.close, 5)
++            with subprocess.Popen(
++                    args=[
++                        cmd, "--log", os.path.join(bundle_dir, "log"),
++                        "create", "--preserve-fds", "7",
++                        "--pid-file", pid_file, "--bundle", bundle_dir,
++                        self.container_id],
++                    stdin=subprocess.DEVNULL,
++                    stdout=subprocess.PIPE,
++                    stderr=subprocess.DEVNULL,
++                    pass_fds=[5]) as proc:
++                self.assertEqual(proc.wait(), 0)
++                self.start()
++                self.assertEqual(proc.stdout.read(), b"0125\n")
++            with open(pid_file) as f:
++                os.waitpid(int(f.read()), 0)
++
++    def test_no_standard_fds(self):
++        # The files we open don't become the stdout of the container
++        _, c = self.rescue_root()
++        c["process"]["args"] = ["sh", "-c", "echo output"]
++        with tempfile.TemporaryDirectory() as bundle_dir:
++            with open(os.path.join(bundle_dir, "config.json"), "w") as f:
++                json.dump(c, f)
++            log = os.path.join(bundle_dir, "log")
++            path = os.path.abspath(cmd)
++            subprocess.run(
++                args=[
++                    "sh", "-c",
++                    f"{path} --log {log} create --bundle {bundle_dir} "
++                    f"{self.container_id} <&- >&- 2>&-"],
++                check=True)
++            self.start()
++            while self.get_status() != "stopped":
++                time.sleep(0.1)
++            with open(log) as f:
++                self.assertEqual(f.read(), "")
++
+     def test_process_user_null(self):
+         c = self.config()
+         c["process"]["user"] = None

@@ -1,0 +1,196 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kory Heard <kory@5bsd.org>
+Date: Fri, 25 Dec 2026 14:45:08 -0600
+Subject: [PATCH] Support cpu.cpus in linux.resources
+
+These are the CPUs of the jail's cpuset(2), which all processes in the jail
+have to stay in. No resource accounting is needed for this.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ ocijail/BUILD         |  1 +
+ ocijail/create.cpp    |  1 +
+ ocijail/resources.cpp | 39 ++++++++++++++++++++++++++++++++++++++-
+ ocijail/resources.h   |  7 +++++++
+ test/create_test.py   |  7 +++++++
+ test/run_test.py      | 23 +++++++++++++++++++++++
+ 6 files changed, 77 insertions(+), 1 deletion(-)
+
+diff --git ocijail/BUILD ocijail/BUILD
+index a8e7fbd..19758d7 100644
+--- ocijail/BUILD
++++ ocijail/BUILD
+@@ -5,6 +5,7 @@ cc_binary(
+     ],
+     linkopts = [
+         "-lm",
++        "-lutil",
+     ],
+     srcs = [
+         "child.cpp",
+diff --git ocijail/create.cpp ocijail/create.cpp
+index 2b86f15..ff63274 100644
+--- ocijail/create.cpp
++++ ocijail/create.cpp
+@@ -516,6 +516,7 @@ void create::run() {
+         parent_lock.reset();
+         state["jid"] = created_jail->jid();
+         state.save();
++        set_cpus(*created_jail, resources);
+ 
+         // We record the container state including the bundle config. We
+         // need to create the start fifo before forking - this will be
+diff --git ocijail/resources.cpp ocijail/resources.cpp
+index 5e078b1..c9b4cdc 100644
+--- ocijail/resources.cpp
++++ ocijail/resources.cpp
+@@ -1,4 +1,8 @@
++#include <sys/param.h>
++#include <sys/cpuset.h>
++#include <libutil.h>
+ #include <limits>
++#include <regex>
+ #include <set>
+ #include <stdexcept>
+ #include <string>
+@@ -55,10 +59,31 @@ static std::optional<int64_t> to_limit(const std::string& name,
+     return n == 0 ? std::nullopt : std::optional{n};
+ }
+ 
++static std::optional<cpuset_t> to_cpus(const json& value) {
++    if (value.is_null() || value == "") {
++        return std::nullopt;
++    }
++    // cpuset_parselist also takes "all", and doesn't check for an overflow
++    static const std::regex format{"[0-9]{1,6}([-,][0-9]{1,6})*"};
++    cpuset_t cpus;
++    CPU_ZERO(&cpus);
++    if (value.is_string() &&
++        std::regex_match(value.get<std::string>(), format) &&
++        ::cpuset_parselist(value.get<std::string>().c_str(), &cpus) ==
++            CPUSET_PARSE_OK &&
++        !CPU_EMPTY(&cpus)) {
++        return cpus;
++    }
++    throw std::runtime_error("resources: bad value for cpu.cpus: " +
++                             value.dump());
++}
++
+ static void parse_resource(resource_request& request,
+                            const std::string& name,
+                            const json& value) {
+-    if (name == "cpu.quota") {
++    if (name == "cpu.cpus") {
++        request.cpus = to_cpus(value);
++    } else if (name == "cpu.quota") {
+         request.cpu_quota = to_limit(name, value);
+     } else if (name == "cpu.period") {
+         request.cpu_period = to_limit(name, value);
+@@ -105,6 +130,18 @@ resource_request parse_resources(const json& resources) {
+     return request;
+ }
+ 
++void set_cpus(jail& j, const resource_request& request) {
++    // This moves all processes of the jail, or none if it fails
++    if (request.cpus && ::cpuset_setaffinity(CPU_LEVEL_WHICH,
++                                             CPU_WHICH_JAIL,
++                                             j.jid(),
++                                             sizeof(*request.cpus),
++                                             &*request.cpus) < 0) {
++        throw std::system_error{
++            errno, std::system_category(), "setting the CPUs of the jail"};
++    }
++}
++
+ std::unique_ptr<resource_controller> resource_controller::make() {
+     return make_rctl_controller();
+ }
+diff --git ocijail/resources.h ocijail/resources.h
+index 40932fe..bf6dcf7 100644
+--- ocijail/resources.h
++++ ocijail/resources.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <sys/param.h>
++#include <sys/cpuset.h>
+ #include <cstdint>
+ #include <memory>
+ #include <optional>
+@@ -17,6 +19,8 @@ namespace ocijail {
+ // not given has no value: there is no limit in create, and update leaves it as
+ // it is.
+ struct resource_request {
++    std::optional<cpuset_t> cpus;
++
+     // In microseconds: the CPU time in each period
+     std::optional<int64_t> cpu_quota;
+     std::optional<int64_t> cpu_period;
+@@ -41,6 +45,9 @@ inline constexpr int64_t default_cpu_period = 100000;
+ // Throws an error if this is malformed.
+ resource_request parse_resources(const nlohmann::json& resources);
+ 
++// Which CPUs a jail can use. This needs no resource_controller.
++void set_cpus(jail& j, const resource_request& request);
++
+ // Enforces limits, with whatever the system has for that.
+ class resource_controller {
+    public:
+diff --git test/create_test.py test/create_test.py
+index 86ea282..bb522e0 100644
+--- test/create_test.py
++++ test/create_test.py
+@@ -504,12 +504,19 @@ class test_create(unittest.TestCase):
+         check({}, True)
+         check({"cpu": None, "memory": {"limit": None}}, True)
+         check({"cpu": {"quota": -1, "period": 100000}}, True)
++        check({"cpu": {"cpus": ""}}, True)
++        check({"cpu": {"cpus": "0,2-3"}}, True)
+         for bad in [
+                 [],
+                 {"cpu": 1},
+                 {"cpu": {"quota": "1"}},
+                 {"cpu": {"quota": 1.5}},
+                 {"cpu": {"period": -1}},
++                {"cpu": {"cpus": 1}},
++                {"cpu": {"cpus": "all"}},
++                {"cpu": {"cpus": "3-"}},
++                {"cpu": {"cpus": "3-1"}},
++                {"cpu": {"cpus": "99999999999"}},
+                 {"memory": {"limit": -2}},
+                 {"memory": {"limit": 2**63}},
+                 {"pids": {"limit": []}}]:
+diff --git test/run_test.py test/run_test.py
+index a5c5f71..23ee515 100644
+--- test/run_test.py
++++ test/run_test.py
+@@ -250,6 +250,29 @@ class test_run(unittest.TestCase):
+             self.delete(False)
+             subprocess.run(["jail", "-r", parent])
+ 
++    def cpus(self):
++        "The CPUs which the jail of the container has"
++        out = subprocess.run(
++            args=["cpuset", "-g", "-j", self.container_id],
++            check=True, capture_output=True, text=True).stdout
++        # The first line, the next one is about memory
++        cpus = out.splitlines()[0].partition("mask: ")[2]
++        return {int(n) for n in cpus.split(",")}
++
++    @unittest.skipUnless(os.cpu_count() > 1, "needs more than one CPU")
++    def test_resources_cpus(self):
++        c = self.config()
++        c["process"]["args"] = ["sh"]
++        for cpus, expected in ("1", {1}), ("0-1", {0, 1}), ("0,1", {0, 1}):
++            c["linux"] = {"resources": {"cpu": {"cpus": cpus}}}
++            self.create_with_config(c)
++            self.assertEqual(self.cpus(), expected)
++            self.delete()
++        # There is no such CPU
++        c["linux"] = {"resources": {"cpu": {"cpus": str(os.cpu_count())}}}
++        ret, _, _ = self.run_with_config(c, expected_ret=1)
++        self.assertEqual(ret, 1)
++
+     @unittest.skipUnless(racct_enabled(), "needs kern.racct.enable=1")
+     def test_resources_rctl_rules(self):
+         # OCI linux.resources become rctl rules on the container's jail,
