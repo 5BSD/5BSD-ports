@@ -192,6 +192,23 @@ in openstack/py-nova/README.5BSD.  Port binding on the network fabric of 5BSD
 openstack/py-neutron and openstack/py-nova) is off by default: it needs a
 provider that the base system does not have yet.
 
+Planned for the OpenStack line, after the services above pass their guest
+tests, each to the same standard (upstream test suite in make test, guest
+test with allow/deny pairs and controls):
+  Cinder     block storage; a 5BSD volume driver for ZFS zvols exported over
+             iSCSI by ctld(8), the counterpart of networking-5bsd
+  Swift      object storage
+  Horizon    the dashboard (www/py-horizon is upstream's port, not yet
+             updated or tested against these services); Skyline is the
+             newer dashboard to evaluate next to it
+  Barbican   secrets and key management for Cinder volume encryption and
+             Octavia TLS
+  Octavia    load balancers, with an Envoy-based provider
+  Designate  DNS for instances and floating addresses
+  Manila     shared file systems on ZFS over NFS
+  Heat       orchestration templates
+  Magnum     Kubernetes clusters on OpenStack, using the Kubernetes ports
+
 Inventory checked 2026-11-05 after merging FreeBSD ports main 30927e6a72.
 Upstream is the "freebsd" remote (https://git.freebsd.org/ports.git); later
 syncs merge freebsd/main, without rewriting history. Run
