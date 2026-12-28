@@ -1,57 +1,123 @@
 --- libpkg/pkgdb.c.orig
 +++ libpkg/pkgdb.c
-@@ -74,8 +74,8 @@
-    of the Golden Apples of the Hesperides
- */
+@@ -242,7 +242,91 @@
+ 	sqlite3_result_int(ctx, ret);
+ }
  
--#define DB_SCHEMA_MAJOR        0
--#define DB_SCHEMA_MINOR	42
-+#define DB_SCHEMA_MAJOR        1
-+#define DB_SCHEMA_MINOR	0
++/*
++ * 5BSD: pkg 2.9.4 as shipped by 5BSD from 2026-10-21 (5BSD-ports c7b6346bd74)
++ * moved the database to its own schema 1000, which rebuilt pkg_lua_script
++ * with a position column and PRIMARY KEY(package_id, type, position).  Stock
++ * pkg refuses that schema.  5BSD's pkg is back on FreeBSD's schema and keeps
++ * the order of the Lua scripts of one package and phase by their rowid
++ * (pkgdb_load_lua_scripts), so take such a database back to FreeBSD's layout
++ * once, in one transaction:
++ *  - rows are inserted in (package, type, position) order, which gives each
++ *    package's scripts increasing rowids in their recorded order;
++ *  - schema 1000 allowed one package to hold the same body more than once,
++ *    which FreeBSD's UNIQUE(package_id, lua_script_id) does not: the k-th
++ *    repeat (k > 0) becomes its own body with a trailing Lua comment
++ *    "-- pkg-dup:k", so no script is lost and the script still behaves the
++ *    same;
++ *  - FreeBSD's pkg_lua_script_package_id index, which schema 1000 dropped,
++ *    is created again.
++ * Remove this with the next upstream pkg release taken into 5BSD-ports.
++ */
++#define PKG_5BSD_DBVERSION	1000
++
+ static int
++pkgdb_downgrade_5bsd(struct pkgdb *db)
++{
++	static const char sql[] = ""
++	"ALTER TABLE pkg_lua_script RENAME TO pkg_lua_script_5bsd;"
++	"CREATE TABLE pkg_lua_script_5bsd_dup AS "
++		"SELECT package_id, type, position, lua_script_id, "
++		"row_number() OVER (PARTITION BY package_id, lua_script_id "
++		"ORDER BY type, position) - 1 AS k "
++		"FROM pkg_lua_script_5bsd;"
++	"INSERT OR IGNORE INTO lua_script(lua_script) "
++		"SELECT s.lua_script || char(10) || '-- pkg-dup:' || d.k "
++		"FROM pkg_lua_script_5bsd_dup AS d "
++		"JOIN lua_script AS s USING(lua_script_id) WHERE d.k > 0;"
++	"CREATE TABLE pkg_lua_script ("
++		"package_id INTEGER NOT NULL REFERENCES packages(id)"
++		"  ON DELETE CASCADE ON UPDATE CASCADE,"
++		"lua_script_id INTEGER NOT NULL REFERENCES lua_script(lua_script_id)"
++		"  ON DELETE RESTRICT ON UPDATE RESTRICT,"
++		"type INTEGER,"
++		"UNIQUE(package_id, lua_script_id)"
++	");"
++	"INSERT INTO pkg_lua_script(package_id, lua_script_id, type) "
++		"SELECT d.package_id, "
++		"CASE WHEN d.k = 0 THEN d.lua_script_id ELSE "
++		"(SELECT l.lua_script_id FROM lua_script AS l WHERE l.lua_script = "
++		"s.lua_script || char(10) || '-- pkg-dup:' || d.k) END, "
++		"d.type "
++		"FROM pkg_lua_script_5bsd_dup AS d "
++		"JOIN lua_script AS s USING(lua_script_id) "
++		"ORDER BY d.package_id, d.type, d.position;"
++	"DROP TABLE pkg_lua_script_5bsd_dup;"
++	"DROP TABLE pkg_lua_script_5bsd;"
++	"CREATE INDEX pkg_lua_script_package_id ON pkg_lua_script(package_id);"
++	"PRAGMA user_version = 42;";
++	int64_t has_position = 0;
++
++	if (sqlite3_db_readonly(db->sqlite, "main")) {
++		pkg_emit_error("The database is outdated and "
++		    "opened readonly");
++		return (EPKG_FATAL);
++	}
++	if (get_pragma(db->sqlite, "SELECT count(*) FROM "
++	    "pragma_table_info('pkg_lua_script') WHERE name = 'position';",
++	    &has_position, false) != EPKG_OK || has_position != 1) {
++		pkg_emit_error("database version %d has an unknown layout, "
++		    "refusing to convert it to version %d",
++		    PKG_5BSD_DBVERSION, DBVERSION);
++		return (EPKG_FATAL);
++	}
++	if (pkgdb_transaction_begin_sqlite(db->sqlite, NULL) != EPKG_OK)
++		return (EPKG_FATAL);
++	if (sql_exec(db->sqlite, sql) != EPKG_OK) {
++		pkgdb_transaction_rollback_sqlite(db->sqlite, NULL);
++		return (EPKG_FATAL);
++	}
++	if (pkgdb_transaction_commit_sqlite(db->sqlite, NULL) != EPKG_OK)
++		return (EPKG_FATAL);
++	pkg_emit_notice("Converted the package database from 5BSD schema "
++	    "%d to version %d", PKG_5BSD_DBVERSION, DBVERSION);
++	return (EPKG_OK);
++}
++
++static int
+ pkgdb_upgrade(struct pkgdb *db)
+ {
+ 	int64_t		 db_version = -1;
+@@ -268,6 +352,15 @@
+ 	if (db_version == 0)
+ 		return (pkgdb_init(db->sqlite));
  
- #define DBVERSION (DB_SCHEMA_MAJOR * 1000 + DB_SCHEMA_MINOR)
++	if (db_version == PKG_5BSD_DBVERSION) {
++		if (pkgdb_downgrade_5bsd(db) != EPKG_OK)
++			return (EPKG_FATAL);
++		db_version = DBVERSION;
++	}
++
++	if (db_version == DBVERSION)
++		return (EPKG_OK);
++
+ 	if (db_version > DBVERSION) {
+ 		if (db_version / 1000 <= DB_SCHEMA_MAJOR) {
+ 			/* VIEWS and TRIGGERS used as compatibility hack */
+@@ -1089,7 +1182,7 @@
+ 	    false) != EPKG_OK)
+ 		return (false);
  
-@@ -289,7 +289,9 @@
- 			    "opened readonly");
- 			return (EPKG_FATAL);
- 		}
--		db_version++;
-+        /* The first incompatible 5BSD schema follows upstream schema 42.
-+         * Earlier migrations retain their established sequence. */
-+        db_version = db_version == 42 ? 1000 : db_version + 1;
+-	return (db_version < DBVERSION);
++	return (db_version < DBVERSION || db_version == PKG_5BSD_DBVERSION);
+ }
  
- 		i = 0;
- 		sql_upgrade = NULL;
-@@ -602,15 +604,7 @@
- 	"    lua_script_id INTEGER PRIMARY KEY,"
- 	"    lua_script TEXT NOT NULL UNIQUE"
- 	");"
--	"CREATE TABLE pkg_lua_script ("
--		"package_id INTEGER NOT NULL REFERENCES packages(id)"
--		"  ON DELETE CASCADE ON UPDATE CASCADE,"
--		"lua_script_id INTEGER NOT NULL REFERENCES lua_script(lua_script_id)"
--		"  ON DELETE RESTRICT ON UPDATE RESTRICT,"
--		"type INTEGER,"
--		"UNIQUE(package_id, lua_script_id)"
--	");"
--	"CREATE INDEX pkg_lua_script_package_id ON pkg_lua_script(package_id);"
-+	PKG_LUA_SCRIPT_SCHEMA
- 	"PRAGMA user_version = %d;"
- 	"COMMIT;"
- 	;
-@@ -1666,9 +1660,9 @@
- 	},
- 	[LUASCRIPT2] = {
- 		NULL,
--		"INSERT INTO pkg_lua_script(lua_script_id, package_id, type) "
-+		"INSERT INTO pkg_lua_script(lua_script_id, package_id, type, position) "
- 		"VALUES ((SELECT lua_script_id FROM lua_script WHERE "
--		"lua_script = ?1), ?2, ?3)",
-+		"lua_script = ?1), ?2, ?3, ?4)",
- 	},
- 	/* PRSTMT_LAST */
- };
-@@ -1706,20 +1700,29 @@
+ /*
+@@ -1857,20 +1950,29 @@
  
  	stmt = STMT(s);
  	sqlite3_reset(stmt);
@@ -83,7 +149,7 @@
  	}
  
  	if (ctx.debug_level >= 4) {
-@@ -1972,7 +1975,6 @@
+@@ -2116,7 +2218,6 @@
  			SQL_ARG(dir->gname),
  			SQL_ARG(dir->perm),
  			SQL_ARG(dir->fflags),
@@ -91,11 +157,3 @@
  		};
  		if (run_prstmt(DIRS1, args, NELEM(args)) != SQLITE_DONE) {
  			ERROR_STMT_SQLITE(s, STMT(DIRS1));
-@@ -2177,6 +2179,7 @@
- 				SQL_ARG(pkg->lua_scripts[i].d[j]),
- 				SQL_ARG(package_id),
- 				SQL_ARG(i),
-+				SQL_ARG((int64_t)j),
- 			};
- 			if (run_prstmt(LUASCRIPT1, arg1, NELEM(arg1)) != SQLITE_DONE
- 			    ||

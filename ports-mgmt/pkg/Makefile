@@ -1,12 +1,14 @@
 PORTNAME=	pkg
 DISTVERSION=	2.9.4
-# 5BSD: the epoch makes this pkg compare newer than any FreeBSD pkg.  This
-# pkg keeps its database at schema 1000 (files/patch-libpkg_pkgdb.c), which
-# a stock pkg refuses to open, and pkg's self-upgrade check
-# (new_pkg_version) takes the highest version in any enabled repository,
-# ignoring priority: without the epoch a newer FreeBSD-ports pkg replaces
-# this one and every pkg command then fails.  Never remove the epoch, and if
-# FreeBSD ever sets a PORTEPOCH on ports-mgmt/pkg, raise ours above it.
+PORTREVISION=	1
+# 5BSD: the epoch makes this pkg compare newer than any FreeBSD pkg.  pkg's
+# self-upgrade check (new_pkg_version) takes the highest version in any
+# enabled repository, ignoring priority: without the epoch a newer
+# FreeBSD-ports pkg replaces this one and silently drops 5BSD's libpkg fixes
+# (files/).  This pkg uses FreeBSD's database schema (42); it converts a
+# database left at 5BSD's former schema 1000 back once (pkgdb_downgrade_5bsd
+# in files/patch-libpkg_pkgdb.c).  Never remove the epoch, and if FreeBSD
+# ever sets a PORTEPOCH on ports-mgmt/pkg, raise ours above it.
 PORTEPOCH=	1
 _PKG_VERSION=	${DISTVERSION}
 CATEGORIES=	ports-mgmt
@@ -40,6 +42,12 @@ EXTRA_PATCHES=	${FILESDIR}/extra-patch-docs_pkg.8
 .endif
 
 .include <bsd.port.pre.mk>
+
+# 5BSD: no patch may change pkg's database format, its migrations or the
+# bundled SQLite build, so FreeBSD's pkg can always read the database
+# (files/check-schema-aligned.sh, 5bsd-designs/pkg-schema-realign.md).
+pre-patch:
+	@${SH} ${FILESDIR}/check-schema-aligned.sh ${FILESDIR}/patch-* ${EXTRA_PATCHES}
 
 .if defined(WITH_DEBUG)
 MAKE_ARGS+=	DEBUG_FLAGS="${DEBUG_FLAGS}"
