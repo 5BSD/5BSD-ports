@@ -1,0 +1,97 @@
+FoundationDB on 5BSD
+====================
+
+Two ports from one source: foundationdb73-server (fdbserver, fdbmonitor, the
+service) and foundationdb73-client (fdbcli, libfdb_c, the backup tools).
+
+The service
+-----------
+"service foundationdb init" writes a cluster file for a new database on
+127.0.0.1:4500, and never replaces one.  Without a cluster file the service
+does not start: a machine that should join a cluster must not quietly start
+one of its own.
+
+fdbmonitor, the servers and the backup agent all run as "foundationdb".  They
+stop when fdbmonitor dies.  /usr/local/etc/foundationdb belongs to that
+account because the servers rewrite the cluster file when the coordinators
+change.  The cluster file has mode 0640: give a program access by adding its
+account to the group "foundationdb".
+
+Access control
+--------------
+FoundationDB has no users.  Without TLS, whoever reaches a server's port can
+read and change everything; the identifier in the cluster file is not a
+password.  Use a non-loopback address only with TLS, and state whose
+certificates are accepted.  The default, Check.Valid=1, accepts every
+certificate the CA has signed.  With certificates from SPIRE that is every
+workload in the trust domain, so name the ones that may connect:
+
+    tls-verify-peers = S.subjectAltName>=URI:spiffe://example.org/fdb/
+
+The setting applies to servers and clients alike (>= means "starts with").
+For a key with a passphrase set FDB_TLS_PASSWORD in the environment; the
+option tls-password is visible in the process list.
+
+Renewed certificates are read without a restart, but by default only every 12
+hours.  foundationdb.conf has the setting, knob_tls_cert_refresh_delay_seconds.
+Programs that use libfdb_c need the same knob.  security/spiffe-helper can
+write the files from SPIRE.
+
+Backups
+-------
+The backup agent writes file:// backups as "foundationdb": the directory must
+belong to that account, and every directory above it must let it pass.
+/var/backups (root, 0750) does not.  For example:
+
+    install -d -o foundationdb -g foundationdb -m 0700 /var/db/fdb-backup
+    fdbbackup start -d file:///var/db/fdb-backup -w
+
+Durability
+----------
+On 5BSD all file access goes through threads (libeio) and the file system's
+cache; the Linux kernel AIO and O_DIRECT code is not used.  A commit is
+acknowledged after fdatasync(2) on the transaction log.  New files are written
+under a temporary name, synced, renamed, and their directory is synced.
+
+  ZFS  fdatasync commits the intent log, which flushes the disk's write
+       cache.  Do not set sync=disabled on the dataset.
+  UFS  fdatasync writes the data and, when the file grew, its metadata, but
+       does not flush the disk's volatile write cache.  A power failure can
+       then lose acknowledged commits unless the disk has power-loss
+       protection or its write cache is off.
+
+A single server survives a crash of its process, not the loss of its disk.
+For that use three machines and "configure double ssd" or "triple".
+
+Changes to the source for this system
+-------------------------------------
+patch-flow_Platform.actor.cpp corrects the FreeBSD code that measures the
+process and the machine: memory was counted in pages where bytes are meant, so
+the memory limit (default 8 GiB) never took effect; the network counters used
+an uninitialised loop bound; the disk counters leaked memory on every sample,
+exchanged reads and writes, and never showed the disk as busy.  Sectors are
+counted in units of 512 bytes, as on Linux.
+
+The disk figures are the sum over all disks of the machine, not only the one
+that holds the data directory as on Linux.  Busy time is limited to 100 %: two
+disks that are each busy half of the time show as one busy all the time.
+
+fdbmonitor does not itself watch the memory of its children here; the servers
+check their own.
+
+patch-fdbmonitor_fdbmonitor.cpp: fdbmonitor watches foundationdb.conf with
+kqueue(2).  It read the file before it renewed the watch, so a change written
+in between went unnoticed; a file rewritten in place (truncated, then written)
+could leave every server stopped.  It now renews the watch first and, as for
+the directory, reloads 200 ms after the last change.  The patch also stops
+the servers when fdbmonitor dies (procctl(2) PROC_PDEATHSIG_CTL).
+
+Not included
+------------
+The RocksDB storage engine and the Java, Go, Python and Ruby bindings.
+
+Guest test
+----------
+files/guest/guest-foundationdb.sh, with fdbtest.py.
+
+This file is installed when the port is built with the DOCS option.

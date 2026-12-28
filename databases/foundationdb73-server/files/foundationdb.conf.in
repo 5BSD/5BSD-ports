@@ -18,6 +18,17 @@ cluster-file = %%ETCDIR%%/fdb.cluster
 # delete-envvars =
 # kill-on-configuration-change = true
 
+## TLS, for every process below.  It takes effect for addresses that end in
+## ":tls": add that suffix to each address in the cluster file and to
+## public-address.  The files must be readable by %%FOUNDATIONDB_USER%%, the key by nobody
+## else.  Changed certificates are noticed only after the refresh delay, 12
+## hours by default; set it well below the lifetime of your certificates.
+# tls-certificate-file = %%ETCDIR%%/fdb.crt
+# tls-key-file = %%ETCDIR%%/fdb.key
+# tls-ca-file = %%ETCDIR%%/ca.crt
+# tls-verify-peers = Check.Valid=1
+# knob_tls_cert_refresh_delay_seconds = 60
+
 ## Default parameters for individual fdbserver processes
 [fdbserver]
 command = %%PREFIX%%/sbin/fdbserver
@@ -29,7 +40,8 @@ logdir = %%FOUNDATIONDB_LOGDIR%%
 # maxlogssize = 100MiB
 # machine-id =
 # datacenter-id =
-# class = 
+# class =
+## The server exits, and is restarted, when it uses more than this.
 # memory = 8GiB
 # storage-memory = 1GiB
 # cache-memory = 2GiB

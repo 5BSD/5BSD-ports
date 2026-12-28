@@ -1,42 +1,76 @@
 #!/bin/sh
 
 # PROVIDE: foundationdb
-# REQUIRE: LOGIN
+# REQUIRE: LOGIN NETWORKING
 # BEFORE:  securelevel
 # KEYWORD: shutdown
-
-# Add the following line to /etc/rc.conf to enable `foundationdb':
 #
-#foundationdb_enable="YES"
+# Add the following line to /etc/rc.conf to run the FoundationDB server:
+# foundationdb_enable="YES"
 #
-# Define config file here to run with different config file:
+# foundationdb_config (path):	Configuration of fdbmonitor.
+#		Default: %%ETCDIR%%/foundationdb.conf
+# foundationdb_cluster_file (path): The cluster file named in that
+#		configuration.  Default: %%ETCDIR%%/fdb.cluster
+# foundationdb_flags (str):	Additional fdbmonitor options.
 #
-#foundationdb_config="xxxxx"
-#
+# "service foundationdb init" writes a cluster file for a new database that
+# listens on 127.0.0.1 only.  To join an existing cluster, install that
+# cluster's file instead.
 
 . /etc/rc.subr
 
 name="foundationdb"
 rcvar="${name}_enable"
+desc="FoundationDB server"
 
 load_rc_config "$name"
 
-: ${foundationdb_enable="NO"}
-: ${foundationdb_user="%%FOUNDATIONDB_USER%%"}
-: ${foundationdb_group="%%FOUNDATIONDB_GROUP%%"}
-: ${foundationdb_config="%%PREFIX%%/etc/foundationdb/foundationdb.conf"}
-
-start_precmd="foundationdb_start_precmd"
+: ${foundationdb_enable:="NO"}
+: ${foundationdb_user:="%%FOUNDATIONDB_USER%%"}
+: ${foundationdb_group:="%%FOUNDATIONDB_GROUP%%"}
+: ${foundationdb_config:="%%ETCDIR%%/foundationdb.conf"}
+: ${foundationdb_cluster_file:="%%ETCDIR%%/fdb.cluster"}
 
 pidfile="/var/run/fdbmonitor.pid"
-command=%%PREFIX%%/sbin/fdbmonitor
+required_files="${foundationdb_config}"
+command="%%PREFIX%%/sbin/fdbmonitor"
 command_args="--conffile ${foundationdb_config} --lockfile ${pidfile} --daemonize"
+start_precmd="foundationdb_prestart"
+extra_commands="init"
+init_cmd="foundationdb_init"
 
-foundationdb_start_precmd()
+foundationdb_init()
 {
+	local _id _tmp
+
+	if [ -e "${foundationdb_cluster_file}" ]; then
+		err 1 "${foundationdb_cluster_file} exists; not replacing it"
+	fi
+	_id=$(LC_ALL=C tr -dc A-Za-z0-9 < /dev/urandom | head -c 16)
+	_tmp=$(mktemp -t foundationdb) || return 1
+	echo "local:${_id}@127.0.0.1:4500" > "${_tmp}" &&
+	    install -o "${foundationdb_user}" -g "${foundationdb_group}" \
+	    -m 0640 "${_tmp}" "${foundationdb_cluster_file}"
+	set -- $?
+	rm -f "${_tmp}"
+	[ "$1" -eq 0 ] && echo "Created ${foundationdb_cluster_file}."
+	return $1
+}
+
+foundationdb_prestart()
+{
+	if [ ! -s "${foundationdb_cluster_file}" ]; then
+		warn "no cluster file ${foundationdb_cluster_file}: run" \
+		    "\"service foundationdb init\" for a new local database," \
+		    "or copy the file of the cluster to join"
+		return 1
+	fi
+	# fdbmonitor runs unprivileged and cannot create files in /var/run.
 	if [ ! -e "${pidfile}" ]; then
-		install -m 0600 -o "${foundationdb_user}" -g "${foundationdb_group}" /dev/null "${pidfile}"
+		install -m 0600 -o "${foundationdb_user}" \
+		    -g "${foundationdb_group}" /dev/null "${pidfile}"
 	fi
 }
 
-run_rc_command $1
+run_rc_command "$1"

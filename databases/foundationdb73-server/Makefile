@@ -1,6 +1,6 @@
 PORTNAME?=	foundationdb
 DISTVERSION=	7.3.77
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES?=	databases
 MASTER_SITES=	SF/boost/boost/${BOOST_VERSION}:boost
 PKGNAMESUFFIX?=	${DISTVERSION:C/([0-9]+)\.([0-9]+).*/\1\2/}-${_COMPONENT}
@@ -34,7 +34,9 @@ _SERVER_ONLY=	yes
 _COMPONENT=	server
 USE_RC_SUBR=	foundationdb
 RUN_DEPENDS+=	fdbcli:databases/${PORTNAME}${DISTVERSION:C/([0-9]+)\.([0-9]+).*/\1\2/}-client
-SUB_FILES+=	foundationdb.conf
+SUB_FILES+=	foundationdb.conf pkg-message
+PORTDOCS=	README.5BSD
+OPTIONS_DEFINE=	DOCS
 .endif
 
 SHEBANG_FILES=	bindings/c/generate_asm.py
@@ -49,7 +51,7 @@ CMAKE_OFF=	BUILD_DOCUMENTATION BUILD_GO_BINDING BUILD_JAVA_BINDING \
 		BUILD_PYTHON_BINDING BUILD_RUBY_BINDING DISABLE_TLS \
 		SSD_ROCKSDB_EXPERIMENTAL USE_DTRACE USE_JEMALLOC
 
-MAKE_ENV=	MONO_REGISTRY_PATH=/tmp/registry
+MAKE_ENV=	MONO_REGISTRY_PATH=${WRKDIR}/registry
 
 CONFLICTS+=		${PORTNAME}*-${_COMPONENT}*
 CONFLICTS_BUILD=	boost-libs
@@ -122,5 +124,11 @@ do-install:
 		${STAGEDIR}${PREFIX}/bin/${s}
 .  endfor
 .endif # _CLIENT_ONLY
+
+.if defined(_SERVER_ONLY)
+post-install-DOCS-on:
+	@${MKDIR} ${STAGEDIR}${DOCSDIR}
+	${INSTALL_DATA} ${.CURDIR}/README.5BSD ${STAGEDIR}${DOCSDIR}
+.endif
 
 .include <bsd.port.post.mk>

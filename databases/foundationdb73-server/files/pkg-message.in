@@ -1,0 +1,16 @@
+[
+{ type: install
+  message: <<EOM
+To create a new FoundationDB database on this machine:
+
+  sysrc foundationdb_enable=YES
+  service foundationdb init
+  service foundationdb start
+  fdbcli --exec "configure new single ssd"
+
+It listens on 127.0.0.1:4500 only.  Without TLS, everyone who can reach the
+port can read and change all data.  Before you use another address, read
+%%DOCSDIR%%/README.5BSD.
+EOM
+}
+]
