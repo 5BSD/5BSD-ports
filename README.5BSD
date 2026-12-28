@@ -209,6 +209,31 @@ test with allow/deny pairs and controls):
   Heat       orchestration templates
   Magnum     Kubernetes clusters on OpenStack, using the Kubernetes ports
 
+Every service, those already here and those planned, is to use the 5BSD
+platform directly rather than carry Linux assumptions:
+  Hypervisor  Nova runs instances on 5BSD bhyve through libvirt's bhyve
+              driver, and exposes what 5BSD bhyve adds through flavor extra
+              specs and image properties: virtio 1.4 devices, VM checkpoint,
+              restore and live migration, a virtual TPM (swtpm, with its
+              checkpoint record) for measured and Secure Boot instances, and
+              nested virtualization (Intel VMX) for the flavors that ask for
+              it.  Where devel/libvirt's bhyve driver lacks a feature, the
+              work goes into that driver, not into a qemu or KVM path.
+  Networking  Ports bind on the 5BSD network fabric (networking-5bsd, which
+              hands bhyve the port's descriptor).  Security groups, floating
+              addresses, NAT and metadata redirection use the 5BSD packet
+              filter (OpenBSD PF: anchors, tables, nat-to/rdr-to, state and
+              source limiters), so the rules the fabric cannot express today
+              (ICMP type or code, source ports, address groups, Neutron's
+              DHCP and IPv6 neighbor discovery rules) are enforced instead of
+              left out; QoS policies are shaped with dummynet.  No iptables
+              or Open vSwitch firewall path; Open vSwitch stays only where a
+              deployment asks for it.
+  Storage     Cinder volumes are ZFS zvols exported by ctld(8); Manila
+              shares are ZFS datasets over NFS.
+Each of these gets its own allow/deny guest checks, for example a security
+group that refuses a port while a control instance without it is reached.
+
 Inventory checked 2026-11-05 after merging FreeBSD ports main 30927e6a72.
 Upstream is the "freebsd" remote (https://git.freebsd.org/ports.git); later
 syncs merge freebsd/main, without rewriting history. Run
