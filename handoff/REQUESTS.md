@@ -52,8 +52,26 @@ newest pkg in any enabled repository regardless of priority, so an enabled
 FreeBSD-ports replaced 5BSD's pkg and broke every pkg command on the owner's
 laptop (issue 2026-12-27-pkg-base-vs-freebsd-ports-pkg-db-version). Keep
 PORTEPOCH on every later pkg update (2.10 and on); if FreeBSD ever sets a
-PORTEPOCH on ports-mgmt/pkg, raise ours above it. When merging an upstream
-pkg that adds a schema migration (43 and later) renumber 5BSD's migration so
-both apply.
+PORTEPOCH on ports-mgmt/pkg, raise ours above it. (The schema 1000 part of
+this paragraph is history since K2: 5BSD's pkg uses FreeBSD's schema again.)
 Blocks: installed systems receiving pkg updates from a 5BSD repository.
+Status: open (superseded by K2 for the version to publish: publish
+`pkg-2.9.4_1,1`, not `pkg-2.9.4,1`)
+
+### K2 (2026-12-28) publish pkg-2.9.4_1,1 (FreeBSD's database schema again)
+Port: ports-mgmt/pkg (`fix/pkg-schema-realign`, based on `fix/pkg-port-epoch`
+75bff0cbf05, which it contains; pkg is base tooling, so the kernel machine
+made the port change)
+Need: merge `fix/pkg-schema-realign` into main (it brings K1's epoch with it)
+and build and publish `pkg-2.9.4_1,1` in every 5BSD-ports catalogue. Why:
+5BSD's pkg is back on FreeBSD's schema 42, so a stock pkg can read a 5BSD
+machine's database again; on first open, 2.9.4_1,1 converts a database left
+at 5BSD's former schema 1000 back (design 5bsd-designs/pkg-schema-realign.md).
+Keep on every later pkg update: PORTEPOCH (raise it above any FreeBSD
+epoch), and `pre-patch` check-schema-aligned.sh (no patch may change the
+database schema, its migrations, the bundled SQLite build or a catalogue
+schema). Upstream schema migrations (43 and later) now apply unchanged; no
+renumbering. Drop pkgdb_downgrade_5bsd with the next upstream pkg release.
+Blocks: installed systems whose database is at schema 1000 (every machine
+installed from a stick before 2026-12-28).
 Status: open
