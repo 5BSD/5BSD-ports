@@ -1,9 +1,11 @@
 --- libpkg/pkgdb.c.orig
 +++ libpkg/pkgdb.c
-@@ -242,7 +242,91 @@
- 	sqlite3_result_int(ctx, ret);
- }
+@@ -240,6 +240,107 @@
+ 	}
  
+ 	sqlite3_result_int(ctx, ret);
++}
++
 +/*
 + * 5BSD: pkg 2.9.4 as shipped by 5BSD from 2026-10-21 (5BSD-ports c7b6346bd74)
 + * moved the database to its own schema 1000, which rebuilt pkg_lua_script
@@ -21,12 +23,13 @@
 + *    same;
 + *  - FreeBSD's pkg_lua_script_package_id index, which schema 1000 dropped,
 + *    is created again.
-+ * Remove this with the next upstream pkg release taken into 5BSD-ports.
++ * Keep this on every pkg update: a machine still at schema 1000 that skips a
++ * release must still be converted (5bsd-designs/pkg-schema-realign.md).
 + */
 +#define PKG_5BSD_DBVERSION	1000
 +
- static int
-+pkgdb_downgrade_5bsd(struct pkgdb *db)
++static int
++pkgdb_downgrade_5bsd(struct pkgdb *db, int64_t *versionp)
 +{
 +	static const char sql[] = ""
 +	"ALTER TABLE pkg_lua_script RENAME TO pkg_lua_script_5bsd;"
@@ -67,39 +70,52 @@
 +		    "opened readonly");
 +		return (EPKG_FATAL);
 +	}
++	if (pkgdb_transaction_begin_sqlite(db->sqlite, NULL) != EPKG_OK)
++		return (EPKG_FATAL);
++	/*
++	 * Another pkg may have converted the database between our first
++	 * look and BEGIN IMMEDIATE: decide again under the write lock.
++	 */
++	if (get_pragma(db->sqlite, "PRAGMA user_version;", versionp,
++	    false) != EPKG_OK) {
++		pkgdb_transaction_rollback_sqlite(db->sqlite, NULL);
++		return (EPKG_FATAL);
++	}
++	if (*versionp != PKG_5BSD_DBVERSION) {
++		pkgdb_transaction_rollback_sqlite(db->sqlite, NULL);
++		return (EPKG_OK);
++	}
 +	if (get_pragma(db->sqlite, "SELECT count(*) FROM "
 +	    "pragma_table_info('pkg_lua_script') WHERE name = 'position';",
 +	    &has_position, false) != EPKG_OK || has_position != 1) {
++		pkgdb_transaction_rollback_sqlite(db->sqlite, NULL);
 +		pkg_emit_error("database version %d has an unknown layout, "
 +		    "refusing to convert it to version %d",
 +		    PKG_5BSD_DBVERSION, DBVERSION);
 +		return (EPKG_FATAL);
 +	}
-+	if (pkgdb_transaction_begin_sqlite(db->sqlite, NULL) != EPKG_OK)
-+		return (EPKG_FATAL);
 +	if (sql_exec(db->sqlite, sql) != EPKG_OK) {
 +		pkgdb_transaction_rollback_sqlite(db->sqlite, NULL);
 +		return (EPKG_FATAL);
 +	}
 +	if (pkgdb_transaction_commit_sqlite(db->sqlite, NULL) != EPKG_OK)
 +		return (EPKG_FATAL);
-+	pkg_emit_notice("Converted the package database from 5BSD schema "
++	*versionp = DBVERSION;
++	/* On stderr, so the output of the command that converted is kept. */
++	pkg_emit_error("converted the package database from 5BSD schema "
 +	    "%d to version %d", PKG_5BSD_DBVERSION, DBVERSION);
 +	return (EPKG_OK);
-+}
-+
-+static int
- pkgdb_upgrade(struct pkgdb *db)
- {
- 	int64_t		 db_version = -1;
-@@ -268,6 +352,15 @@
+ }
+ 
+ static int
+@@ -268,6 +369,15 @@
  	if (db_version == 0)
  		return (pkgdb_init(db->sqlite));
  
 +	if (db_version == PKG_5BSD_DBVERSION) {
-+		if (pkgdb_downgrade_5bsd(db) != EPKG_OK)
++		/* Sets db_version to what is there afterwards. */
++		if (pkgdb_downgrade_5bsd(db, &db_version) != EPKG_OK)
 +			return (EPKG_FATAL);
-+		db_version = DBVERSION;
 +	}
 +
 +	if (db_version == DBVERSION)
@@ -108,7 +124,7 @@
  	if (db_version > DBVERSION) {
  		if (db_version / 1000 <= DB_SCHEMA_MAJOR) {
  			/* VIEWS and TRIGGERS used as compatibility hack */
-@@ -1089,7 +1182,7 @@
+@@ -1089,7 +1199,7 @@
  	    false) != EPKG_OK)
  		return (false);
  
@@ -117,7 +133,7 @@
  }
  
  /*
-@@ -1857,20 +1950,29 @@
+@@ -1857,20 +1967,29 @@
  
  	stmt = STMT(s);
  	sqlite3_reset(stmt);
@@ -149,7 +165,7 @@
  	}
  
  	if (ctx.debug_level >= 4) {
-@@ -2116,7 +2218,6 @@
+@@ -2116,7 +2235,6 @@
  			SQL_ARG(dir->gname),
  			SQL_ARG(dir->perm),
  			SQL_ARG(dir->fflags),
