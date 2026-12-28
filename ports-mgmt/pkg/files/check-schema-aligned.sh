@@ -89,6 +89,7 @@ for arg in "$@"; do
 				} else
 					rnew = 1
 				prev = ""
+				indown = 0	# the exception never spans hunks
 				continue
 			}
 			if (inhunk) {
@@ -111,7 +112,9 @@ for arg in "$@"; do
 					indown = 1
 					continue
 				}
-				if (indown && l ~ /^\+\}$/) {
+				# The function ends at its closing brace, added or
+				# context.
+				if (indown && l ~ /^[ +]\}$/) {
 					indown = 0
 					continue
 				}
