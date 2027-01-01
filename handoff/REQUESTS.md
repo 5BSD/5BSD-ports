@@ -37,3 +37,26 @@ The committed parts are in the snapshot branch `ports-kernel/2026-12-24`
   Zen 4+ hosts, needed for the Envoy clean build there).
 - OpenStack broker/VIF base slices (NS2..NS6, NB0-NB2, SB1, BV1) on
   `openstack/fabric-provider`.
+
+## Requests from the kernel machine
+
+The ports machine owns rdom (E4a and the other Kubernetes kernel work) since
+2026-12-27. The kernel machine adds entries here when its batches find
+something in that area.
+
+## K3 (2027-01-01) rdom CPU bandwidth: n11 reap fix and a long park
+Area: kern_rdom_cpu.c, tests/sys/kern/rdom_cpu_test (n11_nested_stress, c11)
+Need:
+1. Take d595542b250 (c11/n11 reap their workers' children; cut onto the
+   kernel machine's p7u batch as test/rdom-c11-reap-p7u bb09613093c). At low
+   host load n11 fails 2 of 4 on dev 5e447a7a82a and passes 4 of 4 with it.
+2. Under host load 60+, orphaned members of a nested group stayed parked in
+   ast_rdomcpu -> sleepq_wait_sig for more than an hour, on dev and on p7u
+   alike. Decide whether that is a debt carried to near the 40-bit `used`
+   saturation (repaid at quota/period, so hours on the 2.5 ms/20 ms nested
+   group) or a lost park wakeup, and add a pin of its own: d595542b250's
+   SIGKILL no longer exercises it. Record (pids, runs):
+   5bsd-issues/2027-01-01-rdom-cpu-park-wakeup-lost-n11.md on the kernel
+   machine; group-state capture script n11-inspect.sh, sent on request.
+Blocks: nothing on the kernel machine (n11 is dev's recorded test defect).
+Status: open
